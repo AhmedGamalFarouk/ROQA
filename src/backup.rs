@@ -143,7 +143,7 @@ impl PinConfig {
     }
     fn validate(&self) -> bool {
         let target = |key: &str| {
-            if key.len() > 2048 || key.chars().any(char::is_control) {
+            if key.len() > 2048 || key.chars().any(hidden_char) {
                 return false;
             }
             match key.split_once(':') {
@@ -168,7 +168,7 @@ pub fn local_path(path: &str) -> bool {
         && b[1] == b':'
         && b[2] == b'\\'
         && !path[2..].contains([':', '"', '*', '?', '<', '>', '|', '/'])
-        && !path.chars().any(char::is_control)
+        && !path.chars().any(hidden_char)
         && !path[3..].split('\\').any(|p| {
             p == ".."
                 || p == "."
@@ -339,7 +339,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
                 if section == 1 {
                     if !KEYS.contains(&key)
                         || doc.settings.contains_key(key)
-                        || value.chars().any(char::is_control)
+                        || value.chars().any(hidden_char)
                         || !set(&mut probe, key, value)
                     {
                         return Err(Error::Invalid);
@@ -514,6 +514,11 @@ fn list(items: &[String]) -> String {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+/// Control and direction characters could spoof the review text, so they are refused.
+fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 fn isolate(path: &str) -> String {
     // GDI supports directional embeddings, but displays isolate controls as boxes.

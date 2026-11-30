@@ -59,6 +59,12 @@ impl Job {
                     }),
                     Task::Export(snapshot) => pick(&cancel, hwnd, true).and_then(|path| {
                         path.map(|path| {
+                            // Saving over the live store would replace it with a backup file.
+                            if crate::store::default_path()
+                                .is_some_and(|live| live == std::path::Path::new(&path))
+                            {
+                                return Err(backup::Error::Io);
+                            }
                             let doc = Document::export(&snapshot.0, &snapshot.1);
                             backup::write(std::path::Path::new(&path), &doc)?;
                             Ok(Done::Saved)
