@@ -443,19 +443,26 @@ impl Buttons {
     fn has_tail(self) -> bool {
         self.tail().next().is_some()
     }
-    /// The hidden-icons chevron, device batteries, AI limits, the moon, quick settings, then the pill.
+    /// Glanceable readings, device controls, then Windows shortcuts.
     fn tail(self) -> impl Iterator<Item = Button> {
-        let before = [Button::Tray, Button::Battery, Button::Limits, Button::Moon];
-        before
-            .into_iter()
-            .chain(Button::WIDGETS)
-            .chain([
-                Button::Quick,
-                Button::Volume,
-                Button::Brightness,
-                Button::Desktop,
-            ])
-            .filter(move |b| self.on(*b))
+        [
+            Button::Weather,
+            Button::Prayer,
+            Button::Calendar,
+            Button::Moon,
+            Button::Water,
+            Button::System,
+            Button::Limits,
+            Button::Timer,
+            Button::Quick,
+            Button::Volume,
+            Button::Brightness,
+            Button::Battery,
+            Button::Tray,
+            Button::Desktop,
+        ]
+        .into_iter()
+        .filter(move |b| self.on(*b))
     }
 }
 impl Default for Buttons {
@@ -1054,13 +1061,13 @@ mod tests {
                 );
                 let tray = cell_index(buttons, 3, Hit::Button(Button::Tray)).unwrap();
                 let battery = cell_index(buttons, 3, Hit::Button(Button::Battery)).unwrap();
-                assert_eq!(battery, tray + 1);
+                assert_eq!(tray, battery + 1);
                 assert_eq!(
                     cell(buttons, 3, battery),
                     Some(Hit::Button(Button::Battery))
                 );
                 assert_eq!(size, px(BTN_DIPS, dpi));
-                // AI limits takes the next cell and its own hit, and is absent when switched off.
+                // AI limits leads the tail and has its own hit when switched on.
                 let with = Buttons {
                     limits: true,
                     ..buttons
@@ -1068,25 +1075,22 @@ mod tests {
                 let width = width_px(with, 3, dpi);
                 assert_eq!(width - width_px(buttons, 3, dpi), px(BTN_DIPS, dpi));
                 let limits = cell_index(with, 3, Hit::Button(Button::Limits)).unwrap();
-                assert_eq!(limits, battery + 1);
+                assert_eq!(limits, battery - 1);
                 let (left, _) = span(with, width, dpi, Hit::Button(Button::Limits));
                 let (beside, _) = span(with, width, dpi, Hit::Button(Button::Battery));
-                assert_eq!(left - beside, if rtl { -size } else { size });
+                assert_eq!(left - beside, if rtl { 2 * size } else { -2 * size });
                 assert_eq!(
                     hit_at(with, left + size / 2, width, dpi, 3),
                     Some(Hit::Button(Button::Limits))
                 );
                 assert_eq!(cell_index(buttons, 3, Hit::Button(Button::Limits)), None);
-                // The moon sits after the limits, with its own hit.
+                // The moon sits before limits, with its own hit.
                 let moon = Buttons {
                     moon: Some((84, true)),
                     ..with
                 };
                 let width = width_px(moon, 3, dpi);
-                assert_eq!(
-                    cell_index(moon, 3, Hit::Button(Button::Moon)),
-                    Some(limits + 1)
-                );
+                assert_eq!(cell_index(moon, 3, Hit::Button(Button::Moon)), Some(limits));
                 let (left, _) = span(moon, width, dpi, Hit::Button(Button::Moon));
                 assert_eq!(
                     hit_at(moon, left + size / 2, width, dpi, 3),
@@ -1112,6 +1116,53 @@ mod tests {
                         Some(Hit::Button(button))
                     );
                     assert_eq!(cell_index(moon, 3, Hit::Button(button)), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tail_groups_readings_before_controls_and_windows_shortcuts() {
+        use Button::{
+            Battery, Brightness, Calendar, Desktop, Limits, Moon, Prayer, Quick, System, Timer,
+            Tray, Volume, Water, Weather,
+        };
+        let all = Buttons {
+            battery: true,
+            limits: true,
+            moon: Some((84, true)),
+            volume: true,
+            brightness: true,
+            widgets: [true; 6],
+            ..ALL
+        };
+        let full = [
+            Weather, Prayer, Calendar, Moon, Water, System, Limits, Timer, Quick, Volume,
+            Brightness, Battery, Tray, Desktop,
+        ];
+        let sparse = Buttons {
+            brightness: true,
+            ..only(Tray)
+        };
+        for (config, expected) in [
+            (all, full.as_slice()),
+            (Buttons::default(), &[Quick, Tray, Desktop]),
+            (sparse, &[Brightness, Tray]),
+            (only(Desktop), &[Desktop]),
+            (N, &[]),
+        ] {
+            assert!(config.tail().eq(expected.iter().copied()));
+            for dpi in [96, 120, 144, 192] {
+                for rtl in [false, true] {
+                    let config = Buttons { rtl, ..config };
+                    for extra_width in [0, px(240, dpi)] {
+                        let width = width_px(config, 3, dpi) + extra_width;
+                        for &button in expected {
+                            let hit = Hit::Button(button);
+                            let (left, size) = span(config, width, dpi, hit);
+                            assert_eq!(hit_at(config, left + size / 2, width, dpi, 3), Some(hit));
+                        }
+                    }
                 }
             }
         }
@@ -1813,25 +1864,29 @@ mod tests {
     #[test]
     fn widgets_fit_in_order_and_hit_the_same_cells_in_both_directions() {
         for rtl in [false, true] {
-            for dpi in [96, 144, 192] {
+            for dpi in [96, 120, 144, 192] {
                 let all = Buttons {
+                    limits: true,
+                    moon: Some((84, true)),
                     widgets: [true; 6],
                     rtl,
                     ..Buttons::NONE
                 };
-                let first = Buttons {
-                    widgets: [true, true, false, false, false, false],
-                    ..all
-                };
-                let width = width_px(first, 1, dpi);
-                let fitted = all.fit_widgets(width, dpi);
-                assert_eq!(fitted, first);
-                for button in [Button::Weather, Button::Prayer] {
-                    let hit = Hit::Button(button);
-                    let (left, span) = super::span(fitted, width, dpi, hit);
-                    assert_eq!(hit_at(fitted, left + span / 2, width, dpi, 1), Some(hit));
+                for count in 0..=Button::WIDGETS.len() {
+                    let expected = Buttons {
+                        widgets: std::array::from_fn(|index| index < count),
+                        ..all
+                    };
+                    let width = width_px(expected, 1, dpi);
+                    let fitted = all.fit_widgets(width, dpi);
+                    assert_eq!(fitted, expected);
+                    for button in Button::WIDGETS[..count].iter().copied() {
+                        let hit = Hit::Button(button);
+                        let (left, size) = span(fitted, width, dpi, hit);
+                        assert_eq!(hit_at(fitted, left + size / 2, width, dpi, 1), Some(hit));
+                    }
+                    assert_eq!(visible_slots(fitted, width, dpi, 1), 1);
                 }
-                assert_eq!(visible_slots(fitted, width, dpi, 1), 1);
             }
         }
     }
@@ -1952,7 +2007,7 @@ mod tests {
         // Lead: pad 8 + two buttons 88 = 96, then half of the 8 separator.
         let [lead, tail] = separators(Buttons::default(), width, 96);
         assert_eq!(lead, Some(8 + 88 + 2));
-        // Tail: separator 8, hidden icons 44, quick settings 44, the desktop control at the right edge.
+        // Tail: separator 8, quick settings 44, hidden icons 44, the desktop control at the right edge.
         assert_eq!(tail, Some(width - (8 + 44 + 44 + STRIP_DIPS) + 8));
         assert_eq!(separators(N, width, 96), [None, None]);
         assert_eq!(separators(only(Button::Start), width, 96)[1], None);

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/icon.svg" width="72" height="72" alt="ROQA Logo">
   <h1>ROQA</h1>
-  <p><strong>A fast, ultra-lightweight native Windows dock and dynamic notch island built in Rust.</strong></p>
+  <p><strong>A fast, lightweight native Windows 11 dock and dynamic notch island built in Rust.</strong></p>
   <p>Pure Win32 &bull; DirectComposition &bull; Direct2D &bull; 0% WebView &bull; Single ~1.5 MB Binary</p>
 </div>
 
@@ -9,49 +9,47 @@
 
 ## Overview
 
-**ROQA** is a modern desktop enhancement shell for Windows 11 built entirely in native Rust. It delivers a fluid, interactive top dynamic notch island and bottom application dock with zero runtime bloat.
+**ROQA** is a native desktop shell companion for Windows 11 written in Rust. It pairs a top dynamic notch island with a bottom application dock using pure Win32 windowing and DirectComposition/Direct2D rendering, with no WebView or runtime bloat.
 
-- **Ultra-lightweight:** Self-contained single-binary executable (~1.5 MB) compiled with full LTO and stripped debug info.
-- **Hardware-Accelerated DirectComposition:** Sub-pixel Direct2D and DirectWrite rendering with smooth 60fps springs and transitions.
-- **Event-Driven Win32:** No keyboard hook and no polling while idle: it sleeps until Windows reports something, with a few timed waits (the clock each minute, a window-list recheck every 30 s) and short ones only while something moves.
-- **Non-Invasive:** Hides the Windows taskbar only while it runs (a Settings switch) and puts it back exactly as it was, even after a crash; registers no background services, and makes zero unsolicited startup or registry modifications.
-- **Multi-Monitor & DPI-Native:** Full Per-Monitor V2 (PMv2) DPI awareness and automatic fullscreen suppression (auto-hides during gaming and fullscreen video).
+- **Single-Binary Footprint:** Compiles to a self-contained ~1.5 MB executable (`lto = "fat"`, `panic = "abort"`, stripped debug info).
+- **Hardware-Accelerated Rendering:** Sub-pixel Direct2D, DirectWrite, and WIC rendering via DirectComposition with three shared motion curves (`settle`, `pop`, `slide`) in `src/motion.rs` that tick frames only while animating.
+- **Event-Driven Single UI Thread:** Runs on one host UI thread (`src/host.rs`) with zero keyboard hooks and no idle polling—waking on Windows shell events, device/audio callbacks, and explicit deadlines.
+- **Multi-Monitor & DPI-Native:** Per-Monitor V2 DPI awareness, per-display enable/disable toggles, automatic full-screen suppression, and optional exclusion from screen sharing and recordings.
+- **Reversible Windows Integration:** Optionally hides the native Windows taskbar while ROQA runs and restores it on exit or crash; creates no background services, scheduled tasks, or startup entries unless you turn on **Start with Windows**.
 
 ---
 
 ## Features
 
 ### Dynamic Notch Island & Shelf
-- **Interactive Top Capsule:** Displays time and date, expanding on hover to reveal rich modular tabs and tools.
-- **Media Island:** Full Windows Global System Media Transport Controls (GSMTC) integration with album artwork, title/artist display, playback controls, scrubbable progress bar, and volume slider with quick audio device switcher.
-- **Dock widgets:** Choose Weather, Prayer, Calendar, Water, System, and Timer in Settings, and set how many can appear. The dock also shows connected device batteries.
-- **Command center:** Wi-Fi, Bluetooth, airplane mode, hotspot settings, volume, brightness, and power controls, from the dock.
-- **Live Weather:** Real-time conditions, temperature, and hourly forecast powered by Open-Meteo with automatic geolocation or manual city search.
-- **Astronomical Prayer Times:** High-precision prayer calculations (Fajr, Dhuhr, Asr, Maghrib, Isha) supporting major calculation authorities (Egyptian General Authority, ISNA, MWL, Umm al-Qura, Karachi), juristic methods (Shafi'i/Hanafi), and audio alerts.
-- **Pomodoro & Quick Timers:** Preset countdowns (25m, 15m, 5m) or custom durations with visual progress and completion chime.
-- **Drop-Target File Shelf:** Drag-and-drop quick-staging drawer for files, folders, and snippets with shell integration.
-- **AI Usage Monitor:** Live tracking of tool subscription usage (Antigravity, Codex, etc.).
-- **Interactive Mascot:** Expressive reactive eyes with glance intent, wake animations, and customizable mood presets.
+- **Interactive Top Capsule:** Displays time and date when collapsed, expanding on hover or click (configurable) with a **Mascot** (`eyes.rs`) that blinks, dozes, greets, and glances toward active timers or media.
+- **Compact Status Pills & Notices:** Shows transient pills on the notch row for power state changes, Caps Lock and keyboard layout switches, live audio level bars during playback, Windows notification peeks, and recent screenshots with drag-and-drop thumbnails (held in memory only).
+- **Privacy Indicators:** Live microphone (orange) and camera (green) dots backed by Windows consent-store registry notifications, plus a muted-mic indicator you can click (or toggle via `Ctrl+Alt+M`) to mute/unmute your default recording device.
+- **Media Tab:** Full Windows GSMTC (`GlobalSystemMediaTransportControls`) integration with album art, track info, playback controls, scrubbable progress bar, volume slider, and output device switcher.
+- **Weather Tab:** Real-time weather, temperature (`°C`/`°F`), and hourly forecast via Open-Meteo over `WinHTTP` (OS TLS), using either a manual city or opt-in Windows Geolocation.
+- **Prayer Times Tab:** Local astronomical prayer times (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`) supporting four calculation methods (**Egyptian General Authority**, **Muslim World League**, **Umm al-Qura**, **ISNA**), per-prayer minute shifts (`-30` to `+30`), configurable heads-up leads, optional media auto-pause at prayer time, and custom audio alerts.
+- **Timer, Pomodoro & Water:** Quick presets or custom countdowns, Pomodoro cycles (focus, short break, long break, rounds), and optional hourly water-intake reminders.
+- **File Shelf & Clipboard:** Drag-and-drop staging drawer for file and folder references (with Windows Share sheet support) alongside an in-memory list of recently copied text.
 
 ### Application Dock
-- **Window Grouping & Catalog:** Tracks running windows via native out-of-context win-events and groups and pins them by the app ID the Windows taskbar uses, falling back to the executable path, so pins survive app updates.
-- **Shell Icons:** Asynchronous background icon extraction with bounded memory caching.
-- **Pin Management:** Pinned applications with drag-and-drop reordering, middle-click/context-menu launch.
-- **Window Switching & Minimizing:** Single-click activation, window cycling within groups, and minimizing.
-- **Live App Previews:** Hover a running app to see its open windows, as thumbnails or in a scrollable list. Click a window to switch to it, or use its close button for a normal close that preserves unsaved-work prompts.
-- **Device batteries:** The battery button beside hidden icons lists connected paired wireless/network devices and Windows-reported receiver batteries. Each physical device appears once; missing or conflicting readings show Unavailable. Updates and removals come from Windows device events, without polling.
-  Coverage depends on drivers exposing `System.Devices.BatteryLife` on the device or its Windows container. Receivers that expose only a USB receiver cannot identify or report each wireless peripheral; vendor protocols and direct Bluetooth GATT reads are not implemented. A receiver remaining plugged in may still be reported connected after its peripheral switches off. No hardware coverage is claimed until tested on that hardware.
-- **Dock Context Menu:** Clean right-click menu with options to launch new instances, pin/unpin apps, and close windows.
-- **Windows quick links:** Right-click the dock Windows icon for Windows settings, installed apps, system, network, power, File Explorer, and Task Manager. The menu stays above that icon on its monitor. Left-click Start and physical Win+X keep their Windows behavior.
-- **Volume and brightness:** Two optional dock buttons (Settings, Volume and brightness). Hover or click opens capsule sliders above the button: master volume, each app playing sound and the output devices, or one brightness slider per monitor that answers DDC/CI.
-- **Notification Badges:** Real-time unread counter and status indicator dots on application icons.
-- **Desktop Strip:** Quick show-desktop strip.
+- **Window Grouping & Pins:** Tracks open windows via out-of-context `SetWinEventHook` events, matching by AppUserModelID (falling back to executable path) with drag-and-drop pin reordering, custom app groups/folders, and up to three faded recently closed apps.
+- **Live App Previews & Badges:** Hover any running app to inspect live window thumbnails or a scrollable window list with click-to-activate and standard `WM_CLOSE` buttons; optionally displays estimated notification badges inferred from window titles.
+- **Dock Layout & Auto-Hide:** Switch between a floating capsule or bottom-edge attached bar, left-aligned or centered icons, current-virtual-desktop filtering, and auto-hide behind windows with configurable reveal and hide delays.
+- **System Controls & Quick Links:** Optional **Start**, **Search**, **Task View**, **Show Desktop**, **Places** (drives and Recycle Bin), and **Hidden Icons** (`Tray`) buttons. Right-clicking the dock's Windows button opens ROQA quick links (Windows settings, Installed apps, System, Network, Power, File Explorer, Task Manager) while keeping left-click Start and `Win+X` native.
+- **Command Center:** Capsule popover with Wi-Fi and Bluetooth toggles plus inline network/device lists, Airplane mode, mobile hotspot link, master volume and mute, Windows power mode, Keep Awake, Lock, Sleep, and Light/Dark theme switch.
+- **Dock Widgets & Popups:**
+  - Choose which widgets appear on the dock (and the maximum shown): **Weather**, **Prayer**, **Calendar** (week and month view), **Water**, **System** (CPU, RAM, Disk, Network), and **Timer** (active countdown chip).
+  - **Moon Phase** popup and **Volume** / **Brightness** dock buttons (master + per-app audio mixer and output switcher; per-monitor DDC/CI brightness).
+  - **Device Batteries:** Event-driven battery list for connected paired wireless and receiver devices exposing `System.Devices.BatteryLife` (no polling; USB receivers that hide individual peripheral identities cannot report per-device levels unless exposed by their drivers).
 
-### Personalization & Settings
-- **Settings search:** Press Ctrl+F in Settings to find a control and jump to it without changing its value.
-- **Theme Palette:** Five themes sharing one shape, icon and motion system: *Classic, Light, Midnight, Frosted tint* and *Liquid glass*, with a single warm accent (Lamp `#FFB454`).
-- **Windows System Accent Match:** Optional integration with Windows system accent colour (`HKCU\...\DWM\AccentColor`).
-- **Tuning:** Adjustable notch sizing percentage, animation pace, and click-to-open behavior.
+### Coding Agent Integration
+- **Agent Status & Prompts:** Opt-in **Agent status** hooks (installed with user confirmation and automatic timestamped backups) for **Claude Code**, **Codex**, **Gemini CLI**, **Antigravity**, **Cursor**, **Copilot CLI**, and **opencode**—plus interactive **Allow / Deny** prompts in the notch for Claude Code permission questions.
+- **AI Plan Limits:** Opt-in **Limits** dock button showing usage and reset windows for Claude, Codex, and Antigravity.
+
+### Personalization & Shortcuts
+- **Settings Search:** Press `Ctrl+F` in Settings to search and jump directly to any control without changing its value.
+- **Five Themes:** *Classic (black)*, *Light*, *Midnight*, *Frosted tint*, and *Liquid glass* (baked sheen and rim without live blur), paired with the warm Lamp accent (`#FFB454`, or `#9A5200` on Light) or optional **Match Windows accent colour**.
+- **Opt-In Global Shortcuts (`Ctrl+Alt`):** `Ctrl+Alt+N` (toggle notch), `Ctrl+Alt+1..9` (dock apps), `Ctrl+Alt+D` (hide/show dock), `Ctrl+Alt+B` (hidden icons), and `Ctrl+Alt+M` (mute microphone).
 
 - **Notch page order:** Settings > Notch > Tabs and tiles moves an enabled page earlier or later. Hidden pages keep their saved slots; the active page keeps its identity.
 - **Settings and pins backups:** Settings > About exports a `.roqa-backup` file or reviews one before importing. Review shows changed preferences, full paths, pins, folder members and hidden apps. Display choices, startup, diagnostics and tool permissions stay local; Shelf entries, copied text, notices, timers and other live content are excluded. Undo survives closing Settings, keeps later edits, and lasts until ROQA quits. Undo or Keep changes releases the import before another can begin.
@@ -59,111 +57,114 @@
 
 ---
 
-## Architecture & Technology Stack
+## Architecture & Stack
 
 | Component | Implementation |
 |---|---|
-| **Language** | Rust 2024 edition (1.91.1+) |
-| **Graphics** | Direct2D 1.1, DirectWrite, WIC, DirectComposition via Windows SDK |
-| **Windowing & Events** | Pure Win32 (`CreateWindowExW`, `SetWinEventHook`) |
-| **Media Integration** | WinRT GSMTC (`Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager`) |
-| **Audio Endpoints** | Windows Core Audio APIs (`IMMDeviceEnumerator`, `IAudioEndpointVolume`, `IAudioSessionManager2` for per-app volume) |
-| **Weather & Networking** | Windows WinHTTP (`winhttp.dll`) with OS-managed TLS stack |
-| **Storage & Settings** | One `key=value` text file, written atomically: `%LOCALAPPDATA%\ROQA\store.roqa` |
+| **Language** | Rust 2024 edition (`1.91+`) |
+| **Graphics** | Direct2D 1.1, DirectWrite, WIC, DirectComposition (`windows` crate) |
+| **Windowing & Events** | Pure Win32 (`CreateWindowExW`, `SetWinEventHook`, `RegisterHotKey`) |
+| **Media & Devices** | WinRT GSMTC, `Geolocator`, `Devices.Radios`, `DeviceWatcher`, DDC/CI |
+| **Audio** | Windows Core Audio (`IMMDeviceEnumerator`, `IAudioEndpointVolume`, `IAudioSessionManager2`) |
+| **Networking** | Windows WinHTTP (`winhttp.dll`) with OS-managed TLS |
+| **Persistence** | One atomic `key=value` file at `%LOCALAPPDATA%\ROQA\store.roqa` (clipboard history, notifications, and screenshots stay in memory only) |
 
 ---
 
-## Developing & Building
+## Building & Running
 
 ### Prerequisites
 - **OS:** Windows 11 x64 (Build 22000+)
-- **Build Tools:** Visual Studio 2022 C++ Build Tools with Windows 10/11 SDK installed.
+- **Toolchain:** Visual Studio 2022 C++ Build Tools with Windows 10/11 SDK
 
-### Setup & Bootstrap
-ROQA uses a self-contained local toolchain managed via PowerShell scripts (avoids polluting global `PATH`):
+### Setup & Commands
+ROQA uses PowerShell wrappers around a project-local Rust toolchain in `.tools/` so your global `PATH` stays untouched:
 
 ```powershell
-# 1. Bootstrap local Rust toolchain and tools
+# 1. Install the pinned local Rust 1.91.1 toolchain and components
 ./scripts/bootstrap.ps1
 
-# 2. Run formatting, Clippy, unit tests, and release build verification
+# 2. Run formatting, Clippy (-D warnings), unit tests, line-limit checks, and release build
 ./scripts/verify.ps1
 
-# 3. Launch ROQA
-./scripts/run.ps1
+# 3. Build and launch ROQA
+./scripts/run.ps1 start
+
+# Or launch a live test on a non-primary monitor with an isolated profile
+./scripts/run.ps1 start -Test
 ```
 
-### Cargo Wrapper
-To run Cargo commands through the pinned local toolchain:
+To run Cargo directly with the pinned toolchain:
 
 ```powershell
 ./scripts/cargo.ps1 check --all-targets
-./scripts/cargo.ps1 test
+./scripts/cargo.ps1 test --locked
 ./scripts/cargo.ps1 clippy --locked --all-targets -- -D warnings
 ```
 
 ---
 
-## CLI & IPC Controls
+## Tray Menu & CLI Controls
 
-While ROQA runs, its icon sits in the notification area (hidden icons). Right-click it for Settings, Hide or show dock and notch, Restart ROQA and Quit ROQA.
+While running, ROQA places an icon in the Windows notification area (right-click for **Settings**, **Hide/Show dock and notch**, **Restart ROQA**, and **Quit ROQA**).
 
-When ROQA is running, you can control its surfaces and features via command-line arguments:
+You can also control a running instance from the command line:
 
 ```powershell
-# IPC surface control
-roqa --show-notch        # Show the notch island
-roqa --hide-notch        # Hide the notch island
-roqa --show-dock         # Show the dock
-roqa --hide-dock         # Hide the dock
+# Surface & window controls
+roqa --show-notch
+roqa --hide-notch
+roqa --show-dock
+roqa --hide-dock
+roqa --show-settings
+roqa --quit
 
-# UI dialogs
-roqa --show-settings     # Open the settings panel
+# Notch pills & agent reports
+roqa progress <name> <0-100|done>
+roqa notify "Build done"
+roqa agent <name> <working|needs|done>
+roqa agent ask <name>
 
-# Script pills on the notch
-roqa progress <name> <0-100|done>  # A progress bar pill, such as "Build 42%"
-roqa notify "Build done"           # A compact notice; the text is never written to disk
-
-# Diagnostics & Shutdown
-roqa --diagnostics <out> # Start ROQA with counters written to <out> (only when none runs)
-roqa --quit              # Gracefully shut down ROQA and persist settings
+# Diagnostics (when starting ROQA fresh)
+roqa --diagnostics <output-path>
 ```
+
+The `run.ps1` wrapper supports `start`, `quit`, `show-notch`, `hide-notch`, `show-dock`, `hide-dock`, and `show-settings`.
 
 ---
 
 ## Verification & Testing
 
-ROQA includes automated native verification scripts:
-
 ```powershell
-# Comprehensive suite (checks, clippy, unit tests, release build, size report)
+# Full verification gate (fmt, clippy, unit tests, release build, size report)
 ./scripts/verify.ps1
 
-# Interactive native smoke test (tests surface composition, DPI, focus preservation)
+# Checks only (fmt, clippy, unit tests)
+./scripts/check.ps1
+
+# Native surface, DPI, and focus smoke test
 ./scripts/smoke.ps1
 
-# 100-cycle idle resource stability sampler
+# Idle resource and paint/wake stability sampler
 ./scripts/measure-idle.ps1
 
-# Window catalog event resilience and burst test
+# Window catalog event resilience test
 ./scripts/catalog-smoke.ps1
 ```
 
 ---
 
-## Uninstall & Clean Removal
-
-ROQA is entirely portable. To remove it cleanly:
+## Clean Removal
 
 ```powershell
-# Preview what would be removed
+# Preview removal actions
 ./scripts/uninstall.ps1 -DryRun
 
-# Gracefully terminate process and purge application data (%LOCALAPPDATA%\ROQA)
+# Stop ROQA gracefully and remove %LOCALAPPDATA%\ROQA
 ./scripts/uninstall.ps1 -PurgeData
 
-# Or terminate process while preserving settings
+# Stop ROQA gracefully while keeping saved settings and pins
 ./scripts/uninstall.ps1 -KeepData
 ```
 
-ROQA leaves zero background services, zero scheduled tasks, and zero orphaned registry keys. It adds a Start menu shortcut (`%AppData%\Microsoft\Windows\Start Menu\Programs\ROQA.lnk`) so Windows search finds it; delete that file too. Agent hooks added in Settings stay in the agents' own files: press Undo there first (the script lists any that remain).
+`uninstall.ps1` shuts down ROQA cleanly, removes any `Start with Windows` Run entry, audits for leftover registry keys, scheduled tasks, or services, and checks whether any coding agent config files still reference `roqa` hooks (click **Undo** in ROQA's *Agents* settings before uninstalling if needed). Delete `%AppData%\Microsoft\Windows\Start Menu\Programs\ROQA.lnk` if you also want to remove the Start menu shortcut.

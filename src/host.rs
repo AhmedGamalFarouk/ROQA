@@ -1213,11 +1213,8 @@ const SWIPE_PAUSE: Duration = Duration::from_millis(600);
 /// Transient topology reads are retried this often, at most `TOPOLOGY_RETRIES` times per change.
 const TOPOLOGY_RETRY: Duration = Duration::from_millis(250);
 const TOPOLOGY_RETRIES: u32 = 8;
-/// Windows sends no notification when a full-screen app starts or stops. The foreground geometry is
-/// re-read on every catalog generation (foreground, show/hide, title, the foreground window's own resize,
-/// and the 30 s repair scan) and topology change. The shell learns of a new full-screen window a moment
-/// after it covers the monitor, so one more look is taken this long after a covering window was not
-/// admitted; there is no timer otherwise.
+/// Retry once if a foreground window covers its monitor before the shell confirms full screen.
+/// Otherwise recheck on shell events, catalog changes and monitor changes.
 const FULLSCREEN_POLL: Duration = Duration::from_secs(2);
 /// A lost graphics device is rebuilt after a doubling delay (250 ms up to 8 s), since a driver reset
 /// or update takes a moment. Any rebuild failure retries, as one during a reset need not read as a
@@ -3864,27 +3861,26 @@ impl Desktop {
         }
         self.fullscreen_generation = Some(generation);
         let before = self.fullscreen.clone();
-        // With "Hide in full screen" off nothing is ever remembered, so every surface stays shown.
         let hide = self.settings.hide_fullscreen;
-        self.fullscreen.retain(|(key, device)| {
-            hide && native_window::fullscreen_monitor(*key).as_ref() == Some(device)
-        });
         let foreground = dock::foreground_key().filter(|_| hide);
         let candidate = foreground
             .and_then(|key| native_window::fullscreen_monitor(key).map(|device| (key, device)));
-        let admitted = candidate
-            .clone()
-            .filter(|(key, _)| native_window::shell_fullscreen(*key));
-        let waiting = candidate.is_some() && admitted.is_none();
-        let normal_monitor = admitted
-            .is_none()
-            .then(|| foreground.and_then(native_window::foreground_monitor))
-            .flatten();
+        let waiting = candidate
+            .as_ref()
+            .is_some_and(|(key, _)| !native_window::shell_fullscreen(*key));
+        let admitted = candidate.filter(|_| !waiting);
+        let normal_monitor = foreground
+            .filter(|_| admitted.is_none())
+            .and_then(native_window::foreground_monitor);
         remember_fullscreen(
             &mut self.fullscreen,
             admitted,
             normal_monitor.as_deref(),
             &self.monitors,
+            |key, device| {
+                hide && native_window::shell_fullscreen_window(key.handle)
+                    && native_window::fullscreen_monitor(key).as_deref() == Some(device)
+            },
         );
         self.fullscreen_due = (waiting && !polled).then_some(now + FULLSCREEN_POLL);
         keys::grip(); // the Caps grab follows full screen that starts without a focus change
@@ -4586,15 +4582,18 @@ fn remember_fullscreen(
     candidate: Option<(WindowKey, String)>,
     normal_monitor: Option<&str>,
     monitors: &[Monitor],
+    still_fullscreen: impl Fn(WindowKey, &str) -> bool,
 ) {
     // A normal app covering fullscreen on this monitor restores ROQA, as the native taskbar does.
-    current.retain(|(_, device)| {
-        normal_monitor != Some(device.as_str()) && monitors.iter().any(|m| &m.device == device)
+    current.retain(|(key, device)| {
+        normal_monitor != Some(device.as_str())
+            && monitors.iter().any(|m| &m.device == device)
+            && candidate.as_ref().is_none_or(|(_, next)| next != device)
+            && still_fullscreen(*key, device)
     });
     if let Some((key, device)) = candidate
         && monitors.iter().any(|m| m.device == device)
     {
-        current.retain(|(_, old)| old != &device);
         current.push((key, device));
     }
     sort::by(current, |a, b| a.1.cmp(&b.1));
@@ -4801,26 +4800,35 @@ mod clock_wait_tests {
             )
         };
         let mut current = vec![];
-        remember_fullscreen(&mut current, Some(candidate(1, "A")), None, &monitors);
-        remember_fullscreen(&mut current, None, None, &monitors);
+        let exited = std::cell::Cell::new(0);
+        let remember = |current: &mut Vec<_>, candidate, normal, monitors: &[Monitor]| {
+            remember_fullscreen(current, candidate, normal, monitors, |key, _| {
+                key.handle != exited.get()
+            });
+        };
+        remember(&mut current, Some(candidate(1, "A")), None, &monitors);
+        remember(&mut current, None, None, &monitors);
         assert_eq!(current, [candidate(1, "A")]);
-        remember_fullscreen(&mut current, Some(candidate(2, "B")), None, &monitors);
+        remember(&mut current, Some(candidate(2, "B")), None, &monitors);
         assert_eq!(current, [candidate(1, "A"), candidate(2, "B")]);
-        remember_fullscreen(&mut current, Some(candidate(3, "A")), None, &monitors);
+        remember(&mut current, Some(candidate(3, "A")), None, &monitors);
         assert_eq!(current, [candidate(3, "A"), candidate(2, "B")]);
-        remember_fullscreen(&mut current, Some(candidate(4, "C")), None, &monitors[1..]);
+        exited.set(3);
+        remember(&mut current, None, None, &monitors);
+        assert_eq!(current, [candidate(2, "B")]);
+        remember(&mut current, Some(candidate(4, "C")), None, &monitors[1..]);
         assert_eq!(current, [candidate(2, "B")]);
         // ROQA foreground has no foreign monitor and retains the entry.
-        remember_fullscreen(&mut current, None, None, &monitors);
+        remember(&mut current, None, None, &monitors);
         assert_eq!(current, [candidate(2, "B")]);
         // Normal foreground on the other monitor retains fullscreen B.
-        remember_fullscreen(&mut current, None, Some("A"), &monitors);
+        remember(&mut current, None, Some("A"), &monitors);
         assert_eq!(current, [candidate(2, "B")]);
         // Alt-Tab to a normal app on B releases that monitor's suppression.
-        remember_fullscreen(&mut current, None, Some("B"), &monitors);
+        remember(&mut current, None, Some("B"), &monitors);
         assert!(current.is_empty());
-        remember_fullscreen(&mut current, Some(candidate(2, "B")), None, &monitors);
-        remember_fullscreen(&mut current, None, None, &[]);
+        remember(&mut current, Some(candidate(2, "B")), None, &monitors);
+        remember(&mut current, None, None, &[]);
         assert!(current.is_empty());
     }
 

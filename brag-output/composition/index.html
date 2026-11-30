@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ROQA · Launch film</title>
+<script src="assets/gsap.min.js"></script>
+<style>
+  @font-face{font-family:"ROQA Segoe";src:local("Segoe UI Variable Display"),local("Segoe UI Variable"),local("Segoe UI");font-weight:300 700}
+  :root{--ground:#0e0e10;--light:#fff;--soft:#dce1e8;--lamp:#ffb454;--tile:#141416;--raised:#26262a;--type:"ROQA Segoe",sans-serif}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--ground);color:var(--light);font-family:var(--type);font-variant-numeric:tabular-nums}
+  #main{position:relative;overflow:hidden;background:var(--ground)}
+  .scene{position:absolute;inset:0;overflow:hidden;background:var(--ground)}
+  .copy{position:absolute;left:110px;top:320px;width:668px}
+  .eyebrow{color:var(--soft);font-size:28px;font-weight:600;letter-spacing:.04em;margin:0 0 37px}
+  h1,h2{font-size:106px;letter-spacing:-.062em;line-height:.99;font-weight:650;margin:0}
+  .sub{font-size:36px;letter-spacing:-.022em;line-height:1.22;color:var(--soft);margin:36px 0 0}
+  .footer{position:absolute;left:110px;bottom:82px;display:flex;align-items:center;gap:16px;color:var(--soft);font-size:28px;letter-spacing:.02em}
+  .footer img{width:46px;height:46px}
+  .stage{position:absolute;left:800px;top:106px;width:1010px;height:862px;background:#26262a;border-radius:43px;overflow:hidden}
+  .desktop{position:absolute;inset:37px;background:#404047;border-radius:28px;overflow:hidden}
+  .desk-art{position:absolute;width:100%;height:100%;bottom:0;left:0}
+  .notch{position:absolute;left:50%;top:0;translate:-50% 0;background:#000;width:770px;height:292px;border-radius:0 0 74px 74px;transform-origin:50% 0}
+  .notch::before,.notch::after,.sleep::before,.sleep::after{content:"";position:absolute;top:0;width:23px;height:23px}
+  .notch::before,.sleep::before{right:100%;background:radial-gradient(circle at 0 100%,transparent 22px,#000 23px)}
+  .notch::after,.sleep::after{left:100%;background:radial-gradient(circle at 100% 100%,transparent 22px,#000 23px)}
+  .sleep{position:absolute;width:430px;height:100px;top:0;left:50%;translate:-50% 0;border-radius:0 0 55px 55px;background:#000;display:grid;place-items:center}
+  .eyes{display:flex;gap:32px;align-items:center;translate:0 -1px}
+  .eye{display:block;width:26px;height:50px;border-radius:13px;background:var(--lamp)}
+  .panel{position:absolute;inset:0;padding:39px 44px}
+  .tabs{display:flex;gap:9px;margin-bottom:26px}
+  .tab{font-size:28px;line-height:43px;padding:0 16px;border-radius:22px;color:var(--soft);background:var(--tile)}
+  .tab.active{background:#3a3a40;color:#fff;display:flex;align-items:center;gap:9px}
+  .tab.active::before,.running-dot{content:"";width:8px;height:8px;border-radius:50%;background:var(--lamp)}
+  .track{display:flex;align-items:center;gap:24px}
+  .album{display:block;width:106px;height:106px;flex:none;border-radius:22px;background:#373740}
+  .track-title{font-size:37px;font-weight:650;line-height:1.1}
+  .artist{font-size:28px;color:var(--soft);margin-top:8px}
+  .control{margin-left:auto;position:relative;background:var(--raised);border-radius:50%;height:62px;width:62px;display:grid;place-items:center;color:var(--light)}
+  .control svg{width:26px;height:26px;position:absolute}
+  .progress{height:8px;background:#3a3a40;border-radius:4px;overflow:hidden;margin-top:24px}
+  .progress b{display:block;width:35%;height:100%;background:var(--lamp);border-radius:4px}
+  .timer-shell{height:318px}
+  .timer-title{font-size:32px;font-weight:650;margin:0 0 18px}
+  .row{display:flex;align-items:center;gap:12px}
+  .choice,.start{display:block;padding:0 24px;font-size:28px;border-radius:28px;line-height:56px;background:var(--raised);color:#fff;white-space:nowrap}
+  .choice.selected{background:#3a3a40}
+  .start{background:var(--lamp);color:#14161a;margin-left:auto;font-weight:650}
+  .running{position:absolute;left:44px;right:44px;top:105px}
+  .running-time{display:inline-block;font-size:87px;font-weight:650;line-height:1.05;letter-spacing:-.045em}
+  .running-label{display:inline-flex;align-items:center;gap:10px;margin-left:23px;color:var(--soft);font-size:28px}
+  .cursor{position:absolute;width:28px;height:38px;z-index:4;filter:drop-shadow(0 2px 2px #0009);transform-origin:5px 3px}
+  .dock{position:absolute;bottom:89px;left:50%;translate:-50% 0;background:#000;border-radius:51px;height:102px;padding:13px;display:flex;align-items:center;gap:8px}
+  .dock i{width:75px;height:75px;border-radius:36px;color:var(--soft);display:grid;place-items:center;background:var(--tile);position:relative}
+  .dock i.active{background:#3a3a40;color:#fff}
+  .dock i.active::after{content:"";position:absolute;bottom:8px;width:6px;height:6px;background:var(--lamp);border-radius:50%}
+  .dock svg{width:35px;height:35px}
+  #dock-scene h2{font-size:90px}
+  .preview{position:absolute;bottom:210px;left:50%;translate:-50% 0;display:flex;gap:15px;padding:19px;background:#000;border-radius:34px;transform-origin:50% 100%}
+  .win{width:242px;padding:12px 12px 14px;background:var(--tile);border-radius:21px;font-size:28px;color:#fff;white-space:nowrap}
+  .window-art{display:block;width:100%;height:141px;margin-bottom:11px;border-radius:12px;background:#3a3a40}
+  .end{display:grid;place-items:center;text-align:center}
+  .endmark{display:block;width:300px;height:300px;margin:-103px auto -38px}
+  .end h2{font-size:138px;line-height:1}
+  .end .sub{margin-top:24px;font-size:42px}
+  .spec{color:var(--soft);font-size:28px;margin-top:25px}
+  .catalog{position:absolute;width:0;height:0;overflow:hidden}
+</style>
+</head>
+<body>
+<main id="main" data-composition-id="main" data-start="0" data-duration="20" data-width="1920" data-height="1080" data-fps="30">
+  <svg class="catalog" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="wall" viewBox="0 0 936 788">
+      <path fill="#484850" d="M0 482C198 420 302 609 509 568S768 387 936 432V788H0Z"/>
+      <path fill="#313138" d="M0 541C191 482 277 677 490 632S743 449 936 499V788H0Z"/>
+      <path fill="#202024" d="M0 658C209 600 328 761 556 680S799 549 936 581V788H0Z"/>
+    </symbol>
+    <symbol id="pointer" viewBox="0 0 28 38"><path d="M3 3v27l7-6 5 10 4-2-5-10 9-1Z" fill="#fff" stroke="#141416" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="folder" viewBox="0 0 36 36"><path d="M4 11a3 3 0 0 1 3-3h8l3 4h11a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3Zm0 6h28"/></symbol>
+    <symbol id="window" viewBox="0 0 36 36"><rect x="4" y="7" width="28" height="23" rx="5"/><path d="M4 14h28m-19 0v16"/></symbol>
+    <symbol id="file" viewBox="0 0 36 36"><rect x="9" y="4" width="18" height="28" rx="4"/><path d="M14 13h8m-8 5h8m-8 5h5"/></symbol>
+    <symbol id="note" viewBox="0 0 36 36"><path d="M17 24V9l12-3v15M17 12l12-3"/><ellipse cx="12.5" cy="25" rx="4.5" ry="3.5"/><ellipse cx="24.5" cy="22" rx="4.5" ry="3.5"/></symbol>
+    <symbol id="fileview" viewBox="0 0 218 141"><path fill="#26262a" d="M0 0h218v24H0zM0 24h58v117H0z"/><path stroke="#9a9aa3" stroke-width="3" stroke-linecap="round" d="M14 12h38M12 42h24m-24 14h31m-31 14h24"/><path stroke="#9a9aa3" stroke-width="2" fill="none" d="M78 49h15l5 5h19v21H78zm66 0h15l5 5h19v21h-39zM78 89h15l5 5h19v21H78z"/></symbol>
+  </svg>
+  <section id="hero" class="scene clip" data-start="0" data-duration="4" data-track-index="0">
+    <div class="copy"><p class="eyebrow">A little companion for Windows 11</p><h1>Meet ROQA.</h1><p class="sub">Your desktop, a little more alive.</p></div>
+    <div class="stage"><div class="desktop"><svg class="desk-art"><use href="#wall"/></svg><div class="sleep"><div class="eyes"><i class="eye"></i><i class="eye"></i></div></div></div></div>
+    <div class="footer"><img src="assets/roqa.svg" alt=""><span>Native dock and notch</span></div>
+  </section>
+  <section id="music-scene" class="scene clip" data-start="4" data-duration="4.73" data-track-index="0">
+    <div class="copy"><p class="eyebrow">The notch · Media</p><h2>Your music,<br>right up top.</h2></div>
+    <div class="stage"><div class="desktop"><svg class="desk-art"><use href="#wall"/></svg>
+      <div class="notch"><div class="panel">
+        <div class="tabs"><span class="tab active">Media</span><span class="tab">Weather</span><span class="tab">Timer</span></div>
+        <div class="track">
+          <svg class="album" viewBox="0 0 106 106" aria-hidden="true"><path d="M0 75 44 25l14 23 17-14 31 29v43H0Z" fill="#696973"/><path d="m0 91 32-22 15 11 28-25 31 27v24H0Z" fill="#29292f"/><circle cx="77" cy="22" r="8" fill="#dce1e8"/></svg>
+          <div><div class="track-title">Night Walk</div><div class="artist">Sample track</div></div>
+          <div class="control"><svg class="play" viewBox="0 0 26 26"><path fill="currentColor" d="m8 4 15 9-15 9z"/></svg><svg class="pause" viewBox="0 0 26 26"><path fill="currentColor" d="M6 5h5v16H6zm9 0h5v16h-5z"/></svg></div>
+        </div>
+        <div class="progress"><b></b></div>
+      </div></div>
+      <svg class="cursor" style="left:795px;top:164px" aria-hidden="true"><use href="#pointer"/></svg>
+    </div></div>
+    <div class="footer"><img src="assets/roqa.svg" alt=""><span>Native dock and notch</span></div>
+  </section>
+  <section id="timer" class="scene clip" data-start="8.73" data-duration="4.37" data-track-index="0">
+    <div class="copy"><p class="eyebrow">The notch · Timer</p><h2>Make time<br>to focus.</h2></div>
+    <div class="stage"><div class="desktop"><svg class="desk-art"><use href="#wall"/></svg>
+      <div class="notch timer-shell"><div class="panel">
+        <div class="tabs"><span class="tab">Media</span><span class="tab">Weather</span><span class="tab active">Timer</span></div>
+        <div class="preset"><p class="timer-title">Quick timer</p><div class="row"><span class="choice">5 min</span><span class="choice">15 min</span><span class="choice selected">25 min</span><span class="start">Start</span></div></div>
+        <div class="running"><div class="running-time">25:00</div><div class="running-label"><span class="running-dot"></span>Timer running</div><div class="progress"><b style="width:100%"></b></div></div>
+      </div></div>
+      <svg class="cursor" style="left:769px;top:213px" aria-hidden="true"><use href="#pointer"/></svg>
+    </div></div>
+    <div class="footer"><img src="assets/roqa.svg" alt=""><span>Native dock and notch</span></div>
+  </section>
+  <section id="dock-scene" class="scene clip" data-start="13.10" data-duration="3.50" data-track-index="0">
+    <div class="copy"><p class="eyebrow">The dock · Window previews</p><h2>Switch windows<br>from the dock.</h2></div>
+    <div class="stage"><div class="desktop"><svg class="desk-art"><use href="#wall"/></svg>
+      <div class="preview"><div class="win"><svg class="window-art"><use href="#fileview"/></svg>Projects</div><div class="win"><svg class="window-art"><use href="#fileview"/></svg>Downloads</div></div>
+      <div class="dock" aria-hidden="true">
+        <i><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><use href="#window"/></svg></i>
+        <i><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><use href="#file"/></svg></i>
+        <i class="active"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><use href="#folder"/></svg></i>
+        <i><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><use href="#note"/></svg></i>
+        <i><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="11"/><path d="M18 10v8l5 3"/></svg></i>
+      </div>
+      <svg class="cursor" style="left:468px;top:644px" aria-hidden="true"><use href="#pointer"/></svg>
+    </div></div>
+    <div class="footer"><img src="assets/roqa.svg" alt=""><span>Native dock and notch</span></div>
+  </section>
+  <section id="end" class="scene end clip" data-start="16.60" data-duration="3.40" data-track-index="0">
+    <div><img class="endmark" src="assets/roqa.svg" alt=""><h2>ROQA</h2><p class="sub">Native Windows 11 dock and notch</p><p class="spec">Built in Rust · No WebView</p></div>
+  </section>
+  <audio id="score" class="clip" src="assets/music.mp3" data-start="0" data-duration="20" data-track-index="1" data-volume="0.36" data-fade-in="0.35" data-fade-out="1.65"></audio>
+  <audio id="reveal-fx" class="clip" src="assets/reveal.ogg" data-start="4.05" data-duration="0.18" data-track-index="2" data-volume="0.22"></audio>
+  <audio id="play-fx" class="clip" src="assets/click.ogg" data-start="6.10" data-duration="0.06" data-track-index="2" data-volume="0.29"></audio>
+  <audio id="start-fx" class="clip" src="assets/click.ogg" data-start="10.70" data-duration="0.06" data-track-index="2" data-volume="0.29"></audio>
+</main>
+<script>
+  const bezier = (firstX, firstY, lastX, lastY) => progress => {
+    const coordinate = (time, first, last) => 3 * (1 - time) ** 2 * time * first + 3 * (1 - time) * time ** 2 * last + time ** 3;
+    let low = 0, high = 1;
+    for (let iteration = 0; iteration < 18; iteration++) {
+      const middle = (low + high) / 2;
+      if (coordinate(middle, firstX, lastX) < progress) low = middle;
+      else high = middle;
+    }
+    return progress === 0 || progress === 1 ? progress : coordinate((low + high) / 2, firstY, lastY);
+  };
+  const settle = bezier(.2,.9,.3,1);
+  const pop = bezier(.34,1.45,.5,1);
+  const slide = bezier(.3,0,.15,1);
+  const timeline = gsap.timeline({paused:true});
+  timeline.to('#hero .eyes',{x:12,duration:.26,ease:settle},.88)
+    .to('#hero .eye',{scaleY:.2,duration:.11,ease:slide},1.64)
+    .to('#hero .eye',{scaleY:1,duration:.22,ease:pop},1.75)
+    .to('#hero .eyes',{x:0,duration:.36,ease:pop},2.46)
+    .from('#music-scene .notch',{scaleX:.58,scaleY:.35,duration:.49,ease:pop},4)
+    .from('#music-scene .panel',{opacity:0,y:-14,duration:.29,ease:settle},4.17)
+    .from('#music-scene .cursor',{x:59,y:62,opacity:0,duration:.61,ease:slide},5.49)
+    .to('#music-scene .cursor',{scale:.84,duration:.10,yoyo:true,repeat:1,ease:slide},6.06)
+    .set('#music-scene .pause',{opacity:0},0)
+    .set('#music-scene .pause',{opacity:1},6.10)
+    .set('#music-scene .play',{opacity:0},6.10)
+    .to('#music-scene .progress b',{width:'41%',duration:2.62,ease:'none'},6.10)
+    .from('#timer .timer-shell',{scaleY:.92,duration:.36,ease:pop},8.73)
+    .set('#timer .running',{opacity:0},0)
+    .from('#timer .cursor',{x:66,y:80,opacity:0,duration:.62,ease:slide},10.08)
+    .to('#timer .cursor',{scale:.84,duration:.10,yoyo:true,repeat:1,ease:slide},10.65)
+    .set('#timer .preset',{opacity:0},10.70)
+    .set('#timer .running',{opacity:1},10.70)
+    .from('#timer .running',{y:11,duration:.26,ease:settle},10.70)
+    .to('#timer .progress b',{width:'99.85%',duration:2.36,ease:'none'},10.70)
+    .set('#timer .running-time',{textContent:'24:59'},11.70)
+    .set('#timer .running-time',{textContent:'24:58'},12.70)
+    .from('#dock-scene .dock',{y:39,duration:.36,ease:pop},13.10)
+    .from('#dock-scene .cursor',{x:115,y:-85,opacity:0,duration:.72,ease:slide},13.48)
+    .from('#dock-scene .preview',{opacity:0,y:34,scale:.94,duration:.36,ease:pop},14.20)
+    .from('#end .endmark',{scale:.92,duration:.36,ease:pop},16.60);
+  window.__timelines = window.__timelines || {};
+  window.__timelines.main = timeline;
+</script>
+</body>
+</html>

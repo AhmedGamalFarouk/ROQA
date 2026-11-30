@@ -1,0 +1,439 @@
+{
+  "ok": false,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": false,
+    "errorCount": 1,
+    "warningCount": 7,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "duplicate_media_discovery_risk",
+        "severity": "warning",
+        "message": "Detected 5 matching img entries with the same source/start/duration.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Avoid duplicated media nodes that can be discovered twice during compilation."
+      },
+      {
+        "code": "timeline_track_too_dense",
+        "severity": "warning",
+        "message": "This HTML file has 5 timed elements. Smaller sub-compositions keep timelines easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move coherent scene groups into separate .html files under compositions/ and mount them from the parent with data-composition-src so the timeline stays easier to inspect, revise, and validate."
+      },
+      {
+        "code": "font_family_without_font_face",
+        "severity": "error",
+        "message": "Font family used without @font-face declaration: segoe ui variable display. These are not in the auto-resolved font list, so the renderer cannot supply them automatically. Text will fall back to a generic font, producing incorrect typography in the video.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add @font-face { font-family: '...'; src: url('capture/assets/fonts/...woff2'); } for each font family, pointing to the captured .woff2 files, or switch to a Google Fonts family. An OS font such as PingFang SC or Hiragino Sans renders locally from the installed copy, but a cloud render has no copy and refuses it."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"hero\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#hero",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"hero\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"music-scene\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#music-scene",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"music-scene\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"timer\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#timer",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"timer\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"dock-scene\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#dock-scene",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"dock-scene\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"end\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#end",
+        "dataAttributes": {},
+        "sourceFile": "G:\\Code\\ROQA\\brag-output\\composition\\index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"end\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      }
+    ],
+    "filesScanned": 1
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "duration": 20,
+    "samples": [
+      1.111,
+      3.333,
+      5.556,
+      7.778,
+      10,
+      12.222,
+      14.444,
+      16.667,
+      18.889
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 0,
+    "truncated": false,
+    "faceCheck": {
+      "ran": true,
+      "candidates": 0,
+      "faces": 0
+    }
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      1.111,
+      5.556,
+      10,
+      14.444,
+      18.889
+    ],
+    "checked": 31,
+    "passed": 31
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 1,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "text_below_floor",
+        "severity": "warning",
+        "message": "Type floor is 28 px (2.6% of the 1080 px short side, what a phone can read) and 23 text elements stay under it for 0.5 s or more, the smallest \"Projects\" at 19 px: set reading text to at least 28 px, or put data-layout-ignore on text that is texture rather than reading; see references/look.md.",
+        "text": "Projects",
+        "selector": "div.preview > div:nth-of-type(1)",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1066.74,
+          "y": 660.01,
+          "width": 68.05,
+          "height": 26.08
+        },
+        "time": 14.375,
+        "times": [
+          0,
+          0,
+          4,
+          4,
+          4.25,
+          4.25,
+          4.25,
+          4.25,
+          8.75,
+          8.75,
+          8.75,
+          8.75,
+          8.75,
+          8.75,
+          8.75,
+          8.75,
+          8.75,
+          10.75,
+          13.125,
+          13.125,
+          14.375,
+          14.375,
+          16.625
+        ],
+        "fontPx": 19,
+        "floorPx": 28,
+        "seconds": 2.25,
+        "elements": [
+          {
+            "selector": "div.preview > div:nth-of-type(1)",
+            "text": "Projects",
+            "fontPx": 19,
+            "time": 14.375,
+            "seconds": 2.25
+          },
+          {
+            "selector": "div.preview > div:nth-of-type(2)",
+            "text": "Downloads",
+            "fontPx": 19,
+            "time": 14.375,
+            "seconds": 2.25
+          },
+          {
+            "selector": "div.notch.timer-shell > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Media",
+            "fontPx": 19.22,
+            "time": 8.75,
+            "seconds": 4.375
+          },
+          {
+            "selector": "div.notch.timer-shell > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Weather",
+            "fontPx": 19.22,
+            "time": 8.75,
+            "seconds": 4.375
+          },
+          {
+            "selector": "div.notch.timer-shell > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "Timer",
+            "fontPx": 19.22,
+            "time": 8.75,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#music-scene > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "Media",
+            "fontPx": 20,
+            "time": 4.25,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#music-scene > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "text": "Weather",
+            "fontPx": 20,
+            "time": 4.25,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#music-scene > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "text": "Timer",
+            "fontPx": 20,
+            "time": 4.25,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#hero > div:nth-of-type(3) > span:nth-of-type(1)",
+            "text": "Native dock and notch",
+            "fontPx": 21,
+            "time": 0,
+            "seconds": 4
+          },
+          {
+            "selector": "#music-scene > div:nth-of-type(3) > span:nth-of-type(1)",
+            "text": "Native dock and notch",
+            "fontPx": 21,
+            "time": 4,
+            "seconds": 4.75
+          },
+          {
+            "selector": "#timer > div:nth-of-type(3) > span:nth-of-type(1)",
+            "text": "Native dock and notch",
+            "fontPx": 21,
+            "time": 8.75,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#dock-scene > div:nth-of-type(3) > span:nth-of-type(1)",
+            "text": "Native dock and notch",
+            "fontPx": 21,
+            "time": 13.125,
+            "seconds": 3.5
+          },
+          {
+            "selector": "div.running-label",
+            "text": "Timer running",
+            "fontPx": 22,
+            "time": 10.75,
+            "seconds": 2.375
+          },
+          {
+            "selector": "div.artist",
+            "text": "Sample track",
+            "fontPx": 23,
+            "time": 4.25,
+            "seconds": 4.5
+          },
+          {
+            "selector": "#hero > div:nth-of-type(1) > p:nth-of-type(1)",
+            "text": "A little companion for Windows 11",
+            "fontPx": 24,
+            "time": 0,
+            "seconds": 4
+          },
+          {
+            "selector": "#music-scene > div:nth-of-type(1) > p:nth-of-type(1)",
+            "text": "The notch · Media",
+            "fontPx": 24,
+            "time": 4,
+            "seconds": 4.75
+          },
+          {
+            "selector": "#timer > div:nth-of-type(1) > p:nth-of-type(1)",
+            "text": "The notch · Timer",
+            "fontPx": 24,
+            "time": 8.75,
+            "seconds": 4.375
+          },
+          {
+            "selector": "#dock-scene > div:nth-of-type(1) > p:nth-of-type(1)",
+            "text": "The dock · Window previews",
+            "fontPx": 24,
+            "time": 13.125,
+            "seconds": 3.5
+          },
+          {
+            "selector": "div.row > span:nth-of-type(1)",
+            "text": "5 min",
+            "fontPx": 25.94,
+            "time": 8.75,
+            "seconds": 2
+          },
+          {
+            "selector": "div.row > span:nth-of-type(2)",
+            "text": "15 min",
+            "fontPx": 25.94,
+            "time": 8.75,
+            "seconds": 2
+          },
+          {
+            "selector": "span.choice.selected",
+            "text": "25 min",
+            "fontPx": 25.94,
+            "time": 8.75,
+            "seconds": 2
+          },
+          {
+            "selector": "span.start",
+            "text": "Start",
+            "fontPx": 25.94,
+            "time": 8.75,
+            "seconds": 2
+          },
+          {
+            "selector": "p.spec",
+            "text": "Built in Rust · No WebView",
+            "fontPx": 26,
+            "time": 16.625,
+            "seconds": 3.375
+          }
+        ]
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 160
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}

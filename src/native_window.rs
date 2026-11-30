@@ -645,7 +645,7 @@ fn device_name(info: &MONITORINFOEXW) -> String {
     String::from_utf16_lossy(&name[..length])
 }
 
-/// A foreground candidate is admitted by the shell; retained candidates only need geometry checks.
+/// A foreground candidate covers its monitor but still needs shell confirmation.
 pub fn fullscreen_candidate() -> Option<(WindowKey, String)> {
     let key = dock::foreground_key()?;
     fullscreen_monitor(key).map(|device| (key, device))
@@ -764,7 +764,7 @@ pub fn note_fullscreen(window: usize, entered: bool) -> bool {
     })
 }
 
-fn shell_fullscreen_window(handle: usize) -> bool {
+pub fn shell_fullscreen_window(handle: usize) -> bool {
     SHELL_FULLSCREEN.with_borrow(|windows| windows.contains(&handle))
 }
 
