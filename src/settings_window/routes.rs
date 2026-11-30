@@ -466,12 +466,17 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Location",
                 rows: &[
-                    r(DETECT, C, "Detect location automatically", ""),
+                    r(
+                        DETECT,
+                        C,
+                        "Detect location automatically",
+                        "Shares your location with Open-Meteo. Hourly at most.",
+                    ),
                     r(
                         CITY,
                         Kind::Edit(200),
                         "Weather city",
-                        "Leave empty for no weather",
+                        "Looked up once on Open-Meteo. Leave empty for no weather.",
                     ),
                 ],
             },
@@ -488,7 +493,12 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Reminders",
                 rows: &[
-                    r(PRAYER, C, "Prayer reminders", ""),
+                    r(
+                        PRAYER,
+                        C,
+                        "Prayer reminders",
+                        "Worked out on this PC. Uses the Weather location.",
+                    ),
                     r(PMETHOD, Kind::Combo(240), "Prayer method", ""),
                     r(PLEAD, Kind::Combo(170), "Heads-up before the prayer", ""),
                     r(
@@ -559,8 +569,18 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Permissions",
                 rows: &[
-                    r(LIMCODEX, C, "Run Codex on refresh", ""),
-                    r(LIMAGY, C, "Run Antigravity on refresh", ""),
+                    r(
+                        LIMCODEX,
+                        C,
+                        "Run Codex on refresh",
+                        "Codex asks OpenAI for your limits.",
+                    ),
+                    r(
+                        LIMAGY,
+                        C,
+                        "Run Antigravity on refresh",
+                        "Antigravity asks Google for your limits.",
+                    ),
                 ],
             },
             Card {
@@ -651,6 +671,15 @@ pub(super) const PAGES: &[Page] = &[
                         env!("ROQA_COMMIT"),
                         ")"
                     ),
+                    "",
+                )],
+            },
+            Card {
+                label: "Online",
+                rows: &[r(
+                    LABEL,
+                    Kind::Note,
+                    "Only Weather and Limits go online. The rest stays on this PC.",
                     "",
                 )],
             },
