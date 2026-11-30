@@ -25,7 +25,7 @@ use windows::core::{HSTRING, PCWSTR};
 
 /// Dock geometry in DIPs. Slots are the app groups, in `items` order.
 pub const SLOT_DIPS: i32 = 56;
-pub const PAD_DIPS: i32 = 8;
+const PAD_DIPS: i32 = 8;
 pub const ICON_DIPS: i32 = 40;
 pub const HEIGHT_DIPS: i32 = 64;
 /// The bar's corner radius: a capsule, half the bar's height (the floating bar's, and the attached dock's top corners).
@@ -41,7 +41,7 @@ pub enum Badge {
 }
 
 /// Only edge tokens are interpreted, avoiding numbers embedded in ordinary titles.
-pub fn title_badge(title: &str) -> Badge {
+fn title_badge(title: &str) -> Badge {
     let title = title.trim();
     let mut badge = Badge::None;
     if title.starts_with('?') || title.ends_with('?') {
@@ -86,7 +86,7 @@ pub struct DockItem {
 }
 
 /// How many recently closed apps the dock keeps.
-pub const RECENT: usize = 3;
+const RECENT: usize = 3;
 
 /// Apps that closed since `before` (unpinned, launchable, with no window left on any desktop) go to the front of
 /// `recent`, which keeps `RECENT`; an app back on the dock, pinned or hidden leaves it. The rest end `items`, faded.
@@ -269,11 +269,11 @@ pub fn items_with_pins(model: &WindowModel, pins: &Pins, desktop_only: bool) -> 
 
 /// Taskbar-style buttons beside the app slots (features D2). Start, Search and Task View sit left of the
 /// slots; quick settings, the hidden-icons chevron and the show-desktop pill sit at the right end.
-pub const BTN_DIPS: i32 = 44;
-pub const SEP_DIPS: i32 = 8;
+const BTN_DIPS: i32 = 44;
+const SEP_DIPS: i32 = 8;
 /// The show-desktop cell: a full button plus the end pad. Its pill hugs the dock's end and the click target runs
 /// to the edge.
-pub const STRIP_DIPS: i32 = BTN_DIPS + PAD_DIPS;
+const STRIP_DIPS: i32 = BTN_DIPS + PAD_DIPS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -722,7 +722,7 @@ pub fn separators(buttons: Buttons, width_px: i32, dpi: u32) -> [Option<i32>; 2]
 pub const RAISE_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// Pointer travel (DIPs) before a press on a pinned slot becomes a reorder drag instead of a click.
-pub const DRAG_DIPS: i32 = 6;
+const DRAG_DIPS: i32 = 6;
 
 pub fn folder_drop(offset: i32, width: i32, dpi: u32) -> bool {
     (offset - width / 2).abs() <= px(14, dpi)
@@ -757,7 +757,8 @@ pub fn drop_index(
         .min(pins)
         .checked_sub(1)?;
     let x_px = ltr_x(buttons, x_px, width_px);
-    let slot = (x_px - lead_px(buttons, dpi)).div_euclid(px(SLOT_DIPS, dpi).max(1));
+    let offset = x_px - lead_px(buttons, dpi) - centre_px(buttons, width_px, dpi);
+    let slot = offset.div_euclid(px(SLOT_DIPS, dpi).max(1));
     Some(slot.clamp(0, last as i32) as usize)
 }
 
@@ -1938,6 +1939,12 @@ mod tests {
         assert_eq!(slot_center_x(1000, N, 0, 0, 96), 1000 + 8 + 28);
         assert_eq!(drop_index(b, 104 + 56, width, 96, 6, 3), Some(1));
         assert_eq!(drop_index(b, 0, width, 96, 6, 3), Some(0));
+        // A wide bar centres its slots: a drop reads the same shifted columns the icons are drawn in.
+        let wide = Buttons { centre: 3, ..b };
+        let room = width + 400;
+        let shift = centre_px(wide, room, 96);
+        assert!(shift > 0);
+        assert_eq!(drop_index(wide, 104 + shift + 56, room, 96, 6, 3), Some(1));
     }
 
     #[test]
