@@ -93,6 +93,37 @@ pub fn preview(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Bytes a version 15-M code holds in byte mode: the card's largest code.
+pub const QR_MAX_BYTES: usize = 412;
+
+/// Clipboard QR: the clip as module rows (`1` dark, `0` light, one line per row), byte mode, UTF-8 as stored,
+/// error correction M, versions 1 to 15. Err is the notice to show. A clip at `MAX_CHARS` may have been cut
+/// when copied, so it is refused rather than encoded wrong. Nothing here is logged.
+pub fn qr(text: &str) -> Result<String, &'static str> {
+    use qrcodegen::{QrCode, QrCodeEcc, QrSegment, Version};
+    if text.chars().count() >= MAX_CHARS || text.len() > QR_MAX_BYTES {
+        return Err("Too long for a QR code.");
+    }
+    let code = QrCode::encode_segments_advanced(
+        &[QrSegment::make_bytes(text.as_bytes())],
+        QrCodeEcc::Medium,
+        Version::new(1),
+        Version::new(15),
+        None,
+        false,
+    )
+    .map_err(|_| "Couldn't make a QR code.")?;
+    let side = code.size();
+    Ok((0..side)
+        .map(|y| {
+            (0..side)
+                .map(|x| if code.get_module(x, y) { '1' } else { '0' })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 /// The store line for an entry: `\` and line breaks escaped so it stays one line.
 pub fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -157,5 +188,35 @@ mod tests {
         assert_eq!(decode(&encode(text)), text);
         assert!(!encode(text).contains(['\n', '\r']));
         assert_eq!(preview(" a \n\n b\t"), "a b");
+    }
+
+    #[test]
+    fn qr_codes_fit_version_15_and_refuse_the_rest() {
+        let rows =
+            |text: &str| qr(text).map(|code| code.lines().map(str::to_owned).collect::<Vec<_>>());
+        let big = rows(&"a".repeat(399)).expect("399 ASCII fits");
+        assert_eq!(big.len(), 21 + 4 * 14, "version 15");
+        assert!(big.iter().all(|row| row.len() == big.len()));
+        assert_eq!(qr(&"a".repeat(MAX_CHARS)), Err("Too long for a QR code."));
+        // 137 three-byte letters are 411 bytes and fit; 138 are 414.
+        assert!(qr(&"\u{4e2d}".repeat(137)).is_ok());
+        assert_eq!(qr(&"\u{4e2d}".repeat(138)), Err("Too long for a QR code."));
+        let mixed = |ascii| format!("{}{}", "\u{4e2d}".repeat(13), "a".repeat(ascii));
+        assert!(qr(&mixed(373)).is_ok(), "412 bytes fit");
+        assert_eq!(
+            qr(&mixed(374)),
+            Err("Too long for a QR code."),
+            "413 bytes do not"
+        );
+        let small = rows("hi\nthere").expect("short text fits");
+        assert!(small.len() <= 25, "version 1 or 2");
+        // The three finder patterns: a dark 7x7 ring at the top left, top right and bottom left.
+        let n = small.len();
+        for (x, y) in [(0, 0), (n - 7, 0), (0, n - 7)] {
+            assert_eq!(&small[y][x..x + 7], "1111111");
+            assert_eq!(&small[y + 1][x..x + 7], "1000001");
+            assert_eq!(&small[y + 3][x..x + 7], "1011101");
+        }
+        assert_ne!(rows("hi\nthere"), rows("hi there"), "line breaks are kept");
     }
 }

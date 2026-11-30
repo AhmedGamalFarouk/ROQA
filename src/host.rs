@@ -3419,13 +3419,13 @@ impl Desktop {
     }
     /// Opens the Shelf context menu for a drawn entry.
     fn shelf_menu_at(&mut self, hwnd: HWND, lparam: LPARAM) -> bool {
-        if self.shelf.copied {
-            return false;
-        }
         let notch = self
             .surfaces
             .iter()
             .position(|s| s.kind() == SurfaceKind::Notch && s.window.0 == hwnd);
+        if self.shelf.copied {
+            return notch.is_some_and(|notch| self.copied_menu_at(notch, lparam));
+        }
         let Some(index) = notch.and_then(|notch| self.shelf_slot_at(notch, lparam)) else {
             return false;
         };
@@ -3439,7 +3439,7 @@ impl Desktop {
             return false;
         };
         let path = entry.path.clone();
-        self.open_context_menu(hwnd, lparam, Some(path));
+        self.open_context_menu(hwnd, lparam, Some((Item::RemoveShelf, path)));
         true
     }
 

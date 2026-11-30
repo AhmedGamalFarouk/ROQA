@@ -42,6 +42,8 @@ pub struct ListRow<'a> {
     pub bar: Option<u8>,
     /// The moon popup's hero (its lit share and lit limb); `name` holds its three lines.
     pub moon: Option<(f32, bool)>,
+    /// Clipboard QR's card; `name` holds the caption line, then the module rows.
+    pub qr: bool,
     /// A right-aligned value after the name (a moon date row).
     pub value: Option<&'a str>,
     pub rect: Bounds,

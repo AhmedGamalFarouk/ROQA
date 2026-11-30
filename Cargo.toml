@@ -6,6 +6,8 @@ rust-version = "1.91"
 publish = false
 
 [dependencies]
+# Clipboard QR: a reference-tested QR encoder (Nayuki, MIT, no dependencies); byte mode only is used.
+qrcodegen = "=1.8.0"
 # Same version the windows crate already locks; required by the #[implement] COM macro's absolute paths.
 windows-core = "=0.62.2"
 # Same version the windows crate already locks; Direct2D path points are its Vector2.
@@ -93,6 +95,9 @@ codegen-units = 1
 # A panic ends the process: the hook in error_log logs its location and exits 70 (-287 KB).
 panic = "abort"
 strip = "debuginfo"
+# Clipboard QR encodes at most 412 bytes once per click: size over speed for the encoder.
+[profile.release.package.qrcodegen]
+opt-level = "z"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

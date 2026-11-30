@@ -51,6 +51,11 @@ pub enum Item {
     /// The moon popup's hero: the lit share in percent and whether the lit limb is on the right; its three
     /// lines are in `Spec::titles`. It stands `MOON_HERO` DIPs taller than a row.
     Moon(u8, bool),
+    /// Clipboard QR's card: the clip's preview on its first line and the module rows (`1` dark) after it, in
+    /// `Spec::titles`. One read-only row, `QR_HERO` DIPs taller than a row.
+    Qr,
+    /// Shelf > Copied's right-click row; the clip itself rides in `Spec::identity`.
+    ShowQr,
     /// A read-only two-column row (moon dates, weather hours, Command Center readouts): `Spec::titles` holds
     /// "label\tvalue".
     Pair,
@@ -171,6 +176,7 @@ impl Item {
             | Item::Battery
             | Item::Limit(_)
             | Item::Moon(..)
+            | Item::Qr
             | Item::Pair
             | Item::CalendarWeek(_)
             | Item::Widget(_)
@@ -186,6 +192,7 @@ impl Item {
             Item::Unpin => "Unpin from dock",
             Item::Hide => "Hide from dock",
             Item::RemoveShelf => "Remove from Shelf",
+            Item::ShowQr => "Show QR code",
             Item::UndoShelf => "Undo removal",
             Item::Settings => "Settings",
             Item::Quit => "Quit ROQA",
@@ -312,6 +319,35 @@ pub fn place_below(x: i32, bottom: i32, work: Bounds, size: (i32, i32)) -> Bound
     }
 }
 
+/// Clipboard QR's card: owned by the right-clicked notch `dock`, centred on it with its window top on the collapsed
+/// pill's bottom (`pill_bottom`, so the panel sits one margin under it), inside that notch's own work area. `text`
+/// is the caption line, then the module rows.
+pub fn qr_card(
+    dock: HWND,
+    notch: Bounds,
+    pill_bottom: i32,
+    work: Bounds,
+    dpi: u32,
+    text: String,
+) -> Spec {
+    Spec {
+        dock,
+        slot: APP,
+        identity: Identity::Unavailable(0),
+        windows: Vec::new(),
+        items: vec![Item::Qr],
+        dock_bounds: notch,
+        work,
+        dpi,
+        app: "QR code".into(),
+        titles: vec![text],
+        icons: Vec::new(),
+        x: notch.x + notch.width / 2,
+        below: Some(pill_bottom),
+        return_to: None,
+    }
+}
+
 /// What the host does with a message offered to the menu.
 pub enum Event {
     /// Not the menu's business.
@@ -398,12 +434,14 @@ fn point(lparam: windows::Win32::Foundation::LPARAM) -> (i32, i32) {
 
 /// DIPs the moon hero (92 high, then its divider and gap, 6) stands over one row.
 const MOON_HERO: i32 = 98 - 34;
-/// The extra height of a list that opens with the moon hero.
+/// DIPs the QR card's one row (238 paper tile, 6 gap, 34 caption) stands over one row.
+const QR_HERO: i32 = 278 - 34;
+/// The extra height of a list that opens with the moon hero or the QR card.
 fn hero(items: &[Item], dpi: u32) -> i32 {
-    if matches!(items.first(), Some(Item::Moon(..))) {
-        dock::px(MOON_HERO, dpi)
-    } else {
-        0
+    match items.first() {
+        Some(Item::Moon(..)) => dock::px(MOON_HERO, dpi),
+        Some(Item::Qr) => dock::px(QR_HERO, dpi),
+        _ => 0,
     }
 }
 
@@ -756,6 +794,7 @@ impl Menu {
                     Item::Moon(pct, right) => Some((f32::from(pct) / 100.0, right)),
                     _ => None,
                 },
+                qr: self.items[index] == Item::Qr,
                 value: (self.items[index] == Item::Pair)
                     .then(|| {
                         self.titles
@@ -868,6 +907,7 @@ impl Menu {
                             | Item::Battery
                             | Item::Limit(_)
                             | Item::Moon(..)
+                            | Item::Qr
                             | Item::Pair
                             | Item::CalendarWeek(_)
                     )
@@ -911,6 +951,7 @@ impl Menu {
                         Item::Battery
                             | Item::Limit(_)
                             | Item::Moon(..)
+                            | Item::Qr
                             | Item::Pair
                             | Item::CalendarWeek(_)
                             | Item::Level(..)
@@ -1267,6 +1308,64 @@ mod tests {
         assert_eq!(at(960, 1030).y, 1040 - 90, "kept on screen");
         assert_eq!(APP_ITEMS, [Item::Settings, Item::Quit]);
         assert!(APP_ITEMS.iter().all(|item| !item.label().is_empty()));
+    }
+
+    #[test]
+    fn the_qr_card_hangs_under_its_own_notch_on_its_own_monitor() {
+        // A second monitor to the left of the primary, at 150%.
+        let work = Bounds {
+            x: -2560,
+            y: 0,
+            width: 2560,
+            height: 1400,
+        };
+        let notch = Bounds {
+            x: -1500,
+            y: 0,
+            width: 440,
+            height: 300,
+        };
+        let owner = HWND(7 as _);
+        let spec = qr_card(owner, notch, 45, work, 144, "a b\n1".into());
+        assert_eq!(spec.dock, owner, "the right-clicked notch owns the card");
+        assert_eq!(
+            (spec.items.as_slice(), spec.slot),
+            ([Item::Qr].as_slice(), APP)
+        );
+        assert_eq!(
+            popup_layout(96, 1, &spec.items).1.height,
+            290,
+            "the spec's 250 x 290 panel"
+        );
+        let size = popup_layout(spec.dpi, 1, &spec.items).0;
+        let at = place_below(spec.x, spec.below.unwrap_or_default(), spec.work, size);
+        assert_eq!(
+            at.x + at.width / 2,
+            notch.x + notch.width / 2,
+            "centred on the notch"
+        );
+        assert_eq!(at.y, 45, "its window top on the collapsed pill");
+        assert!(at.x >= work.x && at.x + at.width <= work.x + work.width);
+        let edge = qr_card(
+            owner,
+            Bounds {
+                x: -2560,
+                width: 40,
+                ..notch
+            },
+            45,
+            work,
+            144,
+            String::new(),
+        );
+        assert_eq!(
+            place_below(edge.x, 45, work, size).x,
+            work.x,
+            "kept on its monitor"
+        );
+        // The card is read-only: no row lifts or chooses, and the menu row names its action.
+        assert_eq!(Item::ShowQr.label(), "Show QR code");
+        assert_eq!(Item::Qr.label(), "");
     }
 
     #[test]

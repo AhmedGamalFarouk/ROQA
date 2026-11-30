@@ -782,7 +782,7 @@ impl Desktop {
         &mut self,
         hwnd: HWND,
         lparam: LPARAM,
-        shelf_path: Option<String>,
+        shelf: Option<(Item, String)>,
     ) {
         self.dismiss_preview();
         self.close_menu();
@@ -806,10 +806,9 @@ impl Desktop {
             let shape = layout::notch_shape(surface.motion.value(Instant::now()), media);
             surface.bounds.y + (shape.height * surface.dpi as f32 / 96.0).round() as i32
         });
-        let mut items = if shelf_path.is_some() {
-            vec![Item::RemoveShelf]
-        } else {
-            dock_menu::APP_ITEMS.to_vec()
+        let (mut items, shelf_target) = match shelf {
+            Some((item, target)) => (vec![item], Some(target)),
+            None => (dock_menu::APP_ITEMS.to_vec(), None),
         };
         // The dock offers its Downloads stack until it is pinned.
         if surface.kind() == SurfaceKind::Dock
@@ -819,14 +818,14 @@ impl Desktop {
             items.insert(0, Item::PinDownloads);
         }
         let shelf_menu = surface.kind() == SurfaceKind::Notch && self.page() == Tab::Shelf;
-        if shelf_menu && self.shelf.removed.is_some() {
+        if shelf_menu && !self.shelf.copied && self.shelf.removed.is_some() {
             items.push(Item::UndoShelf);
         }
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
             windows: Vec::new(),
-            identity: shelf_path.map_or(Identity::Unavailable(0), Identity::Executable),
+            identity: shelf_target.map_or(Identity::Unavailable(0), Identity::Executable),
             items,
             dock_bounds: surface.bounds,
             work,
@@ -848,6 +847,69 @@ impl Desktop {
             }
             Ok(_) => eprintln!("App menu: Windows kept another app in front; not opened"),
             Err(error) => eprintln!("App menu: {error}"),
+        }
+    }
+    /// Shelf > Copied right-click: a clip under the pointer offers its QR code. The clip's text rides in the menu's
+    /// identity, so a copy arriving meanwhile cannot shift which clip is meant. Memory only, never logged.
+    pub(super) fn copied_menu_at(&mut self, notch: usize, lparam: LPARAM) -> bool {
+        let surface = &self.surfaces[notch];
+        let (x, y) = point(lparam);
+        let live = self.pages.track(&self.media).is_some();
+        let progress = surface.motion.value(Instant::now());
+        let (width, dpi, hwnd) = (surface.bounds.width, surface.dpi, surface.window.0);
+        let Some(text) = (self.page() == Tab::Shelf)
+            .then(|| layout::shelf_at(width, dpi, progress, live, false, x, y))
+            .flatten()
+            .and_then(|slot| self.shelf.clips.absolute(slot))
+            .and_then(|at| self.shelf.clips.items().get(at).cloned())
+        else {
+            return false;
+        };
+        self.open_context_menu(hwnd, lparam, Some((Item::ShowQr, text)));
+        true
+    }
+    /// Show QR code: the card replaces the closing menu in one step, so its notch owner never lapses. Too long
+    /// or unencodable text gives a notice and no card.
+    fn open_qr(&mut self, menu: &dock_menu::Menu, text: &str) {
+        let rows = match clipboard::qr(text) {
+            Ok(rows) => rows,
+            Err(notice) => {
+                dock::restore_foreground(menu.hwnd(), menu.return_to);
+                self.show_notice(notice.into(), Instant::now());
+                return;
+            }
+        };
+        let media = self.pages.track(&self.media).is_some();
+        let Some((surface, work)) = self
+            .surfaces
+            .iter()
+            .find(|s| s.window.0 == menu.dock() && s.visible)
+            .and_then(|s| {
+                let work = self.monitors.iter().find(|m| m.device == s.monitor)?.work;
+                Some((s, work))
+            })
+        else {
+            dock::restore_foreground(menu.hwnd(), menu.return_to);
+            return;
+        };
+        // The panel closes under the card, so it hangs from the collapsed pill, not the live shape.
+        let pill = layout::notch_shape(0.0, media).height * surface.dpi as f32 / 96.0;
+        let mut spec = dock_menu::qr_card(
+            menu.dock(),
+            surface.bounds,
+            surface.bounds.y + pill.round() as i32,
+            work,
+            surface.dpi,
+            format!("{}\n{rows}", clipboard::preview(text)),
+        );
+        spec.return_to = menu.return_to;
+        match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
+            Ok(card) if take_foreground(card.hwnd()) => self.menu = Some(card),
+            Ok(_) => dock::restore_foreground(menu.hwnd(), menu.return_to),
+            Err(error) => {
+                eprintln!("QR card: {error}");
+                dock::restore_foreground(menu.hwnd(), menu.return_to);
+            }
         }
     }
     /// Ends the open menu, giving the foreground back to the window it came from if the menu still holds it.
@@ -905,6 +967,12 @@ impl Desktop {
                     eprintln!("Folder name: {error}");
                 }
                 self.menu = Some(menu);
+            }
+            return;
+        }
+        if item == Item::ShowQr {
+            if let Identity::Executable(text) = &menu.identity {
+                self.open_qr(&menu, text);
             }
             return;
         }
@@ -1124,6 +1192,7 @@ impl Desktop {
             | Item::File(_)
             | Item::PinDownloads
             | Item::RemoveShelf
+            | Item::ShowQr
             | Item::UndoShelf
             | Item::Group
             | Item::GroupTarget(_)
@@ -1135,6 +1204,7 @@ impl Desktop {
             | Item::Battery
             | Item::Limit(_)
             | Item::Moon(..)
+            | Item::Qr
             | Item::Pair
             | Item::CalendarWeek(_)
             | Item::Widget(_)

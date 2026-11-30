@@ -69,6 +69,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 mod glyphs;
 mod moon;
+mod qr;
 pub use glyphs::{GdiBatch, batch_gdi, draw_gdi as draw_settings_glyph, round_gdi};
 mod ask;
 mod limit_row;
@@ -571,6 +572,10 @@ impl Canvas {
                 let cell = surface_rect(rect, row.rect);
                 if let Some((lit, right)) = row.moon {
                     moon::hero(context, cell, lit, right, row.name, scale, &p)?;
+                    continue;
+                }
+                if row.qr {
+                    qr::card(context, cell, row.name, scale, &p)?;
                     continue;
                 }
                 if let Some((action, on, details)) = row.quick {
