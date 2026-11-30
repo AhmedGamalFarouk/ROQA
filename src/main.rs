@@ -11,6 +11,8 @@ mod agent;
 mod agent_hooks;
 mod anchored;
 mod audio;
+mod backup;
+mod backup_io;
 mod brightness;
 mod catalog_timing;
 mod chan;

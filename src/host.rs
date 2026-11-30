@@ -5,6 +5,7 @@ mod levels;
 mod menus;
 mod notch_clicks;
 mod notices;
+mod preferences;
 mod settings_bridge;
 mod shots;
 use crate::{
@@ -215,7 +216,10 @@ struct Pages {
 impl Pages {
     fn new(settings: &Settings, last: Tab) -> Self {
         let mut pages = Self {
-            tabs: Tabs::new(settings.tabs, last),
+            tabs: Tabs {
+                order: settings.page_order,
+                ..Tabs::new(settings.tabs, last)
+            },
             eyes: settings.eyes.then(|| {
                 // Start-up is a wake: the eyes open once, then give way to the time.
                 let mut eyes = Eyes::default();
@@ -1410,6 +1414,7 @@ struct Desktop {
     palette: Palette,
     palette_dirty: bool,
     settings_window: Option<SettingsWindow>,
+    preferences: preferences::Preferences,
     file_picker: shelf_os::FilePicker,
     /// What the user chose: loaded once, persisted through `store` on change, applied live by `apply_settings`.
     settings: Settings,
@@ -1568,7 +1573,7 @@ impl Desktop {
             .ok_or_else(|| Error::new(E_FAIL, "No usable display monitor."))?;
         let text = TextSettings::create()?;
         let text_factor = text.factor()?;
-        let (mut store, store_path) = store::open(store::default_path());
+        let (mut store, store_path, first_run) = store::open_with_provenance(store::default_path());
         let now = Instant::now();
         let devices: Vec<String> = monitors.iter().map(|m| m.device.clone()).collect();
         let settings = store.settings.clone().keep_one_monitor(&devices);
@@ -1634,6 +1639,7 @@ impl Desktop {
             palette: crate::theme::system_palette(settings.theme, effective_accent),
             palette_dirty: false,
             settings_window: None,
+            preferences: preferences::Preferences::new(first_run),
             file_picker: Default::default(),
             settings,
             icons: IconService::create()?,
@@ -1722,6 +1728,9 @@ impl Desktop {
         // After the first paints, so loading the media component never delays them. WinRT is
         // already initialized on this thread by `TextSettings`.
         desktop.media.start(desktop.icons.jobs());
+        if first_run {
+            preferences::post_first_guide();
+        }
         Ok(desktop)
     }
     fn dock_slots(&self) -> usize {
@@ -3217,6 +3226,7 @@ impl Desktop {
             now,
             edit,
         ) {
+            self.preferences.changed();
             self.hover_popup = None;
             self.dock_generation = None;
             // Every pin change (dock click, drag, settings move) refreshes the list so a later Move is not stale.
@@ -3326,29 +3336,6 @@ impl Desktop {
             .deadline()
             .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
-    /// Opens the picker; a finished one whose completion wake was lost is collected instead of stranding it.
-    fn start_file_picker(&mut self) {
-        if let Some(paths) = self.file_picker.start() {
-            self.add_shelf_files(&paths);
-        }
-    }
-    fn add_shelf_files(&mut self, paths: &[String]) {
-        self.shelf.copied = false; // dropped files show on the Files list
-        let before = self.shelf.shelf.entries().len();
-        let mut displaced = 0;
-        self.change_shelf(|shelf| {
-            let added = shelf.add_all(paths);
-            displaced = before + added - shelf.entries().len();
-            added > 0
-        });
-        if displaced > 0 {
-            self.show_notice(
-                format!("Shelf full. Removed {displaced} older."),
-                Instant::now(),
-            );
-        }
-    }
-
     fn change_shelf(&mut self, edit: impl FnOnce(&mut Shelf) -> bool) {
         let now = Instant::now();
         if edit_shelf(
@@ -3358,6 +3345,8 @@ impl Desktop {
             now,
             edit,
         ) {
+            self.preferences
+                .shelf_changed(self.shelf.shelf.entries().len());
             self.request_notches(Repaint::Full, |_| true);
         }
     }
@@ -3898,6 +3887,7 @@ impl Desktop {
         if before == self.fullscreen {
             return Ok(());
         }
+        self.sync_guide_target()?;
         // A strip never shows over a full-screen app: the tuck pass drops it.
         self.tuck_generation = None;
         self.apply_visibility()
@@ -4004,6 +3994,7 @@ impl Desktop {
         if broken {
             self.settings_window.take();
         }
+        self.sync_guide_target()?;
         failure.map_or(Ok(()), |error| self.retry_topology(error))
     }
     /// Schedules a bounded re-read. Once retries run out with no surface left, `error` ends the host
@@ -4321,6 +4312,8 @@ fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog)
         events.truncate(base);
         events.extend(desktop.pages.watch.as_ref().map(privacy::Watch::handle));
         catalog.service()?;
+        let preferences = desktop.poll_preferences(catalog);
+        desktop.survive(preferences, ())?;
         desktop.flush_store(false);
         desktop.refresh_graphics()?;
         let pass = desktop.update(catalog.model());
@@ -4547,6 +4540,10 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             }
             if message.message == WM_RBUTTONUP && desktop.is_notch(message.hwnd) {
                 desktop.open_app_menu(message.hwnd, message.lParam);
+                continue;
+            }
+            if message.message == preferences::FIRST_GUIDE {
+                desktop.start_first_guide()?;
                 continue;
             }
             if desktop.tuck.message(&message, Instant::now())

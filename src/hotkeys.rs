@@ -100,6 +100,9 @@ impl Hotkeys {
     }
 
     /// Each row's caption: its key combination, or in plain words which one another app already holds.
+    pub fn conflicts(&self) -> [bool; COUNT] {
+        self.clash.map(|key| key.is_some())
+    }
     pub fn notes(&self) -> [String; COUNT] {
         std::array::from_fn(|group| {
             let keys = LETTERS[group];

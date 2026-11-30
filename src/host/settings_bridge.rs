@@ -21,6 +21,9 @@ impl Desktop {
             && let Some((rev, ok)) = store::take_done()
         {
             self.pending.landed(rev, ok, now);
+            if !ok || rev == self.pending.rev() {
+                self.import_saved(ok);
+            }
         }
         // The copy the write takes is built once per change, not on every pass (an animation frame) while it waits.
         let dirty = self.pending.dirty();
@@ -43,6 +46,7 @@ impl Desktop {
             self.pending.fly();
         } else {
             self.pending.retry(now);
+            self.import_saved(false);
         }
     }
     /// The work area a dialog opens on: the monitor under the pointer when ROQA is on it, else the first one ROQA
@@ -85,6 +89,15 @@ impl Desktop {
         self.sync_settings_pins(0);
         self.sync_water();
         self.sync_settings_hotkeys();
+        self.preferences.owner_opened();
+        self.sync_preferences(false)?;
+        self.sync_guide_target()?;
+        if self.preferences.first_run {
+            if let Some(window) = &mut self.settings_window {
+                window.start_guide()?;
+            }
+            self.mark_guide_seen();
+        }
         Ok(())
     }
     pub(super) fn sync_settings_hotkeys(&mut self) {
@@ -165,9 +178,16 @@ impl Desktop {
         if let Some(index) = show {
             self.change_pins(|pins| pins.unhide(index));
         }
+        let extra = self
+            .settings_window
+            .as_mut()
+            .and_then(SettingsWindow::take_extra);
         let changed = change.is_some();
         if let Some(next) = change {
             self.apply_settings(next, catalog)?;
+        }
+        if let Some(extra) = extra {
+            self.preference_action(extra, catalog)?;
         }
         if drank {
             self.water_drink();
@@ -216,6 +236,7 @@ impl Desktop {
         if next.prayer_sound == self.settings.prayer_sound {
             return;
         }
+        self.preferences.changed();
         self.settings = next;
         self.store.settings = self.settings.clone();
         self.pending.mark(Instant::now());
@@ -231,6 +252,7 @@ impl Desktop {
         if next == self.settings {
             return Ok(());
         }
+        self.preferences.changed();
         let old = std::mem::replace(&mut self.settings, next);
         self.settings.apply_globals();
         self.water_due = None; // the schedule follows the new hours
@@ -291,9 +313,11 @@ impl Desktop {
         }
         let widgets_changed = old.widgets != self.settings.widgets;
         self.pages.pill_low = self.settings.widgets.pill_low;
-        let tabs_changed = old.tabs != self.settings.tabs;
+        let tabs_changed =
+            old.tabs != self.settings.tabs || old.page_order != self.settings.page_order;
         if tabs_changed {
             self.pages.tabs.flags = self.settings.tabs;
+            self.pages.tabs.order = self.settings.page_order;
             if !self.settings.tabs[Tab::Media.index()] {
                 self.audio.stop();
             }
@@ -381,6 +405,7 @@ impl Desktop {
                     .map(std::path::PathBuf::from),
             );
         }
+        self.sync_guide_target()?;
         Ok(())
     }
 }

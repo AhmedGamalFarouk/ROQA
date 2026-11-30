@@ -217,7 +217,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let primary = matches!(
         // SAFETY: scalar query of a live child.
         unsafe { GetDlgCtrlID(h) } as usize,
-        START | PSTART | WDRANK
+        START | PSTART | WDRANK | BACKUP_APPLY | GUIDE_NEXT
     );
     let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
         (p.pal.off, p.pal.dim)

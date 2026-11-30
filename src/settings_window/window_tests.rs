@@ -41,6 +41,234 @@ fn sample(width: i32, height: i32) -> SettingsWindow {
     window
 }
 
+#[test]
+fn page_order_picker_never_edits_and_move_keeps_the_selected_identity() {
+    let mut window = sample(1400, 900);
+    window.show_page(page_of(PAGE_PICK)).unwrap();
+    select(window.h(PAGE_PICK), Some(4));
+    window.extra_click(PAGE_PICK).unwrap();
+    assert!(window.take_change().is_none());
+    window.extra_click(PAGE_EARLIER).unwrap();
+    let next = window.take_change().unwrap();
+    assert_eq!(next.page_order[3], crate::tabs::Tab::Shelf);
+    assert_eq!(window.extras.selected, Some(crate::tabs::Tab::Shelf));
+    assert_eq!(chosen_row(window.h(PAGE_PICK)), Some(3));
+    window.extra_click(PAGE_LATER).unwrap();
+    // SAFETY: scalar query on a live hidden test control.
+    assert!(
+        // SAFETY: scalar query on the test window's own live control.
+        !unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(window.h(PAGE_LATER))
+        }
+        .as_bool()
+    );
+}
+
+#[test]
+fn zero_pages_disable_movement_and_passive_refresh_keeps_saved_order() {
+    let mut window = sample(1400, 900);
+    let current = Settings {
+        tabs: [false; 7],
+        page_order: crate::tabs::normalize_order("shelf,timer"),
+        ..Default::default()
+    };
+    window.set_current(&current).unwrap();
+    assert_eq!(window.extras.selected, None);
+    window.refresh_page_order().unwrap();
+    assert_eq!(window.current.page_order, current.page_order);
+    for id in [PAGE_PICK, PAGE_EARLIER, PAGE_LATER] {
+        // SAFETY: scalar query on owned test controls.
+        assert!(
+            // SAFETY: scalar query on a live test control.
+            !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(window.h(id)) }
+                .as_bool()
+        );
+    }
+}
+
+#[test]
+fn preview_stale_matching_and_undo_states_have_only_their_real_actions() {
+    let mut window = sample(600, 472);
+    let text = format!(
+        "Review backup\nC:\\{}\\backup.roqa-backup\nPreview only. Nothing changed.\n",
+        "a long folder\\".repeat(40)
+    );
+    window
+        .set_backup(
+            BackupView {
+                text: text.clone(),
+                preview: true,
+                changed: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    assert!(visible_style(window.h(BACKUP_CANCEL)) && visible_style(window.h(BACKUP_APPLY)));
+    assert!(!visible_style(window.h(BACKUP_IMPORT)) && !visible_style(window.h(BACKUP_REFRESH)));
+    window.show_page(page_of(BACKUP_CANCEL)).unwrap();
+    let note = window.items.iter().find(|i| i.id == BACKUP_TEXT).unwrap();
+    assert!(text.len() > 256);
+    assert_eq!(
+        super::text(note.label, 131072),
+        text.strip_prefix("Review backup\n").unwrap()
+    );
+    assert!(
+        note.row.get().1 - note.row.get().0 > 100,
+        "full path grows the one page scroller"
+    );
+    window
+        .set_backup(
+            BackupView {
+                preview: true,
+                stale: true,
+                changed: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    assert!(!visible_style(window.h(BACKUP_APPLY)) && visible_style(window.h(BACKUP_REFRESH)));
+    window
+        .set_backup(
+            BackupView {
+                preview: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    assert!(!visible_style(window.h(BACKUP_APPLY)) && !visible_style(window.h(BACKUP_REFRESH)));
+    window
+        .set_backup(
+            BackupView {
+                undo: true,
+                text: "Backup imported\nLater edits stay.".into(),
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    assert!(
+        visible_style(window.h(BACKUP_UNDO))
+            && visible_style(window.h(BACKUP_KEEP))
+            && visible_style(window.h(BACKUP_EXPORT))
+    );
+    assert!(!visible_style(window.h(BACKUP_IMPORT)));
+    window.show_page(0).unwrap();
+    window.show_page(page_of(BACKUP_UNDO)).unwrap();
+    assert!(
+        window.extras.backup.undo,
+        "navigation cannot release the host's Undo"
+    );
+}
+
+#[test]
+fn guide_replay_steps_skip_and_draft_changes_are_independent() {
+    let mut window = sample(600, 472);
+    window.start_guide().unwrap();
+    assert_eq!(window.take_extra(), Some(ExtraAction::GuideSeen));
+    window.extra_click(GUIDE_NEXT).unwrap();
+    window.start_guide().unwrap();
+    assert_eq!(
+        window.extras.guide,
+        Some(1),
+        "a running guide keeps its step"
+    );
+    let next = Settings {
+        open_click: true,
+        ..window.current.clone()
+    };
+    window.set_current(&next).unwrap();
+    assert!(
+        text(
+            window
+                .items
+                .iter()
+                .find(|i| i.id == GUIDE_TEXT)
+                .unwrap()
+                .label,
+            256
+        )
+        .contains("Click the capsule")
+    );
+    window.extra_click(GUIDE_NEXT).unwrap();
+    window.extra_click(GUIDE_NEXT).unwrap();
+    assert_eq!(window.extras.guide, None);
+    window.start_guide().unwrap();
+    assert_eq!(window.extras.guide, Some(0));
+    window.extra_click(GUIDE_SKIP).unwrap();
+    assert!(
+        window.current.open_click,
+        "skipping never reverts preferences"
+    );
+    assert!(visible_style(window.h(GUIDE_SHOW)));
+    assert!(!visible_style(window.h(GUIDE_NEXT)));
+}
+
+#[test]
+fn compact_guide_and_preview_actions_stack_inside_the_panel() {
+    let mut window = sample(344, 640);
+    window.start_guide().unwrap();
+    window.extra_click(GUIDE_NEXT).unwrap();
+    for id in [GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT] {
+        let r = rect(window.h(id));
+        let v = rect(window.viewport);
+        assert!(r.left >= v.left && r.right <= v.right, "{id}");
+    }
+    assert!(rect(window.h(GUIDE_NEXT)).top > rect(window.h(GUIDE_BACK)).top);
+    let view = BackupView {
+        preview: true,
+        changed: true,
+        ..Default::default()
+    };
+    window.set_backup(view, false).unwrap();
+    window.show_page(page_of(BACKUP_CANCEL)).unwrap();
+    assert!(rect(window.h(BACKUP_APPLY)).top > rect(window.h(BACKUP_CANCEL)).top);
+}
+
+#[test]
+fn reopening_settings_has_a_new_owner_and_collapses_the_ram_only_guide() {
+    let owner = {
+        let mut window = sample(1400, 900);
+        window.start_guide().unwrap();
+        window.owner_id()
+    };
+    let window = sample(1400, 900);
+    assert_ne!(
+        window.owner_id(),
+        owner,
+        "a reused native handle cannot receive old picker results"
+    );
+    assert_eq!(window.extras.guide, None);
+}
+
+#[test]
+fn applying_plain_import_values_keeps_the_independent_settings_window_position() {
+    let mut window = sample(1400, 900);
+    // SAFETY: only our hidden test window moves, with no activation or change to the user's desktop.
+    unsafe {
+        SetWindowPos(
+            window.window,
+            None,
+            250,
+            190,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+    }
+    let before = rect(window.window);
+    let next = Settings {
+        eyes: false,
+        ..window.current.clone()
+    };
+    window.set_current(&next).unwrap();
+    let after = rect(window.window);
+    assert_eq!((after.left, after.top), (before.left, before.top));
+}
+
 fn page_of(id: usize) -> usize {
     PAGES
         .iter()
@@ -242,6 +470,7 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
     let ids = |list: &[usize]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
     let mut want: Vec<String> = vec!["rail".into(), "search".into()];
     want.extend(ids(&[
+        GUIDE_SHOW,
         DOCK,
         NOTCH,
         MONITOR,

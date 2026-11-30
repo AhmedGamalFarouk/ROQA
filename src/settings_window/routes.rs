@@ -97,7 +97,7 @@ pub(super) const ROUTES: [Route; 10] = [
     },
     Route {
         name: "About",
-        caption: "Version, diagnostics and defaults.",
+        caption: "Version, backups and defaults.",
         glyph: Glyph::Info,
     },
 ];
@@ -108,6 +108,22 @@ pub(super) const PAGES: &[Page] = &[
         route: 0,
         name: "",
         cards: &[
+            Card {
+                label: "Get started",
+                rows: &[
+                    r(GUIDE_TEXT, Kind::Note, "", ""),
+                    r(
+                        GUIDE_SHOW,
+                        Kind::Btn,
+                        "Show guide",
+                        "Displays, notch, and Shelf.",
+                    ),
+                    r(GUIDE_TRY, Kind::Btn, "Show notch", ""),
+                    r(GUIDE_SKIP, Kind::Btn, "Skip", ""),
+                    r(GUIDE_BACK, Kind::Btn, "Back", ""),
+                    r(GUIDE_NEXT, Kind::Btn, "Next", ""),
+                ],
+            },
             Card {
                 label: "Show ROQA",
                 rows: &[
@@ -350,6 +366,20 @@ pub(super) const PAGES: &[Page] = &[
                     r(TAB + 2, C, "Prayer tab", ""),
                     r(TAB + 3, C, "Timer tab", ""),
                     r(TAB + 4, C, "Shelf tab", ""),
+                ],
+            },
+            Card {
+                label: "Page order",
+                rows: &[
+                    r(PAGE_SUMMARY, Kind::Note, "", ""),
+                    r(PAGE_PICK, Kind::Combo(216), "Page to move", ""),
+                    r(
+                        PAGE_EARLIER,
+                        Kind::Btn,
+                        "Move earlier",
+                        "Toward the first page",
+                    ),
+                    r(PAGE_LATER, Kind::Btn, "Move later", "Toward the last page"),
                 ],
             },
             Card {
@@ -625,6 +655,24 @@ pub(super) const PAGES: &[Page] = &[
                 )],
             },
             Card {
+                label: "Settings and pins",
+                rows: &[
+                    r(
+                        BACKUP_TEXT,
+                        Kind::Note,
+                        "Settings and pins, in one file.",
+                        "",
+                    ),
+                    r(BACKUP_UNDO, Kind::Btn, "Undo import", ""),
+                    r(BACKUP_KEEP, Kind::Btn, "Keep changes", ""),
+                    r(BACKUP_EXPORT, Kind::Btn, "Export file", "Save a backup"),
+                    r(BACKUP_IMPORT, Kind::Btn, "Import file", "Restore a backup"),
+                    r(BACKUP_CANCEL, Kind::Btn, "Cancel", ""),
+                    r(BACKUP_REFRESH, Kind::Btn, "Refresh preview", ""),
+                    r(BACKUP_APPLY, Kind::Btn, "Import backup", ""),
+                ],
+            },
+            Card {
                 label: "Diagnostics",
                 rows: &[r(
                     DIAGNOSTICS,
@@ -668,7 +716,9 @@ mod tests {
             (
                 "General",
                 cat(&[
-                    vec![DOCK, NOTCH],
+                    vec![
+                        GUIDE_SHOW, GUIDE_TRY, GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT, DOCK, NOTCH,
+                    ],
                     vec![AUTOSTART, HIDE_CAPTURE, FSHIDE, RSOUNDS],
                 ]),
             ),
@@ -697,6 +747,7 @@ mod tests {
                         NSIZE, NOPEN, NOTCH_HIDE, EYES, PRIVACY, NOTIFS, CAPS_PILL, CLIP, SHELF,
                     ],
                     range(TAB, 5),
+                    vec![PAGE_PICK, PAGE_EARLIER, PAGE_LATER],
                     vec![NETU, DISKD, WEEK1, LOWAT, PILLLOW],
                 ]),
             ),
@@ -737,7 +788,20 @@ mod tests {
                 ]),
             ),
             ("Hotkeys", range(HOTKEY, 5)),
-            ("About", vec![DIAGNOSTICS, RESET]),
+            (
+                "About",
+                vec![
+                    BACKUP_UNDO,
+                    BACKUP_KEEP,
+                    BACKUP_EXPORT,
+                    BACKUP_IMPORT,
+                    BACKUP_CANCEL,
+                    BACKUP_REFRESH,
+                    BACKUP_APPLY,
+                    DIAGNOSTICS,
+                    RESET,
+                ],
+            ),
         ]
     }
 
@@ -758,8 +822,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 112 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 112);
+        // The map covers all 127 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 127);
     }
 
     #[test]

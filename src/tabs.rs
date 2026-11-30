@@ -16,6 +16,54 @@ pub enum Tab {
 
 /// One user switch per tab, in `Tab::ALL` order.
 pub type Flags = [bool; 7];
+/// Presentation order only; flags and Tab::ALL keep stable identities.
+pub type Order = [Tab; 5];
+pub const DEFAULT_ORDER: Order = [
+    Tab::Media,
+    Tab::Weather,
+    Tab::Prayer,
+    Tab::Timer,
+    Tab::Shelf,
+];
+pub fn normalize_order(text: &str) -> Order {
+    let mut result = DEFAULT_ORDER;
+    let mut n = 0;
+    for tab in text
+        .split(',')
+        .filter_map(Tab::from_key)
+        .chain(DEFAULT_ORDER)
+    {
+        if tab.available() && !result[..n].contains(&tab) {
+            result[n] = tab;
+            n += 1;
+        }
+    }
+    result
+}
+pub fn order_line(order: Order) -> String {
+    order.map(Tab::key).join(",")
+}
+pub fn move_page(order: &mut Order, flags: Flags, selected: Tab, later: bool) -> bool {
+    let visible = Visible::ordered(flags, *order);
+    let Some(at) = visible.position(selected) else {
+        return false;
+    };
+    let next = if later {
+        at.checked_add(1)
+    } else {
+        at.checked_sub(1)
+    };
+    let Some(other) = next.and_then(|n| visible.as_slice().get(n)) else {
+        return false;
+    };
+    let a = order.iter().position(|t| *t == selected);
+    let b = order.iter().position(|t| t == other);
+    if let (Some(a), Some(b)) = (a, b) {
+        order.swap(a, b);
+        return true;
+    }
+    false
+}
 
 impl Tab {
     pub const ALL: [Tab; 7] = [
@@ -62,12 +110,16 @@ pub struct Visible {
 }
 
 impl Visible {
+    #[cfg(test)]
     pub fn new(flags: Flags) -> Self {
+        Self::ordered(flags, DEFAULT_ORDER)
+    }
+    pub fn ordered(flags: Flags, order: Order) -> Self {
         let mut visible = Self {
             tabs: Tab::ALL,
             len: 0,
         };
-        for tab in Tab::ALL {
+        for tab in order {
             if tab.available() && flags[tab.index()] {
                 visible.tabs[visible.len] = tab;
                 visible.len += 1;
@@ -105,6 +157,7 @@ pub fn pick(visible: &Visible, choice: Option<Tab>, media_live: bool, last: Tab)
 #[derive(Clone, Copy, Debug)]
 pub struct Tabs {
     pub flags: Flags,
+    pub order: Order,
     pub choice: Option<Tab>,
     pub last: Tab,
 }
@@ -113,12 +166,13 @@ impl Tabs {
     pub fn new(flags: Flags, last: Tab) -> Self {
         Self {
             flags,
+            order: DEFAULT_ORDER,
             choice: None,
             last,
         }
     }
     pub fn visible(&self) -> Visible {
-        Visible::new(self.flags)
+        Visible::ordered(self.flags, self.order)
     }
     pub fn on(&self, tab: Tab) -> bool {
         tab.available() && self.flags[tab.index()]
@@ -176,6 +230,74 @@ pub fn glance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_moves_keep_hidden_slots_and_active_identity() {
+        let mut flags = Tab::DEFAULT;
+        flags[Tab::Weather.index()] = false;
+        flags[Tab::Timer.index()] = false;
+        let mut order = DEFAULT_ORDER;
+        assert!(move_page(&mut order, flags, Tab::Shelf, false));
+        assert_eq!(
+            order,
+            [
+                Tab::Media,
+                Tab::Weather,
+                Tab::Shelf,
+                Tab::Timer,
+                Tab::Prayer
+            ]
+        );
+        let tabs = Tabs {
+            order,
+            choice: Some(Tab::Shelf),
+            ..Tabs::new(flags, Tab::Prayer)
+        };
+        assert_eq!(tabs.active(true), Some(Tab::Shelf));
+        assert_eq!(
+            tabs.visible().as_slice(),
+            &[Tab::Media, Tab::Shelf, Tab::Prayer]
+        );
+        flags[Tab::Weather.index()] = true;
+        assert_eq!(
+            Visible::ordered(flags, order).position(Tab::Weather),
+            Some(1)
+        );
+    }
+    #[test]
+    fn zero_one_and_boundary_moves_are_inert_without_enabling_any_page() {
+        for flags in [[false; 7], [false, false, false, false, true, false, false]] {
+            let mut order = DEFAULT_ORDER;
+            assert!(!move_page(&mut order, flags, Tab::Shelf, false));
+            assert!(!move_page(&mut order, flags, Tab::Shelf, true));
+            assert_eq!(order, DEFAULT_ORDER);
+            assert!(!Visible::ordered(flags, order).handle());
+        }
+        let mut order = DEFAULT_ORDER;
+        assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Media, false));
+        assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Shelf, true));
+    }
+    #[test]
+    fn malformed_local_order_keeps_first_occurrences_and_completes_default_identities() {
+        let order = normalize_order("shelf,unknown,timer,shelf,limits,widgets,media");
+        assert_eq!(
+            order,
+            [
+                Tab::Shelf,
+                Tab::Timer,
+                Tab::Media,
+                Tab::Weather,
+                Tab::Prayer
+            ]
+        );
+        assert_eq!(normalize_order(&order_line(order)), order);
+        assert_eq!(normalize_order(""), DEFAULT_ORDER);
+        let tabs = Tabs {
+            order,
+            ..Tabs::new(Tab::DEFAULT, Tab::Limits)
+        };
+        assert_eq!(tabs.active(false), Some(Tab::Shelf));
+    }
 
     #[test]
     fn the_glance_says_the_next_thing_from_a_tab_that_is_on() {

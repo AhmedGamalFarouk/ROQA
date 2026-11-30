@@ -7,6 +7,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Geometry {
     pub labels: Vec<(RECT, &'static str)>,
+    pub inner_labels: Vec<(RECT, &'static str)>,
+    pub guide_count: Option<(RECT, u8)>,
     pub cards: Vec<RECT>,
     pub fields: Vec<RECT>,
     pub displays: Vec<displays::Face>,
@@ -53,6 +55,25 @@ pub(super) fn size_combo(h: HWND, box_px: i32, row_px: i32) {
             set(usize::MAX, box_px - 6 + box_px - (r.bottom - r.top));
         }
     }
+}
+
+fn heading_height(dc: HDC, title: &str, width: i32, scale: f64) -> i32 {
+    let font = PAINT.with(|paint| paint.borrow().as_ref().map(|p| (p.bold, p.scale)));
+    let ratio = font.map_or(1.0, |(_, old)| old / scale);
+    let mut r = RECT {
+        right: (f64::from(width) * ratio).round().max(1.0) as i32,
+        ..Default::default()
+    };
+    let mut words: Vec<_> = title.encode_utf16().collect();
+    // SAFETY: borrow the frame-owned font only for measuring, then restore the caller's selection.
+    unsafe {
+        let previous = font.map(|(font, _)| SelectObject(dc, font.into()));
+        DrawTextW(dc, &mut words, &mut r, DT_CALCRECT | DT_WORDBREAK);
+        if let Some(previous) = previous {
+            SelectObject(dc, previous);
+        }
+    }
+    (f64::from(r.bottom) / ratio).ceil() as i32
 }
 
 impl SettingsWindow {
@@ -119,6 +140,78 @@ impl SettingsWindow {
                 .iter()
                 .filter(|i| usize::from(i.page) == page && usize::from(i.card) == index);
             for item in rows {
+                if !self.extras.visible(item.id) {
+                    item.row.set((0, 0));
+                    continue;
+                }
+                if matches!(
+                    item.id,
+                    GUIDE_BACK | GUIDE_NEXT | BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH
+                ) {
+                    continue; // These share the preceding navigation/action row.
+                }
+                if matches!(item.id, GUIDE_SKIP | BACKUP_CANCEL | BACKUP_UNDO) {
+                    let ids: &[usize] = match item.id {
+                        GUIDE_SKIP => &[GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT],
+                        BACKUP_CANCEL => &[BACKUP_CANCEL, BACKUP_REFRESH, BACKUP_APPLY],
+                        _ => &[BACKUP_UNDO, BACKUP_KEEP],
+                    };
+                    y += self.place_actions(ids, y, width, scale, dc)?;
+                    continue;
+                }
+                if item.id == GUIDE_TEXT
+                    || (item.id == BACKUP_TEXT
+                        && (self.extras.backup.preview || self.extras.backup.undo))
+                {
+                    let title = if item.id == GUIDE_TEXT {
+                        match self.extras.guide {
+                            Some(0) => "Choose your displays",
+                            Some(1) => "Open your notch",
+                            _ => "Try your Shelf",
+                        }
+                    } else if self.extras.backup.preview {
+                        "Review backup"
+                    } else {
+                        "Backup imported"
+                    };
+                    let stacked = item.id == GUIDE_TEXT && width < px(360);
+                    let title_width = width
+                        - px(32)
+                        - if item.id == GUIDE_TEXT && !stacked {
+                            px(102)
+                        } else {
+                            0
+                        };
+                    let heading_height = heading_height(dc, title, title_width, scale).max(px(22));
+                    let heading = RECT {
+                        left: px(16),
+                        top: y + px(8),
+                        right: px(16) + title_width,
+                        bottom: y + px(8) + heading_height,
+                    };
+                    geometry.inner_labels.push((heading, title));
+                    if item.id == GUIDE_TEXT {
+                        let count_top = if stacked {
+                            heading.bottom + px(6)
+                        } else {
+                            heading.top + px(3)
+                        };
+                        geometry.guide_count = Some((
+                            RECT {
+                                left: if stacked {
+                                    heading.left
+                                } else {
+                                    width - px(110)
+                                },
+                                top: count_top,
+                                right: width - px(16),
+                                bottom: count_top + px(16),
+                            },
+                            self.extras.guide.unwrap_or(0) + 1,
+                        ));
+                    }
+                    y += heading_height + px(if stacked { 34 } else { 10 });
+                }
                 let (height, field) = self.row(item, scale, (px(16), width - px(16)), y, dc)?;
                 item.row.set((y, y + height));
                 geometry.fields.extend(field);
@@ -136,6 +229,62 @@ impl SettingsWindow {
         Ok((geometry, y - px(16) + px(12)))
     }
 
+    fn place_actions(&self, ids: &[usize], y: i32, width: i32, scale: f64, dc: HDC) -> Result<i32> {
+        let px = |v: i32| (f64::from(v) * scale).round() as i32;
+        let (a, b, gap) = (px(16), width - px(16), px(6));
+        let actions: Vec<_> = ids
+            .iter()
+            .filter(|&&id| self.extras.visible(id))
+            .filter_map(|id| self.items.iter().find(|i| i.id == *id))
+            .map(|item| {
+                let mut words: Vec<_> = text(item.h, 256).encode_utf16().collect();
+                let mut r = RECT::default();
+                // SAFETY: local text/rectangle measured on the caller's live DC.
+                unsafe {
+                    DrawTextW(dc, &mut words, &mut r, DT_CALCRECT | DT_SINGLELINE);
+                }
+                (item, (r.right + px(32)).max(px(112)).min(b - a))
+            })
+            .collect();
+        let total = actions.iter().map(|(_, w)| w).sum::<i32>()
+            + gap * actions.len().saturating_sub(1) as i32;
+        let stacked = total > b - a;
+        let mut x = b - total;
+        for (i, (item, w)) in actions.iter().enumerate() {
+            let top = y
+                + px(6)
+                + if stacked {
+                    i as i32 * (px(BOX) + gap)
+                } else {
+                    0
+                };
+            let left = if stacked || (ids[0] == GUIDE_SKIP && i == 0) {
+                a
+            } else {
+                x
+            };
+            // SAFETY: owned live pushbutton, no activation or z-order change.
+            unsafe {
+                SetWindowPos(
+                    item.h,
+                    None,
+                    left,
+                    top,
+                    if stacked { b - a } else { *w },
+                    px(BOX),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+                )?;
+            }
+            item.row.set((top, top + px(BOX)));
+            x += *w + gap;
+        }
+        Ok(if stacked {
+            actions.len() as i32 * (px(BOX) + gap) + px(6)
+        } else {
+            px(44)
+        })
+    }
+
     /// Places one row from `y` and returns its height: a label or caption that wraps makes the row taller.
     fn row(
         &self,
@@ -151,7 +300,15 @@ impl SettingsWindow {
             if h.0.is_null() {
                 return 0;
             }
-            let mut words: Vec<u16> = text(h, 256).encode_utf16().collect();
+            // Backup details may exceed the source size because they include before and proposed values.
+            // SAFETY: scalar length query of our live static; all other rows retain their small bound.
+            let limit = if item.id == BACKUP_TEXT {
+                // SAFETY: our live static, length only.
+                unsafe { GetWindowTextLengthW(h) }.max(0) as usize
+            } else {
+                512
+            };
+            let mut words: Vec<u16> = text(h, limit).encode_utf16().collect();
             let mut r = RECT {
                 right: w.max(1),
                 ..Default::default()
@@ -264,18 +421,39 @@ impl SettingsWindow {
                 let mut measured = RECT::default();
                 // SAFETY: measures a local buffer on the caller's live DC.
                 unsafe { DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE) };
-                let width = (measured.right + px(32)).max(px(96)).min(b - a);
+                let width = (measured.right + px(32))
+                    .max(px(if item.id >= 0x200 { 112 } else { 96 }))
+                    .min(b - a);
                 let side = b - a - width - px(8);
-                let l = lines(item.label, side);
-                let height = (l + px(20)).max(px(42));
+                let stacked = side < px(160) && !item.label.0.is_null();
+                let l = lines(item.label, if stacked { b - a } else { side });
+                let height = if stacked {
+                    l + px(BOX + 22)
+                } else {
+                    (l + px(20)).max(px(42))
+                };
                 put(
                     item.h,
-                    b - width,
-                    y + (height - px(BOX)) / 2,
-                    width,
+                    if stacked { a } else { b - width },
+                    if stacked {
+                        y + l + px(14)
+                    } else {
+                        y + (height - px(BOX)) / 2
+                    },
+                    if stacked { b - a } else { width },
                     px(BOX),
                 )?;
-                put(item.label, a, y + (height - l) / 2, side, l)?;
+                put(
+                    item.label,
+                    a,
+                    if stacked {
+                        y + px(6)
+                    } else {
+                        y + (height - l) / 2
+                    },
+                    if stacked { b - a } else { side },
+                    l,
+                )?;
                 Ok((height, None))
             }
             Kind::Note => {

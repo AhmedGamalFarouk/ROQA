@@ -236,8 +236,12 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
         let route = ROUTES[usize::from(page.route)].name;
         for (index, card) in page.cards.iter().enumerate() {
             let location = [route, page.name, card.label];
-            let mut add = |target, label: &str| {
-                if let Some(rank) = rank(&query, &terms, label, location) {
+            let mut add = |target, label: &str, aliases: &str| {
+                if let Some(rank) = rank(&query, &terms, label, location).or_else(|| {
+                    (!aliases.is_empty())
+                        .then(|| rank(&query, &terms, &format!("{label} {aliases}"), location))
+                        .flatten()
+                }) {
                     hits.push((
                         rank,
                         Hit {
@@ -254,13 +258,34 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                 .iter()
                 .filter(|row| row.kind != Kind::Note && !row.title.is_empty())
             {
-                add(Target::Setting(row.id), row.title);
+                if matches!(
+                    row.id,
+                    BACKUP_CANCEL
+                        | BACKUP_APPLY
+                        | BACKUP_REFRESH
+                        | BACKUP_UNDO
+                        | BACKUP_KEEP
+                        | GUIDE_SKIP
+                        | GUIDE_BACK
+                        | GUIDE_NEXT
+                        | GUIDE_TRY
+                ) {
+                    continue;
+                }
+                let aliases = match row.id {
+                    BACKUP_IMPORT => "backup export import restore settings pins",
+                    BACKUP_EXPORT => "backup export settings pins",
+                    GUIDE_SHOW => "guide first steps getting started replay",
+                    _ => "",
+                };
+                add(Target::Setting(row.id), row.title, aliases);
             }
             if page.route == 0 && index == DISPLAYS_CARD {
                 for (index, device) in devices.iter().enumerate() {
                     add(
                         Target::Display(device.clone()),
                         &format!("Display {}", index + 1),
+                        "",
                     );
                 }
             }
@@ -442,6 +467,12 @@ impl SettingsWindow {
                 .position(|present| present == device)
                 .map(|index| MONITOR + index),
         };
+        let id = id.map(|id| match id {
+            BACKUP_IMPORT | BACKUP_EXPORT if self.extras.backup.preview => BACKUP_CANCEL,
+            BACKUP_IMPORT if self.extras.backup.undo => BACKUP_UNDO,
+            GUIDE_SHOW if self.extras.guide.is_some() => GUIDE_SKIP,
+            _ => id,
+        });
         let Some((page, focus)) = id
             .and_then(|id| self.items.iter().find(|item| item.id == id))
             .map(|item| (usize::from(item.page), item.h))

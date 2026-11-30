@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ROQA first batch design mocks</title>
+<style>
+* { box-sizing:border-box }
+html,body { margin:0 }
+body { color:var(--foreground,CanvasText); font:14px/1.45 var(--font-sans,'Segoe UI',sans-serif) }
+.controls { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px }
+label { display:flex; gap:6px; align-items:center }
+select { font:inherit; color:var(--secondary-foreground,CanvasText); background:var(--secondary,ButtonFace);
+ border:0; border-radius:16px; padding:8px 12px; max-width:100% }
+p { margin:0 0 12px; color:inherit }
+img { display:block; width:100%; height:auto; border-radius:var(--radius,12px) }
+:focus-visible { outline:2px solid var(--ring,CanvasText); outline-offset:3px }
+</style>
+<div class="controls"><label>View <select id="view"><option value="pages">Page order</option><option value="preview">Import preview</option><option value="preview-details">Import: pin details</option><option value="undo">Undo import</option><option value="guide-displays">Guide: displays</option><option value="guide-notch">Guide: notch</option><option value="guide-shelf">Guide: Shelf</option></select></label>
+<label>Theme <select id="theme"><option value="classic">Classic</option><option value="light">Light</option></select></label>
+<label><input type="checkbox" id="compact"> Compact page order</label></div>
+<p>Static design mocks. Illustrative backup data. Existing Settings controls and palette.</p>
+<img id="still" alt="ROQA Settings page order, Classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/pages-classic.png">
+<script>
+const files = {};
+files["pages-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/pages-classic.png";
+files["pages-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/pages-light.png";
+files["preview-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/preview-classic.png";
+files["preview-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/preview-light.png";
+files["preview-details-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/preview-details-classic.png";
+files["preview-details-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/preview-details-light.png";
+files["undo-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/undo-classic.png";
+files["undo-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/undo-light.png";
+files["guide-displays-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/guide-displays-classic.png";
+files["guide-displays-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/guide-displays-light.png";
+files["guide-notch-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/guide-notch-classic.png";
+files["guide-notch-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/guide-notch-light.png";
+files["guide-shelf-classic"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/guide-shelf-classic.png";
+files["guide-shelf-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/guide-shelf-light.png";
+files["pages-compact-light"] = "G:/Code/ROQA/cook/design/sohrus-first-batch/pages-compact-light.png";
+
+const view=document.getElementById('view'), theme=document.getElementById('theme'),
+compact=document.getElementById('compact'), still=document.getElementById('still');
+function update() {
+ const key=compact.checked?'pages-compact-light':view.value+'-'+theme.value;
+ still.src=document.querySelector('[data-key="'+key+'"]').src;
+ still.alt='ROQA Settings '+(compact.checked?'compact page order, Light':view.selectedOptions[0].text+', '+theme.selectedOptions[0].text);
+}
+[view,theme,compact].forEach(control=>control.addEventListener('change',update));
+</script>
+<div hidden>
+<img data-key="pages-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/pages-classic.png" alt="">
+<img data-key="pages-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/pages-light.png" alt="">
+<img data-key="preview-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/preview-classic.png" alt="">
+<img data-key="preview-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/preview-light.png" alt="">
+<img data-key="preview-details-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/preview-details-classic.png" alt="">
+<img data-key="preview-details-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/preview-details-light.png" alt="">
+<img data-key="undo-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/undo-classic.png" alt="">
+<img data-key="undo-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/undo-light.png" alt="">
+<img data-key="guide-displays-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/guide-displays-classic.png" alt="">
+<img data-key="guide-displays-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/guide-displays-light.png" alt="">
+<img data-key="guide-notch-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/guide-notch-classic.png" alt="">
+<img data-key="guide-notch-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/guide-notch-light.png" alt="">
+<img data-key="guide-shelf-classic" src="G:/Code/ROQA/cook/design/sohrus-first-batch/guide-shelf-classic.png" alt="">
+<img data-key="guide-shelf-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/guide-shelf-light.png" alt="">
+<img data-key="pages-compact-light" src="G:/Code/ROQA/cook/design/sohrus-first-batch/pages-compact-light.png" alt="">
+</div></html>

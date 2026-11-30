@@ -166,6 +166,28 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                 }
             }
         });
+        SelectObject(dc, p.bold.into());
+        for (rect, text) in &p.geometry.inner_labels {
+            if touches(*rect, dirty) {
+                write(
+                    dc,
+                    text,
+                    *rect,
+                    p.pal.text,
+                    DT_LEFT | DT_NOPREFIX | DT_WORDBREAK,
+                );
+            }
+        }
+        if let Some((rect, step)) = p.geometry.guide_count.filter(|(r, _)| touches(*r, dirty)) {
+            SelectObject(dc, p.display_meta.into());
+            write(
+                dc,
+                &format!("Step {step} of 3"),
+                rect,
+                p.pal.dim,
+                DT_LEFT | DT_NOPREFIX,
+            );
+        }
         if let Some(empty) = p
             .geometry
             .display_empty

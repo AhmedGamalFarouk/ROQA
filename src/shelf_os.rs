@@ -370,9 +370,9 @@ impl NetworkPermit {
             .map(|_| Self)
     }
 }
-struct Sta;
+pub(crate) struct Sta;
 impl Sta {
-    fn enter() -> Result<Self> {
+    pub(crate) fn enter() -> Result<Self> {
         // SAFETY: each caller is a newly created worker, and this guard never crosses threads.
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -587,14 +587,14 @@ pub fn share(notch: HWND, path: &str) -> Result<()> {
 // A single on-demand STA owns the dialog and all of its COM results. Completion posts one host wake.
 // Cancellation carries only a window handle under a lock, never an apartment-bound COM interface.
 #[derive(Default)]
-struct DialogState {
-    cancelled: bool,
-    hwnd: isize,
-    thread: u32,
+pub(crate) struct DialogState {
+    pub(crate) cancelled: bool,
+    pub(crate) hwnd: isize,
+    pub(crate) thread: u32,
 }
 #[implement(windows::Win32::UI::Shell::IFileDialogEvents)]
-struct DialogEvents {
-    state: std::sync::Arc<std::sync::Mutex<DialogState>>,
+pub(crate) struct DialogEvents {
+    pub(crate) state: std::sync::Arc<std::sync::Mutex<DialogState>>,
 }
 impl DialogEvents_Impl {
     fn ready(&self, dialog: Ref<'_, windows::Win32::UI::Shell::IFileDialog>) -> Result<()> {
@@ -741,30 +741,33 @@ impl FilePicker {
 }
 impl Drop for FilePicker {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.cancelled = true;
-            // SAFETY: scalar query, used only to reject a retired/recycled window handle.
-            let owned = state.hwnd != 0
-                && unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
-                        HWND(state.hwnd as *mut _),
-                        None,
-                    )
-                } == state.thread;
-            if owned {
-                // SAFETY: only our live dialog, under the same lock used to retire its HWND.
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        Some(HWND(state.hwnd as *mut _)),
-                        windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
-                        windows::Win32::Foundation::WPARAM(0),
-                        windows::Win32::Foundation::LPARAM(0),
-                    );
-                }
+        cancel_dialog(&self.state);
+    }
+}
+pub(crate) fn cancel_dialog(state: &std::sync::Arc<std::sync::Mutex<DialogState>>) {
+    if let Ok(mut state) = state.lock() {
+        state.cancelled = true;
+        // SAFETY: scalar query, used only to reject a retired/recycled window handle.
+        let owned = state.hwnd != 0
+            && unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                    HWND(state.hwnd as *mut _),
+                    None,
+                )
+            } == state.thread;
+        if owned {
+            // SAFETY: only our live dialog, under the same lock used to retire its HWND.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(HWND(state.hwnd as *mut _)),
+                    windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
             }
         }
-        // Never join a shell dialog on the host thread. At most one worker exists, only on user request.
     }
+    // Never join a shell dialog on the host thread.
 }
 
 #[cfg(test)]

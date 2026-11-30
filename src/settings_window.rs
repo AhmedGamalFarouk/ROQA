@@ -77,7 +77,7 @@ const PMOON: usize = 118;
 const CAPTION: usize = 119;
 const MONITOR: usize = 120;
 /// The "Displays" card (index in page 0): one switch row per display.
-const DISPLAYS_CARD: usize = 1;
+const DISPLAYS_CARD: usize = 2;
 /// One checkbox per dock button (`dock::Button::ALL` order).
 const DBTN: usize = 130;
 /// One checkbox per notch tab (`Tab::ALL` order), then the mascot eyes and the privacy dots.
@@ -155,6 +155,7 @@ const TABBTN: usize = 330;
 const OK: usize = 1;
 /// `SS_NOTIFY`: the footer message takes clicks, so scrolled rows cannot be hit under it.
 const SS_NOTIFY: u32 = 0x100;
+const SS_NOPREFIX: u32 = 0x80;
 /// Timer length shown when the window opens.
 const FIRST_TIMER: &str = "5";
 /// The footer's line when nothing needs saying.
@@ -186,6 +187,7 @@ struct Item {
 
 pub struct SettingsWindow {
     window: HWND,
+    extras: Extras,
     /// The rail (a list of destinations), the compact layout's picker in its place, the clipped viewport, one
     /// content window per page (the parent of that page's controls) and one local tab button per page.
     side: HWND,
@@ -619,6 +621,7 @@ impl SettingsWindow {
         let none = HWND::default();
         let mut this = Self {
             window,
+            extras: Extras::new(),
             side: none,
             nav: none,
             search: search::Search::default(),
@@ -658,6 +661,8 @@ impl SettingsWindow {
         this.build()?;
         this.fill_sounds(&current.prayer_sound);
         this.show(current);
+        this.refresh_page_order()?;
+        this.refresh_extra_visibility();
         this.relayout()?;
         // SAFETY: our own dialog.
         unsafe { SetWindowTextW(window, w!("ROQA settings"))? };
@@ -905,8 +910,15 @@ Other hooks stay. A copy of the file is kept.",
     ) -> Result<Item> {
         let window = self.contents[page];
         let (clip, flat) = (WS_CLIPSIBLINGS.0, WINDOW_EX_STYLE(0));
-        let stat = |text: &str, id: usize| {
-            control(window, w!("Static"), text, id, clip, WS_EX_NOPARENTNOTIFY)
+        let stat = |text: &str, child_id: usize| {
+            control(
+                window,
+                w!("Static"),
+                text,
+                child_id,
+                clip | if id >= 0x200 { SS_NOPREFIX } else { 0 },
+                WS_EX_NOPARENTNOTIFY,
+            )
         };
         let none = HWND::default();
         let (mut label, mut cap) = (none, none);
@@ -1251,6 +1263,14 @@ Other hooks stay. A copy of the file is kept.",
                 }));
             }
         }
+        if page != self.page
+            && self.route == 9
+            && !self.extras.backup.preview
+            && !self.extras.backup.undo
+            && self.extras.action.is_none()
+        {
+            self.extras.action = Some(ExtraAction::DismissResult);
+        }
         self.page = page;
         self.route = usize::from(PAGES[page].route);
         self.last_page[self.route] = page;
@@ -1526,6 +1546,8 @@ Other hooks stay. A copy of the file is kept.",
                 self.relayout()?;
             }
         }
+        self.refresh_page_order()?;
+        self.refresh_guide()?;
         Ok(())
     }
 
@@ -1613,6 +1635,12 @@ Other hooks stay. A copy of the file is kept.",
                 let id = message.wParam.0 & 0xffff;
                 let notification = (message.wParam.0 >> 16) as u32;
                 let kind = self.items.iter().find(|i| i.id == id).map(|i| i.kind);
+                if ((notification == BN_CLICKED && kind == Some(Kind::Btn))
+                    || (id == PAGE_PICK && notification == CBN_SELCHANGE))
+                    && self.extra_click(id)?
+                {
+                    return Ok(true);
+                }
                 match (id, kind) {
                     (search::EDIT, _) if notification == EN_CHANGE => self.search_changed()?,
                     (search::EDIT, _) if matches!(notification, EN_SETFOCUS | EN_KILLFOCUS) => {
@@ -1988,6 +2016,14 @@ Other hooks stay. A copy of the file is kept.",
                     )
                 }
             };
+            if let Some(item) = self.items.iter().find(|i| i.id == GUIDE_TEXT) {
+                SendMessageW(
+                    item.label,
+                    WM_SETFONT,
+                    Some(WPARAM(display_meta.0 as usize)),
+                    Some(LPARAM(1)),
+                );
+            }
             let route = &ROUTES[self.route];
             PAINT.with(|p| {
                 p.replace(Some(Paint {
@@ -2067,6 +2103,9 @@ fn footer_status(
 }
 
 mod displays;
+mod sohrus;
+use sohrus::*;
+pub use sohrus::{BackupView, ExtraAction};
 mod draw;
 mod keyboard;
 mod paint;

@@ -55,6 +55,7 @@ pub struct Settings {
     pub edge_brightness: bool,
     /// One switch per notch tab (`Tab::ALL` order). A switched-off tab leaves the bar and stops its work.
     pub tabs: Flags,
+    pub page_order: crate::tabs::Order,
     pub widgets: WidgetPreferences,
     pub widget_limit: usize,
     /// The mascot eyes in the pill; off removes their state, deadlines and drawing.
@@ -147,6 +148,7 @@ impl Default for Settings {
             edge_volume: false,
             edge_brightness: false,
             tabs: Tab::DEFAULT,
+            page_order: crate::tabs::DEFAULT_ORDER,
             widgets: WidgetPreferences::default(),
             widget_limit: 3,
             eyes: true,
@@ -211,6 +213,7 @@ impl Settings {
         self.off_monitors.sort();
         self.off_monitors.dedup();
         self.off_monitors.truncate(MAX_OFF);
+        self.page_order = crate::tabs::normalize_order(&crate::tabs::order_line(self.page_order));
         self.shelf_cap = self.shelf_cap.clamp(1, shelf::MAX);
         if self.theme != Theme::Light {
             self.dark_theme = self.theme;
@@ -300,6 +303,10 @@ impl Settings {
     /// Store line: true when `key` is a settings key with a usable value (anything else is left to the caller).
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         match key {
+            "pageorder" => {
+                self.page_order = crate::tabs::normalize_order(value);
+                true
+            }
             "dock" => flag(value).map(|v| self.dock = v).is_some(),
             "notch" => flag(value).map(|v| self.notch = v).is_some(),
             "dockbadge" => flag(value).map(|v| self.dock_badges = v).is_some(),
@@ -448,6 +455,10 @@ impl Settings {
 
     /// Appends the lines `set` reads. Values that cannot be one line are dropped (`clamped` removes them too).
     pub fn write_lines(&self, out: &mut String) {
+        out.push_str(&format!(
+            "pageorder={}\n",
+            crate::tabs::order_line(self.page_order)
+        ));
         let mask = self
             .dock_buttons
             .widgets
@@ -1171,6 +1182,13 @@ mod tests {
             edge_volume: true,
             edge_brightness: true,
             tabs: [false, true, false, true, false, true, true],
+            page_order: [
+                Tab::Shelf,
+                Tab::Timer,
+                Tab::Prayer,
+                Tab::Weather,
+                Tab::Media,
+            ],
             widget_limit: 5,
             widgets: WidgetPreferences {
                 net_bits: true,

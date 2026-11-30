@@ -38,6 +38,8 @@ pub struct Store {
     pub reminders: Vec<(u64, String)>,
     /// User settings; version 1 files had none, so they load as the defaults.
     pub settings: Settings,
+    /// Local provenance marker, excluded from transferable settings.
+    pub guide_seen: bool,
     /// The notch tab used last (a state, not a setting: the settings window must not write it back).
     pub last_tab: Tab,
     /// The weather place and the last report (features W1): shown at once on the next start.
@@ -220,16 +222,22 @@ pub fn load(path: &Path) -> (Store, Load) {
 
 /// The store to start with and where to save it. A file that exists but cannot be read (locked for a moment by a
 /// scanner or a backup) gives defaults and no save path, so this run never writes them over the real file.
+#[cfg(test)]
 pub fn open(path: Option<PathBuf>) -> (Store, Option<PathBuf>) {
+    let (store, path, _) = open_with_provenance(path);
+    (store, path)
+}
+
+pub fn open_with_provenance(path: Option<PathBuf>) -> (Store, Option<PathBuf>, bool) {
     let Some(path) = path else {
-        return (Store::default(), None);
+        return (Store::default(), None, false);
     };
     let (store, load) = load(&path);
     if load == Load::Unreadable {
         eprintln!("Store: could not be read; changes are not saved in this run.");
-        return (store, None);
+        return (store, None, false);
     }
-    (store, Some(path))
+    (store, Some(path), load == Load::Missing)
 }
 
 fn version(text: &str) -> Option<u32> {
@@ -256,6 +264,7 @@ fn parse(text: &str) -> Option<Store> {
             break;
         }
         match line.split_once('=') {
+            Some(("guideseen", value)) => store.guide_seen = value == "1",
             Some(("pin", value)) if !value.is_empty() => store.pins.push(value.into()),
             Some(("folder", value)) if !value.is_empty() => store.folders.push(value.into()),
             Some(("hide", value)) if !value.is_empty() => store.hidden.push(value.into()),
@@ -344,6 +353,7 @@ impl Store {
                 out.push_str(&format!("wxdata={}\n", report.to_line()));
             }
         }
+        out.push_str(&format!("guideseen={}\n", u8::from(self.guide_seen)));
         self.settings.write_lines(&mut out);
         out.push_str("end\n");
         out
@@ -356,9 +366,9 @@ impl Store {
     }
 }
 
-/// The atomic write of `save`; the file is flushed to disk before the rename, so a power cut cannot leave an
+/// The atomic writer for store saves and explicitly selected backups; flush before rename so a power cut cannot leave an
 /// empty store in place of the old one.
-fn write_text(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_text(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     if text.len() as u64 > MAX_BYTES {
         return Err(io::Error::new(
@@ -369,13 +379,18 @@ fn write_text(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let temporary = path.with_extension(format!("roqa-{}.tmp", std::process::id()));
+    // Store and backup writes can overlap, including destinations with the same stem.
+    static WRITE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = WRITE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = path.with_extension(format!("roqa-{}-{serial}.tmp", std::process::id()));
     #[expect(clippy::disallowed_methods, reason = "this is the store's atomic save")]
-    std::fs::File::create(&temporary)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        })
+    let mut file = std::fs::File::create_new(&temporary)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    #[expect(clippy::disallowed_methods, reason = "this is the store's atomic save")]
+    written
         .and_then(|()| std::fs::rename(&temporary, path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&temporary);
@@ -487,6 +502,7 @@ mod tests {
 
     fn sample() -> Store {
         Store {
+            guide_seen: true,
             folders: vec!["Together\tapp:One\tapp:Two".into()],
             pins: vec![
                 "Microsoft.Edge_8wekyb3d8bbwe!App".into(),
@@ -534,6 +550,44 @@ mod tests {
     }
 
     #[test]
+    fn first_steps_require_a_real_missing_store_at_an_available_path() {
+        assert!(!open_with_provenance(None).2);
+        let dir = Dir::new("guide-provenance");
+        assert!(open_with_provenance(Some(dir.file())).2);
+        std::fs::write(dir.file(), "version=2\nend\n").unwrap();
+        assert!(
+            !open_with_provenance(Some(dir.file())).2,
+            "upgrade without a marker"
+        );
+        std::fs::write(dir.file(), "bad").unwrap();
+        assert!(
+            !open_with_provenance(Some(dir.file())).2,
+            "quarantine is recovery"
+        );
+        std::fs::write(dir.file(), "version=999\nend\n").unwrap();
+        let (_, path, fresh) = open_with_provenance(Some(dir.file()));
+        assert!(!fresh && path.is_none());
+        assert_eq!(
+            std::fs::read_to_string(dir.file()).unwrap(),
+            "version=999\nend\n"
+        );
+    }
+    #[test]
+    fn guide_seen_and_page_order_persist_without_a_session_step() {
+        let store = Store {
+            guide_seen: true,
+            settings: Settings {
+                page_order: crate::tabs::normalize_order("shelf,timer"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let text = store.serialize();
+        assert_eq!(parse(&text), Some(store));
+        assert!(!text.contains("step="));
+    }
+
+    #[test]
     fn round_trip_and_missing() {
         let dir = Dir::new("round");
         assert_eq!(load(&dir.file()), (Store::default(), Load::Missing));
@@ -574,6 +628,7 @@ mod tests {
         assert_eq!(
             parse(text),
             Some(Store {
+                guide_seen: false,
                 folders: Vec::new(),
                 hidden: Vec::new(),
                 pins: vec!["a".into()],
@@ -836,6 +891,41 @@ end
         std::fs::create_dir(blocked.file()).unwrap();
         assert!(sample().save(&blocked.file()).is_err());
         assert_eq!(std::fs::read_dir(&blocked.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn concurrent_store_and_backup_writes_keep_their_own_contents() {
+        let dir = Dir::new("concurrent-backup");
+        let store = dir.file();
+        let backup = store.with_extension("roqa-backup");
+        let ready = std::sync::Barrier::new(2);
+        let first = "store".repeat(800);
+        let second = "backup".repeat(800);
+        let writes = std::thread::scope(|scope| {
+            let store_writes = scope.spawn(|| {
+                (0..16)
+                    .map(|_| {
+                        ready.wait();
+                        write_text(&store, &first)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let backup_writes = scope.spawn(|| {
+                (0..16)
+                    .map(|_| {
+                        ready.wait();
+                        write_text(&backup, &second)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            [store_writes.join().unwrap(), backup_writes.join().unwrap()]
+        });
+        for result in writes.into_iter().flatten() {
+            result.unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(store).unwrap(), first);
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), second);
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
     }
 
     #[test]

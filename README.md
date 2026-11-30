@@ -53,6 +53,10 @@
 - **Windows System Accent Match:** Optional integration with Windows system accent colour (`HKCU\...\DWM\AccentColor`).
 - **Tuning:** Adjustable notch sizing percentage, animation pace, and click-to-open behavior.
 
+- **Notch page order:** Settings > Notch > Tabs and tiles moves an enabled page earlier or later. Hidden pages keep their saved slots; the active page keeps its identity.
+- **Settings and pins backups:** Settings > About exports a `.roqa-backup` file or reviews one before importing. Review shows changed preferences, full paths, pins, folder members and hidden apps. Display choices, startup, diagnostics and tool permissions stay local; Shelf entries, copied text, notices, timers and other live content are excluded. Undo survives closing Settings, keeps later edits, and lasts until ROQA quits. Undo or Keep changes releases the import before another can begin.
+- **First steps:** A genuinely new profile opens three optional steps in General after ROQA first paints. Existing and recovered profiles use **Show guide** to replay them. Skip, Done and Close end the guide without resetting preferences or changing display choices.
+
 ---
 
 ## Architecture & Technology Stack
