@@ -4,7 +4,25 @@
 
 use super::*;
 
+/// How long the tray's "Hide notch" row keeps the notch away (it covers browser tabs).
+const NOTCH_AWAY: Duration = Duration::from_secs(30);
+
 impl Desktop {
+    /// Brings the notch back when its tray-menu break ends; the wait runs only while the break does.
+    pub(super) fn refresh_notch_away(&mut self) -> u32 {
+        let now = Instant::now();
+        match self.notch_away {
+            Some(due) if due <= now => {
+                self.notch_away = None;
+                if let Err(error) = self.apply_visibility() {
+                    eprintln!("Notch return failed: {error}");
+                }
+                INFINITE
+            }
+            Some(due) => milliseconds_until(due, now),
+            None => INFINITE,
+        }
+    }
     /// Shows the tray icon's menu and does what was picked.
     pub(super) fn tray_menu(&mut self) -> Result<()> {
         use crate::tray::Choice;
@@ -15,6 +33,10 @@ impl Desktop {
             Choice::Settings => self.open_settings()?,
             Choice::Hide => {
                 self.hidden = !self.hidden;
+                self.apply_visibility()?;
+            }
+            Choice::HideNotch => {
+                self.notch_away = Some(Instant::now() + NOTCH_AWAY);
                 self.apply_visibility()?;
             }
             Choice::Restart | Choice::Quit => {

@@ -1430,6 +1430,8 @@ struct Desktop {
     tray: Option<crate::tray::Tray>,
     /// The tray menu put the dock and notch away until it shows them (or a show command) again.
     hidden: bool,
+    /// The tray menu put the notch away until this moment (a show command ends it early).
+    notch_away: Option<Instant>,
     /// The hidden window the workers' wakes and the Caps Lock hotkey go to, so a message box or menu loop dispatches them
     /// instead of dropping them (`native_window::post_wake`); it also takes the shell hook.
     wake: NativeWindow,
@@ -1650,6 +1652,7 @@ impl Desktop {
             shell_hook: 0,
             tray,
             hidden: false,
+            notch_away: None,
             wake,
             pins: Pins::from_store(&store),
             shelf: ShelfView {
@@ -3572,6 +3575,7 @@ impl Desktop {
             self.request_topology();
             // A dock or notch auto-hidden behind a window (or put away by its hotkey or the tray) comes back for a while.
             self.hidden = false;
+            self.notch_away = None;
             let now = Instant::now();
             if command == Command::ShowDock {
                 self.dock_away = false;
@@ -3910,9 +3914,10 @@ impl Desktop {
                     }
                     // An open notch stays up while a window slides under it.
                     SurfaceKind::Notch => {
-                        self.tuck_notch.shown(&surface.monitor)
-                            || surface.motion.target() > 0.0
-                            || held
+                        self.notch_away.is_none()
+                            && (self.tuck_notch.shown(&surface.monitor)
+                                || surface.motion.target() > 0.0
+                                || held)
                     }
                 };
             if visible && !surface.visible {
@@ -4164,6 +4169,7 @@ impl Desktop {
             .min(preview_wait)
             .min(native_wait)
             .min(self.refresh_raise())
+            .min(self.refresh_notch_away())
             .min(hover_wait)
             .min(self.refresh_levels())
             .min(self.refresh_eyes())

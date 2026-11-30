@@ -31,12 +31,13 @@ static RESTART: AtomicBool = AtomicBool::new(false);
 pub enum Choice {
     Settings,
     Hide,
+    HideNotch,
     Restart,
     Quit,
 }
 
 /// The menu's rows, top to bottom; `hidden` names the visibility row for what it will do.
-fn rows(hidden: bool) -> [(Choice, &'static str); 4] {
+fn rows(hidden: bool) -> [(Choice, &'static str); 5] {
     [
         (Choice::Settings, "Settings"),
         (
@@ -47,6 +48,7 @@ fn rows(hidden: bool) -> [(Choice, &'static str); 4] {
                 "Hide dock and notch"
             },
         ),
+        (Choice::HideNotch, "Hide notch for 30 seconds"),
         (Choice::Restart, "Restart ROQA"),
         (Choice::Quit, "Quit ROQA"),
     ]
@@ -170,6 +172,7 @@ mod tests {
         assert!(!wants_menu(LPARAM(0x0202))); // left button up
         assert_eq!(rows(false)[1].1, "Hide dock and notch");
         assert_eq!(rows(true)[1].1, "Show dock and notch");
-        assert_eq!(rows(false).map(|row| row.0)[3], Choice::Quit);
+        assert_eq!(rows(false).map(|row| row.0)[4], Choice::Quit);
+        assert_eq!(rows(false)[2].0, Choice::HideNotch);
     }
 }
