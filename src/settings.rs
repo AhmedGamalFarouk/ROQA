@@ -167,8 +167,8 @@ impl Default for Settings {
             limits_agy: false,
             limits_group: 0,
             hide_fullscreen: true,
-            dock_hide: true,
-            notch_hide: true,
+            dock_hide: false,
+            notch_hide: false,
             reveal_delay: 0,
             hide_delay: 0,
             dock_left: false,
@@ -870,6 +870,7 @@ mod tests {
     fn the_new_settings_default_to_todays_behaviour_and_round_trip() {
         let d = Settings::default();
         assert!(d.hide_fullscreen && d.reminder_sounds && !d.open_click && !d.anim_fast);
+        assert!(!d.dock_hide && !d.notch_hide);
         assert!(d.caps_pill && d.hide_taskbar, "both switches start on");
         assert_eq!((d.reveal_delay, d.hide_delay), (0, 0));
         let mut delays = Settings::default();
@@ -1213,8 +1214,8 @@ mod tests {
             limits_agy: true,
             limits_group: 1,
             hide_fullscreen: false,
-            dock_hide: false,
-            notch_hide: false,
+            dock_hide: true,
+            notch_hide: true,
             reveal_delay: 2,
             hide_delay: 1,
             dock_left: true,
