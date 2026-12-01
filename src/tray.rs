@@ -12,8 +12,8 @@ use windows::Win32::{
         WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, HICON,
             MF_SEPARATOR, MF_STRING, PostMessageW, SetForegroundWindow, TPM_NONOTIFY,
-            TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_NULL,
-            WM_RBUTTONUP,
+            TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP,
+            WM_NULL, WM_RBUTTONUP,
         },
     },
 };
@@ -23,6 +23,8 @@ use windows::core::{HSTRING, PCWSTR, w};
 pub const CALLBACK: u32 = WM_APP + 122;
 /// Posted by the window procedure on a right-click, so the host loop opens the menu.
 pub const MENU: u32 = WM_APP + 123;
+/// Posted on a left-click, so the host loop brings back a hidden dock and notch.
+pub const SHOW: u32 = WM_APP + 124;
 
 /// Set by Restart: `main` starts a new ROQA once this one has ended and let go of its instance lock.
 static RESTART: AtomicBool = AtomicBool::new(false);
@@ -57,6 +59,11 @@ fn rows(hidden: bool) -> [(Choice, &'static str); 5] {
 /// Whether a shell callback is a right-click (or the keyboard's menu key) on the icon.
 pub fn wants_menu(lparam: LPARAM) -> bool {
     matches!(lparam.0 as u32 & 0xFFFF, WM_RBUTTONUP | WM_CONTEXTMENU)
+}
+
+/// Whether a shell callback is a left-click on the icon.
+pub fn wants_show(lparam: LPARAM) -> bool {
+    lparam.0 as u32 & 0xFFFF == WM_LBUTTONUP
 }
 
 pub struct Tray {
@@ -169,7 +176,9 @@ mod tests {
     fn right_click_and_menu_key_open_the_menu_and_the_hide_row_names_its_action() {
         assert!(wants_menu(LPARAM(WM_RBUTTONUP as isize)));
         assert!(wants_menu(LPARAM(WM_CONTEXTMENU as isize | 1 << 16)));
-        assert!(!wants_menu(LPARAM(0x0202))); // left button up
+        assert!(!wants_menu(LPARAM(WM_LBUTTONUP as isize)));
+        assert!(wants_show(LPARAM(WM_LBUTTONUP as isize)));
+        assert!(!wants_show(LPARAM(WM_RBUTTONUP as isize)));
         assert_eq!(rows(false)[1].1, "Hide dock and notch");
         assert_eq!(rows(true)[1].1, "Show dock and notch");
         assert_eq!(rows(false).map(|row| row.0)[4], Choice::Quit);

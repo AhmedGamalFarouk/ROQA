@@ -23,6 +23,34 @@ impl Desktop {
             None => INFINITE,
         }
     }
+    /// A left-click on the tray icon brings back a hidden dock and notch; visible ones ignore it.
+    pub(super) fn tray_show(&mut self) {
+        let away = self.hidden
+            || self.dock_away
+            || self.notch_away.is_some()
+            || self.surfaces.iter().any(|surface| {
+                !surface.visible
+                    && !self
+                        .fullscreen
+                        .iter()
+                        .any(|(_, device)| device == &surface.monitor)
+            });
+        if !away {
+            return;
+        }
+        self.hidden = false;
+        self.dock_away = false;
+        self.notch_away = None;
+        let now = Instant::now();
+        self.tuck.reveal(now, SHOW_COMMAND);
+        self.tuck_notch.reveal(now, SHOW_COMMAND);
+        let shown = self.apply_visibility();
+        self.recover(shown, "Tray");
+        if !self.welcomed && self.fullscreen.is_empty() {
+            self.welcomed = true;
+            self.show_notice("Welcome back.".into(), now);
+        }
+    }
     /// Shows the tray icon's menu and does what was picked.
     pub(super) fn tray_menu(&mut self) -> Result<()> {
         use crate::tray::Choice;

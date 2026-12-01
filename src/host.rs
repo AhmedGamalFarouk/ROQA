@@ -1432,6 +1432,8 @@ struct Desktop {
     hidden: bool,
     /// The tray menu put the notch away until this moment (a show command ends it early).
     notch_away: Option<Instant>,
+    /// "Welcome back." has shown once this run.
+    welcomed: bool,
     /// The hidden window the workers' wakes and the Caps Lock hotkey go to, so a message box or menu loop dispatches them
     /// instead of dropping them (`native_window::post_wake`); it also takes the shell hook.
     wake: NativeWindow,
@@ -1653,6 +1655,7 @@ impl Desktop {
             tray,
             hidden: false,
             notch_away: None,
+            welcomed: false,
             wake,
             pins: Pins::from_store(&store),
             shelf: ShelfView {
@@ -4474,6 +4477,10 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             }
             if message.message == toast::SHOWN || message.message == keys::LOOK {
                 continue; // only wakes: `read_wakes` reads the line and the flag
+            }
+            if message.message == crate::tray::SHOW {
+                desktop.tray_show();
+                continue;
             }
             if message.message == crate::tray::MENU {
                 let picked = desktop.tray_menu();

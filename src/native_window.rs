@@ -918,6 +918,8 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
             // The shell may send this past the host loop: post it there, where the menu can reach the host.
             if crate::tray::wants_menu(lparam) {
                 let _ = PostMessageW(Some(hwnd), crate::tray::MENU, WPARAM(0), LPARAM(0));
+            } else if crate::tray::wants_show(lparam) {
+                let _ = PostMessageW(Some(hwnd), crate::tray::SHOW, WPARAM(0), LPARAM(0));
             }
             return LRESULT(0);
         }
