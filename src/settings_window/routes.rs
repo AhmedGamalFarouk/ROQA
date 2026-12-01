@@ -384,6 +384,7 @@ pub(super) const PAGES: &[Page] = &[
                     r(TAB + 2, C, "Prayer tab", ""),
                     r(TAB + 3, C, "Timer tab", ""),
                     r(TAB + 4, C, "Shelf tab", ""),
+                    r(TAB + 6, C, "Today tab", ""),
                 ],
             },
             Card {
@@ -803,6 +804,7 @@ mod tests {
                         CLIP, SHELF,
                     ],
                     range(TAB, 5),
+                    vec![TAB + 6],
                     vec![PAGE_PICK, PAGE_EARLIER, PAGE_LATER],
                     vec![NETU, DISKD, WEEK1, LOWAT, PILLLOW],
                 ]),
@@ -878,8 +880,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 131 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 131);
+        // The map covers all 132 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 132);
     }
 
     #[test]

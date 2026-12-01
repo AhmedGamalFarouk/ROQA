@@ -52,8 +52,6 @@ pub const BODY_Y: f32 = 38.0;
 const GUTTER: f32 = 8.0;
 const CHIP_H: f32 = 24.0;
 pub const TILE_RADIUS: f32 = 14.0;
-/// The 420 wide page (Widgets).
-const WIDE_W: f32 = 420.0;
 /// The notch HWND never moves or resizes: the media panel and ears plus room for the open
 /// overshoot and the soft shadow, keeping the plain panel's 40 DIP of side and 44 DIP of bottom
 /// shadow room. The height fits a tall page, its notice footer and the rail at open overshoot.
@@ -61,15 +59,9 @@ pub const NOTCH_WINDOW: (i32, i32) = (440, 256);
 /// Pointer slop around the drawn body that still counts as hovering it.
 const NOTCH_HOVER_SLOP: f32 = 4.0;
 
-/// A page that needs a taller panel than the plain 80 DIP (Widgets, the reminder list): its height in DIPs, 0 for none. Set by
+/// A page that needs a taller panel than the plain 80 DIP (the reminder list): its height in DIPs, 0 for none. Set by
 /// the host before each paint, like the pill size, so drawing and hit tests agree.
 static PAGE_HEIGHT: AtomicU16 = AtomicU16::new(0);
-/// The Widgets page's heights: one row of tiles, or two rows of compact ones. Both are 420 wide.
-const WIDGETS_PAGE: u16 = 140;
-const WIDGETS_TALL: u16 = 164;
-fn wide_page() -> bool {
-    matches!(PAGE_HEIGHT.load(Relaxed), WIDGETS_PAGE | WIDGETS_TALL)
-}
 pub fn set_page_height(dips: u16) {
     PAGE_HEIGHT.store(dips, Relaxed);
 }
@@ -147,14 +139,12 @@ fn tall(shape: NotchShape, notice_row: bool) -> NotchShape {
         } else {
             shape.height + MEDIA_NOTICE_ROOM * shown + ask_room(shown)
         },
-        width: if wide_page() {
-            WIDE_W
-        } else if page > 0.0 {
+        width: if page > 0.0 {
             MEDIA_EXPANDED.width
         } else {
             shape.width
         },
-        ears: if wide_page() { 10.0 } else { shape.ears },
+        ears: shape.ears,
         radius: shape.radius,
     }
 }
@@ -197,11 +187,7 @@ pub fn notch_shape_with_notice(progress: f32, media: bool, compact: bool) -> Not
         from
     };
     NotchShape {
-        width: lerp(from.width, to.width, progress).min(if wide_page() {
-            WIDE_W
-        } else {
-            f32::MAX
-        }),
+        width: lerp(from.width, to.width, progress),
         height: lerp(from.height, to.height, progress),
         radius: lerp(from.radius, to.radius, settled),
         ears: lerp(from.ears, to.ears, settled),
@@ -502,6 +488,26 @@ pub fn days_button_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i3
     on_slot(target, window, dpi, progress, media, at.0, at.1)
 }
 
+/// The Today page's three tiles (water, the date, the system) in DIPs from the body's corner: 104 x 76 on the page
+/// grid with the 8 gutter, and the water tile's `+1` capsule at its bottom right.
+pub const TODAY_TILES: [(f32, f32, f32, f32); 3] = [
+    (PAD, BODY_Y, 104.0, 76.0),
+    (PAD + 112.0, BODY_Y, 104.0, 76.0),
+    (PAD + 224.0, BODY_Y, 104.0, 76.0),
+];
+pub const TODAY_PLUS: (f32, f32, f32, f32) = (
+    PAD + 104.0 - 8.0 - 38.0,
+    BODY_Y + 76.0 - 8.0 - 22.0,
+    38.0,
+    22.0,
+);
+/// Whether a window point is on the Today page's `+1` capsule (2 DIPs of slack); false closed.
+pub fn today_plus_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
+    let (x, y, w, h) = TODAY_PLUS;
+    let target = scaled_bounds((x - 2.0, y - 2.0, w + 4.0, h + 4.0), dpi);
+    on_slot(target, window, dpi, progress, media, at.0, at.1)
+}
+
 /// The header row's action slot, centred on the header's middle line and ending 8 before the clock. Ends at y 29.
 #[cfg(test)]
 const ACTION: (f32, f32, f32, f32) = (240.0, 9.0, 72.0, 20.0);
@@ -704,13 +710,9 @@ pub fn page_title(dpi: u32) -> Bounds {
 pub fn page_value(dpi: u32) -> Bounds {
     scaled_bounds(PAGE_VALUE, dpi)
 }
-/// The panel's width on the current page (the 420 wide Widgets page, else the plain 360).
+/// The panel's width: the plain 360.
 fn panel_width() -> f32 {
-    if wide_page() {
-        WIDE_W
-    } else {
-        NOTCH_EXPANDED.width
-    }
+    NOTCH_EXPANDED.width
 }
 /// The empty shelf's dashed drop zone, the whole content width; it is the add slot's hit box too.
 pub fn shelf_zone(dpi: u32) -> Bounds {
@@ -1981,11 +1983,27 @@ mod tests {
     }
 
     #[test]
+    fn the_today_tiles_sit_on_the_page_grid_with_the_plus_inside_the_water_tile() {
+        let [water, date, system] = TODAY_TILES;
+        assert_eq!(water.0, PAD);
+        assert_eq!(water.0 + water.2 + GUTTER, date.0);
+        assert_eq!(date.0 + date.2 + GUTTER, system.0);
+        assert_eq!(system.0 + system.2, NOTCH_EXPANDED.width - PAD);
+        assert!(water.1 + water.3 < NOTCH_EXPANDED.height);
+        let plus = TODAY_PLUS;
+        assert!(plus.0 >= water.0 && plus.0 + plus.2 <= water.0 + water.2);
+        assert!(plus.1 >= water.1 && plus.1 + plus.3 <= water.1 + water.3);
+    }
+
+    /// A page taller than the plain panel, as the reminder list makes one.
+    const TALL_PAGE: u16 = 164;
+
+    #[test]
     fn notices_stay_inside_the_right_margin() {
         for (media, page, width) in [
             (false, 0, NOTCH_EXPANDED.width),
             (true, 0, MEDIA_EXPANDED.width),
-            (true, WIDGETS_TALL, MEDIA_EXPANDED.width),
+            (true, TALL_PAGE, MEDIA_EXPANDED.width),
         ] {
             for dpi in [96, 120, 144, 192, 240] {
                 let notice = notice_slot(media, page, false, false, dpi);
@@ -2121,7 +2139,7 @@ mod tests {
             for (media, page, room, body) in [
                 (false, 0, NOTICE_ROOM, NOTCH_EXPANDED.height),
                 (true, 0, MEDIA_NOTICE_ROOM, MEDIA_EXPANDED.height),
-                (true, WIDGETS_TALL, NOTICE_ROOM, f32::from(WIDGETS_TALL)),
+                (true, TALL_PAGE, NOTICE_ROOM, f32::from(TALL_PAGE)),
             ] {
                 let (one, two) = (
                     notice_slot(media, page, false, false, dpi),
@@ -2211,7 +2229,7 @@ mod tests {
 
     #[test]
     fn a_tall_page_gets_its_notice_row_under_its_content_inside_the_grown_panel() {
-        let page = WIDGETS_TALL;
+        let page = TALL_PAGE;
         let notice = notice_slot(true, page, false, false, 96);
         // 10 above the grown panel's bottom.
         assert_eq!(notice.y, i32::from(page) - 8);
@@ -2659,7 +2677,7 @@ mod tests {
 
     #[test]
     fn the_header_row_is_one_grid_with_no_overlap_on_every_page_width() {
-        for width in [NOTCH_EXPANDED.width, WIDE_W] {
+        for width in [NOTCH_EXPANDED.width] {
             let rects = header_rects(width);
             for (a, first) in rects.iter().enumerate() {
                 // Inside the panel's margins and above the content.

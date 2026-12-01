@@ -53,6 +53,8 @@ fn page_order_picker_never_edits_and_move_keeps_the_selected_identity() {
     assert_eq!(next.page_order[3], crate::tabs::Tab::Shelf);
     assert_eq!(window.extras.selected, Some(crate::tabs::Tab::Shelf));
     assert_eq!(chosen_row(window.h(PAGE_PICK)), Some(3));
+    // Shelf goes later twice: past Today, to the end of the six pages.
+    window.extra_click(PAGE_LATER).unwrap();
     window.extra_click(PAGE_LATER).unwrap();
     // SAFETY: scalar query on a live hidden test control.
     assert!(

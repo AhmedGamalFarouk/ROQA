@@ -65,6 +65,17 @@ pub enum Icon {
     Storm,
 }
 impl Icon {
+    /// Every picture, in discriminant order (a popup's hours carry the index).
+    pub const ALL: [Icon; 8] = [
+        Icon::Clear,
+        Icon::PartlyCloudy,
+        Icon::Cloud,
+        Icon::Fog,
+        Icon::Drizzle,
+        Icon::Rain,
+        Icon::Snow,
+        Icon::Storm,
+    ];
     /// The WMO weather interpretation code as one of eight pictures.
     pub fn from_wmo(code: u8) -> Icon {
         match code {

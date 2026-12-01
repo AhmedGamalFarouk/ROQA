@@ -11,19 +11,21 @@ pub enum Tab {
     Shelf,
     /// Plan-limit percentages for Claude, Codex and Antigravity; off until the user switches it on.
     Limits,
+    /// The Today page: water, the date and the system, three tiles on the plain panel.
     Widgets,
 }
 
 /// One user switch per tab, in `Tab::ALL` order.
 pub type Flags = [bool; 7];
 /// Presentation order only; flags and Tab::ALL keep stable identities.
-pub type Order = [Tab; 5];
+pub type Order = [Tab; 6];
 pub const DEFAULT_ORDER: Order = [
     Tab::Media,
     Tab::Weather,
     Tab::Prayer,
     Tab::Timer,
     Tab::Shelf,
+    Tab::Widgets,
 ];
 pub fn normalize_order(text: &str) -> Order {
     let mut result = DEFAULT_ORDER;
@@ -76,19 +78,19 @@ impl Tab {
         Tab::Widgets,
     ];
     /// Every tab is on by default except Limits, which reads other tools' files and runs nothing until asked.
-    pub const DEFAULT: Flags = [true, true, true, true, true, false, false];
+    pub const DEFAULT: Flags = [true, true, true, true, true, false, true];
 
     /// Every tab but Limits shows in the notch, hidden only by its Settings switch. Limits lives in the dock
     /// now; its switch shows the dock button.
     pub fn available(self) -> bool {
-        !matches!(self, Tab::Limits | Tab::Widgets)
+        self != Tab::Limits
     }
     pub fn index(self) -> usize {
         self as usize
     }
     pub fn name(self) -> &'static str {
         [
-            "Media", "Weather", "Prayer", "Timer", "Shelf", "Limits", "Widgets",
+            "Media", "Weather", "Prayer", "Timer", "Shelf", "Limits", "Today",
         ][self.index()]
     }
     /// The store key suffix: `tab<key>=0|1`.
@@ -245,7 +247,8 @@ mod tests {
                 Tab::Weather,
                 Tab::Shelf,
                 Tab::Timer,
-                Tab::Prayer
+                Tab::Prayer,
+                Tab::Widgets
             ]
         );
         let tabs = Tabs {
@@ -256,7 +259,7 @@ mod tests {
         assert_eq!(tabs.active(true), Some(Tab::Shelf));
         assert_eq!(
             tabs.visible().as_slice(),
-            &[Tab::Media, Tab::Shelf, Tab::Prayer]
+            &[Tab::Media, Tab::Shelf, Tab::Prayer, Tab::Widgets]
         );
         flags[Tab::Weather.index()] = true;
         assert_eq!(
@@ -275,7 +278,7 @@ mod tests {
         }
         let mut order = DEFAULT_ORDER;
         assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Media, false));
-        assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Shelf, true));
+        assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Widgets, true));
     }
     #[test]
     fn malformed_local_order_keeps_first_occurrences_and_completes_default_identities() {
@@ -285,6 +288,7 @@ mod tests {
             [
                 Tab::Shelf,
                 Tab::Timer,
+                Tab::Widgets,
                 Tab::Media,
                 Tab::Weather,
                 Tab::Prayer
@@ -364,14 +368,15 @@ mod tests {
                 Tab::Weather,
                 Tab::Prayer,
                 Tab::Timer,
-                Tab::Shelf
+                Tab::Shelf,
+                Tab::Widgets
             ]
         );
         assert!(
             Tab::Weather.available()
                 && Tab::Prayer.available()
                 && !Tab::Limits.available()
-                && !Tab::Widgets.available()
+                && Tab::Widgets.available()
         );
         assert_eq!(
             Visible::new([false, true, true, true, true, false, false]).as_slice(),

@@ -46,6 +46,8 @@ pub struct ListRow<'a> {
     pub qr: bool,
     /// A right-aligned value after the name (a moon date row).
     pub value: Option<&'a str>,
+    /// A widget card's block (the item itself): `name` holds its text, and `graphics::card` draws it.
+    pub card: Option<crate::dock_menu::Item>,
     pub rect: Bounds,
 }
 

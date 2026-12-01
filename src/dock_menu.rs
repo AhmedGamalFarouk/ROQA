@@ -15,6 +15,7 @@ use crate::{
     theme::Palette,
     window_model::{Identity, WindowKey},
 };
+mod card;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::{
@@ -61,6 +62,27 @@ pub enum Item {
     Pair,
     CalendarWeek(Option<u8>),
     Widget(WidgetAction),
+    /// A widget card's header: its title and right-hand caption, "title\tcaption" in `Spec::titles`.
+    Head,
+    /// A card's line of voice (`Spec::titles`).
+    Note,
+    /// The Weather card's hero: the sky picture; "29°\tPlace\tCondition" in `Spec::titles`.
+    Hero(crate::weather::Icon),
+    /// The Weather card's forecast band: one "label\ttemp\ticon" line per hour in `Spec::titles`, `icon` an
+    /// index into `Icon::ALL`.
+    Hours,
+    /// The Water card's glasses drunk and daily goal: a pip per glass, a bar past twelve.
+    Pips(u8, u8),
+    /// The Timer card's ring: elapsed thousandths and whether it is paused; the time is in `Spec::titles`.
+    Ring(u16, bool),
+    /// The Prayer card's day line: the sun's place in thousandths.
+    Sun(u16),
+    /// A Prayer card row, 0 passed, 1 next, 2 later; "name\ttime" in `Spec::titles`.
+    Slot(u8),
+    /// The Calendar card's month bar (its title in `Spec::titles`), and whether it shows a month but today's.
+    Month(bool),
+    /// A System card meter: its used percent, `None` while there is none; "label\tvalue" in `Spec::titles`.
+    Meter(Option<u8>),
     /// A slider row of the volume and brightness popups: its level in percent and whether it is muted; its name
     /// is in `Spec::titles`.
     Level(u8, bool),
@@ -100,6 +122,7 @@ pub enum Item {
 pub enum WidgetAction {
     MonthBack,
     MonthNext,
+    MonthToday,
     WaterAdd,
     WaterRemove,
     TimerPause,
@@ -184,6 +207,16 @@ impl Item {
             | Item::Pair
             | Item::CalendarWeek(_)
             | Item::Widget(_)
+            | Item::Head
+            | Item::Note
+            | Item::Hero(_)
+            | Item::Hours
+            | Item::Pips(..)
+            | Item::Ring(..)
+            | Item::Sun(_)
+            | Item::Slot(_)
+            | Item::Month(_)
+            | Item::Meter(_)
             | Item::Level(..)
             | Item::Device(..) => "",
             Item::NewInstance => "New instance",
@@ -429,6 +462,19 @@ fn row_label<'a>(items: &'a [Item], titles: &'a [String], index: usize) -> &'a s
         .map_or_else(|| items[index].label(), String::as_str)
 }
 
+/// What a press at window column `x` on the Calendar card's month bar does: the arrow capsules at its ends step a
+/// month, the `Today` capsule (while another month shows) and the title go back to this one. The bar is `rect`.
+fn month_click(rect: Bounds, x: i32, browsing: bool, dpi: u32) -> Option<WidgetAction> {
+    let arrow = dock::px(card::ARROW, dpi);
+    if x < rect.x + arrow {
+        Some(WidgetAction::MonthBack)
+    } else if x >= rect.x + rect.width - arrow {
+        Some(WidgetAction::MonthNext)
+    } else {
+        browsing.then_some(WidgetAction::MonthToday)
+    }
+}
+
 fn point(lparam: windows::Win32::Foundation::LPARAM) -> (i32, i32) {
     (
         i32::from((lparam.0 & 0xffff) as u16 as i16),
@@ -449,11 +495,20 @@ fn hero(items: &[Item], dpi: u32) -> i32 {
     }
 }
 
-fn visible_rows(dpi: u32, work: Bounds, count: usize) -> usize {
-    count.min(((work.height - dock::px(48, dpi)) / dock::px(34, dpi)).max(1) as usize)
+fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
+    if card::is_card(items) {
+        return items.len(); // a card never scrolls
+    }
+    items
+        .len()
+        .min(((work.height - dock::px(48, dpi)) / dock::px(34, dpi)).max(1) as usize)
 }
 
 fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds, usize) {
+    if card::is_card(items) {
+        let (size, panel, _) = card::layout(dpi, items);
+        return (size, panel, 0);
+    }
     let (mut size, mut panel) = list_layout(dpi, visible);
     let quick = matches!(
         items.first(),
@@ -512,7 +567,7 @@ impl Menu {
     }
     fn create(graphics: &Graphics, palette: Palette, spec: Spec, hover: bool) -> Result<Self> {
         let dpi = spec.dpi;
-        let visible_rows = visible_rows(dpi, spec.work, spec.items.len());
+        let visible_rows = visible_rows(dpi, spec.work, &spec.items);
         let (mut size, _, _) = popup_layout(dpi, visible_rows, &spec.items);
         if hover && spec.items == [Item::Label] && !spec.app.is_empty() {
             size.0 = crate::graphics::dock_label_width(&spec.app, dpi)? + dock::px(6, dpi);
@@ -613,7 +668,7 @@ impl Menu {
         self.items = items;
         self.titles = titles;
         self.icons = icons;
-        self.visible_rows = visible_rows(self.dpi, self.work, self.items.len());
+        self.visible_rows = visible_rows(self.dpi, self.work, &self.items);
         let (size, _, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
         let (x, dock, below) = self.anchor;
         let bounds = match below {
@@ -761,6 +816,7 @@ impl Menu {
         let (_, mut panel, grid) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
         let hero = hero(&self.items, self.dpi);
+        let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let rows: Vec<ListRow> = self
             .items
             .iter()
@@ -772,9 +828,12 @@ impl Menu {
                     self.items[index],
                     row_label(&self.items, &self.titles, index),
                 ) {
-                    (Item::Pair, text) => text.split_once('\t').map_or(text, |(label, _)| label),
+                    (Item::Pair, text) if cards.is_none() => {
+                        text.split_once('\t').map_or(text, |(label, _)| label)
+                    }
                     (_, text) => text,
                 },
+                card: cards.is_some().then_some(self.items[index]),
                 quick: match self.items[index] {
                     Item::QuickTile(action, on, details) => Some((action, on, details)),
                     _ => None,
@@ -799,7 +858,7 @@ impl Menu {
                     _ => None,
                 },
                 qr: self.items[index] == Item::Qr,
-                value: (self.items[index] == Item::Pair)
+                value: (self.items[index] == Item::Pair && cards.is_none())
                     .then(|| {
                         self.titles
                             .get(index)?
@@ -807,10 +866,14 @@ impl Menu {
                             .map(|(_, date)| date)
                     })
                     .flatten(),
-                rect: popup_row(self.dpi, panel, index - self.offset, grid, hero),
+                rect: match &cards {
+                    Some(rects) => rects[index],
+                    None => popup_row(self.dpi, panel, index - self.offset, grid, hero),
+                },
             })
             .collect();
         self.canvas.paint_list(&ListScene {
+            card: cards.is_some(),
             reveal: self.reveal.value(now),
             dpi: self.dpi,
             panel,
@@ -844,11 +907,15 @@ impl Menu {
         let (_, mut panel, grid) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
         let extra = hero(&self.items, self.dpi);
+        let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let at = |message: &MSG| {
             let (x, y) = point(message.lParam);
             (0..self.visible_rows)
                 .find(|&index| {
-                    let row = popup_row(self.dpi, panel, index, grid, extra);
+                    let row = match &cards {
+                        Some(rects) => rects[index],
+                        None => popup_row(self.dpi, panel, index, grid, extra),
+                    };
                     (row.x..row.x + row.width).contains(&x)
                         && (row.y..row.y + row.height).contains(&y)
                 })
@@ -905,16 +972,18 @@ impl Menu {
             }
             WM_MOUSEMOVE => {
                 self.selected = at(message).filter(|&row| {
-                    !matches!(
-                        self.items[row],
-                        Item::Label
-                            | Item::Battery
-                            | Item::Limit(_)
-                            | Item::Moon(..)
-                            | Item::Qr
-                            | Item::Pair
-                            | Item::CalendarWeek(_)
-                    )
+                    !card::inert(self.items[row])
+                        && !matches!(
+                            self.items[row],
+                            Item::Label
+                                | Item::Battery
+                                | Item::Limit(_)
+                                | Item::Moon(..)
+                                | Item::Qr
+                                | Item::Pair
+                                | Item::CalendarWeek(_)
+                                | Item::Month(_)
+                        )
                 });
                 if self.hover_popup {
                     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -950,16 +1019,29 @@ impl Menu {
                         };
                         return Event::Choose(Item::Quick(action));
                     }
-                    if matches!(
-                        self.items[row],
-                        Item::Battery
-                            | Item::Limit(_)
-                            | Item::Moon(..)
-                            | Item::Qr
-                            | Item::Pair
-                            | Item::CalendarWeek(_)
-                            | Item::Level(..)
-                    ) {
+                    if let (Item::Month(browsing), Some(rects)) = (self.items[row], &cards) {
+                        return month_click(
+                            rects[row],
+                            point(message.lParam).0,
+                            browsing,
+                            self.dpi,
+                        )
+                        .map_or(Event::Consumed, |action| {
+                            Event::Choose(Item::Widget(action))
+                        });
+                    }
+                    if card::inert(self.items[row])
+                        || matches!(
+                            self.items[row],
+                            Item::Battery
+                                | Item::Limit(_)
+                                | Item::Moon(..)
+                                | Item::Qr
+                                | Item::Pair
+                                | Item::CalendarWeek(_)
+                                | Item::Level(..)
+                        )
+                    {
                         Event::Consumed
                     } else {
                         Event::Choose(self.items[row])
@@ -1256,7 +1338,8 @@ mod tests {
                 width: 1920,
                 height: 1080,
             };
-            let count = visible_rows(dpi, work, crate::pins::MAX_PINS + 1);
+            let files = vec![Item::Label; crate::pins::MAX_PINS + 1];
+            let count = visible_rows(dpi, work, &files);
             let (size, _) = list_layout(dpi, count);
             assert!(count > 0 && count <= crate::pins::MAX_PINS + 1);
             assert!(size.1 <= work.height);

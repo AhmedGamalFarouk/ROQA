@@ -1,14 +1,18 @@
 use super::*;
-use crate::widgets;
+use crate::{weather::Icon, widgets};
 
 impl Desktop {
     pub(super) fn refresh_stats(&mut self) -> u32 {
         let answer = widgets::system_answer();
-        let Some(opened) = self
-            .pages
-            .system_opened
-            .filter(|_| self.widget_popup_is(Button::System))
-        else {
+        // Sampled only while somebody looks: the System popup, or the open notch on the Today page.
+        let popup = self.widget_popup_is(Button::System);
+        let wanted =
+            popup || (self.page() == Tab::Widgets && self.surfaces.iter().any(Surface::expanded));
+        if wanted && self.pages.system_opened.is_none() {
+            self.pages.system = Default::default();
+            self.pages.system_opened = Some(Instant::now());
+        }
+        let Some(opened) = self.pages.system_opened.filter(|_| wanted) else {
             self.pages.system_opened = None;
             return INFINITE;
         };
@@ -16,7 +20,9 @@ impl Desktop {
             && opened == request
         {
             self.pages.system = sample;
-            self.refresh_widget_popup(Button::System);
+            if popup {
+                self.refresh_widget_popup(Button::System);
+            }
         }
         let now = Instant::now();
         let counters = self.pages.system.counters;
@@ -27,6 +33,37 @@ impl Desktop {
             INFINITE
         } else {
             widgets::STATS_STEP.as_millis() as u32
+        }
+    }
+
+    /// The Today page's readings: the glasses, the date and the System meters from the last sample. Built only
+    /// while that page shows; a change repaints the notch.
+    pub(super) fn refresh_today(&mut self) {
+        if self.page() != Tab::Widgets {
+            return;
+        }
+        let date = prayer_os::local_now().ymd;
+        let weekday = (prayer_tab::day_number(date) + 4).rem_euclid(7) as usize;
+        let system = &self.pages.system;
+        let percent = |usage: &Option<widgets::Usage>| {
+            usage.as_ref().map(|usage| usage.percent.min(100) as u8)
+        };
+        let today = crate::graphics::Today {
+            drank: self.water_today(),
+            goal: self.settings.water_cfg[0],
+            day: date.2 as u8,
+            weekday: prayer_tab::DAYS[weekday],
+            month: widgets::MONTHS[date.1 as usize - 1],
+            hijri: self.pages.hijri.clone(),
+            meters: [
+                system.counters.cpu.map(|cpu| cpu.min(100) as u8),
+                percent(&system.memory),
+                percent(&system.disk),
+            ],
+        };
+        if self.pages.today != today {
+            self.pages.today = today;
+            self.request_notches(Repaint::Full, |_| true);
         }
     }
 
@@ -209,6 +246,9 @@ impl Desktop {
     }
 
     fn refresh_widget_popup(&mut self, button: Button) {
+        if !self.widget_popup_is(button) {
+            return;
+        }
         let (items, titles) = self.widget_rows(button);
         if let Some(popup) = &mut self.hover_popup {
             let _ = popup.update_rows(items, titles);
@@ -220,32 +260,65 @@ impl Desktop {
         match button {
             Button::Weather => {
                 let weather = &self.pages.weather;
-                rows.push((
-                    Item::Label,
-                    weather.message.map_or_else(
-                        || format!("{}  {}", weather.temp, weather.cond),
-                        str::to_owned,
-                    ),
-                ));
-                rows.extend(
-                    weather
+                if let Some(message) = weather.message {
+                    rows.push((Item::Head, "Weather\t".into()));
+                    rows.push((Item::Note, message.to_owned()));
+                } else {
+                    rows.push((
+                        Item::Hero(weather.icon),
+                        format!("{}\t{}\t{}", weather.temp, weather.title, weather.cond),
+                    ));
+                    let local = prayer_os::local_now();
+                    let line = self.weather.report.as_ref().and_then(|report| {
+                        weather_line(
+                            crate::weather::rain_soon(
+                                report,
+                                (local.secs / 3600) as u8,
+                                (local.secs / 60 % 60) as u8,
+                            ),
+                            weather.icon,
+                            (i32::from(report.tenths) + 5).div_euclid(10),
+                        )
+                    });
+                    rows.extend(line.map(|line| (Item::Note, line)));
+                    let hours = weather
                         .hours
                         .iter()
-                        .take(3)
-                        .map(|hour| (Item::Pair, format!("{}\t{}", hour.label, hour.temp))),
-                );
+                        .take(4)
+                        .map(|hour| {
+                            let picture = Icon::ALL.iter().position(|&icon| icon == hour.icon);
+                            format!("{}\t{}\t{}", hour.label, hour.temp, picture.unwrap_or(0))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if !hours.is_empty() {
+                        rows.push((Item::Hours, hours));
+                    }
+                }
             }
             Button::Prayer => {
                 let prayer = &self.pages.prayer;
                 if let Some(message) = prayer.message {
-                    rows.push((Item::Label, message.to_owned()));
+                    rows.push((Item::Head, "Prayer\t".into()));
+                    rows.push((Item::Note, message.to_owned()));
                 } else {
+                    let head = if prayer.secs < 60 {
+                        format!("{} is now.", prayer.next)
+                    } else {
+                        format!("{} {}", prayer.next, prayer.left)
+                    };
+                    rows.push((Item::Head, format!("{head}\t{}", prayer.hijri)));
+                    rows.push((Item::Sun((prayer.sun * 1000.0) as u16), String::new()));
+                    let current = prayer.rows.iter().position(|row| row.current).unwrap_or(4);
                     rows.extend(
                         prayer
                             .rows
                             .iter()
                             .take(5)
-                            .map(|row| (Item::Pair, format!("{}\t{}", row.name, row.time))),
+                            .zip(slot_states(current, prayer.sun))
+                            .map(|(row, state)| {
+                                (Item::Slot(state), format!("{}\t{}", row.name, row.time))
+                            }),
                     );
                 }
             }
@@ -254,7 +327,7 @@ impl Desktop {
                 let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
                 let sunday = self.settings.widgets.week_sunday;
                 rows.push((
-                    Item::Label,
+                    Item::Month((i32::from(year), u32::from(month)) != (today.0, today.1)),
                     format!("{} {year}", widgets::MONTHS[usize::from(month - 1)]),
                 ));
                 rows.push((
@@ -288,25 +361,21 @@ impl Desktop {
                             .join("\t"),
                     ));
                 }
-                rows.push((
-                    Item::Widget(dock_menu::WidgetAction::MonthBack),
-                    "Previous month".into(),
-                ));
-                rows.push((
-                    Item::Widget(dock_menu::WidgetAction::MonthNext),
-                    "Next month".into(),
-                ));
             }
             Button::Water => {
-                let drank = self.water_today();
-                let pct = (u16::from(drank) * 100 / self.settings.water_cfg[0]).min(100) as u8;
-                rows.push((
-                    Item::Limit(pct),
-                    water::text(drank, &self.settings.water_cfg),
-                ));
+                let (drank, goal) = (self.water_today(), self.settings.water_cfg[0]);
+                let done = u16::from(drank) >= goal;
+                let caption = if done {
+                    "Goal reached.".to_owned()
+                } else {
+                    format!("{drank} of {goal}")
+                };
+                rows.push((Item::Head, format!("Water\t{caption}")));
+                rows.push((Item::Pips(drank, goal.min(255) as u8), String::new()));
+                rows.push((Item::Note, water_line(drank, goal).to_owned()));
                 rows.push((
                     Item::Widget(dock_menu::WidgetAction::WaterAdd),
-                    "Add a glass".into(),
+                    if done { "One more" } else { "Add a glass" }.into(),
                 ));
                 if drank > 0 {
                     rows.push((
@@ -324,34 +393,37 @@ impl Desktop {
                 let system = &self.pages.system;
                 let stats = system.counters;
                 let bits = self.settings.widgets.net_bits;
-                let meter = |usage: Option<&widgets::Usage>| {
-                    usage.map_or_else(
-                        || "Not available".to_owned(),
-                        |usage| format!("{}% · {}", usage.percent, usage.detail),
-                    )
+                // Until the second sample the rates are missing; after it a missing source is unavailable.
+                let missing = if stats.cpu.is_none() {
+                    "Measuring."
+                } else {
+                    "Unavailable"
                 };
-                rows.push((
-                    Item::Pair,
-                    format!(
-                        "Processor\t{}",
-                        stats
-                            .cpu
-                            .map_or_else(|| "Measuring".to_owned(), |pct| format!("{pct}%"))
+                let meter = |name: &str, usage: Option<&widgets::Usage>| match usage {
+                    Some(usage) => (
+                        Item::Meter(Some(usage.percent.min(100) as u8)),
+                        format!("{name}\t{}% · {}", usage.percent, usage.detail),
                     ),
-                ));
-                rows.push((
-                    Item::Pair,
-                    format!("Memory\t{}", meter(system.memory.as_ref())),
-                ));
-                rows.push((Item::Pair, format!("Disk\t{}", meter(system.disk.as_ref()))));
+                    None => (Item::Meter(None), format!("{name}\t{missing}")),
+                };
+                rows.push((Item::Head, format!("System\t{}", system_caption(stats.cpu))));
+                rows.push(match stats.cpu {
+                    Some(percent) => (
+                        Item::Meter(Some(percent.min(100) as u8)),
+                        format!("Processor\t{percent}%"),
+                    ),
+                    None => (Item::Meter(None), "Processor\tMeasuring.".into()),
+                });
+                rows.push(meter("Memory", system.memory.as_ref()));
+                rows.push(meter("Disk", system.disk.as_ref()));
                 rows.push((
                     Item::Pair,
                     format!(
                         "Network\t{}",
                         stats.net.map_or_else(
-                            || "Measuring".to_owned(),
+                            || missing.to_owned(),
                             |(down, up)| format!(
-                                "{} / {}",
+                                "Down {}, up {}",
                                 widgets::speed(down, bits),
                                 widgets::speed(up, bits)
                             )
@@ -367,18 +439,36 @@ impl Desktop {
         rows.into_iter().unzip()
     }
 
+    /// What the widgets tell the mascot: the Prayer page is open and the next prayer is under 15 minutes away
+    /// (the adhan mood), and a glass just met the day's goal (happy once, until `water_peek`). Neither opens the notch.
+    pub(super) fn widget_moods(&self, now: Instant) -> (bool, bool) {
+        let prayer = &self.pages.prayer;
+        let near = self.page() == Tab::Prayer
+            && prayer.message.is_none()
+            && !prayer.next.is_empty()
+            && prayer.secs < SOON_SECS;
+        (near, self.pages.water_peek.is_some_and(|end| now < end))
+    }
+
     pub(super) fn press_widget(&mut self, action: dock_menu::WidgetAction) {
         use dock_menu::WidgetAction::*;
         let button = match action {
             WaterAdd | WaterRemove => {
                 if action == WaterAdd {
                     self.water_drink();
+                    if u16::from(self.water_today()) == self.settings.water_cfg[0] {
+                        self.pages.water_peek = Some(Instant::now() + motion::PEEK_TIME);
+                    }
                 } else {
                     self.store.water.1 = self.water_today().saturating_sub(1);
                     self.pending.mark(Instant::now());
                 }
                 self.sync_water();
                 Button::Water
+            }
+            MonthToday => {
+                self.pages.month = None;
+                Button::Calendar
             }
             MonthBack | MonthNext => {
                 let today = prayer_os::local_now().ymd;
@@ -436,6 +526,58 @@ fn is_night(sun: f32) -> bool {
     sun >= 0.75 || sun <= 0.0
 }
 
+/// The Water card's line of voice, by how far along the day's glasses are.
+fn water_line(drank: u8, goal: u16) -> &'static str {
+    let drank = u16::from(drank);
+    if drank >= goal {
+        "Goal reached. Nice work today."
+    } else if drank == 0 {
+        "Start with a fresh glass."
+    } else if drank + 1 == goal {
+        "One more glass for today."
+    } else if drank * 2 < goal {
+        "Off to a calm start."
+    } else {
+        "Past halfway. Keep going."
+    }
+}
+
+/// The Weather card's line, first match: rain coming within the hour (the minutes are known), rain in the picture,
+/// heat at 35 degrees or more, cold at 10 or less; nothing otherwise. `celsius` is whole degrees Celsius.
+fn weather_line(rain_soon: Option<String>, icon: Icon, celsius: i32) -> Option<String> {
+    if let Some(soon) = rain_soon {
+        return Some(format!("{soon}. Pack a coat."));
+    }
+    match icon {
+        Icon::Drizzle | Icon::Rain | Icon::Storm => Some("Rain soon. Take an umbrella.".into()),
+        _ if celsius >= 35 => Some("Hot out. Drink some water.".into()),
+        _ if celsius <= 10 => Some("Cold out. Wear a layer.".into()),
+        _ => None,
+    }
+}
+
+/// The System card's caption by processor load; `Measuring.` until the first rate exists.
+fn system_caption(cpu: Option<u32>) -> &'static str {
+    match cpu {
+        None => "Measuring.",
+        Some(0..30) => "All calm",
+        Some(30..80) => "Busy",
+        Some(_) => "Working hard",
+    }
+}
+
+/// How each of the five prayer rows reads: 0 passed, 1 next, 2 later. `current` is the latest prayer that began
+/// (before Fajr it is still last night's Isha) and `sun` the day line's place, 0 before Fajr and 1 after Isha.
+fn slot_states(current: usize, sun: f32) -> [u8; 5] {
+    let next = (current + 1) % 5;
+    std::array::from_fn(|index| match index {
+        _ if index == next => 1,
+        _ if next == 0 && sun < 1.0 => 2,
+        _ if next == 0 || index < next => 0,
+        _ => 2,
+    })
+}
+
 /// The countdown the dock's Timer chip shows: a running one first, else a paused one (`Pages::timer_view`);
 /// never the stopwatch or a finished timer, whose alert is the notch's.
 fn timer_chip(pages: &Pages, timers: &Timers, now: Instant) -> Option<timer::View> {
@@ -444,24 +586,22 @@ fn timer_chip(pages: &Pages, timers: &Timers, now: Instant) -> Option<timer::Vie
         .filter(|view| !view.watch && !view.done)
 }
 
-/// The chip popup's rows: running `Pause` and `Add 5 min`, paused `Resume` and `Cancel`, under the same progress row
-/// and in the same kinds, so the open popup updates in place (`update_rows`).
-fn timer_rows(view: &timer::View) -> [(Item, String); 3] {
+/// The chip popup's card: the mode (or `Paused`) over the ring with the time in it, then running `Pause` and
+/// `Add 5 min` or paused `Resume` and `Cancel`, in the same kinds, so the open popup updates in place (`update_rows`).
+fn timer_rows(view: &timer::View) -> [(Item, String); 4] {
     use dock_menu::WidgetAction::{TimerCancel, TimerExtend, TimerPause, TimerResume};
-    let progress = view.total.saturating_sub(view.left) * 100 / view.total.max(1);
-    let (bar, (second, third)) = if view.paused {
-        (
-            format!("Paused, {} left", timer::clock(view.left)),
-            ((TimerResume, "Resume"), (TimerCancel, "Cancel")),
-        )
+    let ring = thousandths(view.total.saturating_sub(view.left), view.total);
+    let (caption, (second, third)) = if view.paused {
+        ("Paused", ((TimerResume, "Resume"), (TimerCancel, "Cancel")))
     } else {
         (
-            view.panel.clone(),
+            view.label.as_str(),
             ((TimerPause, "Pause"), (TimerExtend, "Add 5 min")),
         )
     };
     [
-        (Item::Limit(progress.min(100) as u8), bar),
+        (Item::Head, format!("Timer\t{caption}")),
+        (Item::Ring(ring, view.paused), timer::clock(view.left)),
         (Item::Widget(second.0), second.1.into()),
         (Item::Widget(third.0), third.1.into()),
     ]
@@ -486,6 +626,78 @@ mod tests {
         assert_eq!(thousandths(9u32, 8u32), 1000);
         assert_eq!(thousandths(0u32, 0u32), 0);
         assert_eq!(thousandths(450u64, 1500u64), 300);
+    }
+
+    #[test]
+    fn the_water_card_talks_by_progress_in_seven_words_or_fewer() {
+        let line = |drank| water_line(drank, 8);
+        assert_eq!(line(0), "Start with a fresh glass.");
+        assert_eq!(line(1), "Off to a calm start.");
+        assert_eq!(line(3), "Off to a calm start.");
+        assert_eq!(line(4), "Past halfway. Keep going.");
+        assert_eq!(line(6), "Past halfway. Keep going.");
+        assert_eq!(line(7), "One more glass for today.");
+        assert_eq!(line(8), "Goal reached. Nice work today.");
+        assert_eq!(line(11), "Goal reached. Nice work today.");
+        // A goal of one has no calm start and no halfway.
+        assert_eq!(water_line(0, 1), "Start with a fresh glass.");
+        assert_eq!(water_line(1, 1), "Goal reached. Nice work today.");
+        for drank in 0..=9 {
+            assert!(water_line(drank, 8).split_whitespace().count() <= 7);
+        }
+    }
+
+    #[test]
+    fn the_weather_card_speaks_once_by_the_first_rule_that_matches() {
+        let rain = || Some("Rain in 40 min".to_owned());
+        assert_eq!(
+            weather_line(rain(), Icon::Clear, 40).as_deref(),
+            Some("Rain in 40 min. Pack a coat.")
+        );
+        assert_eq!(
+            weather_line(None, Icon::Storm, 20).as_deref(),
+            Some("Rain soon. Take an umbrella.")
+        );
+        assert_eq!(
+            weather_line(None, Icon::Clear, 35).as_deref(),
+            Some("Hot out. Drink some water.")
+        );
+        assert_eq!(
+            weather_line(None, Icon::Cloud, 10).as_deref(),
+            Some("Cold out. Wear a layer.")
+        );
+        assert_eq!(weather_line(None, Icon::PartlyCloudy, 29), None);
+        assert_eq!(weather_line(None, Icon::Fog, 11), None);
+        for line in [
+            "Rain in 40 min. Pack a coat.",
+            "Rain soon. Take an umbrella.",
+            "Hot out. Drink some water.",
+            "Cold out. Wear a layer.",
+        ] {
+            assert!(line.split_whitespace().count() <= 7 && !line.contains('!'));
+        }
+    }
+
+    #[test]
+    fn the_system_caption_follows_the_load() {
+        assert_eq!(system_caption(None), "Measuring.");
+        assert_eq!(system_caption(Some(0)), "All calm");
+        assert_eq!(system_caption(Some(29)), "All calm");
+        assert_eq!(system_caption(Some(30)), "Busy");
+        assert_eq!(system_caption(Some(79)), "Busy");
+        assert_eq!(system_caption(Some(80)), "Working hard");
+        assert_eq!(system_caption(Some(100)), "Working hard");
+    }
+
+    #[test]
+    fn the_prayer_rows_mark_passed_next_and_later() {
+        // After Dhuhr (index 1): Fajr and Dhuhr passed, Asr next, the rest later.
+        assert_eq!(slot_states(1, 0.4), [0, 0, 1, 2, 2]);
+        // After Isha the day is over: everything passed, tomorrow's Fajr next.
+        assert_eq!(slot_states(4, 1.0), [1, 0, 0, 0, 0]);
+        // Before Fajr nothing has passed yet.
+        assert_eq!(slot_states(4, 0.0), [1, 2, 2, 2, 2]);
+        assert_eq!(slot_states(0, 0.1), [0, 1, 2, 2, 2]);
     }
 
     #[test]
@@ -518,9 +730,13 @@ mod tests {
         let held = timer_chip(&pages, &timers, now).expect("paused chip");
         assert!(held.paused && timer::clock(held.left) == "12:34");
         let rows = timer_rows(&held);
-        assert_eq!(rows[0].1, "Paused, 12:34 left");
+        assert_eq!(rows[0].1, "Timer\tPaused");
         assert_eq!(
-            (rows[1].0, rows[2].0),
+            (rows[1].0, rows[1].1.as_str()),
+            (Item::Ring(497, true), "12:34")
+        );
+        assert_eq!(
+            (rows[2].0, rows[3].0),
             (Item::Widget(TimerResume), Item::Widget(TimerCancel))
         );
         assert_eq!(timers.next_wake(true, now), None);
@@ -530,9 +746,9 @@ mod tests {
         assert!(!running.paused && timer::clock(running.left) == "1:02:03");
         let rows = timer_rows(&running);
         assert_eq!(
-            (rows[0].0, rows[1].0, rows[2].0),
+            (rows[1].0, rows[2].0, rows[3].0),
             (
-                Item::Limit(0),
+                Item::Ring(0, false),
                 Item::Widget(TimerPause),
                 Item::Widget(TimerExtend)
             )

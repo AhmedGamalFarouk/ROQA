@@ -1,0 +1,557 @@
+//! The dock widget popups' blocks (`cook/design/widgets-mixed.md`): a header, a hero, pips, a ring, meters, a month
+//! bar and buttons, each drawn in the rectangle `dock_menu::card` gave it. Lamp only where the brand allows it: the
+//! one primary button, progress fills, today and the prayer sun.
+
+use super::*;
+use crate::dock_menu::{Item, WidgetAction};
+
+fn font(
+    family: PCWSTR,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    align: DWRITE_TEXT_ALIGNMENT,
+) -> Font {
+    Font {
+        family,
+        size,
+        weight,
+        designator: 1.0,
+        align,
+    }
+}
+
+/// A rectangle `top` to `top + height` DIPs down `cell`, inset `left` and `right` DIPs from its sides.
+fn band(
+    cell: D2D_RECT_F,
+    scale: f32,
+    (left, right): (f32, f32),
+    (top, height): (f32, f32),
+) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: cell.left + left * scale,
+        right: cell.right - right * scale,
+        top: cell.top + top * scale,
+        bottom: cell.top + (top + height) * scale,
+    }
+}
+
+fn fill(context: &ID2D1DeviceContext, rect: D2D_RECT_F, color: D2D1_COLOR_F) -> Result<()> {
+    // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this call.
+    unsafe {
+        let brush = context.CreateSolidColorBrush(&color, None)?;
+        context.FillRoundedRectangle(&rounded(rect, (rect.bottom - rect.top) / 2.0), &brush);
+    }
+    Ok(())
+}
+
+fn lamp(p: &Palette) -> D2D1_COLOR_F {
+    tint(p.accent_dim(false, 1.0))
+}
+
+/// A faint capsule: a track, a band, a raised row (outlined in high contrast, as every track is).
+fn faint(
+    context: &ID2D1DeviceContext,
+    p: &Palette,
+    rect: D2D_RECT_F,
+    radius: f32,
+    alpha: f32,
+) -> Result<()> {
+    draw_track(context, p, &rounded(rect, radius), alpha)
+}
+
+pub(super) fn draw(
+    context: &ID2D1DeviceContext,
+    cell: D2D_RECT_F,
+    item: Item,
+    text: &str,
+    hover: bool,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let ink = |alpha: f32| tint(p.ink_dim(false, alpha));
+    let (leading, centre, trailing) = (
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+        DWRITE_TEXT_ALIGNMENT_TRAILING,
+    );
+    let normal = DWRITE_FONT_WEIGHT_NORMAL;
+    let medium = DWRITE_FONT_WEIGHT(500);
+    let bold = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    let (label, value) = text.split_once('\t').unwrap_or((text, ""));
+    match item {
+        Item::Head => {
+            let line = band(cell, scale, (0.0, 0.0), (0.0, 22.0));
+            draw_text(
+                context,
+                label,
+                &font(DISPLAY_FONT, 15.0 * scale, bold, leading),
+                line,
+                ink(1.0),
+            )?;
+            draw_text(
+                context,
+                value,
+                &font(TEXT_FONT, 12.0 * scale, normal, trailing),
+                line,
+                ink(0.7),
+            )?;
+        }
+        Item::Note | Item::Label => {
+            let line = band(cell, scale, (0.0, 0.0), (0.0, 20.0));
+            draw_text(
+                context,
+                label,
+                &font(TEXT_FONT, 12.0 * scale, normal, leading),
+                line,
+                ink(0.7),
+            )?;
+        }
+        Item::Hero(icon) => {
+            let side = 28.0 * scale;
+            let top = cell.top + 4.0 * scale;
+            glyphs::draw(
+                context,
+                pixel_square(cell.left, top + 4.0 * scale, side),
+                Glyph::weather(icon),
+                ink(1.0),
+            )?;
+            let mut parts = text.split('\t');
+            let (temp, place, sky) = (
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+            );
+            let temp_box = band(cell, scale, (40.0, 120.0), (0.0, 44.0));
+            draw_text(
+                context,
+                temp,
+                &font(DISPLAY_FONT, 28.0 * scale, bold, leading),
+                temp_box,
+                ink(1.0),
+            )?;
+            let side_box = band(cell, scale, (120.0, 0.0), (4.0, 20.0));
+            draw_text(
+                context,
+                place,
+                &font(TEXT_FONT, 13.0 * scale, bold, trailing),
+                side_box,
+                ink(1.0),
+            )?;
+            let sky_box = band(cell, scale, (120.0, 0.0), (24.0, 18.0));
+            draw_text(
+                context,
+                sky,
+                &font(TEXT_FONT, 11.5 * scale, normal, trailing),
+                sky_box,
+                ink(0.7),
+            )?;
+        }
+        Item::Hours => {
+            let band_rect = band(cell, scale, (0.0, 0.0), (6.0, 56.0));
+            faint(context, p, band_rect, 14.0 * scale, 0.07)?;
+            let hours: Vec<&str> = text.lines().collect();
+            let column = (band_rect.right - band_rect.left) / hours.len().max(1) as f32;
+            for (index, hour) in hours.iter().enumerate() {
+                let mut parts = hour.split('\t');
+                let (time, temp, picture) = (
+                    parts.next().unwrap_or(""),
+                    parts.next().unwrap_or(""),
+                    parts.next().and_then(|n| n.parse::<usize>().ok()),
+                );
+                let left = band_rect.left + column * index as f32;
+                let at = |top: f32, height: f32| D2D_RECT_F {
+                    left,
+                    right: left + column,
+                    top: band_rect.top + top * scale,
+                    bottom: band_rect.top + (top + height) * scale,
+                };
+                draw_text(
+                    context,
+                    time,
+                    &font(TEXT_FONT, 10.5 * scale, medium, centre),
+                    at(4.0, 14.0),
+                    ink(0.7),
+                )?;
+                if let Some(icon) = picture.and_then(|n| crate::weather::Icon::ALL.get(n)) {
+                    let side = 16.0 * scale;
+                    glyphs::draw(
+                        context,
+                        pixel_square(
+                            left + (column - side) / 2.0,
+                            band_rect.top + 20.0 * scale,
+                            side,
+                        ),
+                        Glyph::weather(*icon),
+                        ink(1.0),
+                    )?;
+                }
+                draw_text(
+                    context,
+                    temp,
+                    &font(TEXT_FONT, 12.0 * scale, bold, centre),
+                    at(37.0, 16.0),
+                    ink(1.0),
+                )?;
+            }
+        }
+        Item::Pips(drank, goal) => {
+            let goal = goal.max(1);
+            let width = cell.right - cell.left;
+            let mid = (cell.top + cell.bottom) / 2.0 - 2.0 * scale;
+            if goal <= 12 {
+                let gap = 4.0 * scale;
+                let pip = (22.0 * scale).min((width - gap * f32::from(goal - 1)) / f32::from(goal));
+                let row = pip * f32::from(goal) + gap * f32::from(goal - 1);
+                let left = cell.left + (width - row) / 2.0;
+                for index in 0..goal {
+                    let x = left + (pip + gap) * f32::from(index);
+                    let rect = D2D_RECT_F {
+                        left: x,
+                        right: x + pip,
+                        top: mid - 17.0 * scale,
+                        bottom: mid + 17.0 * scale,
+                    };
+                    if index < drank {
+                        fill(context, rect, lamp(p))?;
+                    } else {
+                        // The next glass to fill reads a little firmer than the rest.
+                        faint(
+                            context,
+                            p,
+                            rect,
+                            pip / 2.0,
+                            if index == drank { 0.28 } else { 0.16 },
+                        )?;
+                    }
+                }
+            } else {
+                let rect = D2D_RECT_F {
+                    top: mid - 3.0 * scale,
+                    bottom: mid + 3.0 * scale,
+                    ..cell
+                };
+                faint(context, p, rect, 3.0 * scale, 0.18)?;
+                let share = (f32::from(drank) / f32::from(goal)).min(1.0);
+                if share > 0.0 {
+                    fill(
+                        context,
+                        D2D_RECT_F {
+                            right: rect.left + (rect.right - rect.left) * share,
+                            ..rect
+                        },
+                        lamp(p),
+                    )?;
+                }
+            }
+        }
+        Item::Ring(thousandths, paused) => {
+            let dim = if paused { 0.6 } else { 1.0 };
+            let radius = 44.0 * scale;
+            let mid = ((cell.left + cell.right) / 2.0, cell.top + 56.0 * scale);
+            glyphs::ring(
+                context,
+                mid,
+                radius,
+                8.0 * scale,
+                (tint(p.track(0.18 * dim)), tint(p.accent_dim(paused, dim))),
+                f32::from(thousandths) / 1000.0,
+            )?;
+            let line = D2D_RECT_F {
+                left: mid.0 - 40.0 * scale,
+                right: mid.0 + 40.0 * scale,
+                top: mid.1 - 16.0 * scale,
+                bottom: mid.1 + 16.0 * scale,
+            };
+            draw_text(
+                context,
+                text,
+                &font(DISPLAY_FONT, 22.0 * scale, bold, centre),
+                line,
+                ink(dim),
+            )?;
+        }
+        Item::Sun(thousandths) => {
+            let mid = (cell.top + cell.bottom) / 2.0;
+            let (left, right) = (cell.left + 6.0 * scale, cell.right - 6.0 * scale);
+            faint(
+                context,
+                p,
+                D2D_RECT_F {
+                    left,
+                    right,
+                    top: mid - 3.0 * scale,
+                    bottom: mid + 3.0 * scale,
+                },
+                3.0 * scale,
+                0.12,
+            )?;
+            let at = |share: f32| left + (right - left) * share;
+            let sun = f32::from(thousandths) / 1000.0;
+            for stop in 0..5 {
+                let share = stop as f32 / 4.0;
+                let x = at(share);
+                let dot = D2D_RECT_F {
+                    left: x - 4.0 * scale,
+                    right: x + 4.0 * scale,
+                    top: mid - 4.0 * scale,
+                    bottom: mid + 4.0 * scale,
+                };
+                faint(
+                    context,
+                    p,
+                    dot,
+                    4.0 * scale,
+                    if share <= sun { 0.5 } else { 0.22 },
+                )?;
+            }
+            let x = at(sun);
+            fill(
+                context,
+                D2D_RECT_F {
+                    left: x - 6.0 * scale,
+                    right: x + 6.0 * scale,
+                    top: mid - 6.0 * scale,
+                    bottom: mid + 6.0 * scale,
+                },
+                lamp(p),
+            )?;
+        }
+        Item::Slot(state) => {
+            // 0 passed (faint), 1 next (raised, with the Lamp dot), 2 later.
+            if state == 1 {
+                faint(context, p, cell, (cell.bottom - cell.top) / 2.0, 0.10)?;
+                let mid = (cell.top + cell.bottom) / 2.0;
+                fill(
+                    context,
+                    D2D_RECT_F {
+                        left: cell.left + 12.0 * scale,
+                        right: cell.left + 18.0 * scale,
+                        top: mid - 3.0 * scale,
+                        bottom: mid + 3.0 * scale,
+                    },
+                    lamp(p),
+                )?;
+            }
+            let alpha = [0.5, 1.0, 0.9][usize::from(state.min(2))];
+            let weight = if state == 1 { bold } else { normal };
+            let name = D2D_RECT_F {
+                left: cell.left + 28.0 * scale,
+                ..cell
+            };
+            draw_text(
+                context,
+                label,
+                &font(TEXT_FONT, 13.0 * scale, weight, leading),
+                name,
+                ink(alpha),
+            )?;
+            let time = D2D_RECT_F {
+                right: cell.right - 14.0 * scale,
+                ..cell
+            };
+            draw_text(
+                context,
+                value,
+                &font(TEXT_FONT, 13.0 * scale, weight, trailing),
+                time,
+                ink(alpha),
+            )?;
+        }
+        Item::Month(browsing) => {
+            let arrow = 32.0 * scale;
+            let mid = (cell.top + cell.bottom) / 2.0;
+            let capsule = |left: f32, width: f32| D2D_RECT_F {
+                left,
+                right: left + width,
+                top: mid - 14.0 * scale,
+                bottom: mid + 14.0 * scale,
+            };
+            let (back, next) = (
+                capsule(cell.left, arrow),
+                capsule(cell.right - arrow, arrow),
+            );
+            for (rect, shape) in [(back, Glyph::Back), (next, Glyph::Forward)] {
+                faint(context, p, rect, 14.0 * scale, 0.09)?;
+                let side = 16.0 * scale;
+                let (x, y) = ((rect.left + rect.right) / 2.0, mid);
+                glyphs::draw(
+                    context,
+                    pixel_square(x - side / 2.0, y - side / 2.0, side),
+                    shape,
+                    ink(1.0),
+                )?;
+            }
+            let mut title = D2D_RECT_F {
+                left: back.right + 6.0 * scale,
+                right: next.left - 6.0 * scale,
+                ..cell
+            };
+            if browsing {
+                let today = capsule(next.left - 6.0 * scale - 56.0 * scale, 56.0 * scale);
+                faint(
+                    context,
+                    p,
+                    today,
+                    14.0 * scale,
+                    if hover { 0.16 } else { 0.10 },
+                )?;
+                draw_text(
+                    context,
+                    "Today",
+                    &font(TEXT_FONT, 11.5 * scale, bold, centre),
+                    today,
+                    ink(1.0),
+                )?;
+                title.right = today.left - 6.0 * scale;
+            }
+            draw_text(
+                context,
+                label,
+                &font(DISPLAY_FONT, 15.0 * scale, bold, centre),
+                title,
+                ink(1.0),
+            )?;
+        }
+        Item::Meter(percent) => {
+            draw_text(
+                context,
+                label,
+                &font(TEXT_FONT, 12.0 * scale, normal, leading),
+                band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
+                ink(0.7),
+            )?;
+            draw_text(
+                context,
+                value,
+                &font(TEXT_FONT, 12.0 * scale, medium, trailing),
+                band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
+                ink(if percent.is_some() { 1.0 } else { 0.7 }),
+            )?;
+            let bar = band(cell, scale, (0.0, 0.0), (24.0, 6.0));
+            faint(context, p, bar, 3.0 * scale, 0.18)?;
+            if let Some(percent) = percent.filter(|&percent| percent > 0) {
+                let width = (bar.right - bar.left) * f32::from(percent.min(100)) / 100.0;
+                fill(
+                    context,
+                    D2D_RECT_F {
+                        right: bar.left + width.max(6.0 * scale),
+                        ..bar
+                    },
+                    lamp(p),
+                )?;
+            }
+        }
+        Item::CalendarWeek(today) => {
+            // The weekday letters over the weeks; a week that starts mid-row has blank cells, never letters.
+            let header = text.chars().any(char::is_alphabetic);
+            let (size, weight, alpha) = if header {
+                (10.5, medium, 0.7)
+            } else {
+                (12.0, medium, 0.9)
+            };
+            let width = (cell.right - cell.left) / 7.0;
+            for (column, day) in text.split('\t').enumerate() {
+                let left = cell.left + width * column as f32;
+                let day_box = D2D_RECT_F {
+                    left,
+                    right: left + width,
+                    ..cell
+                };
+                let mut colour = ink(alpha);
+                if today == Some(column as u8) {
+                    let mid = ((left + left + width) / 2.0, (cell.top + cell.bottom) / 2.0);
+                    let half = 13.0 * scale;
+                    fill(
+                        context,
+                        D2D_RECT_F {
+                            left: mid.0 - half,
+                            right: mid.0 + half,
+                            top: mid.1 - half,
+                            bottom: mid.1 + half,
+                        },
+                        lamp(p),
+                    )?;
+                    colour = with_alpha(p.ink_on_accent(), 1.0);
+                }
+                draw_text(
+                    context,
+                    day,
+                    &font(TEXT_FONT, size * scale, weight, centre),
+                    day_box,
+                    colour,
+                )?;
+            }
+        }
+        Item::Pair => {
+            draw_text(
+                context,
+                label,
+                &font(TEXT_FONT, 12.0 * scale, normal, leading),
+                cell,
+                ink(0.7),
+            )?;
+            draw_text(
+                context,
+                value,
+                &font(TEXT_FONT, 12.0 * scale, medium, trailing),
+                cell,
+                ink(1.0),
+            )?;
+        }
+        Item::Widget(action) => {
+            let primary = matches!(
+                action,
+                WidgetAction::WaterAdd | WidgetAction::TimerPause | WidgetAction::TimerResume
+            );
+            let radius = (cell.bottom - cell.top) / 2.0;
+            if primary {
+                // The one Lamp fill of the card; hover lifts it a little.
+                let brush = lamp(p);
+                fill(
+                    context,
+                    cell,
+                    D2D1_COLOR_F {
+                        a: if hover { 1.0 } else { 0.92 },
+                        ..brush
+                    },
+                )?;
+                draw_text(
+                    context,
+                    label,
+                    &font(TEXT_FONT, 13.0 * scale, bold, centre),
+                    cell,
+                    with_alpha(p.ink_on_accent(), 1.0),
+                )?;
+            } else {
+                faint(context, p, cell, radius, if hover { 0.16 } else { 0.10 })?;
+                if action == WidgetAction::WaterRemove {
+                    let (x, y) = (
+                        (cell.left + cell.right) / 2.0,
+                        (cell.top + cell.bottom) / 2.0,
+                    );
+                    let half = 6.0 * scale;
+                    fill(
+                        context,
+                        D2D_RECT_F {
+                            left: x - half,
+                            right: x + half,
+                            top: y - 1.0 * scale,
+                            bottom: y + 1.0 * scale,
+                        },
+                        ink(1.0),
+                    )?;
+                } else {
+                    draw_text(
+                        context,
+                        label,
+                        &font(TEXT_FONT, 13.0 * scale, bold, centre),
+                        cell,
+                        ink(1.0),
+                    )?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}

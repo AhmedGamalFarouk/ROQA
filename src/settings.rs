@@ -1217,6 +1217,7 @@ mod tests {
                 Tab::Prayer,
                 Tab::Weather,
                 Tab::Media,
+                Tab::Widgets,
             ],
             widget_limit: 5,
             widgets: WidgetPreferences {
@@ -1343,7 +1344,7 @@ mod tests {
         // Each switch is its own line, so one tab can be off without touching the others.
         let mut off = Settings::default();
         assert!(off.set("tabtimer", "0") && off.set("tabweather", "0"));
-        assert_eq!(off.tabs, [true, false, true, false, true, false, false]);
+        assert_eq!(off.tabs, [true, false, true, false, true, false, true]);
         let mut text = String::new();
         off.write_lines(&mut text);
         for line in [
@@ -1353,6 +1354,7 @@ mod tests {
             "tabtimer=0",
             "tabshelf=1",
             "tablimits=0",
+            "tabwidgets=1",
             "eyes=1",
             "agents=0",
             "privacy=1",

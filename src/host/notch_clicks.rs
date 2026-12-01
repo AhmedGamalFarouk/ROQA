@@ -381,6 +381,11 @@ impl Desktop {
             self.request_notches(Repaint::Full, |_| true);
             return true;
         }
+        // Today: the `+1` capsule adds a glass, as the Water popup's button does.
+        if page == Tab::Widgets && layout::today_plus_at(width, dpi, progress, live, (x, y)) {
+            self.press_widget(dock_menu::WidgetAction::WaterAdd);
+            return true;
+        }
         // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
         // "Set city" button opens Settings.
         let view = self.pages.timer_view(&self.timers, now);

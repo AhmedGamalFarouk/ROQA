@@ -1,3 +1,4 @@
+mod card;
 mod dock_art;
 use crate::{
     audio::{BARS, Level},
@@ -193,6 +194,8 @@ pub struct Readings {
     pub old: [String; 6],
     pub slide: [Tween; 6],
     pub press: [Tween; 6],
+    /// The Water glass's hop when a glass is added (0 to 1, once).
+    pub hop: Tween,
 }
 impl Default for Readings {
     fn default() -> Self {
@@ -207,6 +210,7 @@ impl Default for Readings {
             old: Default::default(),
             slide: [Tween::rest(1.0); 6],
             press: [Tween::rest(0.0); 6],
+            hop: Tween::rest(1.0),
         }
     }
 }
@@ -227,6 +231,11 @@ impl Readings {
     pub fn replace(&mut self, mut new: Readings) -> bool {
         if *self == new {
             return false;
+        }
+        new.hop = self.hop;
+        if new.water > self.water {
+            new.hop = Tween::rest(0.0);
+            new.hop.retarget(1.0, motion::POP_TIME, motion::POP);
         }
         let timer = dock::Button::Timer.widget();
         for index in 0..6 {
@@ -264,8 +273,23 @@ impl Readings {
         self.slide
             .iter()
             .chain(&self.press)
+            .chain([&self.hop])
             .any(|tween| tween.running(now))
     }
+}
+
+/// What the Today page shows: the glasses and the goal, the date and the system's three meters.
+#[derive(Default, PartialEq)]
+pub struct Today {
+    pub drank: u8,
+    pub goal: u16,
+    pub day: u8,
+    pub weekday: &'static str,
+    pub month: &'static str,
+    /// The Hijri date, empty without one.
+    pub hijri: String,
+    /// Processor, memory and disk in percent; `None` before the first reading or when unavailable.
+    pub meters: [Option<u8>; 3],
 }
 
 pub struct DockScene<'a> {
@@ -357,6 +381,8 @@ pub struct NotchScene<'a> {
     pub weather: Option<&'a crate::weather::View>,
     /// The Prayer page's text; `Some` only while that page shows.
     pub prayer: Option<&'a crate::prayer_tab::View>,
+    /// The Today page's readings; `Some` only while that page shows.
+    pub today: Option<&'a Today>,
     /// The page a switch is leaving, drawn fading out beside the new one while `fx.page` runs.
     pub leaving: Option<Tab>,
     pub fx: Fx,
@@ -408,6 +434,8 @@ pub fn dock_label_width(label: &str, dpi: u32) -> Result<i32> {
 }
 
 pub struct ListScene<'a> {
+    /// A widget card (`graphics::card`): a taller radius and a gentler open.
+    pub card: bool,
     pub reveal: f32,
     pub dpi: u32,
     pub panel: Bounds,
@@ -602,7 +630,8 @@ impl Canvas {
         self.draw(|context, rect| {
             let panel = surface_rect(rect, scene.panel);
             let progress = scene.reveal;
-            let stretch = 0.94 + 0.06 * progress;
+            let low = if scene.card { 0.96 } else { 0.94 };
+            let stretch = low + (1.0 - low) * progress;
             let center = (panel.left + panel.right) / 2.0;
             // SAFETY: the live draw context copies this transform before drawing the popup.
             unsafe {
@@ -619,7 +648,7 @@ impl Canvas {
             self.panel(
                 context,
                 panel,
-                (scene.panel.height as f32 / 2.0).min(23.0 * scale),
+                (scene.panel.height as f32 / 2.0).min(if scene.card { 40.0 } else { 23.0 } * scale),
             )?;
             let font = Font {
                 family: TEXT_FONT,
@@ -631,6 +660,18 @@ impl Canvas {
             let dot = 6.0 * scale;
             for (index, row) in scene.rows.iter().enumerate() {
                 let cell = surface_rect(rect, row.rect);
+                if let Some(item) = row.card {
+                    card::draw(
+                        context,
+                        cell,
+                        item,
+                        row.name,
+                        scene.hover == Some(index),
+                        scale,
+                        &p,
+                    )?;
+                    continue;
+                }
                 if let Some((lit, right)) = row.moon {
                     moon::hero(context, cell, lit, right, row.name, scale, &p)?;
                     continue;
@@ -1737,12 +1778,20 @@ fn draw_button(
         let hover = hover.max(0.0);
         let pressed = read.press_value(index, Instant::now()) * hover.min(1.0);
         let scale = (1.0 + 0.10 * hover) * (1.0 - pressed) + 0.92 * pressed;
-        let grown = side * scale;
+        // A glass just added hops 3 DIPs and swells 8 percent, once (a pop up and back).
+        let hop = if button == dock::Button::Water {
+            let t = read.hop.value(Instant::now()).clamp(0.0, 1.0);
+            4.0 * t * (1.0 - t)
+        } else {
+            0.0
+        };
+        let grown = side * scale * (1.0 + 0.08 * hop);
+        let lift = px(3) * hop;
         square = D2D_RECT_F {
             left: (square.left + square.right) / 2.0 - grown / 2.0,
-            top: (square.top + square.bottom) / 2.0 - grown / 2.0,
+            top: (square.top + square.bottom) / 2.0 - grown / 2.0 - lift,
             right: (square.left + square.right) / 2.0 + grown / 2.0,
-            bottom: (square.top + square.bottom) / 2.0 + grown / 2.0,
+            bottom: (square.top + square.bottom) / 2.0 + grown / 2.0 - lift,
         };
     }
     if let (dock::Button::Moon, Some((pct, right))) = (button, layout.moon) {

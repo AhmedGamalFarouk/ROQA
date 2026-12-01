@@ -445,9 +445,98 @@ pub(super) fn page(
         Tab::Shelf => shelf_page(&g, scene),
         Tab::Weather => weather_page(&g, scene),
         Tab::Prayer => prayer_page(&g, scene),
-        Tab::Widgets => Ok(()),
+        Tab::Widgets => today_page(&g, scene),
         _ => Ok(()),
     }
+}
+
+/// The Today page: three soft tiles. Water shows the glasses against the goal and one `+1` Lamp capsule (the only
+/// press on the page); the date tile shows the day, the weekday and the Hijri date; System shows three meters
+/// (Lamp fills, read only while the page is open).
+fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
+    let Some(today) = scene.today else {
+        return Ok(());
+    };
+    for (x, y, w, h) in layout::TODAY_TILES {
+        g.tile(g.at(x, y, w, h))?;
+    }
+    let [(wx, wy, ..), (cx, cy, cw, _), (sx, sy, sw, _)] = layout::TODAY_TILES;
+    g.text(
+        "Water",
+        &g.font(11.0, NORMAL, LEAD),
+        g.at(wx + 12.0, wy + 8.0, 60.0, 14.0),
+        g.ink(0.6),
+    )?;
+    g.text(
+        &format!("{}/{}", today.drank, today.goal),
+        &g.display(22.0, SEMI, LEAD),
+        g.at(wx + 12.0, wy + 22.0, 52.0, 28.0),
+        g.ink(1.0),
+    )?;
+    let bar = g.at(wx + 12.0, wy + 58.0, 40.0, 5.0);
+    g.fill(bar, None, g.ink(0.14))?;
+    let share = (f32::from(today.drank) / f32::from(today.goal.max(1))).min(1.0);
+    if share > 0.0 {
+        let width = ((bar.right - bar.left) * share).max(5.0 * g.scale);
+        g.fill(
+            D2D_RECT_F {
+                right: bar.left + width,
+                ..bar
+            },
+            None,
+            g.accent(1.0),
+        )?;
+    }
+    let (px, py, pw, ph) = layout::TODAY_PLUS;
+    let plus = g.at(px, py, pw, ph);
+    g.fill(plus, None, g.accent(1.0))?;
+    g.text("+1", &g.font(12.0, SEMI, MIDDLE), plus, g.on_accent())?;
+    g.text(
+        &today.day.to_string(),
+        &g.display(30.0, SEMI, LEAD),
+        g.at(cx + 12.0, cy + 6.0, cw - 24.0, 36.0),
+        g.ink(1.0),
+    )?;
+    g.text(
+        &format!("{}, {}", today.weekday, today.month),
+        &g.font(11.5, NORMAL, LEAD),
+        g.at(cx + 12.0, cy + 42.0, cw - 20.0, 14.0),
+        g.ink(0.8),
+    )?;
+    g.text(
+        &today.hijri,
+        &g.font(10.0, NORMAL, LEAD),
+        g.at(cx + 12.0, cy + 57.0, cw - 20.0, 12.0),
+        g.ink(0.6),
+    )?;
+    for (row, (label, meter)) in ["CPU", "Memory", "Disk"]
+        .iter()
+        .zip(today.meters)
+        .enumerate()
+    {
+        let top = sy + 8.0 + 21.0 * row as f32;
+        g.text(
+            label,
+            &g.font(10.0, NORMAL, LEAD),
+            g.at(sx + 12.0, top, 40.0, 14.0),
+            g.ink(0.6),
+        )?;
+        let bar = g.at(sx + 54.0, top + 5.0, sw - 54.0 - 12.0, 4.0);
+        g.fill(bar, None, g.ink(0.14))?;
+        if let Some(percent) = meter.filter(|&percent| percent > 0) {
+            let width =
+                ((bar.right - bar.left) * f32::from(percent.min(100)) / 100.0).max(4.0 * g.scale);
+            g.fill(
+                D2D_RECT_F {
+                    right: bar.left + width,
+                    ..bar
+                },
+                None,
+                g.accent(1.0),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The Timer page. Running or paused: the digits at the left, the controls right of them, the progress capsule

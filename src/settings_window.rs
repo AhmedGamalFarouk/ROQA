@@ -533,7 +533,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         PILLLOW => &mut s.widgets.pill_low,
         AGENT_ON => &mut s.agent_status,
         HOTKEY..=227 => &mut s.hotkeys[id - HOTKEY],
-        TAB..=159 if id - TAB < 6 => &mut s.tabs[id - TAB],
+        TAB..=159 if id - TAB < 7 => &mut s.tabs[id - TAB],
         DBTN..=136 => &mut s.dock_buttons.shown[id - DBTN],
         _ => return None,
     })
@@ -2202,7 +2202,7 @@ mod tests {
     fn every_tab_button_and_toggle_is_a_row_with_a_setting() {
         let ids: Vec<usize> = rows().iter().map(|r| r.id).collect();
         let mut s = Settings::default();
-        for tab in Tab::ALL.into_iter().filter(|tab| *tab != Tab::Widgets) {
+        for tab in Tab::ALL {
             assert!(
                 ids.contains(&(TAB + tab.index())) && flag(&mut s, TAB + tab.index()).is_some()
             );

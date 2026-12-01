@@ -204,6 +204,10 @@ struct Pages {
     system: crate::widgets::SystemSample,
     system_opened: Option<Instant>,
     widget_readings: crate::graphics::Readings,
+    /// A glass just met the day's goal: the mascot is happy until then (`widget_moods`).
+    water_peek: Option<Instant>,
+    /// The Today page's readings, rebuilt by `refresh_today`.
+    today: crate::graphics::Today,
     /// The Pomodoro's phase rules; its running phase is a tagged timer in `Desktop::timers`.
     pomo: pomo::Pomo,
     /// A paused plain countdown: seconds left and its full length (not stored, like a paused Pomodoro).
@@ -244,6 +248,8 @@ impl Pages {
             system: Default::default(),
             system_opened: None,
             widget_readings: Default::default(),
+            water_peek: None,
+            today: Default::default(),
             pomo: pomo::Pomo::default(),
             held: None,
             stopwatch: Stopwatch::default(),
@@ -957,6 +963,10 @@ impl Surface {
                 .iter()
                 .any(|p| matches!(p, Some(Tab::Prayer)))
                 .then_some(&pages.prayer),
+            today: [Some(page), self.page_from]
+                .iter()
+                .any(|p| matches!(p, Some(Tab::Widgets)))
+                .then_some(&pages.today),
             leaving: self.page_from,
             fx: Fx {
                 page: self.page_fx.value(now),
@@ -2202,6 +2212,7 @@ impl Desktop {
         self.refresh_greeting();
         let now = Instant::now();
         self.agents.prune(now);
+        let (prayer_near, goal) = self.widget_moods(now);
         let facts = eyes::Facts {
             agent: self.agents.state(now),
             playing: self
@@ -2209,15 +2220,15 @@ impl Desktop {
                 .track(&self.media)
                 .is_some_and(|track| track.playing),
             alert: self.power.text().is_some(),
-            timer_done: self.pages.tabs.on(Tab::Timer) && self.timers.finished(),
+            timer_done: (self.pages.tabs.on(Tab::Timer) && self.timers.finished()) || goal,
             low: self.power.low_showing(),
             idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
-            adhan: self.prayer.adhan_until.is_some_and(|end| now < end),
+            adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
             rain: self.pages.page(self.pages.track(&self.media).is_some()) == Tab::Weather
                 && self.weather.report.as_ref().is_some_and(|report| {
                     matches!(
                         weather::Icon::from_wmo(report.code),
-                        weather::Icon::Rain | weather::Icon::Storm
+                        weather::Icon::Drizzle | weather::Icon::Rain | weather::Icon::Storm
                     )
                 }),
             hour: self.pages.hour,
@@ -2238,6 +2249,11 @@ impl Desktop {
             .agents
             .deadline()
             .map_or(eyes.due(), |end| end.min(eyes.due()));
+        let due = self
+            .pages
+            .water_peek
+            .filter(|end| *end > now)
+            .map_or(due, |end| end.min(due));
         if changed {
             // A running animation paints every frame already; an open panel does not draw the eyes.
             self.request_notches(Repaint::Full, |s| !s.live && s.motion.value(now) < 0.1);
@@ -4192,6 +4208,7 @@ impl Desktop {
             .min(close_wait)
             .min(self.refresh_stats());
         self.refresh_widget_readings()?;
+        self.refresh_today();
         self.paint_requested()?;
         if self
             .settings_window
@@ -4913,16 +4930,16 @@ mod clock_wait_tests {
         // Enabled tabs show a handle, on Media while a session lives, else on the last tab used.
         let pages = Pages::new(&settings, Tab::Shelf);
         let rail = |pages: &Pages, live| pages.rail(live).map(|r| (r.count, r.active));
-        assert_eq!(rail(&pages, true), Some((5, 0)));
-        assert_eq!(rail(&pages, false), Some((5, 4)));
+        assert_eq!(rail(&pages, true), Some((6, 0)));
+        assert_eq!(rail(&pages, false), Some((6, 4)));
         assert_eq!(pages.page(false), Tab::Shelf);
         // A pick during one open wins until it ends.
         settings.tabs[Tab::Timer.index()] = false;
         settings.tabs[Tab::Weather.index()] = false;
         let mut pages = Pages::new(&settings, Tab::Media);
-        assert_eq!(rail(&pages, false), Some((3, 0)));
+        assert_eq!(rail(&pages, false), Some((4, 0)));
         assert!(pages.tabs.select(Tab::Shelf, true));
-        assert_eq!(rail(&pages, true), Some((3, 2)));
+        assert_eq!(rail(&pages, true), Some((4, 2)));
         // One tab: no handle. None: the plain clock panel is the Media page.
         settings.tabs = [true, false, false, false, false, false, false];
         assert_eq!(rail(&Pages::new(&settings, Tab::Media), true), None);

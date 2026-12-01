@@ -1,0 +1,173 @@
+//! The widget popups' card layout (`cook/design/widgets-mixed.md`): one panel, 304 DIPs wide, whose content is a
+//! stack of blocks 252 DIPs wide, 26 in from each side. Pure geometry: nothing here draws or opens a window.
+use super::{Item, WidgetAction};
+use crate::{dock::px, edge::list_layout, layout::Bounds};
+
+/// The panel's width and the content's side inset, in DIPs.
+pub const WIDTH: i32 = 304;
+const INSET: i32 = 26;
+const TOP: i32 = 18;
+const BOTTOM: i32 = 20;
+/// The month bar's arrow capsules are this wide, at both ends.
+pub const ARROW: i32 = 32;
+/// A button's height, and the gap a button row keeps above itself and between two buttons.
+const BUTTON: i32 = 36;
+const GAP: i32 = 8;
+
+/// A card opens with its header, the weather hero or the month bar; every other list is a plain list of rows.
+pub fn is_card(items: &[Item]) -> bool {
+    matches!(
+        items.first(),
+        Some(Item::Head | Item::Hero(_) | Item::Month(_))
+    )
+}
+
+/// Rows a card shows but never presses: they get no hover and no click.
+pub fn inert(item: Item) -> bool {
+    matches!(
+        item,
+        Item::Head
+            | Item::Note
+            | Item::Hero(_)
+            | Item::Hours
+            | Item::Pips(..)
+            | Item::Ring(..)
+            | Item::Sun(_)
+            | Item::Slot(_)
+            | Item::Meter(_)
+    )
+}
+
+/// A block's height in DIPs.
+fn height(item: Item) -> i32 {
+    match item {
+        Item::Head => 30,
+        Item::Hero(_) => 56,
+        Item::Hours => 74,
+        Item::Pips(..) => 46,
+        Item::Ring(..) => 112,
+        Item::Sun(_) => 28,
+        Item::Slot(_) | Item::CalendarWeek(_) | Item::Pair => 32,
+        Item::Month(_) => 44,
+        Item::Meter(_) => 38,
+        Item::Widget(_) => BUTTON + GAP,
+        _ => 26,
+    }
+}
+
+/// The widths of a row of two buttons in `width` pixels: the Water minus is a round 36 DIPs beside its wide
+/// button, any other two share the width.
+fn split(second: Item, width: i32, dpi: u32) -> (i32, i32) {
+    let gap = px(GAP, dpi);
+    if matches!(second, Item::Widget(WidgetAction::WaterRemove)) {
+        (width - px(BUTTON, dpi) - gap, px(BUTTON, dpi))
+    } else {
+        ((width - gap) / 2, (width - gap) - (width - gap) / 2)
+    }
+}
+
+/// The window size, the panel and each item's rectangle (window pixels) for a card of `items`.
+pub fn layout(dpi: u32, items: &[Item]) -> ((i32, i32), Bounds, Vec<Bounds>) {
+    let (_, margin) = list_layout(dpi, 0);
+    let (x, width) = (margin.x + px(INSET, dpi), px(WIDTH - 2 * INSET, dpi));
+    let mut y = margin.y + px(TOP, dpi);
+    let mut rects = Vec::with_capacity(items.len());
+    let mut at = 0;
+    while at < items.len() {
+        let item = items[at];
+        let block = px(height(item), dpi);
+        if let Item::Widget(_) = item {
+            let top = y + px(GAP, dpi);
+            let row = |left: i32, width: i32| Bounds {
+                x: left,
+                y: top,
+                width,
+                height: px(BUTTON, dpi),
+            };
+            if let Some(&next @ Item::Widget(_)) = items.get(at + 1) {
+                let (first, second) = split(next, width, dpi);
+                rects.push(row(x, first));
+                rects.push(row(x + width - second, second));
+                at += 1;
+            } else {
+                rects.push(row(x, width));
+            }
+        } else {
+            rects.push(Bounds {
+                x,
+                y,
+                width,
+                height: block,
+            });
+        }
+        y += block;
+        at += 1;
+    }
+    let panel = Bounds {
+        height: y + px(BOTTOM, dpi) - margin.y,
+        width: px(WIDTH, dpi),
+        ..margin
+    };
+    let size = (panel.width + 2 * margin.x, panel.height + 2 * margin.y);
+    (size, panel, rects)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_stacks_its_blocks_inside_one_panel() {
+        let items = [
+            Item::Head,
+            Item::Pips(3, 8),
+            Item::Note,
+            Item::Widget(WidgetAction::WaterAdd),
+            Item::Widget(WidgetAction::WaterRemove),
+        ];
+        assert!(is_card(&items));
+        let (size, panel, rects) = layout(96, &items);
+        assert_eq!(rects.len(), items.len());
+        assert_eq!(panel.width, 304);
+        // The head, pips and note sit one under the other; both buttons share one row.
+        assert!(rects[0].y + rects[0].height <= rects[1].y);
+        assert!(rects[1].y + rects[1].height <= rects[2].y);
+        assert_eq!(rects[3].y, rects[4].y);
+        assert!(rects[3].x + rects[3].width < rects[4].x);
+        // The minus is a 36 DIP circle at the right edge of the content; the panel closes under the buttons.
+        assert_eq!((rects[4].width, rects[4].height), (36, 36));
+        assert_eq!(rects[4].x + rects[4].width, panel.x + 304 - 26);
+        assert!(rects[4].y + rects[4].height < panel.y + panel.height);
+        assert_eq!(size.0, panel.width + 2 * panel.x);
+    }
+
+    #[test]
+    fn two_buttons_share_the_width_and_one_button_takes_it_all() {
+        let two = [
+            Item::Head,
+            Item::Widget(WidgetAction::TimerPause),
+            Item::Widget(WidgetAction::TimerExtend),
+        ];
+        let (_, _, rects) = layout(96, &two);
+        assert_eq!(rects[1].width, rects[2].width);
+        assert_eq!(rects[1].x + rects[1].width + 8, rects[2].x);
+        let one = [Item::Head, Item::Widget(WidgetAction::WaterAdd)];
+        assert_eq!(layout(96, &one).2[1].width, 252);
+    }
+
+    #[test]
+    fn only_the_list_rows_that_do_something_are_pressable() {
+        assert!(inert(Item::Pips(8, 8)) && inert(Item::Slot(1)) && inert(Item::Head));
+        assert!(!inert(Item::Widget(WidgetAction::WaterAdd)) && !inert(Item::Month(false)));
+        assert!(!is_card(&[Item::Label, Item::Pair]));
+        assert!(!is_card(&[]));
+    }
+
+    #[test]
+    fn a_card_scales_with_the_dpi() {
+        let items = [Item::Month(false), Item::CalendarWeek(None)];
+        let (small, ..) = layout(96, &items);
+        let (large, ..) = layout(192, &items);
+        assert_eq!(large.0, 2 * small.0);
+    }
+}

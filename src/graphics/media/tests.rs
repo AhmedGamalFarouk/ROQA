@@ -134,6 +134,7 @@ fn planned<'a>(
         volume_fill: volume.map_or(0.0, |level| f32::from(level.percent)),
         weather: None,
         prayer: None,
+        today: None,
         leaving: None,
         fx: Fx::REST,
     };
@@ -181,6 +182,7 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
             volume_fill: 0.0,
             weather: None,
             prayer: None,
+            today: None,
             leaving: None,
             fx: Fx::REST,
         };
@@ -495,6 +497,7 @@ fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
         volume_fill: 0.0,
         weather: None,
         prayer: None,
+        today: None,
         leaving: None,
         fx: Fx::REST,
     };
@@ -562,6 +565,7 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
         volume_fill: 0.0,
         weather: None,
         prayer: None,
+        today: None,
         leaving: None,
         fx: Fx::REST,
     };

@@ -1240,6 +1240,16 @@ impl Desktop {
             | Item::Battery
             | Item::Limit(_)
             | Item::Moon(..)
+            | Item::Head
+            | Item::Note
+            | Item::Hero(_)
+            | Item::Hours
+            | Item::Pips(..)
+            | Item::Ring(..)
+            | Item::Sun(_)
+            | Item::Slot(_)
+            | Item::Month(_)
+            | Item::Meter(_)
             | Item::Qr
             | Item::Pair
             | Item::CalendarWeek(_)
