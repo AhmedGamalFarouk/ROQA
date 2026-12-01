@@ -237,7 +237,12 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Windows",
                 rows: &[
                     r(DESKTOP, C, "Show only windows on this desktop", ""),
-                    r(HIDE_TASKBAR, C, "Hide Windows taskbar", ""),
+                    r(
+                        HIDE_TASKBAR,
+                        C,
+                        "Hide Windows taskbar",
+                        "Closing ROQA puts your taskbar back.",
+                    ),
                 ],
             },
         ],
@@ -874,5 +879,16 @@ mod tests {
             let named = pages.clone().all(|p| !PAGES[p].name.is_empty());
             assert_eq!(named, pages.len() > 1, "{name}");
         }
+    }
+
+    #[test]
+    fn taskbar_row_promises_only_closing() {
+        let row = PAGES
+            .iter()
+            .flat_map(|p| p.cards)
+            .flat_map(|c| c.rows)
+            .find(|r| r.id == HIDE_TASKBAR)
+            .expect("row");
+        assert_eq!(row.caption, "Closing ROQA puts your taskbar back.");
     }
 }
