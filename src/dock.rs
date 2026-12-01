@@ -631,15 +631,20 @@ fn ltr_x(buttons: Buttons, x_px: i32, width_px: i32) -> i32 {
 
 /// `span` of the left-to-right layout; the others mirror it.
 #[inline(never)]
+/// A button's width in DIPs: a widget tile is its glyph and its short reading (`29°`, `Tue`, `3/8`, `18:04`).
+fn button_dips(button: Button) -> i32 {
+    match button {
+        Button::Weather => 72,
+        Button::Calendar => 66,
+        Button::Water => 70,
+        Button::Timer => 86,
+        Button::Prayer => 108,
+        _ => BTN_DIPS,
+    }
+}
+
 fn button_width(button: Button, dpi: u32) -> i32 {
-    px(
-        match button {
-            Button::Weather | Button::Calendar | Button::Water | Button::Timer => 86,
-            Button::Prayer => 108,
-            _ => BTN_DIPS,
-        },
-        dpi,
-    )
+    px(button_dips(button), dpi)
 }
 
 fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
@@ -1923,6 +1928,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_widget_tile_is_as_wide_as_its_short_reading() {
+        let dips = Button::WIDGETS.map(button_dips);
+        assert_eq!(dips, [72, 108, 66, 70, BTN_DIPS, 86]);
+        // The glyph-only System tile is a plain button; every reading tile has room for glyph and text.
+        assert!(dips.iter().all(|&width| width >= BTN_DIPS));
+        assert_eq!(button_width(Button::Weather, 192), 144);
     }
 
     #[test]

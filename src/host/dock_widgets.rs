@@ -76,26 +76,27 @@ impl Desktop {
             return Ok(());
         }
         let chip = timer_chip(&self.pages, &self.timers, Instant::now());
+        let (prayer, today) = (&self.pages.prayer, prayer_os::local_now().ymd);
+        let has_prayer = prayer.message.is_none() && !prayer.rows.is_empty();
+        let weather = (self.pages.weather.message.is_none() && !self.pages.weather.temp.is_empty())
+            .then_some((self.pages.weather.icon, has_prayer && is_night(prayer.sun)));
         let text = std::array::from_fn(|index| {
             let button = Button::WIDGETS[index];
             if !shown[index] {
                 return String::new();
             }
             match button {
+                Button::Weather if weather.is_none() => "--".to_owned(),
                 Button::Weather => self.pages.weather.temp.clone(),
-                Button::Prayer => format!("{} {}", self.pages.prayer.next, self.pages.prayer.left),
+                Button::Prayer if prayer.message.is_some() || prayer.next.is_empty() => {
+                    "--".to_owned()
+                }
+                Button::Prayer => prayer_text(&prayer.next, prayer.secs, &prayer.at),
                 Button::Calendar => {
-                    let date = prayer_os::local_now().ymd;
-                    let weekday = (prayer_tab::day_number(date) + 4).rem_euclid(7) as usize;
-                    format!(
-                        "{} {}",
-                        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday],
-                        date.2
-                    )
+                    let weekday = (prayer_tab::day_number(today) + 4).rem_euclid(7) as usize;
+                    prayer_tab::DAYS[weekday].to_owned()
                 }
-                Button::Water => {
-                    format!("{} of {}", self.water_today(), self.settings.water_cfg[0])
-                }
+                Button::Water => format!("{}/{}", self.water_today(), self.settings.water_cfg[0]),
                 Button::Timer => chip
                     .as_ref()
                     .map_or_else(String::new, |view| timer::clock(view.left)),
@@ -104,10 +105,20 @@ impl Desktop {
         });
         let reads = crate::graphics::Readings {
             text,
-            timer_paused: chip.is_some_and(|view| view.paused),
+            timer_paused: chip.as_ref().is_some_and(|view| view.paused),
+            weather,
+            water: thousandths(
+                u32::from(self.water_today()),
+                u32::from(self.settings.water_cfg[0]),
+            ),
+            timer: chip.as_ref().map_or(0, |view| {
+                thousandths(view.total.saturating_sub(view.left), view.total)
+            }),
+            day: today.2 as u8,
+            prayer_soon: has_prayer && prayer.secs < SOON_SECS,
+            ..Default::default()
         };
-        let repaint = self.pages.widget_readings != reads;
-        self.pages.widget_readings = reads;
+        let repaint = self.pages.widget_readings.replace(reads);
         if changed {
             self.relayout_docks()?;
         } else if repaint {
@@ -139,7 +150,7 @@ impl Desktop {
             })
     }
 
-    pub(super) fn widget_popup_is(&self, button: Button) -> bool {
+    fn widget_popup_is(&self, button: Button) -> bool {
         self.hover_popup
             .as_ref()
             .is_some_and(|popup| popup.hover_hit == Some(Hit::Button(button)))
@@ -197,7 +208,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn refresh_widget_popup(&mut self, button: Button) {
+    fn refresh_widget_popup(&mut self, button: Button) {
         let (items, titles) = self.widget_rows(button);
         if let Some(popup) = &mut self.hover_popup {
             let _ = popup.update_rows(items, titles);
@@ -399,6 +410,32 @@ impl Desktop {
     }
 }
 
+/// The Prayer tile turns Lamp, and the Prayer page's eyes turn to the adhan, this close to the next prayer.
+pub(super) const SOON_SECS: u32 = 15 * 60;
+
+/// The Prayer tile's reading: `Asr 12m` inside the hour, `Fajr 5:01` beyond it (never a long wait that clips).
+fn prayer_text(name: &str, secs: u32, at: &str) -> String {
+    if secs < 3600 {
+        format!("{name} {}m", secs.div_ceil(60).max(1))
+    } else {
+        format!("{name} {at}")
+    }
+}
+
+/// `part` of `whole` in thousandths, 1000 at most; 0 when there is no whole.
+fn thousandths(part: impl Into<u64>, whole: impl Into<u64>) -> u16 {
+    let whole = whole.into();
+    if whole == 0 {
+        return 0;
+    }
+    (part.into() * 1000 / whole).min(1000) as u16
+}
+
+/// After Maghrib until Fajr: the Prayer page's sun (0 at Fajr to 1 at Isha) is past the third stop, or not up yet.
+fn is_night(sun: f32) -> bool {
+    sun >= 0.75 || sun <= 0.0
+}
+
 /// The countdown the dock's Timer chip shows: a running one first, else a paused one (`Pages::timer_view`);
 /// never the stopwatch or a finished timer, whose alert is the notch's.
 fn timer_chip(pages: &Pages, timers: &Timers, now: Instant) -> Option<timer::View> {
@@ -433,6 +470,32 @@ fn timer_rows(view: &timer::View) -> [(Item, String); 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prayer_tile_counts_minutes_inside_the_hour_and_names_the_time_beyond_it() {
+        assert_eq!(prayer_text("Asr", 12 * 60, "15:31"), "Asr 12m");
+        assert_eq!(prayer_text("Asr", 12 * 60 - 30, "15:31"), "Asr 12m");
+        assert_eq!(prayer_text("Isha", 5, "19:40"), "Isha 1m");
+        assert_eq!(prayer_text("Fajr", 3600, "5:01"), "Fajr 5:01");
+        assert_eq!(prayer_text("Fajr", 9 * 3600, "5:01"), "Fajr 5:01");
+    }
+
+    #[test]
+    fn the_glass_and_ring_fill_in_thousandths_and_never_overflow() {
+        assert_eq!(thousandths(3u32, 8u32), 375);
+        assert_eq!(thousandths(9u32, 8u32), 1000);
+        assert_eq!(thousandths(0u32, 0u32), 0);
+        assert_eq!(thousandths(450u64, 1500u64), 300);
+    }
+
+    #[test]
+    fn the_moon_shows_from_maghrib_until_fajr() {
+        assert!(!is_night(0.5)); // between Dhuhr and Asr
+        assert!(!is_night(0.74));
+        assert!(is_night(0.75)); // Maghrib
+        assert!(is_night(1.0)); // after Isha
+        assert!(is_night(0.0)); // before Fajr
+    }
 
     #[test]
     fn the_timer_chip_ticks_while_running_and_stays_paused_with_resume_and_cancel() {

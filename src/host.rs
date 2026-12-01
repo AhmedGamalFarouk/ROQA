@@ -2511,6 +2511,7 @@ impl Desktop {
                         Role::Notch { intent, .. } => intent.is_some(),
                         Role::Dock { slots, .. } => {
                             slots.iter().any(|tween| tween.running(now))
+                                || self.pages.widget_readings.running(now)
                                 || self.drag.as_ref().is_some_and(|drag| drag.gap.running(now))
                         }
                     };
@@ -3670,6 +3671,9 @@ impl Desktop {
                             crate::pins::launch_target(&item.identity).is_some()
                         })
                     });
+                if let Some(Hit::Button(button)) = surface.dock_hit(message.lParam, slots) {
+                    self.pages.widget_readings.press(button, true);
+                }
                 self.drag = from.map(|from| Drag {
                     from,
                     x: point(message.lParam).0,
@@ -4520,6 +4524,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.dismiss_preview();
             }
             if message.message == WM_LBUTTONUP && desktop.dock_at(message.hwnd).is_some() {
+                desktop.pages.widget_readings.release();
                 let hit = desktop
                     .dock_at(message.hwnd)
                     .and_then(|dock| dock.dock_hit(message.lParam, desktop.dock_slots()));

@@ -7,7 +7,7 @@ use crate::{
     icons::IconPixels,
     layout::{self, Bounds},
     media::{PLAY_PAUSE, Progress, Track},
-    motion,
+    motion::{self, Tween},
     power::Extra,
     tabs::Tab,
     theme::{Palette, Rgba, Sheen},
@@ -17,6 +17,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     mem::ManuallyDrop,
+    time::Instant,
 };
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::{
@@ -176,11 +177,95 @@ pub struct DockSlot<'a> {
     pub held: bool,
 }
 
-/// The dock widgets' readings, and whether the Timer chip's countdown is paused (drawn at 0.60 ink).
-#[derive(Default, PartialEq)]
+/// The dock widgets' readings and what their glyphs show: the Weather picture (and whether it is night), the Water
+/// glass level and the Timer ring (both in thousandths), the day number on the Calendar leaf, the Prayer sun
+/// turning Lamp, and whether the Timer chip's countdown is paused (drawn at 0.60 ink).
 pub struct Readings {
     pub text: [String; 6],
     pub timer_paused: bool,
+    pub weather: Option<(crate::weather::Icon, bool)>,
+    pub water: u16,
+    pub timer: u16,
+    pub day: u8,
+    pub prayer_soon: bool,
+    /// Each tile's reading before its last change and how far that change has slid (0 to 1), and how far each
+    /// tile is pressed. Motion only: they are not part of what `==` compares.
+    pub old: [String; 6],
+    pub slide: [Tween; 6],
+    pub press: [Tween; 6],
+}
+impl Default for Readings {
+    fn default() -> Self {
+        Self {
+            text: Default::default(),
+            timer_paused: false,
+            weather: None,
+            water: 0,
+            timer: 0,
+            day: 0,
+            prayer_soon: false,
+            old: Default::default(),
+            slide: [Tween::rest(1.0); 6],
+            press: [Tween::rest(0.0); 6],
+        }
+    }
+}
+impl PartialEq for Readings {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.timer_paused == other.timer_paused
+            && self.weather == other.weather
+            && self.water == other.water
+            && self.timer == other.timer
+            && self.day == other.day
+            && self.prayer_soon == other.prayer_soon
+    }
+}
+impl Readings {
+    /// Takes `new` as the readings now; a tile whose text changed slides the old one out (the Timer's digits tick
+    /// every second and never slide). True when anything differs.
+    pub fn replace(&mut self, mut new: Readings) -> bool {
+        if *self == new {
+            return false;
+        }
+        let timer = dock::Button::Timer.widget();
+        for index in 0..6 {
+            new.old[index] = std::mem::take(&mut self.old[index]);
+            new.slide[index] = self.slide[index];
+            new.press[index] = self.press[index];
+            if new.text[index] != self.text[index] && Some(index) != timer {
+                new.old[index] = std::mem::take(&mut self.text[index]);
+                new.slide[index] = Tween::rest(0.0);
+                new.slide[index].retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
+            }
+        }
+        *self = new;
+        true
+    }
+    /// A press on a widget tile starts (`down`) or ends: its glyph shrinks to 0.92 and springs back.
+    pub fn press(&mut self, button: dock::Button, down: bool) {
+        if let Some(index) = button.widget() {
+            self.press[index].retarget(f32::from(u8::from(down)), motion::POP_TIME, motion::POP);
+        }
+    }
+    pub fn release(&mut self) {
+        for tween in &mut self.press {
+            tween.retarget(0.0, motion::POP_TIME, motion::POP);
+        }
+    }
+    fn slide_value(&self, index: usize, now: Instant) -> f32 {
+        self.slide[index].value(now).clamp(0.0, 1.0)
+    }
+    fn press_value(&self, index: usize, now: Instant) -> f32 {
+        self.press[index].value(now).clamp(0.0, 1.0)
+    }
+    /// A slide or a press is moving: the dock keeps painting frames.
+    pub fn running(&self, now: Instant) -> bool {
+        self.slide
+            .iter()
+            .chain(&self.press)
+            .any(|tween| tween.running(now))
+    }
 }
 
 pub struct DockScene<'a> {
@@ -1560,7 +1645,10 @@ fn draw_button(
     let reading = button
         .widget()
         .map(|index| scene.widget_readings.text[index].as_str());
-    let ink = if button == dock::Button::Timer && scene.widget_readings.timer_paused {
+    let read = scene.widget_readings;
+    let ink = if (button == dock::Button::Timer && read.timer_paused)
+        || (button == dock::Button::Weather && read.weather.is_none())
+    {
         0.60
     } else {
         1.0
@@ -1602,25 +1690,60 @@ fn draw_button(
     } else {
         centre.0 - side / 2.0
     };
-    let square = pixel_square(left, centre.1 - side / 2.0, side);
+    let mut square = pixel_square(left, centre.1 - side / 2.0, side);
     if let Some(text) = reading.filter(|_| has_reading) {
-        draw_text(
-            context,
-            text,
-            &Font {
-                family: windows::core::w!("Segoe UI Variable"),
-                size: px(13),
-                weight: DWRITE_FONT_WEIGHT_NORMAL,
-                designator: 1.0,
-                align: DWRITE_TEXT_ALIGNMENT_LEADING,
-            },
-            D2D_RECT_F {
-                left: square.right + px(5),
-                right: cell.right - px(5),
-                ..*cell
-            },
-            tint(p.ink_dim(false, ink)),
-        )?;
+        let font = Font {
+            family: windows::core::w!("Segoe UI Variable"),
+            size: px(13),
+            weight: DWRITE_FONT_WEIGHT_NORMAL,
+            designator: 1.0,
+            align: DWRITE_TEXT_ALIGNMENT_LEADING,
+        };
+        let room = D2D_RECT_F {
+            left: square.right + px(5),
+            right: cell.right - px(5),
+            ..*cell
+        };
+        // A changed reading: the old one leaves up and fades, the new one arrives from 4 DIPs below.
+        let index = button.widget().unwrap_or_default();
+        let slid = read.slide_value(index, Instant::now());
+        if slid < 1.0 {
+            let travel = if motion::calm() { 0.0 } else { px(4) };
+            let lifted = |dy: f32| D2D_RECT_F {
+                top: room.top + dy,
+                bottom: room.bottom + dy,
+                ..room
+            };
+            draw_text(
+                context,
+                &read.old[index],
+                &font,
+                lifted(-travel * slid),
+                tint(p.ink_dim(false, ink * (1.0 - slid))),
+            )?;
+            draw_text(
+                context,
+                text,
+                &font,
+                lifted(travel * (1.0 - slid)),
+                tint(p.ink_dim(false, ink * slid)),
+            )?;
+        } else {
+            draw_text(context, text, &font, room, tint(p.ink_dim(false, ink)))?;
+        }
+    }
+    if let Some(index) = button.widget() {
+        // The glyph swells to 1.10 under the pointer (the hover tween's pop) and dips to 0.92 while pressed.
+        let hover = hover.max(0.0);
+        let pressed = read.press_value(index, Instant::now()) * hover.min(1.0);
+        let scale = (1.0 + 0.10 * hover) * (1.0 - pressed) + 0.92 * pressed;
+        let grown = side * scale;
+        square = D2D_RECT_F {
+            left: (square.left + square.right) / 2.0 - grown / 2.0,
+            top: (square.top + square.bottom) / 2.0 - grown / 2.0,
+            right: (square.left + square.right) / 2.0 + grown / 2.0,
+            bottom: (square.top + square.bottom) / 2.0 + grown / 2.0,
+        };
     }
     if let (dock::Button::Moon, Some((pct, right))) = (button, layout.moon) {
         let crate::theme::Rgba(r, g, b, _) = p.body;
@@ -1633,12 +1756,68 @@ fn draw_button(
         dock::Button::TaskView => Glyph::TaskView,
         dock::Button::Desktop => unreachable!("drawn above"),
         dock::Button::Quick => Glyph::Sliders,
-        dock::Button::Weather => Glyph::PartlyCloudy,
+        dock::Button::Weather => match read.weather {
+            Some((crate::weather::Icon::Clear, true)) => Glyph::MoonTheme,
+            Some((icon, _)) => Glyph::weather(icon),
+            None => Glyph::Cloud,
+        },
+        dock::Button::Prayer if read.prayer_soon => {
+            // The prayer sun: Lamp for the quarter hour before the next prayer.
+            return glyphs::draw(
+                context,
+                square,
+                Glyph::Prayer,
+                tint(p.accent_dim(false, 1.0)),
+            );
+        }
         dock::Button::Prayer => Glyph::Prayer,
-        dock::Button::Calendar => Glyph::Widgets,
-        dock::Button::Water => Glyph::Drizzle,
-        dock::Button::System => Glyph::Drive,
-        dock::Button::Timer => Glyph::Timer,
+        dock::Button::Calendar => {
+            glyphs::draw(context, square, Glyph::Calendar, with_alpha(p.glyph, ink))?;
+            return draw_text(
+                context,
+                &read.day.to_string(),
+                &Font {
+                    family: windows::core::w!("Segoe UI Variable"),
+                    size: (square.right - square.left) * 0.425,
+                    weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    designator: 1.0,
+                    align: DWRITE_TEXT_ALIGNMENT_CENTER,
+                },
+                D2D_RECT_F {
+                    top: square.top + (square.bottom - square.top) * 0.26,
+                    ..square
+                },
+                with_alpha(p.glyph, ink),
+            );
+        }
+        dock::Button::Water => {
+            glyphs::glass_fill(
+                context,
+                square,
+                f32::from(read.water) / 1000.0,
+                tint(p.accent_dim(false, 1.0)),
+            )?;
+            Glyph::Glass
+        }
+        dock::Button::System => Glyph::Gauge,
+        dock::Button::Timer => {
+            let side = square.right - square.left;
+            let mid = (
+                (square.left + square.right) / 2.0,
+                (square.top + square.bottom) / 2.0,
+            );
+            return glyphs::ring(
+                context,
+                mid,
+                side * 0.35,
+                (side * 0.1).round().max(1.0),
+                (
+                    with_alpha(p.glyph, 0.25 * ink),
+                    tint(p.accent_dim(ink < 1.0, ink)),
+                ),
+                f32::from(read.timer) / 1000.0,
+            );
+        }
         dock::Button::Places => Glyph::Drive,
         dock::Button::Tray => Glyph::Chevron,
         dock::Button::Battery => Glyph::Battery,

@@ -139,6 +139,9 @@ pub struct View {
     pub set_city: bool,
     pub next: String,
     pub left: String,
+    /// Seconds to the next prayer, and the time of day it falls at.
+    pub secs: u32,
+    pub at: String,
     pub hijri: String,
     pub rows: Vec<Row>,
     /// Where the sun is on the page's arc, 0 (Fajr) to 1 (Isha), moving through the five stops.
@@ -322,6 +325,8 @@ pub fn view(
         set_city: false,
         next: next_name.to_owned(),
         left: short,
+        secs: left,
+        at: label(at),
         hijri,
         sun: sun(FIVE.map(|p| times[p as usize]), local.secs),
         rows: FIVE

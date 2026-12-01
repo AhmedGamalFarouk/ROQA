@@ -89,8 +89,12 @@ pub enum Glyph {
     Sliders,
     /// The Weather page's hours/days switch.
     Calendar,
+    /// The dock's Water tile: an empty glass (`glass_fill` raises the water in it).
+    Glass,
+    /// The dock's System tile: a gauge with its hub.
+    Gauge,
 }
-const ALL: [Glyph; 56] = [
+const ALL: [Glyph; 58] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -147,6 +151,8 @@ const ALL: [Glyph; 56] = [
     Glyph::MoonTheme,
     Glyph::Sliders,
     Glyph::Calendar,
+    Glyph::Glass,
+    Glyph::Gauge,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
@@ -284,6 +290,8 @@ impl Glyph {
             Glyph::Calendar => {
                 "M5 4.8h14a3 3 0 0 1 3 3v10.2a3 3 0 0 1-3 3h-14a3 3 0 0 1-3-3v-10.2a3 3 0 0 1 3-3zM2 10.2h20M7.8 2.4v4.2M16.2 2.4v4.2"
             }
+            Glyph::Glass => "M6.5 4h11l-1.4 14.6a2 2 0 0 1-2 1.8h-4.2a2 2 0 0 1-2-1.8z",
+            Glyph::Gauge => "M4.5 16.5A8 8 0 1 1 19.5 16.5M12 13l3.6-3.6M12 13.5a.6.6 0 1 0 .01 0",
             Glyph::Forward => "M9 6l6 6-6 6",
             Glyph::Shuffle => "M4 7h3l10 10h3M17 14l3 3l-3 3M4 17h3l3-3M14 10l3-3h3M17 4l3 3l-3 3",
             Glyph::Repeat => {
@@ -838,6 +846,125 @@ pub(super) fn moon_icon(ink: (u8, u8, u8), body: D2D1_COLOR_F, side: f32) -> Moo
             ring: Some((color(0.3), width)),
         }
     }
+}
+
+/// The water in the Water tile's glass (`square` physical pixels, the glyph's 24 grid): the share `level` (0 to 1) of
+/// the inside filled from the bottom in `color`, flush with the glass's inner walls. Nothing at 0.
+pub(super) fn glass_fill(
+    context: &ID2D1RenderTarget,
+    square: D2D_RECT_F,
+    level: f32,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    let level = level.clamp(0.0, 1.0);
+    if level <= 0.0 {
+        return Ok(());
+    }
+    let k = (square.right - square.left) / GRID;
+    // The inner wall leans 1.4 grid units over 14.6 and sits 1.4 inside the stroke; the floor is 19.4.
+    let (top, floor) = (5.4, 19.4);
+    let y = floor - (floor - top) * level;
+    let wall = |y: f32| {
+        (
+            6.5 + (y - 4.0) * 1.4 / 14.6 + 1.4,
+            17.5 - (y - 4.0) * 1.4 / 14.6 - 1.4,
+        )
+    };
+    let corner = (floor - 3.0).max(y);
+    let (left, right) = (wall(y), wall(y));
+    let (foot_l, foot_r) = (wall(corner), wall(corner));
+    let at = |x: f32, y: f32| Vector2 {
+        X: square.left + x * k,
+        Y: square.top + y * k,
+    };
+    // SAFETY: context is live between BeginDraw/EndDraw; the brush, geometry and sink are local, and the sink
+    // is closed before the geometry is filled.
+    unsafe {
+        let shape = context.GetFactory()?.CreatePathGeometry()?;
+        let sink = shape.Open()?;
+        sink.BeginFigure(at(left.0, y), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(at(right.1, y));
+        sink.AddLine(at(foot_r.1, corner));
+        if corner < floor {
+            sink.AddLine(at(foot_r.1 - 1.6, floor));
+            sink.AddLine(at(foot_l.0 + 1.6, floor));
+        }
+        sink.AddLine(at(foot_l.0, corner));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        context.FillGeometry(&shape, &context.CreateSolidColorBrush(&color, None)?, None);
+    }
+    Ok(())
+}
+
+/// A progress ring: a full circle of `track` and, from the top clockwise, the `share` (0 to 1) of it in `fill`,
+/// round-capped. `radius` is to the stroke's middle; all in physical pixels.
+pub(super) fn ring(
+    context: &ID2D1RenderTarget,
+    centre: (f32, f32),
+    radius: f32,
+    width: f32,
+    (track, fill): (D2D1_COLOR_F, D2D1_COLOR_F),
+    share: f32,
+) -> Result<()> {
+    let share = share.clamp(0.0, 1.0);
+    // SAFETY: context is live between BeginDraw/EndDraw; the brushes, style, geometry and sink are local.
+    unsafe {
+        let factory = context.GetFactory()?;
+        let style = stroke_style(&factory)?;
+        context.DrawEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 {
+                    X: centre.0,
+                    Y: centre.1,
+                },
+                radiusX: radius,
+                radiusY: radius,
+            },
+            &context.CreateSolidColorBrush(&track, None)?,
+            width,
+            Some(&style),
+        );
+        if share <= 0.0 {
+            return Ok(());
+        }
+        let angle = (share.min(0.9999) * std::f32::consts::TAU) - std::f32::consts::FRAC_PI_2;
+        let shape = factory.CreatePathGeometry()?;
+        let sink = shape.Open()?;
+        sink.BeginFigure(
+            Vector2 {
+                X: centre.0,
+                Y: centre.1 - radius,
+            },
+            D2D1_FIGURE_BEGIN_HOLLOW,
+        );
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: Vector2 {
+                X: centre.0 + radius * angle.cos(),
+                Y: centre.1 + radius * angle.sin(),
+            },
+            size: D2D_SIZE_F {
+                width: radius,
+                height: radius,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: if share > 0.5 {
+                D2D1_ARC_SIZE_LARGE
+            } else {
+                D2D1_ARC_SIZE_SMALL
+            },
+        });
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        context.DrawGeometry(
+            &shape,
+            &context.CreateSolidColorBrush(&fill, None)?,
+            width,
+            Some(&style),
+        );
+    }
+    Ok(())
 }
 
 thread_local! {
