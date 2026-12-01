@@ -2208,8 +2208,9 @@ impl Desktop {
                 .pages
                 .track(&self.media)
                 .is_some_and(|track| track.playing),
-            alert: self.power.text().is_some()
-                || (self.pages.tabs.on(Tab::Timer) && self.timers.finished()),
+            alert: self.power.text().is_some(),
+            timer_done: self.pages.tabs.on(Tab::Timer) && self.timers.finished(),
+            low: self.power.low_showing(),
             idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
             adhan: self.prayer.adhan_until.is_some_and(|end| now < end),
             rain: self.pages.page(self.pages.track(&self.media).is_some()) == Tab::Weather

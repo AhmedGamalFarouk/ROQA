@@ -194,6 +194,13 @@ impl Power {
         )
     }
 
+    /// The row shows a low or critical battery notice (the mascot winces).
+    pub fn low_showing(&self) -> bool {
+        self.battery
+            && self.notice.is_some()
+            && matches!(self.last, Some(State::Low | State::Critical))
+    }
+
     /// A hovered plain notice does not end; a question that arrived over it is not held.
     fn holding(&self) -> bool {
         self.held && !self.guarded()

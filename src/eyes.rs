@@ -14,8 +14,10 @@ pub enum Mood {
     Happy,
     /// Long idle, or late at night.
     Sleepy,
-    /// A timer finished or a power notice shows.
+    /// A power or device notice shows.
     Surprised,
+    /// A low or critical battery notice shows: small and flat.
+    Wince,
     /// A prayer reminder is active: half-lidded, with a stepped glow.
     Adhan,
     /// The Weather page is open and it rains or storms: droopy.
@@ -45,6 +47,10 @@ pub const IDLE_AFTER: Duration = Duration::from_secs(10 * 60);
 pub struct Facts {
     pub playing: bool,
     pub alert: bool,
+    /// A timer or Pomodoro round just finished.
+    pub timer_done: bool,
+    /// A low or critical battery notice shows.
+    pub low: bool,
     pub idle: bool,
     /// A prayer reminder is active.
     pub adhan: bool,
@@ -72,6 +78,10 @@ pub fn mood(facts: Facts) -> Mood {
             agent::State::Needs => Mood::Surprised,
             agent::State::Done => Mood::Happy,
         }
+    } else if facts.low {
+        Mood::Wince
+    } else if facts.timer_done {
+        Mood::Happy
     } else if facts.alert {
         Mood::Surprised
     } else if facts.rain {
@@ -109,6 +119,7 @@ pub fn eye(mood: Mood, pose: Pose) -> Eye {
         Mood::Happy => (1.3, 0.72, -2.6, 0.0, 0.4),
         Mood::Sleepy => (1.2, 0.5, 2.0, 0.2, 0.0),
         Mood::Surprised => (0.85, 1.3, -1.0, 0.0, 0.0),
+        Mood::Wince => (1.2, 0.35, 1.0, 0.0, 0.0),
         Mood::Adhan => (1.2, 0.9, 0.0, 0.25, 0.25),
         Mood::Rain => (0.9, 1.0, 2.0, 0.4, 0.0),
         Mood::Busy => (1.15, 0.7, 0.0, 0.3, 0.0),
@@ -173,6 +184,17 @@ const SMILE: [Step; 7] = [
     (1.0, 0.0, true, R, 900),
     (0.6, 0.0, true, R, 60),
     (0.3, 0.0, true, R, 60),
+    (0.0, 0.0, false, R, 0),
+];
+/// A sleepy blink: close 160 ms, hold 120, open 260, then fade (`Doze` is the half-closed pose).
+const SLOW_BLINK: [Step; 8] = [
+    (0.5, 0.0, false, R, 60),
+    (1.0, 0.0, false, R, 500),
+    (1.0, 0.0, false, DZ, 160),
+    (1.0, 0.0, false, SQ, 120),
+    (1.0, 0.0, false, DZ, 260),
+    (1.0, 0.0, false, R, 450),
+    (0.5, 0.0, false, R, 60),
     (0.0, 0.0, false, R, 0),
 ];
 /// Doze: the eyes open, the lids slide down and hold, then they fade. No loop.
@@ -371,7 +393,7 @@ impl Eyes {
             return self.wake(now);
         }
         let show: &'static [Step] = match mood {
-            Mood::Happy | Mood::Surprised | Mood::Busy => &EVENT,
+            Mood::Happy | Mood::Surprised | Mood::Wince | Mood::Busy => &EVENT,
             Mood::Adhan => &ADHAN,
             Mood::Rain => &RAIN,
             _ => return false,
@@ -418,7 +440,12 @@ impl Eyes {
                 self.start(&DOZE, now);
             } else if now >= self.next_show {
                 self.next_show = now + self.gap();
-                let shows: [&'static [Step]; 3] = [&BLINK, &LOOK, &SMILE];
+                let blink: &'static [Step] = if self.mood == Mood::Sleepy {
+                    &SLOW_BLINK
+                } else {
+                    &BLINK
+                };
+                let shows = [blink, &LOOK, &SMILE];
                 let pick = shows[self.roll() as usize % shows.len()];
                 self.start(pick, now);
             }
@@ -565,6 +592,26 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_timer_is_happy_a_low_battery_winces_and_sleepy_blinks_slowly() {
+        let done = Facts {
+            alert: true,
+            timer_done: true,
+            ..Facts::default()
+        };
+        assert_eq!(mood(done), Mood::Happy);
+        assert_eq!(mood(Facts { low: true, ..done }), Mood::Wince);
+        assert_eq!(
+            mood(Facts {
+                alert: true,
+                ..Facts::default()
+            }),
+            Mood::Surprised
+        );
+        let wince = eye(Mood::Wince, Pose::Rest);
+        assert!(wince.h < eye(Mood::Idle, Pose::Rest).h && wince.top == 0.0 && wince.bottom == 0.0);
+    }
+
+    #[test]
     fn poses_squash_wide_and_flat_and_stretch_tall() {
         let rest = eye(Mood::Idle, Pose::Rest);
         assert_eq!((rest.w, rest.h), (9.5, 18.0));
@@ -604,6 +651,7 @@ mod tests {
             Mood::Happy,
             Mood::Sleepy,
             Mood::Surprised,
+            Mood::Wince,
             Mood::Adhan,
             Mood::Rain,
         ] {
