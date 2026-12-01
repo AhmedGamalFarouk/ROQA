@@ -751,9 +751,9 @@ pub fn view(
     };
     let temp = |tenths| format!("{}°", degrees(tenths, fahrenheit));
     let icon = Icon::from_wmo(report.code);
-    let mut footer = String::from("Weather by Open-Meteo.com");
+    let mut footer = String::from("Open-Meteo");
     if let Some(age) = feed.age(wall).and_then(age_text) {
-        let _ = write!(footer, " · {age}");
+        let _ = write!(footer, " · updated {age}");
     }
     View {
         title: place.name.clone(),
@@ -1310,7 +1310,7 @@ mod tests {
             (page.title.as_str(), page.temp.as_str(), page.range.as_str()),
             ("Cairo", "20°", "H 25°  L 15°")
         );
-        assert_eq!(page.footer, "Weather by Open-Meteo.com · 2 h ago");
+        assert_eq!(page.footer, "Open-Meteo · updated 2 h ago");
         assert_eq!(
             (
                 page.hours[0].label.as_str(),
@@ -1324,10 +1324,7 @@ mod tests {
             (fahrenheit.temp.as_str(), fahrenheit.range.as_str()),
             ("68°", "H 77°  L 59°")
         );
-        assert_eq!(
-            fahrenheit.footer, "Weather by Open-Meteo.com",
-            "fresh data shows no age"
-        );
+        assert_eq!(fahrenheit.footer, "Open-Meteo", "fresh data shows no age");
         assert_eq!(
             (
                 degrees(-5, false),

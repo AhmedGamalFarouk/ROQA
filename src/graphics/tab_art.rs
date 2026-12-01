@@ -215,10 +215,12 @@ fn items(
         handle.ind,
     ));
     if indicator.bottom - indicator.top > 9.0 * scale {
+        // A 14 x 3 dash, 1.5 DIPs above the rail's bottom edge: clear of its rounded corners.
+        let middle = (indicator.left + indicator.right) / 2.0;
+        indicator.bottom = surface.top + (hang.y + hang.height) as f32 - 1.5 * scale;
         indicator.top = indicator.bottom - 3.0 * scale;
-        let inset = (10.0 * scale).min((indicator.right - indicator.left) / 4.0);
-        indicator.left += inset;
-        indicator.right -= inset;
+        indicator.left = middle - 7.0 * scale;
+        indicator.right = middle + 7.0 * scale;
     }
     let press = 1.0 - 0.07 * handle.press;
     capsule(
@@ -315,9 +317,9 @@ impl Page<'_> {
         let primary = matches!(label, "Pause" | "Resume");
         let (fill, ink) = if primary {
             (self.accent(1.0), self.on_accent())
-        } else if label == "Focus" {
-            // The Pomodoro preset reads apart from the plain times by its ink, not as a call to action.
-            (self.ink(0.14), self.accent(1.0))
+        } else if matches!(label, "Focus" | "Remind" | "Stopwatch") {
+            // The modes sit a step quieter than the plain times.
+            (self.ink(0.08), self.ink(0.85))
         } else {
             (self.ink(0.14), self.ink(0.9))
         };
@@ -389,11 +391,12 @@ pub(super) fn page(
         unsafe { context.SetTransform(&Matrix3x2::translation(offset, 0.0)) };
     };
     slide(0.0);
+    let cue = focus_cue(scene.timer).filter(|_| tab == Tab::Timer);
     let title = match scene.weather.filter(|_| tab == Tab::Weather) {
         Some(view) => view.title.as_str(),
         None => match scene
             .timer
-            .filter(|view| tab == Tab::Timer && !view.label.is_empty())
+            .filter(|view| tab == Tab::Timer && !view.label.is_empty() && cue.is_none())
         {
             Some(view) => view.label.as_str(),
             None => tab.name(),
@@ -424,6 +427,18 @@ pub(super) fn page(
     if tab == Tab::Weather && scene.weather.is_some_and(|view| view.message.is_none()) {
         days_disc(&g, scene)?;
     }
+    if let Some(cue) = &cue {
+        g.text(
+            cue,
+            &g.font(
+                11.0,
+                NORMAL,
+                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+            ),
+            g.slot(layout::header_cue(scene.dpi)),
+            g.ink(0.6),
+        )?;
+    }
     slide(0.25);
     match tab {
         Tab::Timer => timer_page(&g, scene),
@@ -432,16 +447,6 @@ pub(super) fn page(
         Tab::Prayer => prayer_page(&g, scene),
         Tab::Widgets => Ok(()),
         _ => Ok(()),
-    }
-}
-
-/// "25 min", "1 h 30 min": a countdown's full length for the caption under its capsule.
-fn length(total: u64) -> String {
-    match total {
-        0..60 => format!("{total} s"),
-        60..3600 => format!("{} min", total.div_ceil(60)),
-        _ if total % 3600 < 60 => format!("{} h", total / 3600),
-        _ => format!("{} h {} min", total / 3600, total % 3600 / 60),
     }
 }
 
@@ -454,7 +459,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let line = if scene.timer.is_some() {
             "Done. Rest a little."
         } else {
-            "Pick a time"
+            "How long?"
         };
         g.text(
             line,
@@ -468,6 +473,24 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         }
         g.chip(g.slot(layout::remind_button(scene.dpi)), "Remind")?;
         g.chip(g.slot(layout::watch_button(scene.dpi)), "Stopwatch")?;
+        // Two short lines: the text does not wrap on its own.
+        for (line, text) in ["Focus runs 25 min", "work, 5 min rest."]
+            .into_iter()
+            .enumerate()
+        {
+            let hint = g.slot(layout::focus_hint(scene.dpi));
+            let step = 12.0 * g.scale * line as f32;
+            g.text(
+                text,
+                &g.font(10.5, NORMAL, LEAD),
+                D2D_RECT_F {
+                    top: hint.top + step,
+                    bottom: hint.top + step + 13.0 * g.scale,
+                    ..hint
+                },
+                g.ink(0.6),
+            )?;
+        }
         return reminder_rows(g, scene);
     };
     g.text(
@@ -489,13 +512,34 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.ink(0.6),
         );
     }
+    // The word beside the digits (about 16 DIPs a glyph at this size), skipped when the controls need the room.
+    let word_left = layout::PAD + 16.0 * view.panel.chars().count() as f32 + 6.0;
+    let controls_left =
+        layout::NOTCH_EXPANDED.width - layout::PAD - 56.0 - 64.0 * (controls.len() - 1) as f32;
+    if word_left + 44.0 <= controls_left {
+        g.text(
+            if view.paused { "Paused" } else { "left" },
+            &g.font(11.0, NORMAL, LEAD),
+            g.at(word_left, 54.0, 44.0, 14.0),
+            g.ink(0.6),
+        )?;
+    }
     timer_bar(g, view)?;
-    g.text(
-        &format!("of {}", length(view.total)),
-        &g.font(11.0, NORMAL, LEAD),
-        g.at(layout::PAD, 92.0, 200.0, 14.0),
-        g.ink(0.6),
-    )
+    if view.paused {
+        g.text(
+            &format!("Paused at {}", view.panel),
+            &g.font(11.0, NORMAL, LEAD),
+            g.at(layout::PAD, 92.0, 200.0, 14.0),
+            g.ink(0.6),
+        )?;
+    }
+    Ok(())
+}
+
+/// A Focus round's header cue, "Focus · 1 of 4": only while a focus segment (an even one) is the current one.
+fn focus_cue(view: Option<&crate::timer::View>) -> Option<String> {
+    let (at, count) = view.filter(|view| !view.done && !view.watch)?.cycle?;
+    (at % 2 == 0).then(|| format!("Focus · {} of {}", at / 2 + 1, count.div_ceil(2)))
 }
 
 /// The waiting reminders under the presets: the time, the words and a quiet cancel on each row.
@@ -606,22 +650,28 @@ fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
 
 /// Secondary actions appear on page hover, away from the focal row.
 fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
-    if scene.shelf_hover {
-        let slot = g.slot(layout::shelf_action(scene.dpi, false));
-        if scene.clips {
-            g.text("Clear", &g.font(10.5, NORMAL, MIDDLE), slot, g.ink(0.7))?;
-        } else {
-            glyphs::draw(
-                g.context,
-                pixel_square(
-                    (slot.left + slot.right) / 2.0 - 8.0 * g.scale,
-                    slot.top + g.scale,
-                    16.0 * g.scale,
-                ),
-                Glyph::Add,
-                g.ink(0.7),
-            )?;
+    if scene.clips {
+        // Nothing copied yet has nothing to clear.
+        if !scene.shelf.is_empty() {
+            let slot = g.slot(layout::clear_button(scene.dpi));
+            g.fill(slot, None, g.ink(0.12))?;
+            g.text("Clear", &g.font(10.5, NORMAL, MIDDLE), slot, g.ink(0.85))?;
         }
+    } else {
+        // The add button is always there: a quiet disc with a plus.
+        let slot = g.slot(layout::shelf_action(scene.dpi, false));
+        g.fill(slot, None, g.ink(0.12))?;
+        let side = 16.0 * g.scale;
+        glyphs::draw(
+            g.context,
+            pixel_square(
+                (slot.left + slot.right - side) / 2.0,
+                (slot.top + slot.bottom - side) / 2.0,
+                side,
+            ),
+            Glyph::Add,
+            g.ink(0.85),
+        )?;
     }
     if scene.shelf_undo {
         g.chip(g.slot(layout::shelf_action(scene.dpi, true)), "Undo")?;
@@ -639,12 +689,12 @@ fn shelf_switch(g: &Page, scene: &NotchScene) -> Result<()> {
             ..files
         },
         None,
-        g.ink(0.08),
+        g.ink(0.07),
     )?;
     for (index, rect, label) in [(0, files, "Files"), (1, copied, "Copied")] {
         let on = (index == 1) == scene.clips;
         if on {
-            g.fill(rect, None, g.ink(0.10))?;
+            g.fill(rect, None, g.ink(0.20))?;
         }
         let ink = if on { g.ink(0.95) } else { g.ink(0.8) };
         g.text(label, &g.font(10.5, NORMAL, MIDDLE), rect, ink)?;
@@ -780,14 +830,17 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.ink(0.6),
     )?;
     // The hours (or the days) sit together on one soft tile, so the strip reads as a unit.
-    const PITCH: f32 = 42.0;
-    let tile_x = layout::PAD + 328.0 - 4.0 * PITCH;
-    g.tile(g.at(tile_x, 36.0, 4.0 * PITCH, 60.0))?;
+    const TILE_W: f32 = 168.0;
+    let tile_x = layout::PAD + 328.0 - TILE_W;
+    g.tile(g.at(tile_x, 36.0, TILE_W, 60.0))?;
     // The switch goes out then in: the hours fade and slide 8 left over its first half, the days fade in from
     // 8 right over the second (and back the other way). The tile stays.
     let t = scene.fx.days.clamp(0.0, 1.0);
     let (hours, days) = ((1.0 - 2.0 * t).max(0.0), (2.0 * t - 1.0).max(0.0));
     let shift = -8.0 * (1.0 - hours);
+    // The cells share the tile: its width divided by the hours (or days) there are.
+    let pitch = |count: usize| TILE_W / count.clamp(1, 4) as f32;
+    let hour_pitch = pitch(view.hours.len());
     for (index, cell) in view
         .hours
         .iter()
@@ -795,23 +848,23 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         .enumerate()
         .filter(|_| hours > 0.0)
     {
-        let x = tile_x + PITCH * index as f32 + shift;
+        let x = tile_x + hour_pitch * index as f32 + shift;
         g.text(
             &cell.label,
             &g.font(10.0, NORMAL, MIDDLE),
-            g.at(x, 42.0, PITCH, 12.0),
+            g.at(x, 42.0, hour_pitch, 12.0),
             g.ink(0.6 * hours),
         )?;
         glyphs::draw(
             g.context,
-            g.at(x + (PITCH - 14.0) / 2.0, 56.0, 14.0, 14.0),
+            g.at(x + (hour_pitch - 14.0) / 2.0, 56.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
             g.ink(0.85 * hours),
         )?;
         g.text(
             &cell.temp,
             &g.font(12.0, SEMI, MIDDLE),
-            g.at(x, 73.0, PITCH, 14.0),
+            g.at(x, 73.0, hour_pitch, 14.0),
             g.ink(hours),
         )?;
     }
@@ -820,13 +873,13 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             "Days arrive on next update",
             &g.font(11.0, NORMAL, MIDDLE),
-            g.at(tile_x + shift, 58.0, 4.0 * PITCH, 16.0),
+            g.at(tile_x + shift, 58.0, TILE_W, 16.0),
             g.ink(0.6 * days),
         )?;
     }
     for (index, cell) in view.days.iter().take(4).enumerate().filter(|_| days > 0.0) {
-        let x = tile_x + PITCH * index as f32 + shift;
-        let row = |y: f32, h: f32| g.at(x, y, PITCH, h);
+        let x = tile_x + pitch(view.days.len()) * index as f32 + shift;
+        let row = |y: f32, h: f32| g.at(x, y, pitch(view.days.len()), h);
         g.text(
             cell.label,
             &g.font(10.0, NORMAL, MIDDLE),
@@ -835,7 +888,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         glyphs::draw(
             g.context,
-            g.at(x + (PITCH - 14.0) / 2.0, 53.0, 14.0, 14.0),
+            g.at(x + (pitch(view.days.len()) - 14.0) / 2.0, 53.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
             g.ink(0.85 * days),
         )?;
@@ -878,25 +931,40 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         &view.left,
         &g.display(14.0, SEMI, LEAD),
         g.at(layout::PAD, 54.0, 176.0, 18.0),
-        g.accent(1.0),
+        g.ink(0.85),
     )?;
     g.text(
         &view.hijri,
-        &g.font(10.5, NORMAL, LEAD),
-        g.at(layout::PAD, 72.0, 176.0, 14.0),
+        &g.font(
+            10.5,
+            NORMAL,
+            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+        ),
+        g.slot(layout::header_cue(scene.dpi)),
         g.ink(0.55),
     )?;
     sun_arc(g, view)?;
     for (index, row) in view.rows.iter().enumerate() {
         let chip = g.slot(layout::prayer_chip(index, scene.dpi));
         let fill = if row.name == view.next {
-            g.accent(0.25)
+            g.ink(0.20)
         } else if row.current {
             g.ink(0.14)
         } else {
             g.ink(0.07)
         };
         g.fill(chip, None, fill)?;
+        if row.name == view.next {
+            // The selected indicator: a 14 x 3 Lamp dash under the next chip.
+            let middle = (chip.left + chip.right) / 2.0;
+            let dash = D2D_RECT_F {
+                left: middle - 7.0 * g.scale,
+                top: chip.bottom + 1.0 * g.scale,
+                right: middle + 7.0 * g.scale,
+                bottom: chip.bottom + 4.0 * g.scale,
+            };
+            g.fill(dash, None, g.accent(1.0))?;
+        }
         let alpha = if row.current || row.name == view.next {
             1.0
         } else {
@@ -912,14 +980,14 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             row.name,
             &g.font(9.5, NORMAL, MIDDLE),
-            line(2.0, 12.0),
+            line(3.0, 12.0),
             g.ink(alpha),
         )?;
         let weight = if row.current { SEMI } else { NORMAL };
         g.text(
             &row.time,
             &g.font(11.0, weight, MIDDLE),
-            line(12.0, 13.0),
+            line(13.0, 13.0),
             g.ink(if row.current { 1.0 } else { 0.85 }),
         )?;
     }
@@ -1308,6 +1376,21 @@ fn shelf_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paused_focus_round_keeps_its_cue_and_offers_resume_first() {
+        use crate::timer::{Ctl, View, controls};
+        let paused = |at| View::paused(768, 1500, "Focus".into(), Some((at, 8)));
+        let view = paused(0);
+        assert_eq!(focus_cue(Some(&view)).as_deref(), Some("Focus · 1 of 4"));
+        assert_eq!(controls(Some(&view))[0], Ctl::Resume);
+        assert_eq!(
+            focus_cue(Some(&paused(4))).as_deref(),
+            Some("Focus · 3 of 4")
+        );
+        assert_eq!(focus_cue(Some(&paused(1))), None, "a rest has no round cue");
+        assert_eq!(focus_cue(None), None);
+    }
 
     #[test]
     fn seven_rail_labels_fit_at_enlarged_effective_dpi() {

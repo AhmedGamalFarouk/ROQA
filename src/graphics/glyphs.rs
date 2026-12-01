@@ -26,8 +26,10 @@ pub enum Glyph {
     Speaker,
     SpeakerLow,
     Muted,
-    /// The settings button: a cog.
+    /// Settings' own row icon: two sliders.
     Gear,
+    /// The dock's Settings button: a cog.
+    Cog,
     /// The brightness slider's icon: a half-filled sun.
     Sun,
     Clear,
@@ -88,7 +90,7 @@ pub enum Glyph {
     /// The Weather page's hours/days switch.
     Calendar,
 }
-const ALL: [Glyph; 55] = [
+const ALL: [Glyph; 56] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -99,6 +101,7 @@ const ALL: [Glyph; 55] = [
     Glyph::SpeakerLow,
     Glyph::Muted,
     Glyph::Gear,
+    Glyph::Cog,
     Glyph::Sun,
     Glyph::Clear,
     Glyph::PartlyCloudy,
@@ -223,6 +226,9 @@ impl Glyph {
             }
             Glyph::Gear => {
                 "M4 7h2M12 7h8M4 17h8M18 17h2M9 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM15 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6z"
+            }
+            Glyph::Cog => {
+                "M12 9.3a2.7 2.7 0 1 0 0 5.4a2.7 2.7 0 1 0 0 -5.4zM18.66 14.7a1.48 1.48 0 0 0 0.3 1.64l0.05 0.05a1.8 1.8 0 0 1 0 2.55a1.8 1.8 0 0 1 -2.55 0l-0.05 -0.05a1.48 1.48 0 0 0 -1.64 -0.3a1.48 1.48 0 0 0 -0.9 1.36V20.1a1.8 1.8 0 0 1 -1.8 1.8a1.8 1.8 0 0 1 -1.8 -1.8v-0.08A1.48 1.48 0 0 0 9.3 18.66a1.48 1.48 0 0 0 -1.64 0.3l-0.05 0.05a1.8 1.8 0 0 1 -2.55 0a1.8 1.8 0 0 1 0 -2.55l0.05 -0.05a1.48 1.48 0 0 0 0.3 -1.64a1.48 1.48 0 0 0 -1.36 -0.9H3.9a1.8 1.8 0 0 1 -1.8 -1.8a1.8 1.8 0 0 1 1.8 -1.8h0.08A1.48 1.48 0 0 0 5.34 9.3a1.48 1.48 0 0 0 -0.3 -1.64l-0.05 -0.05a1.8 1.8 0 0 1 0 -2.55a1.8 1.8 0 0 1 2.55 0l0.05 0.05a1.48 1.48 0 0 0 1.64 0.3H9.3a1.48 1.48 0 0 0 0.9 -1.36V3.9a1.8 1.8 0 0 1 1.8 -1.8a1.8 1.8 0 0 1 1.8 1.8v0.08a1.48 1.48 0 0 0 0.9 1.36a1.48 1.48 0 0 0 1.64 -0.3l0.05 -0.05a1.8 1.8 0 0 1 2.55 0a1.8 1.8 0 0 1 0 2.55l-0.05 0.05a1.48 1.48 0 0 0 -0.3 1.64V9.3a1.48 1.48 0 0 0 1.36 0.9H20.1a1.8 1.8 0 0 1 1.8 1.8a1.8 1.8 0 0 1 -1.8 1.8h-0.08a1.48 1.48 0 0 0 -1.36 0.9z"
             }
             // The brightness sun and the clear sky are one tracing: rays long enough to read at 16 px.
             Glyph::Sun | Glyph::Clear => {

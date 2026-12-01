@@ -297,6 +297,8 @@ pub enum Button {
     /// "Brightness on the dock"; no button key.
     Volume,
     Brightness,
+    /// ROQA's own Settings: a cog after the chevron. Always present; no stored setting.
+    Settings,
     Weather,
     Prayer,
     Calendar,
@@ -318,12 +320,13 @@ impl Button {
         self.index().checked_sub(Self::Weather.index())
     }
     /// The buttons a switch elsewhere shows, after the configurable ones.
-    pub const EXTRA: [Button; 5] = [
+    pub const EXTRA: [Button; 6] = [
         Button::Battery,
         Button::Limits,
         Button::Moon,
         Button::Volume,
         Button::Brightness,
+        Button::Settings,
     ];
     /// Configurable buttons; Battery is fixed and never stored.
     pub const ALL: [Button; 7] = [
@@ -360,6 +363,7 @@ impl Button {
             | Button::Moon
             | Button::Volume
             | Button::Brightness
+            | Button::Settings
             | Button::Weather
             | Button::Prayer
             | Button::Calendar
@@ -375,6 +379,8 @@ impl Button {
 pub struct Buttons {
     pub shown: [bool; 7],
     pub battery: bool,
+    /// The Settings cog; the host always sets it.
+    pub settings: bool,
     pub limits: bool,
     /// The moon button with today's phase as its icon draws it: lit share in percent and the lit limb on the
     /// right; `None` with the switch off.
@@ -397,6 +403,7 @@ impl Buttons {
         Self {
             shown,
             battery: false,
+            settings: false,
             limits: false,
             moon: None,
             volume: false,
@@ -422,6 +429,7 @@ impl Buttons {
         }
         match button {
             Button::Battery => self.battery,
+            Button::Settings => self.settings,
             Button::Limits => self.limits,
             Button::Moon => self.moon.is_some(),
             Button::Volume => self.volume,
@@ -459,6 +467,7 @@ impl Buttons {
             Button::Brightness,
             Button::Battery,
             Button::Tray,
+            Button::Settings,
             Button::Desktop,
         ]
         .into_iter()
@@ -1044,6 +1053,30 @@ pub fn perform(action: Action) -> bool {
 mod tests {
     use crate::motion::{SETTLE, Tween};
     use std::time::Instant;
+
+    #[test]
+    fn the_settings_cog_follows_the_chevron_and_hits_its_own_cell() {
+        for dpi in [96, 144] {
+            for rtl in [false, true] {
+                let buttons = Buttons {
+                    settings: true,
+                    rtl,
+                    ..Buttons::default()
+                };
+                let width = width_px(buttons, 3, dpi);
+                let (left, size) = span(buttons, width, dpi, Hit::Button(Button::Settings));
+                assert_eq!(size, px(BTN_DIPS, dpi));
+                assert_eq!(
+                    hit_at(buttons, left + size / 2, width, dpi, 3),
+                    Some(Hit::Button(Button::Settings))
+                );
+                let tray = cell_index(buttons, 3, Hit::Button(Button::Tray)).unwrap();
+                let cog = cell_index(buttons, 3, Hit::Button(Button::Settings)).unwrap();
+                let pill = cell_index(buttons, 3, Hit::Button(Button::Desktop)).unwrap();
+                assert_eq!((cog, pill), (tray + 1, tray + 2));
+            }
+        }
+    }
 
     #[test]
     fn battery_is_beside_tray_and_hits_its_own_cell_at_all_scales() {

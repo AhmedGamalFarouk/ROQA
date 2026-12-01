@@ -30,8 +30,7 @@ fn plate_top(page: Tab, track: bool, height: u16) -> u16 {
         Tab::Weather => 116,
         _ => 0,
     };
-    let gear = if track { base - 12 } else { 0 };
-    (base - 8).max(last_target.max(gear) + 8)
+    (base - 8).max(last_target + 8)
 }
 
 pub fn set_notice_footer(page: Tab, track: bool, present: bool) {

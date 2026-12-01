@@ -20,7 +20,7 @@ pub(super) fn media_page(
         0.0
     };
     let status = (scene.notice.is_none() || scene.extra.footer())
-        .then(|| status.unwrap_or("Nothing playing"));
+        .then(|| status.unwrap_or("Nothing playing."));
     if let Some(track) = scene.track {
         let font = media_clock(motion::smooth(scene.progress), scale);
         let clock = text_width(scene.time, &font)?;
@@ -188,8 +188,6 @@ struct MediaPlan<'a> {
     chips: Vec<Chip>,
     players: Vec<PlayerChip<'a>>,
     volume: Option<VolumeBar>,
-    /// The visualizer's bars and their opacity.
-    meter: Option<([D2D1_ROUNDED_RECT; BARS], f32)>,
     /// The collapsed pill's level bars and their opacity.
     pill_meter: Option<([D2D1_ROUNDED_RECT; BARS], f32)>,
 }
@@ -415,7 +413,8 @@ fn media_plan<'a>(
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
     let dim = if track.playing { 1.0 } else { 0.60 };
-    let artist = motion::reveal(scene.progress);
+    // The travelling elapsed label crosses the artist's row until open ~ 0.93: the artist waits for it.
+    let artist = motion::smooth((open - 0.93) / 0.07);
     // The title makes way while the mascot's eyes are in its lane.
     let title_fade = tab_art::clock_shown(scene);
     // The pill's lane: five level bars, then the elapsed time. They fade with the title's lane.
@@ -462,15 +461,6 @@ fn media_plan<'a>(
             alpha: at(0.85, 1.0) * dim * title_fade * ((open - 0.4) / 0.6).max(0.0),
         },
         Line {
-            text: scene
-                .played
-                .map_or_else(String::new, |p| p.times()[0].clone())
-                .into(),
-            font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
-            rect: row((pill_text, title.1.max(pill_text)), middle, 12.0),
-            alpha: dim * fade,
-        },
-        Line {
             text: track.artist.as_str().into(),
             font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
             rect: row(
@@ -480,6 +470,26 @@ fn media_plan<'a>(
                 10.0,
             ),
             alpha: 0.60 * artist,
+        },
+        Line {
+            text: scene
+                .played
+                .map_or_else(String::new, |p| p.times()[0].clone())
+                .into(),
+            // One line travels: the pill's elapsed time becomes the left label of the seek track.
+            font: font(at(12.0, 11.0), DWRITE_FONT_WEIGHT_NORMAL),
+            rect: {
+                let (from, y, width, height) = layout::MEDIA_TIMES[0];
+                let pill_right = title.1.max(pill_text);
+                let left = pill_text + (body.left + from * scale - pill_text) * open;
+                let right = pill_right + (body.left + (from + width) * scale - pill_right) * open;
+                row(
+                    (left, right),
+                    at(middle, y + height / 2.0),
+                    at(12.0, height / 2.0 + 1.0),
+                )
+            },
+            alpha: at(dim * title_fade, 0.60),
         },
     ];
     let bar = progress_row(&mut lines, scene, body);
@@ -501,54 +511,8 @@ fn media_plan<'a>(
         chips,
         players,
         volume: volume_bar(scene, body),
-        meter: meter_bars(scene, body),
         pill_meter,
     }
-}
-
-/// The visualizer slot in surface pixels for a surface `width` wide, with the open panel's body.
-pub(super) fn meter_update(width: i32, dpi: u32) -> RECT {
-    let left = layout::notch_body(width, dpi, layout::notch_shape(1.0, true)).left;
-    let (slot, _) = layout::meter(dpi);
-    RECT {
-        left: left + slot.x,
-        top: slot.y,
-        right: left + slot.x + slot.width,
-        bottom: slot.y + slot.height,
-    }
-}
-
-/// The visualizer right of the controls row, placed and revealed like it: fully rounded bars spread
-/// across the slot (`layout::meter`), bottom-aligned at the scene's heights.
-fn meter_bars(scene: &NotchScene, body: &D2D_RECT_F) -> Option<([D2D1_ROUNDED_RECT; BARS], f32)> {
-    meter_rects(scene.progress, scene.dpi, scene.bars, body)
-}
-
-/// `meter_bars` for bar `heights` at an animation `progress`, without a whole scene.
-pub(super) fn meter_rects(
-    progress: f32,
-    dpi: u32,
-    heights: [i32; BARS],
-    body: &D2D_RECT_F,
-) -> Option<([D2D1_ROUNDED_RECT; BARS], f32)> {
-    let reveal = motion::reveal(progress);
-    if reveal <= 0.0 {
-        return None;
-    }
-    let (slot, bar) = layout::meter(dpi);
-    let bottom = body.top + (slot.y + slot.height) as f32;
-    let bars = std::array::from_fn(|index| {
-        let left =
-            body.left + (slot.x + index as i32 * (slot.width - bar) / (BARS as i32 - 1)) as f32;
-        let rect = D2D_RECT_F {
-            left,
-            top: bottom - heights[index] as f32,
-            right: left + bar as f32,
-            bottom,
-        };
-        rounded(rect, bar as f32 / 2.0)
-    });
-    Some((bars, METER_FILL * reveal))
 }
 
 /// The panel's progress row (`layout::media_progress`), fading in with the controls: the elapsed
@@ -577,37 +541,25 @@ fn progress_row(
         right: left + played.filled as f32,
         ..track
     };
-    let [elapsed, total] = played.times();
-    for (text, (from, y, w, h), align) in [
-        (
-            elapsed,
-            layout::MEDIA_TIMES[0],
-            DWRITE_TEXT_ALIGNMENT_LEADING,
-        ),
-        (
-            total,
-            layout::MEDIA_TIMES[1],
-            DWRITE_TEXT_ALIGNMENT_TRAILING,
-        ),
-    ] {
-        lines.push(Line {
-            text: text.into(),
-            font: Font {
-                family: TEXT_FONT,
-                size: 11.0 * scale,
-                weight: DWRITE_FONT_WEIGHT_NORMAL,
-                designator: 1.0,
-                align,
-            },
-            rect: D2D_RECT_F {
-                left: body.left + from * scale,
-                top: body.top + (y - 1.0) * scale,
-                right: body.left + (from + w) * scale,
-                bottom: body.top + (y + h + 1.0) * scale,
-            },
-            alpha: 0.60 * reveal,
-        });
-    }
+    // The elapsed label travels from the pill (`media_plan`); the total stays at the right.
+    let (from, y, w, h) = layout::MEDIA_TIMES[1];
+    lines.push(Line {
+        text: played.times()[1].clone().into(),
+        font: Font {
+            family: TEXT_FONT,
+            size: 11.0 * scale,
+            weight: DWRITE_FONT_WEIGHT_NORMAL,
+            designator: 1.0,
+            align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+        },
+        rect: D2D_RECT_F {
+            left: body.left + from * scale,
+            top: body.top + (y - 1.0) * scale,
+            right: body.left + (from + w) * scale,
+            bottom: body.top + (y + h + 1.0) * scale,
+        },
+        alpha: 0.60 * reveal,
+    });
     let radius = thickness / 2.0;
     Some(([rounded(track, radius), rounded(fill, radius)], reveal))
 }
@@ -886,7 +838,7 @@ fn media_text(
             )?;
         }
     }
-    for (bars, alpha) in plan.meter.iter().chain(&plan.pill_meter) {
+    if let Some((bars, alpha)) = &plan.pill_meter {
         // SAFETY: as above.
         unsafe {
             let brush =

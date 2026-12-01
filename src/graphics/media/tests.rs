@@ -424,131 +424,98 @@ fn controls_stay_inside_the_panel_body_at_any_scale() {
 }
 
 #[test]
-fn meter_bars_sit_right_of_the_controls_bottom_aligned_and_fade_in_with_them() {
-    let song = track("Song", "Artist", true);
-    let meter = |progress| {
-        let scene = NotchScene {
-            time: "9:50 pm",
-            date: "Tuesday",
-            hijri: "",
-            track: song.shown(),
-            art: None,
-            progress,
-            dpi: 96,
-            played: None,
-            volume: None,
-            bars: [4, 20, 12, 8, 4],
-            timer: None,
-            reminders: &[],
-            notice: None,
-            extra: Extra::None,
-            footer: None,
-            shot: None,
-            shelf: &[],
-            shelf_undo: false,
-            shelf_hover: false,
-            clips: false,
-            low_battery: false,
-            tab: Tab::Media,
-            rail: None,
-            eyes: None,
-            privacy: [0.0; 3],
-            grip: Grip::default(),
-            line_wash: 0.0,
-            volume_fill: 0.0,
-            weather: None,
-            prayer: None,
-            leaving: None,
-            fx: Fx::REST,
-        };
-        if progress == 0.0 {
-            // The collapsed pill's bars follow the same live level: 3 DIP flat to 12 DIP full.
-            let clock = clock_width("9:50 pm", 0.0, 96);
-            let plan = media_plan(&scene, scene.track.unwrap(), &body(96, 0.0), clock);
-            let heights = plan
-                .pill_meter
-                .unwrap()
-                .0
-                .map(|bar| bar.rect.bottom - bar.rect.top);
-            assert_eq!(heights, [3.0, 12.0, 8.0, 5.0, 3.0]);
-        }
-        meter_bars(&scene, &body(96, progress))
+fn the_travelling_elapsed_label_never_paints_through_a_visible_artist() {
+    let rtl = "اسم فنان طويل جدا ".repeat(12);
+    let row = Progress {
+        elapsed: 83,
+        total: 296,
+        filled: 41,
     };
-    let body = body(96, 1.0);
-    let (bars, alpha) = meter(1.0).unwrap();
-    assert_eq!(alpha, METER_FILL);
-    let lefts = bars.map(|bar| bar.rect.left - body.left);
-    assert_eq!(lefts, [312.0, 319.0, 326.0, 333.0, 340.0]);
-    assert_eq!(bars[4].rect.right - body.left, 344.0);
-    assert!(bars.iter().all(|bar| bar.rect.bottom - body.top == 52.0));
-    assert_eq!(bars[1].rect.top - body.top, 32.0);
-    assert_eq!(bars[0].rect.bottom - bars[0].rect.top, 4.0);
-    assert_eq!(meter(0.6).unwrap().1, METER_FILL * motion::reveal(0.6));
-    assert!(meter(0.0).is_none());
+    for artist in ["Artist", rtl.as_str()] {
+        let song = track("Song", artist, true);
+        // Both endpoints, the spring's undershoot and overshoot, and the middle where it crossed.
+        for progress in [-0.1, 0.0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1] {
+            let panel = played(&song, "9:50 pm", progress, 96, Some(row));
+            let find = |text: &str| panel.lines.iter().find(|line| line.text == text);
+            let (Some(artist), Some(elapsed)) = (find(artist), find("1:23")) else {
+                continue;
+            };
+            if artist.alpha < 0.05 {
+                continue;
+            }
+            // Glyph half heights: 12 DIP artist, 11 DIP label (7 and 6 DIP around each centre).
+            let mid = |line: &Line| (line.rect.top + line.rect.bottom) / 2.0;
+            assert!(
+                mid(elapsed) - 6.0 >= mid(artist) + 7.0,
+                "progress {progress}: label y {} artist y {}",
+                mid(elapsed),
+                mid(artist)
+            );
+        }
+        let open = played(&song, "9:50 pm", 1.0, 96, Some(row));
+        assert!(
+            open.lines
+                .iter()
+                .any(|l| l.text == artist && l.alpha == 0.60)
+        );
+    }
 }
 
 #[test]
-fn the_meter_update_rect_holds_every_bar_at_any_height_and_scale() {
+fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
     let song = track("Song", "Artist", true);
-    for dpi in [96, 144, 192] {
-        let window = layout::placement(
-            Bounds {
-                x: 0,
-                y: 0,
-                width: 3840,
-                height: 2160,
-            },
-            dpi,
-            SurfaceKind::Notch,
-            0,
-        )
-        .width;
-        let update = meter_update(window, dpi);
-        let (slot, _) = layout::meter(dpi);
-        for peak in [0.0, 0.5, 1.0] {
-            let heights = layout::meter_heights([peak; BARS], dpi);
-            let scene = NotchScene {
-                time: "9:50 pm",
-                date: "Tuesday",
-                hijri: "",
-                track: song.shown(),
-                art: None,
-                progress: 1.0,
-                dpi,
-                played: None,
-                volume: None,
-                bars: heights,
-                timer: None,
-                reminders: &[],
-                notice: None,
-                extra: Extra::None,
-                footer: None,
-                shot: None,
-                shelf: &[],
-                shelf_undo: false,
-                shelf_hover: false,
-                clips: false,
-                low_battery: false,
-                tab: Tab::Media,
-                rail: None,
-                eyes: None,
-                privacy: [0.0; 3],
-                grip: Grip::default(),
-                line_wash: 0.0,
-                volume_fill: 0.0,
-                weather: None,
-                prayer: None,
-                leaving: None,
-                fx: Fx::REST,
-            };
-            let (bars, _) = meter_bars(&scene, &body(dpi, 1.0)).unwrap();
-            for bar in bars {
-                let (left, top) = (update.left as f32, update.top as f32);
-                assert!(bar.rect.left >= left && bar.rect.right <= update.right as f32);
-                assert!(bar.rect.top >= top && bar.rect.bottom <= update.bottom as f32);
-            }
-        }
-        assert_eq!(update.bottom - update.top, slot.height);
+    let scene = |progress| NotchScene {
+        time: "9:50 pm",
+        date: "Tuesday",
+        hijri: "",
+        track: song.shown(),
+        art: None,
+        progress,
+        dpi: 96,
+        played: None,
+        volume: None,
+        bars: [4, 20, 12, 8, 4],
+        timer: None,
+        reminders: &[],
+        notice: None,
+        extra: Extra::None,
+        footer: None,
+        shot: None,
+        shelf: &[],
+        shelf_undo: false,
+        shelf_hover: false,
+        clips: false,
+        low_battery: false,
+        tab: Tab::Media,
+        rail: None,
+        eyes: None,
+        privacy: [0.0; 3],
+        grip: Grip::default(),
+        line_wash: 0.0,
+        volume_fill: 0.0,
+        weather: None,
+        prayer: None,
+        leaving: None,
+        fx: Fx::REST,
+    };
+    // The collapsed pill's bars follow the live level: 3 DIP flat to 12 DIP full.
+    let closed = scene(0.0);
+    let clock = clock_width("9:50 pm", 0.0, 96);
+    let plan = media_plan(&closed, closed.track.unwrap(), &body(96, 0.0), clock);
+    let heights = plan
+        .pill_meter
+        .unwrap()
+        .0
+        .map(|bar| bar.rect.bottom - bar.rect.top);
+    assert_eq!(heights, [3.0, 12.0, 8.0, 5.0, 3.0]);
+    // Opening: the bars still show early, and are gone once the title lane starts and when open.
+    let early = scene(0.2);
+    let plan = media_plan(&early, early.track.unwrap(), &body(96, 0.2), clock);
+    assert!(plan.pill_meter.is_some());
+    for progress in [0.5, 1.0] {
+        let open = scene(progress);
+        let plan = media_plan(&open, open.track.unwrap(), &body(96, progress), clock);
+        assert!(plan.pill_meter.is_none(), "{progress}");
     }
 }
 
@@ -621,10 +588,10 @@ fn volume_row_fills_to_the_shown_percent_and_dims_while_muted_or_unavailable() {
     let level = |percent, muted| Some(Level { percent, muted });
     let panel = volume(&song, "9:50 pm", 1.0, 96, level(40, false));
     let bar = panel.volume.unwrap();
-    // Bar x 312..358 in the body at 40; 4 DIP thick, centred in 88..108; the thumb sits on the fill end.
-    assert_eq!(bar.track.rect, rect(312.0, 96.0, 358.0, 100.0));
-    assert_eq!(bar.fill.rect, rect(312.0, 96.0, 312.0 + 18.0, 100.0));
-    assert_eq!(bar.thumb, (330.0, 98.0, 4.5));
+    // Bar x 312..384 in the body at 40; 4 DIP thick, centred in 88..108; the thumb sits on the fill end.
+    assert_eq!(bar.track.rect, rect(312.0, 96.0, 384.0, 100.0));
+    assert_eq!(bar.fill.rect, rect(312.0, 96.0, 312.0 + 29.0, 100.0));
+    assert_eq!(bar.thumb, (341.0, 98.0, 4.5));
     assert!(bar.readout.is_none());
     assert_eq!((bar.track_alpha, bar.fill_alpha), (VOLUME_TRACK, 1.0));
     assert_eq!(

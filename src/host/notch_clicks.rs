@@ -252,6 +252,7 @@ impl Desktop {
                 surface.bounds.width,
                 surface.dpi,
                 surface.motion.value(now),
+                surface.notice_fx.value(now),
                 media,
                 point(message.lParam),
             );
@@ -302,6 +303,7 @@ impl Desktop {
         let progress = surface.motion.value(now);
         let (width, dpi) = (surface.bounds.width, surface.dpi);
         let live = self.pages.track(&self.media).is_some();
+        let entry = surface.notice_fx.value(now);
         // The tab handle first: it hangs below the panel.
         if let Some(rail) = surface.tab_rail(&self.pages, live, now)
             && let Some(position) = layout::rail_tab_at(width, dpi, progress, live, rail, (x, y))
@@ -312,7 +314,7 @@ impl Desktop {
             return true;
         }
         if let Some(letter) = self.power.eject()
-            && layout::notice_button_at(width, dpi, progress, live, 0, (x, y))
+            && layout::notice_button_at(width, dpi, progress, entry, live, 0, (x, y))
         {
             // By the identity read at arrival, never the letter, which may name another drive by now.
             let volume = self
@@ -341,8 +343,16 @@ impl Desktop {
                     .into_iter()
                     .enumerate()
                     .find_map(|(from_right, allow)| {
-                        layout::notice_button_at(width, dpi, progress, live, from_right, (x, y))
-                            .then_some(allow)
+                        layout::notice_button_at(
+                            width,
+                            dpi,
+                            progress,
+                            entry,
+                            live,
+                            from_right,
+                            (x, y),
+                        )
+                        .then_some(allow)
                     })
         {
             if !self.power.settled(Instant::now()) {
@@ -361,12 +371,6 @@ impl Desktop {
                 power::Extra::None,
             );
             self.request_notches(Repaint::Full, |_| true);
-            return true;
-        }
-        if layout::gear_at(width, dpi, progress, live, x, y) {
-            if let Err(error) = self.open_settings() {
-                eprintln!("Settings: {error}");
-            }
             return true;
         }
         let page = self.page();
@@ -467,8 +471,7 @@ impl Desktop {
                 self.undo_shelf_removal();
                 return true;
             }
-            if surface.hovered && layout::shelf_action_at(width, dpi, progress, live, (x, y), false)
-            {
+            if layout::shelf_action_at(width, dpi, progress, live, (x, y), false) {
                 self.start_file_picker();
                 return true;
             }

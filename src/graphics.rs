@@ -88,7 +88,7 @@ pub use glyphs::Glyph;
 #[cfg(test)]
 pub use glyphs::sample;
 pub use media::COVER_DIPS;
-use media::{media_page, meter_rects, meter_update};
+use media::media_page;
 pub use shot::ShotScene;
 
 #[derive(Clone)]
@@ -507,53 +507,6 @@ impl Canvas {
                 Some(handle) => tab_art::rail(context, scene, handle, rect, &p),
                 None => Ok(()),
             }
-        })
-    }
-    /// Repaints only the visualizer slot of a settled, open media panel: the rest of the surface is
-    /// kept, so a bars-only change skips the text, brushes and full-surface draw of `paint_notch`.
-    pub fn paint_meter(&self, dpi: u32, bars: [i32; BARS]) -> Result<()> {
-        let update = meter_update(self.width as i32, dpi);
-        let left = layout::notch_body(self.width as i32, dpi, layout::notch_shape(1.0, true)).left;
-        let p = self.palette;
-        self.draw_within(Some(update), |context, rect| {
-            let body = D2D_RECT_F {
-                left: rect.left + left as f32,
-                top: rect.top,
-                ..rect
-            };
-            let slot = D2D_RECT_F {
-                left: rect.left + update.left as f32,
-                top: rect.top + update.top as f32,
-                right: rect.left + update.right as f32,
-                bottom: rect.top + update.bottom as f32,
-            };
-            // SAFETY: context is live between surface BeginDraw/EndDraw; brushes are scoped to this draw.
-            unsafe {
-                // The cleared slot sits inside the panel body: refill it with the body (the glass layers
-                // placed on the whole open body, so the slot matches its surroundings), then the bars.
-                if let Some(glass) = self.glass(context)? {
-                    let size =
-                        layout::notch_body(self.width as i32, dpi, layout::notch_shape(1.0, true));
-                    glass.place(&D2D_RECT_F {
-                        right: body.left + size.width as f32,
-                        bottom: rect.top + size.height as f32,
-                        ..body
-                    });
-                    context.FillRectangle(&slot, &glass.body);
-                    context.FillRectangle(&slot, &glass.spec);
-                } else {
-                    let black = context.CreateSolidColorBrush(&color(p.body), None)?;
-                    context.FillRectangle(&slot, &black);
-                }
-                if let Some((bars, alpha)) = meter_rects(1.0, dpi, bars, &body) {
-                    let brush = context
-                        .CreateSolidColorBrush(&with_alpha(p.ink, p.ink_alpha(alpha)), None)?;
-                    for bar in &bars {
-                        context.FillRoundedRectangle(bar, &brush);
-                    }
-                }
-            }
-            Ok(())
         })
     }
     /// The volume slider's device list: a panel of rows, the current device marked with an accent dot
@@ -1068,48 +1021,7 @@ fn notch_text(
         // SAFETY: the page may have left a slide transform on the live context.
         unsafe { context.SetTransform(&Matrix3x2::identity()) };
     }
-    settings_button(context, scene, body, p)
-}
-
-/// The cog in the open panel's bottom-right corner (`layout::gear`): a click opens Settings. It fades in with
-/// the panel's controls.
-fn settings_button(
-    context: &ID2D1DeviceContext,
-    scene: &NotchScene,
-    body: &D2D_RECT_F,
-    p: &Palette,
-) -> Result<()> {
-    let reveal = motion::reveal(scene.progress);
-    if reveal <= 0.0 {
-        return Ok(());
-    }
-    let gear = layout::gear(scene.dpi, scene.track.is_some());
-    let square = pixel_square(
-        body.left + gear.x as f32,
-        body.top + gear.y as f32,
-        gear.width as f32,
-    );
-    let scale = scene.dpi as f32 / 96.0;
-    let background = D2D_RECT_F {
-        left: square.left - 4.0 * scale,
-        top: square.top - 4.0 * scale,
-        right: square.right + 4.0 * scale,
-        bottom: square.bottom + 4.0 * scale,
-    };
-    // SAFETY: the brush is local to the live drawing context.
-    unsafe {
-        let brush = context.CreateSolidColorBrush(&with_alpha(p.ink, 0.12 * reveal), None)?;
-        context.FillRoundedRectangle(
-            &rounded(background, (background.bottom - background.top) / 2.0),
-            &brush,
-        );
-    }
-    glyphs::draw(
-        context,
-        square,
-        Glyph::Gear,
-        with_alpha(p.ink, p.ink_alpha(0.9 * reveal)),
-    )
+    Ok(())
 }
 
 /// PROVISIONAL (S5): the plain pill's whole minutes left on the soonest timer, 12 DIP white 85 %, fading out
@@ -1474,9 +1386,9 @@ fn text_layout(text: &str, font: &Font, width: f32, height: f32) -> Result<IDWri
     let rtl = font.align == DWRITE_TEXT_ALIGNMENT_LEADING && right_to_left(text);
     let text: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: shared system factory; locale buffer is NUL-terminated by the API (zeroed on failure).
-    // Formats and layouts are built per paint. A bars-only change repaints the meter slot alone
-    // (`Canvas::paint_meter`), so full paints are minute, media, progress-tick, volume and hover
-    // changes and animation frames, whose morphing sizes a cache would miss anyway.
+    // Formats and layouts are built per paint. Every paint is a full one (a collapsed pill's bars
+    // repaint it whole): minute, media, level, progress-tick, volume and hover changes and
+    // animation frames, whose morphing sizes a cache would miss anyway.
     unsafe {
         GetUserDefaultLocaleName(&mut locale);
         let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -1679,7 +1591,12 @@ fn draw_button(
         return windows_logo(context, centre, px);
     }
     let has_reading = reading.is_some_and(|text| !text.is_empty());
-    let side = px(if reading.is_some() { 20 } else { DOCK_GLYPH });
+    // The Settings cog is drawn in the 20 DIP box (its design), like the readings' glyphs.
+    let side = px(if reading.is_some() || button == dock::Button::Settings {
+        20
+    } else {
+        DOCK_GLYPH
+    });
     let left = if has_reading {
         cell.left + px(9)
     } else {
@@ -1728,6 +1645,7 @@ fn draw_button(
         dock::Button::Limits => Glyph::Limits,
         dock::Button::Volume => Glyph::Speaker,
         dock::Button::Brightness => Glyph::Sun,
+        dock::Button::Settings => Glyph::Cog,
         dock::Button::Moon => return Ok(()), // drawn above while switched on
     };
     glyphs::draw(context, square, shape, with_alpha(p.glyph, ink))

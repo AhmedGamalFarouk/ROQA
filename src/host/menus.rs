@@ -707,6 +707,11 @@ impl Desktop {
     pub(super) fn press_button(&mut self, hwnd: HWND, button: Button) {
         if button != Button::Places {
             crate::places::invalidate(); // Places asks, and an accepted ask supersedes the older answer itself
+            (Button::Settings, _) => {
+                if let Err(error) = self.open_settings() {
+                    eprintln!("Settings: {error}");
+                }
+            }
             self.pending_popup = None;
         }
         match (button, button.keys()) {

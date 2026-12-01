@@ -168,8 +168,6 @@ impl NotchShadow {
 enum Repaint {
     #[default]
     Nothing,
-    /// Only the visualizer slot, for a settled open panel whose bar heights changed.
-    Meter,
     Full,
 }
 
@@ -798,6 +796,7 @@ impl Surface {
         // The plain panel makes room for the notice's row as it eases in, and gives it back as it leaves.
         if power.text().is_some() {
             layout::set_notice_ask(matches!(power.extra(), power::Extra::Ask(_)));
+            layout::set_notice_below_dash(page == Tab::Prayer);
             layout::set_notice_shot(false);
         } else if shot_on {
             layout::set_notice_ask(false);
@@ -978,11 +977,6 @@ impl Surface {
         self.notice_input
             .painted(presentation, footer, extra, power.started());
         Ok(())
-    }
-    /// Repaints only the visualizer slot with the new bar heights.
-    fn paint_meter(&mut self, peaks: [f32; audio::BARS]) -> Result<()> {
-        self.bars = layout::meter_heights(peaks, self.dpi);
-        self.canvas.paint_meter(self.dpi, self.bars)
     }
     /// Pointer entered or left the notch. Entering swells the pill at once and opens it only after
     /// `INTENT_TIME` (a pointer passing along the screen edge never pops the panel open); leaving
@@ -1759,6 +1753,7 @@ impl Desktop {
         Buttons {
             rtl: self.rtl,
             battery: true,
+            settings: true,
             limits: self.settings.tabs[Tab::Limits.index()],
             moon: self.settings.dock_moon.then(|| self.pages.moon.icon()),
             volume: self.settings.edge_volume,
@@ -1881,12 +1876,10 @@ impl Desktop {
     }
     /// Paints each visible notch once for whatever this pass asked of it.
     fn paint_requested(&mut self) -> Result<()> {
-        let peaks = self.audio.peaks();
         for notch in &mut self.surfaces {
             match std::mem::take(&mut notch.repaint) {
                 _ if !notch.visible => {}
                 Repaint::Nothing => {}
-                Repaint::Meter => notch.paint_meter(peaks)?,
                 Repaint::Full => notch.paint_notch(
                     (&self.clock, &self.date),
                     &self.media,
@@ -1945,21 +1938,19 @@ impl Desktop {
         self.progress_due = next_due;
         Ok(next_due.map_or(INFINITE, |due| milliseconds_until(due, Instant::now())))
     }
-    /// Reads the endpoint meter once per due sample (`meter_due`) and asks to repaint the meter slot
-    /// of each settled open notch whose bar heights changed; returns how long until the next sample. Stopped, it makes
-    /// no meter call, flattens the bars and has no deadline, and with no open notch paints nothing.
+    /// Reads the endpoint meter once per due sample (`meter_due`) and asks for a full repaint of each
+    /// collapsed pill whose bar heights changed; returns how long until the next sample. Stopped, it makes
+    /// no meter call, flattens the bars and has no deadline, and with no collapsed pill paints nothing.
     #[inline(never)]
     fn refresh_meter(&mut self) -> Result<u32> {
         let now = Instant::now();
         let track = self.pages.track(&self.media);
         let (shown, playing) = (track.is_some(), track.is_some_and(|track| track.playing));
-        // The open panel draws the visualizer on the Media page only; a visible collapsed pill shows
-        // the playing track's level bars on any page.
-        let media_page = self.page() == Tab::Media;
+        // Only a visible collapsed pill shows the playing track's level bars; the open panel has none.
         let open = self
             .surfaces
             .iter()
-            .any(|s| s.visible && s.kind() == SurfaceKind::Notch && (media_page || !s.expanded()));
+            .any(|s| s.visible && s.kind() == SurfaceKind::Notch && !s.expanded());
         let due = meter_due(open, playing, self.audio.metered(), self.sampled, now);
         match due {
             None => self.audio.stop(),
@@ -1975,17 +1966,13 @@ impl Desktop {
             .iter_mut()
             .filter(|s| s.visible && s.kind() == SurfaceKind::Notch)
         {
-            // A running animation paints every frame already. The pill has no slot to patch: it repaints whole.
+            // A running animation paints every frame already. The pill repaints whole.
             if shown
                 && !notch.live
-                && (media_page || !notch.expanded())
+                && !notch.expanded()
                 && notch.bars != layout::meter_heights(peaks, notch.dpi)
             {
-                notch.request(if notch.expanded() {
-                    Repaint::Meter
-                } else {
-                    Repaint::Full
-                });
+                notch.request(Repaint::Full);
             }
         }
         Ok(due.map_or(INFINITE, |_| milliseconds_until(now + METER_PERIOD, now)))
@@ -3522,10 +3509,7 @@ impl Desktop {
         let progress = surface.motion.value(Instant::now());
         let live = self.pages.track(&self.media).is_some();
         let clips = &self.shelf.clips;
-        if surface.hovered
-            && !clips.is_empty()
-            && layout::shelf_action_at(width, dpi, progress, live, (x, y), false)
-        {
+        if !clips.is_empty() && layout::clear_button_at(width, dpi, progress, live, (x, y)) {
             self.change_clips(Clips::clear);
             return true;
         }
@@ -4789,16 +4773,13 @@ mod clock_wait_tests {
 
     #[test]
     fn a_pass_paints_each_notch_once_by_its_strongest_request() {
-        // A tick, a meter sample and a minute in one pass: the full paint covers the bars.
+        // A tick and a minute in one pass: one full paint, and taking the request resets it.
         let mut asked = Repaint::default();
         assert_eq!(asked, Repaint::Nothing);
-        for request in [Repaint::Meter, Repaint::Full, Repaint::Meter] {
+        for request in [Repaint::Full, Repaint::Nothing, Repaint::Full] {
             asked = asked.max(request);
         }
-        assert_eq!(asked, Repaint::Full);
-        // A bars-only pass repaints only the meter slot, and taking the request resets it.
-        let mut asked = Repaint::Nothing.max(Repaint::Meter);
-        assert_eq!(std::mem::take(&mut asked), Repaint::Meter);
+        assert_eq!(std::mem::take(&mut asked), Repaint::Full);
         assert_eq!(asked, Repaint::Nothing);
     }
 

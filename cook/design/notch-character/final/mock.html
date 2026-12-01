@@ -1,0 +1,188 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Notch final</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#696969;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;color:#fff;padding:24px;font-size:12px;width:max-content}
+.sheet{display:none}.sheet.on{display:block}
+h1{font:600 15px "Segoe UI Variable Display";margin:0 0 4px}
+.note{font:500 10.5px "Segoe UI Variable Text";color:#ECEEF2;opacity:.85;margin:0 0 14px;max-width:820px}
+.grid{display:grid;gap:16px 22px}
+.cap{font:500 10.5px "Segoe UI Variable Text";color:#ECEEF2;margin-top:6px;max-width:400px}
+.cap b{font-weight:600;color:#fff}
+.stage{position:relative;width:400px;height:170px;background:#696969;overflow:hidden;border-radius:6px}
+.stage.s{height:64px}
+/* themes */
+.classic{--body:#000;--tile:#3A3A40;--tile2:#26262A;--ink:#fff;--inkrgb:255,255,255;--acc:#FFB454;--onacc:#14161A;--sh:.9}
+.midnight{--body:#0B1020;--tile:#283254;--tile2:#1A2140;--ink:#E8EEFF;--inkrgb:232,238,255;--acc:#FFB454;--onacc:#14161A;--sh:.9}
+.light{--body:#ECEEF2;--tile:#C6CAD1;--tile2:#DDE0E6;--ink:#14161A;--inkrgb:20,22,26;--acc:#9A5200;--onacc:#fff;--sh:.55}
+.frosted{--body:rgba(22,26,38,.9);--tile:rgba(255,255,255,.16);--tile2:rgba(255,255,255,.09);--ink:#fff;--inkrgb:255,255,255;--acc:#FFB454;--onacc:#14161A;--sh:.9}
+.glass{--body:rgba(20,28,50,.92);--tile:rgba(255,255,255,.16);--tile2:rgba(255,255,255,.09);--ink:#fff;--inkrgb:255,255,255;--acc:#FFB454;--onacc:#14161A;--sh:.9}
+/* body: concave top ears, capsule bottom */
+.body{position:absolute;top:0;background:var(--body);box-shadow:0 10px 26px rgba(0,0,0,var(--sh))}
+.body:before,.body:after{content:"";position:absolute;top:0;width:var(--e);height:var(--e)}
+.body:before{left:calc(-1 * var(--e));background:radial-gradient(circle at 0 100%,transparent calc(var(--e) - .5px),var(--body) var(--e))}
+.body:after{right:calc(-1 * var(--e));background:radial-gradient(circle at 100% 100%,transparent calc(var(--e) - .5px),var(--body) var(--e))}
+.pill{--e:10px;height:30px;border-radius:0 0 15px 15px}
+.panel{--e:14px;left:20px;width:360px;height:128px;border-radius:0 0 40px 40px}
+.glass .body{box-shadow:0 10px 26px rgba(0,0,0,.9),inset 0 -1px 0 rgba(255,255,255,.16)}
+/* eyes: capsules in the accent, lids as clips */
+.eyes{position:absolute;display:flex;align-items:center;justify-content:center}
+.eye{position:relative;overflow:hidden;flex:none}
+.eye i{position:absolute;left:0;right:0;background:var(--acc);border-radius:99px}
+/* text */
+.t{position:absolute;white-space:nowrap;color:var(--ink);font-variant-numeric:tabular-nums}
+.clock{font:600 13px "Segoe UI Variable Display"}
+.clock small{font:600 10px "Segoe UI Variable Text";opacity:.85}
+.dim{opacity:.62}.dimmer{opacity:.45}
+.title{font:600 13px "Segoe UI Variable Display"}
+.big{font:600 28px "Segoe UI Variable Display";letter-spacing:-.01em}
+.body12{font:400 12px "Segoe UI Variable Text"}
+.cap10{font:500 10.5px "Segoe UI Variable Text"}
+.tile{position:absolute;background:var(--tile2);border-radius:14px}
+.chip{position:absolute;height:24px;border-radius:12px;background:var(--tile);display:flex;align-items:center;justify-content:center;font:500 11.5px "Segoe UI Variable Text";color:var(--ink);font-variant-numeric:tabular-nums}
+.chip.acc{background:var(--acc);color:var(--onacc);font-weight:600}
+.chip.two{flex-direction:column;height:28px;border-radius:14px;line-height:1.05;font-size:10.5px}
+.chip.two b{font-weight:600;font-size:11px}
+.chip.next{box-shadow:inset 0 0 0 0 transparent;background:var(--tile)}
+.chip.next:after{content:"";position:absolute;left:50%;bottom:-5px;width:12px;height:3px;margin-left:-6px;border-radius:2px;background:var(--acc)}
+.track{position:absolute;height:4px;border-radius:2px;background:rgba(var(--inkrgb),.18)}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--acc)}
+.knob{position:absolute;width:24px;height:24px;border-radius:12px;background:var(--tile);display:grid;place-items:center}
+svg{color:var(--ink);fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.g{position:absolute}
+.cover{position:absolute;border-radius:14px;background:linear-gradient(150deg,#5a4a3a,#2c3440);overflow:hidden}
+.cover:after{content:"";position:absolute;left:22%;top:26%;width:56%;height:48%;border-radius:50%;background:rgba(255,220,170,.35)}
+.bars{position:absolute;display:flex;gap:2px;align-items:center}
+.bars i{width:2.5px;border-radius:2px;background:var(--ink);opacity:.6}
+/* rail: hanging handle */
+.rail{--e:8px;position:absolute;top:126px;height:34px;background:var(--body);border-radius:0 0 17px 17px;display:flex;align-items:center;justify-content:center;gap:12px;padding:2px 10px 0}
+.rail svg{width:14px;height:14px;opacity:.55}
+.tab{height:24px;border-radius:12px;background:var(--tile);display:flex;align-items:center;gap:6px;padding:0 12px 0 9px;font:600 11px "Segoe UI Variable Text";color:var(--ink);position:relative}
+.tab svg{opacity:1;color:var(--acc)}
+.tab:after{content:"";position:absolute;left:12px;right:12px;bottom:-3px;height:3px;border-radius:2px;background:var(--acc)}
+.tag{position:absolute;left:8px;top:6px;font:600 10px "Segoe UI Variable Text";color:#fff;background:rgba(0,0,0,.35);padding:2px 7px;border-radius:9px}
+.tag.new{background:rgba(255,180,84,.9);color:#14161A}
+.bad{position:absolute;border:2px dashed #FF7A7A;border-radius:14px}
+.ptr{position:absolute;width:12px;height:18px}
+</style></head><body>
+
+<style>
+.chip.sm{height:22px;border-radius:11px;font-size:11px;padding:0 12px}
+.dash{position:absolute;width:14px;height:3px;border-radius:2px;background:var(--acc)}
+.stage.n{height:80px}
+.ink06{background:rgba(var(--inkrgb),.07)}.ink14{background:rgba(var(--inkrgb),.14)}.ink18{background:rgba(var(--inkrgb),.20)}
+.dock{position:absolute;left:20px;top:12px;height:64px;border-radius:32px;background:#000;box-shadow:0 8px 20px rgba(0,0,0,.5)}
+.dk{position:absolute;top:10px;width:44px;height:44px;border-radius:22px;display:grid;place-items:center}
+.dk svg{width:20px;height:20px}
+.sep{position:absolute;top:22px;width:1.5px;height:20px;background:rgba(255,255,255,.22);border-radius:1px}
+.new{}
+.h{position:absolute;width:6px;height:24px;border-radius:3px;background:rgba(255,255,255,.5);top:20px}
+</style>
+<div class="sheet" id="media"><h1>Media: one opening motion</h1><p class="note">The album tile grows into the cover; the played time travels to the left of the seek track; the clock stays at the right edge. No dots, no caption, no settings button. Closing plays it backwards on the same spring.</p><div class="grid" style="grid-template-columns:repeat(3,400px)" id="g1"></div></div>
+<div class="sheet" id="timer"><h1>Timer: presets first, modes second</h1><div class="grid" style="grid-template-columns:repeat(3,400px)" id="g2"></div></div>
+<div class="sheet" id="pages"><h1>Prayer, Weather, Shelf, notice buttons</h1><div class="grid" style="grid-template-columns:repeat(3,400px)" id="g3"></div></div>
+<div class="sheet" id="dock"><h1>Dock: Settings gear at the far end</h1><p class="note">Left: today. Right: a cog capsule after the chevron, same 44 DIP button, 20 DIP outline glyph, no fill, no tooltip. A cog, not sliders: the sliders glyph is already Windows quick settings. Click opens ROQA Settings; the app menu keeps Settings and Quit.</p><div class="grid" style="grid-template-columns:720px;gap:8px" id="g4"></div></div>
+<div class="sheet" id="themes"><h1>Five themes (Timer, running)</h1><div class="grid" style="grid-template-columns:400px 400px 400px" id="g5"></div></div>
+<script>const E={ // mood: w,h factors, dy, top lid, bottom lid (eyes.rs)
+ idle:[1,1,0,0,0],happy:[1.3,.72,-2.6,0,.4],sleepy:[1.2,.5,2,.2,0],surprised:[.85,1.3,-1,0,0],
+ wince:[1.2,.35,1,0,0],adhan:[1.2,.9,0,.3,0],rain:[.9,1,2,.4,0],busy:[1.15,.7,0,.3,0],bump:[1.28,.82,2,0,0],blink:[1.1,.12,0,0,0]};
+function eyes(cx,cy,k,mood='idle',look=0){
+ const [sx,sy,dy,top,bot]=E[mood];const w=9.5*sx*k,h=18*sy*k,gap=25*k;
+ let s='';
+ for(const side of[-1,1]){
+  const x=cx+side*gap/2+look-w/2,y=cy+dy*k-h/2;
+  const vt=top*h,vh=h-top*h-bot*h;
+  s+=`<div class="eye" style="position:absolute;left:${x}px;top:${y+vt}px;width:${w}px;height:${vh}px"><i style="top:${-vt}px;height:${h}px;border-radius:${Math.min(w,h)/2}px"></i></div>`;
+ }
+ return s;
+}
+const I={
+ prev:'<path d="M6 5v10M15 5l-6 5 6 5"/>',next:'<path d="M14 5v10M5 5l6 5-6 5"/>',pause:'<path d="M8 6v8M12 6v8"/>',
+ vol:'<path d="M4 8h3l4-3v10l-4-3H4z"/><path d="M14 7.5a3.5 3.5 0 0 1 0 5"/>',
+ tune:'<path d="M4 7h7M15 7h1M4 13h1M9 13h7"/><circle cx="13" cy="7" r="2"/><circle cx="7" cy="13" r="2"/>',
+ media:'<rect x="3.5" y="3.5" width="13" height="13" rx="3.5"/><path d="M8.5 7.5v5l4-2.5z"/>',
+ weather:'<path d="M6 15h8a3 3 0 0 0 0-6 4.5 4.5 0 0 0-8.6 1.2A2.5 2.5 0 0 0 6 15z"/>',
+ prayer:'<path d="M3 15h14M6 15a4 4 0 0 1 8 0M10 5v2M4.5 8l1.3 1.3M15.5 8l-1.3 1.3"/>',
+ timer:'<circle cx="10" cy="11" r="6"/><path d="M10 8v3l2 1.5M8 3.5h4"/>',
+ shelf:'<path d="M10 4v8M6.5 8.5 10 12l3.5-3.5M4 14v2h12v-2"/>',
+ cal:'<rect x="3.5" y="4.5" width="13" height="12" rx="3"/><path d="M3.5 8.5h13M7 3v3M13 3v3"/>',
+ sun:'<circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1 1M14.3 14.3l1 1M4.7 15.3l1-1M14.3 5.7l1-1"/>'};
+
+
+function rail(active,left=106){
+ const tabs=['media','weather','prayer','timer','shelf'];const names={media:'Media',weather:'Weather',prayer:'Prayer',timer:'Timer',shelf:'Shelf'};
+ return `<div class="rail" style="left:${left}px">${tabs.map(t=>t===active?`<div class="tab"><svg viewBox="0 0 20 20">${I[t]}</svg>${names[t]}</div>`:`<svg viewBox="0 0 20 20">${I[t]}</svg>`).join('')}</div>`;
+}
+// unit = eyes + time, the resting face. x,y = top-left of the unit; returns html
+function face(x,y,mood='idle',look=0,t='6:11',ap='pm'){
+ if(window.NOFACE)return clock(x+10,y+6.5,t,ap);
+ return eyes(x+11,y+15,.72,mood,look)+clock(x+31,y+6.5,t,ap);
+}
+
+Object.assign(I,{
+ cog:'<circle cx="10" cy="10" r="2.6"/><path d="M10 2.8l1.2 1.9 2.2-.5.6 2.2 2.1.9-.9 2.1 1.4 1.8-1.7 1.5.2 2.2-2.2.4-1 2-2-.9-2 .9-1-2-2.2-.4.2-2.2L3.2 10.2l1.4-1.8-.9-2.1 2.1-.9.6-2.2 2.2.5z"/>',
+ chev:'<path d="M5 12l5-5 5 5"/>',shot:'<rect x="3" y="5.5" width="14" height="9" rx="3"/>',gauge:'<path d="M4 14a6 6 0 1 1 12 0M10 14l3-4"/>',
+ half:'<circle cx="10" cy="10" r="6.5"/><path d="M10 3.5v13a6.5 6.5 0 0 0 0-13z" style="fill:currentColor"/>',
+ search:'<circle cx="9" cy="9" r="5"/><path d="M13 13l4 4"/>',win:'<rect x="3.5" y="3.5" width="5.5" height="5.5"/><rect x="11" y="3.5" width="5.5" height="5.5"/><rect x="3.5" y="11" width="5.5" height="5.5"/><rect x="11" y="11" width="5.5" height="5.5"/>',
+ plus:'<path d="M10 4v12M4 10h12"/>',play:'<path d="M7 5l8 5-8 5z"/>'});
+I.cloud=I.weather;
+const ic=(n,x,y,s=16,st='')=>`<svg class="g" viewBox="0 0 20 20" style="left:${x}px;top:${y}px;width:${s}px;height:${s}px;${st}">${I[n]}</svg>`;
+const clock=(x,y,t='6:11',ap='pm')=>`<div class="t clock" style="left:${x}px;top:${y}px">${t}<small> ${ap}</small></div>`;
+const L=20;
+function rail2(active){const tabs=['media','weather','prayer','timer','shelf'];const nm={media:'Media',weather:'Weather',prayer:'Prayer',timer:'Timer',shelf:'Shelf'};
+ return `<div class="rail" style="left:106px">${tabs.map(t=>t===active?`<div class="tab" style="background:var(--tile)"><svg viewBox="0 0 20 20" style="width:14px;height:14px;opacity:1;color:var(--acc)">${I[t]}</svg>${nm[t]}</div>`:`<svg viewBox="0 0 20 20">${I[t]}</svg>`).join('')}</div>`}
+const body=()=>`<div class="body panel"></div>`;
+const cover=(x,y,s,r=14)=>`<div class="cover" style="left:${x}px;top:${y}px;width:${s}px;height:${s}px;border-radius:${r}px"></div>`;
+const trk=(x,y,w,f,h=4)=>`<div class="track" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${h/2}px"><i style="width:${f}px;border-radius:${h/2}px"></i></div>`;
+const tx=(c,x,y,t,st='')=>`<div class="t ${c}" style="left:${x}px;top:${y}px;${st}">${t}</div>`;
+const chip=(x,y,w,t,cls='',h=24)=>`<div class="chip ${cls}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${h/2}px">${t}</div>`;
+const pauseG=()=>`<svg viewBox="0 0 20 20" style="width:16px;height:16px;color:var(--onacc)">${I.pause}</svg>`;
+function mediaPill(){return `<div class="body pill" style="left:69px;width:262px"></div>${cover(81,6,18,5)}<svg class="g" viewBox="0 0 20 20" style="left:104px;top:9px;width:12px;height:12px;fill:currentColor;stroke:none">${I.play}</svg>${tx('body12',121,7,'4:44','font-weight:600')}${clock(265,6.5)}`}
+function mediaOpening(){return `<div class="body" style="--e:12px;left:50px;width:300px;height:96px;border-radius:0 0 28px 28px"></div>${cover(66,14,60,12)}${tx('body12',134,40,'4:44','font-weight:600')}${clock(282,10)}`}
+function mediaPanel(){let s=body();s+=cover(L+16,16,76,14);s+=tx('title',L+104,14,'Midnight city')+tx('body12 dim',L+104,34,'M83')+clock(L+288,10);
+ s+=tx('cap10',L+104,58,'4:44','font-weight:600')+trk(L+138,64,150,44,6)+tx('cap10 dim',L+296,58,'-14:28');
+ s+=ic('prev',L+106,80,16)+`<div class="chip acc" style="left:${L+132}px;top:76px;width:48px;height:26px;border-radius:13px">${pauseG()}</div>`+ic('next',L+188,80,16)+ic('vol',L+248,80,16)+trk(L+270,86,70,46,4);
+ return s+rail2('media')}
+function timerReady(){let s=body();s+=tx('cap10 dim',L+16,12,'Timer','font-weight:600;font-size:11px');
+ s+=tx('title',L+16,30,'How long?','font-size:15px');
+ [['5 min',16],['10 min',86],['15 min',156],['25 min',226]].forEach(([t,x])=>s+=chip(L+x,54,64,t,'ink14',26));
+ s+=chip(L+16,90,56,'Focus','sm ink06',22)+chip(L+78,90,62,'Remind','sm ink06',22)+chip(L+146,90,78,'Stopwatch','sm ink06',22);
+ s+=tx('cap10 dim',L+238,88,'Focus runs 25 min work, 5 min rest.','width:106px;white-space:normal;line-height:1.25');
+ return s+rail2('timer')}
+function timerRun(paused){let s=body();s+=tx('cap10 dim',L+16,12,'Timer','font-weight:600;font-size:11px')+tx('cap10 dim',L+250,12,'Focus · 1 of 4','text-align:right;width:94px');
+ s+=tx('big',L+16,30,'12:48','font-size:30px')+tx('cap10 dim',L+104,50,paused?'Paused':'left');
+ s+=(paused?chip(L+196,34,72,'Resume','acc',26):chip(L+196,34,72,'Pause','acc',26))+chip(L+274,34,70,'Cancel','',26);
+ const segs=[4,2,4,2,4,2,4,3];let x=L+16;const tot=segs.reduce((a,b)=>a+b),w=328,gap=3,u=(w-gap*7)/tot,done=11/25*tot;let acc=0;
+ segs.forEach((n,i)=>{const sw=n*u;const f=Math.max(0,Math.min(1,(done-acc)/n));acc+=n;s+=`<div class="track" style="left:${x}px;top:84px;width:${sw}px;height:6px;border-radius:3px"><i style="width:${sw*f}px;border-radius:3px;${paused?'opacity:.55':''}"></i></div>`;x+=sw+gap});
+ s+=tx('cap10 dim',L+16,98,paused?'Paused at 12:48':'Rest comes after round 1');
+ return s+rail2('timer')}
+function prayer(){let s=body();s+=tx('title',L+16,10,'Prayer','font-size:13px')+tx('cap10 dim',L+200,12,'21 Jumada II 1448','text-align:right;width:144px;opacity:.5');
+ s+=tx('big',L+16,30,'Isha','font-size:24px')+tx('cap10',L+17,60,'in 5 min','font-size:13px;font-weight:600;opacity:.8');
+ s+=`<svg class="g" viewBox="0 0 160 40" style="left:${L+190}px;top:38px;width:140px;height:34px;color:var(--acc);opacity:.75;stroke-width:1.75"><path d="M4 36 Q80 -8 156 36"/></svg><div class="g" style="left:${L+320}px;top:66px;width:9px;height:9px;border-radius:5px;background:var(--acc)"></div>`;
+ const n=[['Fajr','5:01','ink06'],['Dhuhr','11:44','ink06'],['Asr','2:35','ink06'],['Maghrib','4:54','ink14'],['Isha','6:16','ink18']];const w=(328-24)/5;
+ n.forEach((p,i)=>{s+=`<div class="chip two ${p[2]}" style="left:${L+16+i*(w+6)}px;top:86px;width:${w}px;height:28px;border-radius:14px">${p[0]}<b>${p[1]}</b></div>`});
+ s+=`<div class="dash" style="left:${L+16+4*(w+6)+w/2-7}px;top:117px"></div>`;
+ return s+rail2('prayer')}
+function weather(){let s=body();s+=tx('title',L+16,10,'Cairo','font-size:13px')+ic('cal',L+320,8,18);
+ s+=ic('sun',L+14,34,36)+tx('big',L+56,32,'29°','font-size:34px')+tx('cap10 dim',L+18,76,'Clear')+tx('cap10 dim',L+112,76,'H 31° L 19°');
+ s+=`<div class="tile" style="left:${L+176}px;top:36px;width:168px;height:60px"></div>`;
+ [['6 pm','29°'],['7 pm','29°'],['8 pm','28°']].forEach(([a,b],i)=>{const cx=L+176+i*56+28;s+=tx('cap10 dim',cx-12,42,a)+ic('cloud',cx-8,56,16)+tx('cap10',cx-9,76,b,'font-weight:600')});
+ s+=tx('cap10 dim',L+16,104,'Open-Meteo · updated 2 h ago');
+ return s+rail2('weather')}
+function shelf(){let s=body();s+=`<div class="chip ink06" style="left:${L+16}px;top:8px;width:104px;height:22px;border-radius:11px;justify-content:flex-start"><span class="ink18" style="width:52px;height:22px;border-radius:11px;display:grid;place-items:center;font-weight:600">Files</span><span style="width:52px;text-align:center;opacity:.65">Copied</span></div>`;
+ s+=`<div class="knob" style="left:${L+320}px;top:7px"><svg viewBox="0 0 20 20" style="width:14px;height:14px">${I.plus}</svg></div>`;
+ s+=`<div class="g" style="left:${L+16}px;top:40px;width:328px;height:58px;border:1.5px dashed rgba(var(--inkrgb),.35);border-radius:14px"></div>`+ic('shelf',L+36,60,20)+tx('body12',L+68,53,'Drop a file here.','font-weight:600')+tx('cap10 dim',L+68,72,'It will wait.');
+ return s+rail2('shelf')}
+function notice(){return `<div class="body pill" style="--e:10px;left:60px;width:280px;height:64px;border-radius:0 0 32px 32px"></div>${tx('body12',90,10,'Eject E: before unplugging?')}${chip(116,34,54,'Eject','acc',22)+chip(176,34,66,'Not now','',22)}`}
+function dock(isNew){const items=['win','search','sep','a1','a2','a3','sep','half','gauge','tune','shot','chev'];if(isNew)items.push('cog');
+ let x=14;const out=[];items.forEach(n=>{if(n==='sep'){out.push(`<div class="sep" style="left:${x+2}px"></div>`);x+=10}else if(n[0]==='a'&&n.length==2){out.push(`<div class="dk" style="left:${x}px"><div style="width:30px;height:30px;border-radius:9px;background:${n=='a1'?'#d9705a':n=='a2'?'#5865f2':'#f0c040'}"></div></div>`);x+=48}else{out.push(`<div class="dk ${n==='cog'?'new':''}" style="left:${x}px"><svg viewBox="0 0 20 20" style="color:#DCE1E8">${I[n]}</svg></div>`);x+=48}});
+ const w=x+22;return `<div class="dock" style="width:${w}px">${out.join('')}<div class="h" style="left:${w-18}px"></div></div>`}
+const st=(i,cls='classic',z='')=>`<div class="stage ${cls} ${z}">${i}</div>`;
+const cell=(i,c,cls='classic',z='')=>`<div>${st(i,cls,z)}<div class="cap">${c}</div></div>`;
+document.getElementById('g1').innerHTML=[cell(mediaPill(),'<b>1 Closed.</b> Unchanged pill.','classic','s'),cell(mediaOpening(),'<b>2 Opening.</b> Tile grows, elapsed travels.'),cell(mediaPanel(),'<b>3 Settled.</b> Dots, caption and gear gone.')].join('');
+document.getElementById('g2').innerHTML=[cell(timerReady(),'<b>Ready.</b> Presets alone; Focus, Remind, Stopwatch quieter; Focus hint.'),cell(timerRun(0),'<b>Running.</b> Round cue in the header; Pause is the one accent action.'),cell(timerRun(1),'<b>Paused.</b> Frozen value and bar; Resume swaps in place.')].join('');
+document.getElementById('g3').innerHTML=[cell(prayer(),'<b>Prayer.</b> Hijri in header; neutral countdown; Lamp dash under next.'),cell(weather(),'<b>Weather.</b> Calendar at the corner; three hours spread evenly.'),cell(shelf(),'<b>Shelf.</b> Clearer switch; visible plus.'),cell(notice(),'<b>Notice buttons.</b> 22 DIP capsules.','classic','n')].join('');
+document.getElementById('g4').innerHTML=[`<div><div class="stage classic" style="width:720px;height:90px">${dock(0)}</div><div class="cap">Today.</div></div>`,`<div><div class="stage classic" style="width:720px;height:90px">${dock(1)}</div><div class="cap">Proposed: cog capsule after the chevron.</div></div>`].join('');
+document.getElementById('g5').innerHTML=['classic','midnight','light','frosted','glass'].map(c=>cell(timerRun(0),'<b>'+c+'</b>',c)).join('');
+const id=(location.hash||'#media').slice(1);document.getElementById(id).classList.add('on');
+</script></body></html>
