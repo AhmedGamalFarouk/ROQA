@@ -48,6 +48,8 @@ const KEYS: &[&str] = &[
     "hidecapture",
     "capspill",
     "hidetaskbar",
+    "clickthru",
+    "clickkey",
     "dockwidgets",
     "dockwidgetlimit",
     "netbits",
@@ -161,7 +163,7 @@ impl PinConfig {
 }
 
 /// A local drive path only: no UNC, device namespace, alternate stream, command or relative target.
-pub fn local_path(path: &str) -> bool {
+fn local_path(path: &str) -> bool {
     let b = path.as_bytes();
     b.len() >= 3
         && b[0].is_ascii_alphabetic()

@@ -85,6 +85,8 @@ windows = { version = "=0.62.2", features = [
     "Win32_Media_Multimedia",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
+    # Raw keyboard input for the click-through key (the modifier's make and break, no hook).
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -127,6 +127,9 @@ pub struct Settings {
     pub caps_pill: bool,
     /// Hide the Windows taskbar while ROQA runs (`taskbar.rs`).
     pub hide_taskbar: bool,
+    /// Holding `click_key` lets clicks fall through the dock and notch (`click_key.rs`).
+    pub click_through: bool,
+    pub click_key: crate::click_key::Key,
 }
 
 impl Default for Settings {
@@ -188,6 +191,8 @@ impl Default for Settings {
             hide_capture: false,
             caps_pill: true,
             hide_taskbar: true,
+            click_through: true,
+            click_key: crate::click_key::Key::Alt,
         }
     }
 }
@@ -287,6 +292,7 @@ impl Settings {
         crate::power::set_low_at(self.widgets.low_at);
         crate::native_window::hide_from_capture(self.hide_capture);
         crate::keys::want_caps(self.caps_pill);
+        crate::click_key::choose(self.click_key);
     }
 
     pub fn kind_on(&self, kind: SurfaceKind) -> bool {
@@ -338,6 +344,10 @@ impl Settings {
             "hidecapture" => flag(value).map(|v| self.hide_capture = v).is_some(),
             "capspill" => flag(value).map(|v| self.caps_pill = v).is_some(),
             "hidetaskbar" => flag(value).map(|v| self.hide_taskbar = v).is_some(),
+            "clickthru" => flag(value).map(|v| self.click_through = v).is_some(),
+            "clickkey" => crate::click_key::Key::from_key(value)
+                .map(|v| self.click_key = v)
+                .is_some(),
             "rsounds" => flag(value).map(|v| self.reminder_sounds = v).is_some(),
             "ppause" => flag(value).map(|v| self.prayer_pause = v).is_some(),
             "dockmoon" => flag(value).map(|v| self.dock_moon = v).is_some(),
@@ -489,6 +499,13 @@ impl Settings {
             u8::from(self.hide_capture),
             u8::from(self.caps_pill),
             u8::from(self.hide_taskbar)
+        ));
+        out.push_str(&format!(
+            "clickthru={}
+clickkey={}
+",
+            u8::from(self.click_through),
+            self.click_key.label().to_lowercase()
         ));
         out.push_str(&format!(
             "dockbadge={}\nclipcopy={}\nnotifs={}\n",
@@ -872,6 +889,7 @@ mod tests {
         assert!(d.hide_fullscreen && d.reminder_sounds && !d.open_click && !d.anim_fast);
         assert!(!d.dock_hide && !d.notch_hide);
         assert!(d.caps_pill && d.hide_taskbar, "both switches start on");
+        assert!(d.click_through && d.click_key == crate::click_key::Key::Alt);
         assert_eq!((d.reveal_delay, d.hide_delay), (0, 0));
         let mut delays = Settings::default();
         assert!(delays.set("revealdelay", "2") && delays.set("hidedelay", "9"));
@@ -913,6 +931,8 @@ mod tests {
             hide_capture: true,
             caps_pill: false,
             hide_taskbar: false,
+            click_through: false,
+            click_key: crate::click_key::Key::Shift,
             ..Settings::default()
         };
         let mut text = String::new();
@@ -922,6 +942,8 @@ mod tests {
             "hidecapture=1",
             "capspill=0",
             "hidetaskbar=0",
+            "clickthru=0",
+            "clickkey=shift",
             "fshide=0",
             "notchopen=click",
             "notchsize=130",
@@ -1235,6 +1257,8 @@ mod tests {
             hide_capture: true,
             caps_pill: false,
             hide_taskbar: false,
+            click_through: false,
+            click_key: crate::click_key::Key::Ctrl,
         }
     }
 

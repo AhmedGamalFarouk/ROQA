@@ -1,6 +1,10 @@
 //! Anchored interaction ownership, dismissal and surface visibility.
 use super::*;
 
+/// The click-through key fades the dock and notch by this much, over `CLICK_THROUGH_TIME`.
+const CLICK_THROUGH_FADE: f32 = 0.45;
+const CLICK_THROUGH_TIME: std::time::Duration = std::time::Duration::from_millis(260);
+
 impl Desktop {
     /// Opens a shell interaction with an explicit origin before injecting its opening input.
     pub(super) fn open_flyout(&mut self, hwnd: HWND, kind: crate::anchored::Kind) {
@@ -61,6 +65,48 @@ impl Desktop {
             self.native_popup.owner().map(|owner| owner.0),
             self.pending_popup.map(|(owner, _)| owner.0),
         ]
+    }
+    /// The click-through key: raw key input is read only while the switch is on and something shows; while the
+    /// key is held every surface passes clicks and fades, and drops hover as if the pointer had left.
+    fn refresh_click_through(&mut self) {
+        let watch = self.settings.click_through && self.surfaces.iter().any(|s| s.visible);
+        crate::click_key::watch(watch, self.wake.0);
+        let held = watch && crate::click_key::held();
+        if held != self.through {
+            self.through = held;
+            self.through_fx
+                .retarget(f32::from(held), CLICK_THROUGH_TIME, motion::SETTLE);
+            if held {
+                let now = Instant::now();
+                for surface in &mut self.surfaces {
+                    let tuck = match surface.kind() {
+                        SurfaceKind::Dock => &mut self.tuck,
+                        SurfaceKind::Notch => &mut self.tuck_notch,
+                    };
+                    tuck.release(&surface.monitor, now);
+                    surface.leave();
+                }
+            }
+        }
+        // Also reaches a surface made while the key is held (a rebuild), and every one when it lets go.
+        if held || self.through_fx.running(Instant::now()) {
+            for surface in &self.surfaces {
+                crate::click_key::pass_clicks(surface.window.0, held);
+            }
+        }
+    }
+    /// One frame of the click-through fade: the whole canvas of each surface (and a notch's shadow) follows
+    /// `through_fx`; true while it runs.
+    pub(super) fn fade_through(&mut self, now: Instant) -> Result<bool> {
+        self.refresh_click_through();
+        let opacity = 1.0 - CLICK_THROUGH_FADE * self.through_fx.value(now);
+        for surface in &self.surfaces {
+            surface.canvas.set_opacity(opacity)?;
+            if let Role::Notch { shadow, .. } = &surface.role {
+                shadow.canvas.set_opacity(opacity)?;
+            }
+        }
+        Ok(self.through_fx.running(now))
     }
     pub(super) fn refresh_interactions(&mut self) -> u32 {
         let now = Instant::now();

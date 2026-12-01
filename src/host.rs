@@ -1410,6 +1410,9 @@ struct Desktop {
     toasts: Option<toast::Toasts>,
     /// The Windows taskbar hidden while its switch is on (`taskbar.rs`).
     taskbar: Option<crate::taskbar::Taskbar>,
+    /// The click-through key is held: surfaces pass clicks, and `through_fx` is their fade (0 solid, 1 see-through).
+    through: bool,
+    through_fx: Tween,
     /// Open only while the user has it up; created on demand, destroyed on close, so it costs nothing closed.
     palette: Palette,
     palette_dirty: bool,
@@ -1640,6 +1643,8 @@ impl Desktop {
             keys: keys::Keys::new(),
             toasts: settings.notifications.then(toast::Toasts::new),
             taskbar: settings.hide_taskbar.then(crate::taskbar::Taskbar::hide),
+            through: false,
+            through_fx: Tween::rest(0.0),
             palette: crate::theme::system_palette(settings.theme, effective_accent),
             palette_dirty: false,
             settings_window: None,
@@ -2475,6 +2480,7 @@ impl Desktop {
             .as_ref()
             .is_some_and(|popup| popup.running(now));
         let mut settled = false;
+        running |= self.fade_through(now)?;
         for surface in &mut self.surfaces {
             if let Role::Notch { intent, .. } = &mut surface.role
                 && intent.is_some_and(|at| now >= at)

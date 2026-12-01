@@ -479,6 +479,8 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
         HIDE_CAPTURE,
         FSHIDE,
         RSOUNDS,
+        CLICK_THRU,
+        CLICK_KEY,
     ]));
     want.push("close".into());
     assert_eq!(

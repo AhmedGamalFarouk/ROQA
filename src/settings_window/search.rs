@@ -276,6 +276,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     BACKUP_IMPORT => "backup export import restore settings pins",
                     BACKUP_EXPORT => "backup export settings pins",
                     GUIDE_SHOW => "guide first steps getting started replay",
+                    CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     _ => "",
                 };
                 add(Target::Setting(row.id), row.title, aliases);

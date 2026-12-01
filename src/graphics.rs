@@ -13,7 +13,11 @@ use crate::{
     theme::{Palette, Rgba, Sheen},
     timer,
 };
-use std::{borrow::Cow, cell::RefCell, mem::ManuallyDrop};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    mem::ManuallyDrop,
+};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::{
     Foundation::{D2DERR_RECREATE_TARGET, E_FAIL, HMODULE, HWND, POINT, RECT},
@@ -46,6 +50,7 @@ use windows::Win32::{
         DirectComposition::{
             DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionDevice,
             IDCompositionSurface, IDCompositionTarget, IDCompositionVisual, IDCompositionVisual2,
+            IDCompositionVisual3,
         },
         DirectWrite::{
             DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -341,6 +346,8 @@ pub struct Canvas {
     palette: Palette,
     /// The baked liquid-glass brushes, built on first paint and kept until the canvas is replaced.
     glass: RefCell<Option<(Sheen, Glass)>>,
+    /// The whole visual's opacity (1 except while the click-through key is held).
+    opacity: Cell<f32>,
 }
 impl Canvas {
     pub fn create(
@@ -367,10 +374,24 @@ impl Canvas {
                 shots: RefCell::default(),
                 palette,
                 glass: RefCell::default(),
+                opacity: Cell::new(1.0),
             };
             // Transparent until the host paints real content, so no placeholder rectangle flashes.
             canvas.draw(|_, _| Ok(()))?;
             Ok(canvas)
+        }
+    }
+    /// Sets how see-through the whole canvas is; a value it already has costs nothing.
+    pub fn set_opacity(&self, value: f32) -> Result<()> {
+        if self.opacity.replace(value) == value {
+            return Ok(());
+        }
+        // SAFETY: owned visual on the UI thread; every visual this device makes is a Visual3 on Windows 10 and later.
+        unsafe {
+            self.visual
+                .cast::<IDCompositionVisual3>()?
+                .SetOpacity2(value)?;
+            self.graphics.composition.Commit()
         }
     }
     /// Replaces the surface at a new size; the HWND, target and visual are kept.

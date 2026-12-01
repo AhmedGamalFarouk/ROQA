@@ -162,6 +162,13 @@ pub(super) const PAGES: &[Page] = &[
                         "Reminder sounds",
                         "Master switch for the timer and prayer sounds",
                     ),
+                    r(
+                        CLICK_THRU,
+                        C,
+                        "Click through while holding a key",
+                        "Hold it to click what's behind ROQA.",
+                    ),
+                    r(CLICK_KEY, Kind::Combo(120), "Click-through key", ""),
                 ],
             },
         ],
@@ -753,7 +760,14 @@ mod tests {
                     vec![
                         GUIDE_SHOW, GUIDE_TRY, GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT, DOCK, NOTCH,
                     ],
-                    vec![AUTOSTART, HIDE_CAPTURE, FSHIDE, RSOUNDS],
+                    vec![
+                        AUTOSTART,
+                        HIDE_CAPTURE,
+                        FSHIDE,
+                        RSOUNDS,
+                        CLICK_THRU,
+                        CLICK_KEY,
+                    ],
                 ]),
             ),
             ("Appearance", vec![THEME, MATCH_ACCENT, ANIM, REVEAL, HIDE]),
@@ -856,8 +870,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 127 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 127);
+        // The map covers all 129 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 129);
     }
 
     #[test]

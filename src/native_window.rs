@@ -883,6 +883,14 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
             }
             return LRESULT(0);
         }
+        if message == WM_INPUT {
+            crate::click_key::raw(lparam);
+            return DefWindowProcW(hwnd, message, wparam, lparam);
+        }
+        if message == WM_WTSSESSION_CHANGE {
+            // A key-up can be lost across the lock screen or a user switch.
+            crate::click_key::clear();
+        }
         if message == WM_COPYDATA && lparam.0 != 0 {
             let data = &*(lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
             // Bounded before reading: a notify line is at most `NOTIFY_CHARS` (two units each for safety).
@@ -953,6 +961,7 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
         if let Some(reconnect) =
             repositions(message, wparam, TASKBAR_CREATED.load(Ordering::Relaxed))
         {
+            crate::click_key::clear(); // a display change can lose a key-up too
             let _ = PostMessageW(
                 Some(hwnd),
                 REPOSITION,

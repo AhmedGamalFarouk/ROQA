@@ -143,6 +143,9 @@ const CAPS_PILL: usize = 238;
 const HIDE_TASKBAR: usize = 239;
 /// "Add all" in the Agent status card: every detected agent that has no hook yet.
 const ADD_ALL: usize = 240;
+/// Click through while holding a key: the switch and the key list.
+const CLICK_THRU: usize = 241;
+const CLICK_KEY: usize = 242;
 /// The five shortcut switches (`hotkeys::KEYS` order).
 const HOTKEY: usize = 222;
 /// The hidden-apps list and its "Show in dock" button.
@@ -513,6 +516,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         HIDE_CAPTURE => &mut s.hide_capture,
         CAPS_PILL => &mut s.caps_pill,
         HIDE_TASKBAR => &mut s.hide_taskbar,
+        CLICK_THRU => &mut s.click_through,
         RSOUNDS => &mut s.reminder_sounds,
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,
@@ -585,6 +589,11 @@ fn fill_combo(h: HWND, id: usize) {
         NOPEN => &["Hover", "Click"],
         ANIM => &["Normal", "Fast"],
         REVEAL | HIDE => &["Short", "Medium", "Long"],
+        CLICK_KEY => {
+            return crate::click_key::Key::ALL
+                .iter()
+                .for_each(|k| add_row(h, k.label()));
+        }
         _ => &[],
     };
     rows.iter().for_each(|row| add_row(h, row));
@@ -1355,6 +1364,7 @@ Other hooks stay. A copy of the file is kept.",
                         ANIM => usize::from(settings.anim_fast),
                         REVEAL => usize::from(settings.reveal_delay),
                         HIDE => usize::from(settings.hide_delay),
+                        CLICK_KEY => row_of(&crate::click_key::Key::ALL, &settings.click_key),
                         PSOUND => self.sound_row(&settings.prayer_sound),
                         _ => continue,
                     };
@@ -1376,6 +1386,8 @@ Other hooks stay. A copy of the file is kept.",
                 _ => {}
             }
         }
+        // SAFETY: our own live child control.
+        let _ = unsafe { EnableWindow(self.h(CLICK_KEY), settings.click_through) };
     }
 
     /// The sound list row for a stored setting: silent is 0; the default is its file's row (or silent without one).
@@ -1477,6 +1489,7 @@ Other hooks stay. A copy of the file is kept.",
                         ANIM => next.anim_fast = row.map_or(next.anim_fast, |r| r == 1),
                         REVEAL => next.reveal_delay = row.map_or(next.reveal_delay, |r| r as u8),
                         HIDE => next.hide_delay = row.map_or(next.hide_delay, |r| r as u8),
+                        CLICK_KEY => pick(&crate::click_key::Key::ALL, &mut next.click_key, row),
                         LIMGROUP => {
                             next.limits_group = row.map_or(next.limits_group, |r| r.min(1) as u8)
                         }
