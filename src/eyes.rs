@@ -20,7 +20,7 @@ pub enum Mood {
     Wince,
     /// A prayer reminder is active: half-lidded, with a stepped glow.
     Adhan,
-    /// The Weather page is open and it rains or storms: droopy.
+    /// The weather report says it rains or storms: droopy.
     Rain,
     /// A coding agent is working: narrowed and steady.
     Busy,
@@ -56,7 +56,7 @@ pub struct Facts {
     pub adhan: bool,
     /// What the coding agents last reported (`agent::Agents::state`).
     pub agent: Option<agent::State>,
-    /// The Weather page shows a rain or storm condition.
+    /// The weather report shows a rain or storm condition.
     pub rain: bool,
     /// Local hour, 0 to 23.
     pub hour: u8,

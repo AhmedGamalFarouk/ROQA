@@ -436,6 +436,8 @@ pub struct Menu {
     titles: Vec<String>,
     icons: Vec<Option<Arc<IconPixels>>>,
     dpi: u32,
+    /// The monitor's DPI; `dpi` is this, or less for a card that must fit the work area.
+    native_dpi: u32,
     selected: Option<usize>,
     drawn: Option<Option<usize>>,
     pub return_to: Option<WindowKey>,
@@ -493,6 +495,16 @@ fn hero(items: &[Item], dpi: u32) -> i32 {
         Some(Item::Qr) => dock::px(QR_HERO, dpi),
         _ => 0,
     }
+}
+
+/// A card never scrolls, so one taller than the work area (a six-week month at 200% on a short screen) shrinks to
+/// fit it. The menu works at this DPI throughout: window, drawing and hit tests all follow `Menu::dpi`.
+fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
+    let mut fit = dpi;
+    while card::is_card(items) && fit > 48 && card::layout(fit, items).0.1 > work.height {
+        fit -= 1;
+    }
+    fit
 }
 
 fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
@@ -566,7 +578,7 @@ impl Menu {
         Self::create(graphics, palette, spec, true)
     }
     fn create(graphics: &Graphics, palette: Palette, spec: Spec, hover: bool) -> Result<Self> {
-        let dpi = spec.dpi;
+        let dpi = fit_dpi(spec.dpi, spec.work, &spec.items);
         let visible_rows = visible_rows(dpi, spec.work, &spec.items);
         let (mut size, _, _) = popup_layout(dpi, visible_rows, &spec.items);
         if hover && spec.items == [Item::Label] && !spec.app.is_empty() {
@@ -601,6 +613,7 @@ impl Menu {
             titles: spec.titles,
             icons: spec.icons,
             dpi,
+            native_dpi: spec.dpi,
             selected: None,
             drawn: None,
             return_to: spec.return_to,
@@ -668,6 +681,7 @@ impl Menu {
         self.items = items;
         self.titles = titles;
         self.icons = icons;
+        self.dpi = fit_dpi(self.native_dpi, self.work, &self.items);
         self.visible_rows = visible_rows(self.dpi, self.work, &self.items);
         let (size, _, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
         let (x, dock, below) = self.anchor;
@@ -1327,6 +1341,23 @@ mod tests {
             Some(&folder),
             &pins
         ));
+    }
+
+    #[test]
+    fn a_tall_card_shrinks_to_the_work_area_and_a_roomy_one_stays() {
+        let mut items = vec![Item::Month(false)];
+        items.extend([Item::CalendarWeek(None); 7]); // the weekday row and six weeks
+        let work = |height| Bounds {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height,
+        };
+        assert!(card::layout(192, &items).0.1 > 600); // 200% on a 600 px work area overflows
+        let fit = fit_dpi(192, work(600), &items);
+        assert!(fit < 192 && card::layout(fit, &items).0.1 <= 600);
+        assert_eq!(fit_dpi(192, work(2000), &items), 192);
+        assert_eq!(fit_dpi(192, work(10), &[Item::Label]), 192); // a plain list scrolls instead
     }
 
     #[test]

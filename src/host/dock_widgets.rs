@@ -116,7 +116,10 @@ impl Desktop {
         let (prayer, today) = (&self.pages.prayer, prayer_os::local_now().ymd);
         let has_prayer = prayer.message.is_none() && !prayer.rows.is_empty();
         let weather = (self.pages.weather.message.is_none() && !self.pages.weather.temp.is_empty())
-            .then_some((self.pages.weather.icon, has_prayer && is_night(prayer.sun)));
+            .then_some((
+                self.pages.weather.icon,
+                is_night(has_prayer.then_some(prayer.sun), self.pages.weather.night),
+            ));
         let text = std::array::from_fn(|index| {
             let button = Button::WIDGETS[index];
             if !shown[index] {
@@ -439,14 +442,12 @@ impl Desktop {
         rows.into_iter().unzip()
     }
 
-    /// What the widgets tell the mascot: the Prayer page is open and the next prayer is under 15 minutes away
-    /// (the adhan mood), and a glass just met the day's goal (happy once, until `water_peek`). Neither opens the notch.
+    /// What the widgets tell the mascot: the next prayer is under 15 minutes away (the adhan mood, whatever page
+    /// shows: open pages hide the eyes), and a glass just met the day's goal (happy once, until `water_peek`).
+    /// Neither opens the notch.
     pub(super) fn widget_moods(&self, now: Instant) -> (bool, bool) {
         let prayer = &self.pages.prayer;
-        let near = self.page() == Tab::Prayer
-            && prayer.message.is_none()
-            && !prayer.next.is_empty()
-            && prayer.secs < SOON_SECS;
+        let near = prayer.message.is_none() && !prayer.next.is_empty() && prayer.secs < SOON_SECS;
         (near, self.pages.water_peek.is_some_and(|end| now < end))
     }
 
@@ -464,8 +465,14 @@ impl Desktop {
             WaterAdd | WaterRemove => {
                 if action == WaterAdd {
                     self.water_drink();
-                    if u16::from(self.water_today()) == self.settings.water_cfg[0] {
-                        self.pages.water_peek = Some(Instant::now() + motion::PEEK_TIME);
+                    let now = Instant::now();
+                    let resting = self.surfaces.iter().any(|surface| {
+                        surface.kind() == SurfaceKind::Notch
+                            && surface.visible
+                            && surface.collapsed(now)
+                    });
+                    if peek_wanted(self.water_today(), self.settings.water_cfg[0], resting) {
+                        self.pages.water_peek = Some(now + motion::PEEK_TIME);
                     }
                 } else {
                     self.store.water.1 = self.water_today().saturating_sub(1);
@@ -520,6 +527,11 @@ fn prayer_text(name: &str, secs: u32, at: &str) -> String {
     }
 }
 
+/// The goal-met peek is for eyes that show: a glass that meets the day's goal while a notch rests, not an open page.
+fn peek_wanted(drank: u8, goal: u16, resting: bool) -> bool {
+    resting && u16::from(drank) == goal
+}
+
 /// `part` of `whole` in thousandths, 1000 at most; 0 when there is no whole.
 fn thousandths(part: impl Into<u64>, whole: impl Into<u64>) -> u16 {
     let whole = whole.into();
@@ -529,9 +541,10 @@ fn thousandths(part: impl Into<u64>, whole: impl Into<u64>) -> u16 {
     (part.into() * 1000 / whole).min(1000) as u16
 }
 
-/// After Maghrib until Fajr: the Prayer page's sun (0 at Fajr to 1 at Isha) is past the third stop, or not up yet.
-fn is_night(sun: f32) -> bool {
-    sun >= 0.75 || sun <= 0.0
+/// After Maghrib until Fajr when the Prayer page has a sun (0 at Fajr to 1 at Isha: past the third stop, or not up
+/// yet); else the weather's own word for it, so the moon needs no Prayer page.
+fn is_night(sun: Option<f32>, weather: bool) -> bool {
+    sun.map_or(weather, |sun| sun >= 0.75 || sun <= 0.0)
 }
 
 /// The Water card's line of voice, by how far along the day's glasses are.
@@ -709,12 +722,21 @@ mod tests {
     }
 
     #[test]
+    fn the_water_peek_needs_the_goal_met_and_a_resting_notch() {
+        assert!(peek_wanted(8, 8, true));
+        assert!(!peek_wanted(8, 8, false)); // no notch, or Today open
+        assert!(!peek_wanted(7, 8, true));
+    }
+
+    #[test]
     fn the_moon_shows_from_maghrib_until_fajr() {
-        assert!(!is_night(0.5)); // between Dhuhr and Asr
-        assert!(!is_night(0.74));
-        assert!(is_night(0.75)); // Maghrib
-        assert!(is_night(1.0)); // after Isha
-        assert!(is_night(0.0)); // before Fajr
+        assert!(!is_night(Some(0.5), true)); // between Dhuhr and Asr
+        assert!(!is_night(Some(0.74), true));
+        assert!(is_night(Some(0.75), false)); // Maghrib
+        assert!(is_night(Some(1.0), false)); // after Isha
+        assert!(is_night(Some(0.0), false)); // before Fajr
+        // With Prayer off, the weather's report decides.
+        assert!(is_night(None, true) && !is_night(None, false));
     }
 
     #[test]

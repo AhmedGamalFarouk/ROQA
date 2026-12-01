@@ -545,6 +545,7 @@ mod tests {
                     code: 1,
                 }],
                 days: vec![],
+                night: false,
             }),
             water: (20_400, 3),
         }

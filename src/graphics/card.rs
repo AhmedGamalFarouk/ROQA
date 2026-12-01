@@ -555,3 +555,51 @@ pub(super) fn draw(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pressed tile springs back whenever the press ends, even when no button-up reaches the dock.
+    #[test]
+    fn a_released_tile_springs_back() {
+        use crate::dock::Button;
+        use std::time::{Duration, Instant};
+        let mut reads = Readings::default();
+        let later = Instant::now() + Duration::from_secs(2);
+        let water = Button::Water.widget().unwrap();
+        reads.press(Button::Water, true);
+        assert!(reads.press_value(water, later) > 0.99);
+        reads.release();
+        assert!(reads.press_value(water, later) < 0.01);
+    }
+
+    /// The widest reading each tile can show fits its text room at 13 DIPs (the room is the tile less its glyph).
+    #[test]
+    fn a_tile_reading_fits_its_room() {
+        use crate::dock::{Button, reading_room};
+        let font = Font {
+            family: windows::core::w!("Segoe UI Variable"),
+            size: 13.0,
+            weight: DWRITE_FONT_WEIGHT_NORMAL,
+            designator: 1.0,
+            align: DWRITE_TEXT_ALIGNMENT_LEADING,
+        };
+        let names = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"];
+        let prayer = names
+            .iter()
+            .flat_map(|name| [format!("{name} 59m"), format!("{name} 12:59")])
+            .map(|text| (Button::Prayer, text));
+        let others = [
+            (Button::Weather, "-40\u{b0}"),
+            (Button::Calendar, "Wed"),
+            (Button::Water, "30/30"),
+            (Button::Timer, "59:59"),
+        ]
+        .map(|(button, text)| (button, text.to_owned()));
+        for (button, text) in prayer.chain(others) {
+            let width = text_width(&text, &font).unwrap();
+            assert!(width <= reading_room(button) as f32, "{text}: {width}");
+        }
+    }
+}

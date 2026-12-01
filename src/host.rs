@@ -2224,13 +2224,12 @@ impl Desktop {
             low: self.power.low_showing(),
             idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
             adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
-            rain: self.pages.page(self.pages.track(&self.media).is_some()) == Tab::Weather
-                && self.weather.report.as_ref().is_some_and(|report| {
-                    matches!(
-                        weather::Icon::from_wmo(report.code),
-                        weather::Icon::Drizzle | weather::Icon::Rain | weather::Icon::Storm
-                    )
-                }),
+            rain: self.weather.report.as_ref().is_some_and(|report| {
+                matches!(
+                    weather::Icon::from_wmo(report.code),
+                    weather::Icon::Drizzle | weather::Icon::Rain | weather::Icon::Storm
+                )
+            }),
             hour: self.pages.hour,
         };
         let lean = if self.timers.running() {
@@ -3873,6 +3872,8 @@ impl Desktop {
                 };
                 tuck.release(&surface.monitor, Instant::now());
                 surface.leave();
+                self.pages.widget_readings.release(); // a press that ends off the dock sends no button-up
+                surface.live |= surface.kind() == SurfaceKind::Dock;
                 if !surface.grip.drag && surface.grip.hover {
                     surface.grip.hover = false;
                     surface.request(Repaint::Full);

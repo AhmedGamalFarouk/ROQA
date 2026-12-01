@@ -636,11 +636,17 @@ fn button_dips(button: Button) -> i32 {
     match button {
         Button::Weather => 72,
         Button::Calendar => 66,
-        Button::Water => 70,
+        Button::Water => 76,
         Button::Timer => 86,
-        Button::Prayer => 108,
+        Button::Prayer => 124,
         _ => BTN_DIPS,
     }
+}
+
+/// The DIPs a widget tile leaves for its reading: its width less the 9 gutter, the 20 glyph and two 5 gaps.
+#[cfg(test)]
+pub fn reading_room(button: Button) -> i32 {
+    button_dips(button) - 39
 }
 
 fn button_width(button: Button, dpi: u32) -> i32 {
@@ -1933,7 +1939,7 @@ mod tests {
     #[test]
     fn a_widget_tile_is_as_wide_as_its_short_reading() {
         let dips = Button::WIDGETS.map(button_dips);
-        assert_eq!(dips, [72, 108, 66, 70, BTN_DIPS, 86]);
+        assert_eq!(dips, [72, 124, 66, 76, BTN_DIPS, 86]);
         // The glyph-only System tile is a plain button; every reading tile has room for glyph and text.
         assert!(dips.iter().all(|&width| width >= BTN_DIPS));
         assert_eq!(button_width(Button::Weather, 192), 144);

@@ -156,6 +156,8 @@ pub struct Report {
     pub lo: i16,
     pub hours: Vec<Hour>,
     pub days: Vec<Day>,
+    /// The sun was down at the place when it was fetched (`is_day` 0); a stored report reads as day.
+    pub night: bool,
 }
 
 // ---- the scanner --------------------------------------------------------------------------------------
@@ -336,6 +338,7 @@ pub fn parse_forecast(json: &str, at: u64) -> Option<Report> {
         lo: day("temperature_2m_min"),
         hours,
         days,
+        night: num(current, "is_day") == Some(0.0),
     })
 }
 
@@ -375,7 +378,7 @@ fn fixed(micro: i32) -> String {
 
 pub fn forecast_path(place: &Place) -> String {
     format!(
-        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code\
+        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day\
          &hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min\
          &forecast_days=5&forecast_hours=6&timezone=auto",
         fixed(place.lat),
@@ -480,6 +483,7 @@ impl Report {
             lo: next()?.parse().ok()?,
             hours: Vec::new(),
             days: days.unwrap_or_default(),
+            night: false,
         };
         let mut hours = Vec::new();
         for part in parts.take(HOURS) {
@@ -717,6 +721,8 @@ pub struct View {
     pub hours: Vec<Cell>,
     pub days: Vec<DayCell>,
     pub footer: String,
+    /// The sun is down at the place (see `Report::night`).
+    pub night: bool,
     /// Shown instead of the data when there is none.
     pub message: Option<&'static str>,
     pub set_city: bool,
@@ -795,6 +801,7 @@ pub fn view(
             })
             .collect(),
         footer,
+        night: report.night,
         message: None,
         set_city: false,
     }
@@ -821,6 +828,15 @@ mod tests {
         "temperature_2m":[24.0,25.1,25.6,23.2,21.0,19.4],"weather_code":[2,1,3,61,61,0]},
       "daily_units":{"temperature_2m_max":"°C"},
       "daily":{"time":["2026-11-12"],"temperature_2m_max":[29.1],"temperature_2m_min":[18.0]}}"#;
+
+    #[test]
+    fn the_report_knows_night_from_is_day() {
+        assert!(!parse_forecast(FORECAST, 1).unwrap().night);
+        let night = FORECAST.replace("\"weather_code\":2}", "\"weather_code\":2,\"is_day\":0}");
+        assert!(parse_forecast(&night, 1).unwrap().night);
+        let place = Place::new("A", 1.0, 1.0, false).unwrap();
+        assert!(forecast_path(&place).contains("weather_code,is_day"));
+    }
 
     #[test]
     fn the_scanner_reads_the_forecast_fixture() {
@@ -1087,6 +1103,7 @@ mod tests {
             lo: 150,
             hours: vec![],
             days: vec![],
+            night: false,
         }
     }
     fn place() -> Place {
@@ -1435,6 +1452,7 @@ mod tests {
                 lo: 5,
                 hours: vec![],
                 days: vec![],
+                night: false,
             })
         );
         for bad in [
