@@ -1416,6 +1416,8 @@ struct Desktop {
     through_fx: Tween,
     /// The screen-text picker while it is open (`ocr.rs`).
     snip: Option<crate::ocr::Snip>,
+    /// The Downloads folder watch while "Say when downloads finish" is on (`downloads.rs`).
+    downloads: Option<crate::downloads::Watch>,
     /// Open only while the user has it up; created on demand, destroyed on close, so it costs nothing closed.
     palette: Palette,
     palette_dirty: bool,
@@ -1649,6 +1651,7 @@ impl Desktop {
             through: false,
             through_fx: Tween::rest(0.0),
             snip: None,
+            downloads: settings.download_pill.then(Self::watch_downloads).flatten(),
             palette: crate::theme::system_palette(settings.theme, effective_accent),
             palette_dirty: false,
             settings_window: None,

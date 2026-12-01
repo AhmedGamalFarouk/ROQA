@@ -130,6 +130,8 @@ pub struct Settings {
     /// Holding `click_key` lets clicks fall through the dock and notch (`click_key.rs`).
     pub click_through: bool,
     pub click_key: crate::click_key::Key,
+    /// A pill when a download finishes (`downloads.rs`); off by default: it watches the Downloads folder.
+    pub download_pill: bool,
 }
 
 impl Default for Settings {
@@ -193,6 +195,7 @@ impl Default for Settings {
             hide_taskbar: true,
             click_through: true,
             click_key: crate::click_key::Key::Alt,
+            download_pill: false,
         }
     }
 }
@@ -345,6 +348,7 @@ impl Settings {
             "capspill" => flag(value).map(|v| self.caps_pill = v).is_some(),
             "hidetaskbar" => flag(value).map(|v| self.hide_taskbar = v).is_some(),
             "clickthru" => flag(value).map(|v| self.click_through = v).is_some(),
+            "dlpill" => flag(value).map(|v| self.download_pill = v).is_some(),
             "clickkey" => crate::click_key::Key::from_key(value)
                 .map(|v| self.click_key = v)
                 .is_some(),
@@ -501,11 +505,10 @@ impl Settings {
             u8::from(self.hide_taskbar)
         ));
         out.push_str(&format!(
-            "clickthru={}
-clickkey={}
-",
+            "clickthru={}\nclickkey={}\ndlpill={}\n",
             u8::from(self.click_through),
-            self.click_key.label().to_lowercase()
+            self.click_key.label().to_lowercase(),
+            u8::from(self.download_pill)
         ));
         out.push_str(&format!(
             "dockbadge={}\nclipcopy={}\nnotifs={}\n",
@@ -890,6 +893,7 @@ mod tests {
         assert!(!d.dock_hide && !d.notch_hide);
         assert!(d.caps_pill && d.hide_taskbar, "both switches start on");
         assert!(d.click_through && d.click_key == crate::click_key::Key::Alt);
+        assert!(!d.download_pill, "the folder watch is opt-in");
         assert_eq!((d.reveal_delay, d.hide_delay), (0, 0));
         let mut delays = Settings::default();
         assert!(delays.set("revealdelay", "2") && delays.set("hidedelay", "9"));
@@ -933,6 +937,7 @@ mod tests {
             hide_taskbar: false,
             click_through: false,
             click_key: crate::click_key::Key::Shift,
+            download_pill: true,
             ..Settings::default()
         };
         let mut text = String::new();
@@ -944,6 +949,7 @@ mod tests {
             "hidetaskbar=0",
             "clickthru=0",
             "clickkey=shift",
+            "dlpill=1",
             "fshide=0",
             "notchopen=click",
             "notchsize=130",
@@ -1259,6 +1265,7 @@ mod tests {
             hide_taskbar: false,
             click_through: false,
             click_key: crate::click_key::Key::Ctrl,
+            download_pill: true,
         }
     }
 

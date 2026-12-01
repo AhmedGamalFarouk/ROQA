@@ -26,6 +26,7 @@ mod dialog;
 mod dock;
 mod dock_menu;
 mod dock_tuck;
+mod downloads;
 mod edge;
 mod error_log;
 mod eyes;

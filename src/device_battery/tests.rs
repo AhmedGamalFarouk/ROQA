@@ -187,3 +187,63 @@ fn receiver_with_unknown_or_removed_reading_stays_unavailable() {
     catalog.remove(false, "hid");
     assert!(rows(&catalog.containers, &catalog.devices).is_empty());
 }
+fn headset_child(container: &str) -> Report {
+    Report {
+        container: container.into(),
+        audio: true,
+        ..Report::default()
+    }
+}
+#[test]
+fn a_headset_is_a_connected_paired_wireless_container_with_an_audio_output() {
+    let mut buds = peripheral("Buds Pro", Some(80));
+    let containers = BTreeMap::from([
+        ("buds".into(), buds.clone()),
+        ("mouse".into(), peripheral("Mouse", Some(50))),
+        (
+            "usb".into(),
+            Report {
+                paired: false,
+                ..peripheral("USB Audio Device", None)
+            },
+        ),
+    ]);
+    let devices = BTreeMap::from([
+        ("a".into(), headset_child("buds")),
+        ("b".into(), headset_child("usb")),
+        ("c".into(), child("mouse", Some(50))),
+    ]);
+    assert_eq!(
+        headsets(&containers, &devices),
+        BTreeSet::from(["buds".to_owned()])
+    );
+    buds.connected = false;
+    let containers = BTreeMap::from([("buds".into(), buds)]);
+    assert!(headsets(&containers, &devices).is_empty(), "not connected");
+}
+#[test]
+fn start_up_says_nothing_and_each_connect_edge_says_once() {
+    let mut arrivals = Arrivals::default();
+    let set = |ids: &[&str]| {
+        ids.iter()
+            .map(|id| (*id).to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert!(arrivals.next(set(&["buds"])).is_empty(), "already there");
+    assert!(arrivals.next(set(&["buds"])).is_empty(), "no change");
+    assert!(arrivals.next(set(&[])).is_empty(), "a disconnect is silent");
+    assert_eq!(arrivals.next(set(&["buds"])), ["buds"]);
+    assert!(arrivals.next(set(&["buds"])).is_empty());
+    assert_eq!(arrivals.next(set(&["buds", "pods"])), ["pods"]);
+}
+#[test]
+fn the_arrival_line_names_the_device_and_adds_only_a_known_battery() {
+    assert_eq!(
+        arrival_line("Buds Pro", Some(80)),
+        "Buds Pro connected. 80%."
+    );
+    assert_eq!(arrival_line("Buds Pro", None), "Buds Pro connected.");
+    assert_eq!(arrival_line("  ", None), "Headphones connected.");
+    let long = arrival_line("Sony WH-1000XM5 Wireless Headphones", None);
+    assert_eq!(long, "Sony WH-1000XM5 Wirel\u{2026} connected.");
+}

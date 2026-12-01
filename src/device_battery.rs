@@ -1,11 +1,12 @@
 //! Wireless-device battery reports supplied by Windows, never vendor protocols.
 //! Watcher callbacks run off the host; the host reads only a published text snapshot.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use windows::{
     Devices::Enumeration::{DeviceInformation, DeviceInformationKind, DeviceWatcher},
@@ -25,6 +26,13 @@ static CHANGED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 static WATCHERS: Mutex<Vec<DeviceWatcher>> = Mutex::new(Vec::new());
 static ERROR: AtomicBool = AtomicBool::new(false);
+/// The "Buds connected." lines of headphones that connected since the host last read, and when the latest did.
+static ARRIVALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ARRIVED: Mutex<Option<Instant>> = Mutex::new(None);
+/// A device's identifier starts like this for an audio output (a render endpoint): what a headset adds when it connects.
+const RENDER_ENDPOINT: &str = "swd\\mmdevapi\\{0.0.0.";
+/// A name longer than this is cut with an ellipsis in the pill.
+const NAME_CHARS: usize = 22;
 
 #[derive(Clone, Debug, Default)]
 struct Report {
@@ -35,6 +43,8 @@ struct Report {
     local: bool,
     percent: Option<u8>,
     battery_reported: bool,
+    /// A device only: an audio output (so its container is a headset, headphones or a speaker).
+    audio: bool,
 }
 
 fn identity(id: &str) -> String {
@@ -48,15 +58,7 @@ fn rows(containers: &BTreeMap<String, Report>, devices: &BTreeMap<String, Report
         if !container.connected || container.local {
             continue;
         }
-        let mut values = devices
-            .values()
-            .filter(|device| device.container == *id)
-            .filter_map(|device| device.percent);
-        let first = values.next();
-        // Conflicting child readings cannot be represented as a single trustworthy percentage.
-        let percent = container
-            .percent
-            .or(first.filter(|value| values.all(|other| other == *value)));
+        let (percent, first) = percent_of(id, container, devices);
         let battery_reported = container.battery_reported
             || devices
                 .values()
@@ -77,6 +79,93 @@ fn rows(containers: &BTreeMap<String, Report>, devices: &BTreeMap<String, Report
     }
     result.sort_by_key(|row| row.to_lowercase());
     result
+}
+
+/// A container's battery percent, and the first reading of its interfaces (for `rows`' "reported nothing" test).
+fn percent_of(
+    id: &str,
+    container: &Report,
+    devices: &BTreeMap<String, Report>,
+) -> (Option<u8>, Option<u8>) {
+    let mut values = devices
+        .values()
+        .filter(|device| device.container == id)
+        .filter_map(|device| device.percent);
+    let first = values.next();
+    // Conflicting child readings cannot be represented as a single trustworthy percentage.
+    let percent = container
+        .percent
+        .or(first.filter(|value| values.all(|other| other == *value)));
+    (percent, first)
+}
+
+/// The paired wireless containers that are connected and have an audio output now: headsets and headphones.
+fn headsets(
+    containers: &BTreeMap<String, Report>,
+    devices: &BTreeMap<String, Report>,
+) -> BTreeSet<String> {
+    containers
+        .iter()
+        .filter(|(id, container)| {
+            container.connected
+                && container.paired
+                && !container.local
+                && devices
+                    .values()
+                    .any(|device| device.audio && device.container == **id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// `Buds Pro connected.`, with `80%` after it when the device reported its battery; a long name is cut, a blank one
+/// says "Headphones".
+fn arrival_line(name: &str, percent: Option<u8>) -> String {
+    let name = name.trim();
+    let name = if name.is_empty() {
+        "Headphones".to_owned()
+    } else if name.chars().count() > NAME_CHARS {
+        let kept: String = name.chars().take(NAME_CHARS - 1).collect();
+        format!("{}\u{2026}", kept.trim_end())
+    } else {
+        name.to_owned()
+    };
+    percent.map_or_else(
+        || format!("{name} connected."),
+        |percent| format!("{name} connected. {percent}%."),
+    )
+}
+
+/// Which headsets just connected: the first reading only learns who is already there, so start-up says nothing.
+#[derive(Default)]
+struct Arrivals {
+    seeded: bool,
+    present: BTreeSet<String>,
+}
+impl Arrivals {
+    fn next(&mut self, now: BTreeSet<String>) -> Vec<String> {
+        let new = if self.seeded {
+            now.difference(&self.present).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        (self.seeded, self.present) = (true, now);
+        new
+    }
+}
+
+/// The lines of the headsets that connected since the last call.
+pub fn arrivals() -> Vec<String> {
+    std::mem::take(&mut *ARRIVALS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Whether a headset connected within the last few seconds: its speaker interface's generic "Speaker connected." is
+/// then redundant.
+pub fn recent() -> bool {
+    ARRIVED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
 }
 
 pub fn titles() -> Vec<String> {
@@ -133,6 +222,11 @@ fn report(info: &DeviceInformation) -> Report {
         local: flag(info, LOCAL),
         percent: battery.and_then(percentage),
         battery_reported: battery.is_some(),
+        audio: info.Id().is_ok_and(|id| {
+            id.to_string()
+                .to_ascii_lowercase()
+                .starts_with(RENDER_ENDPOINT)
+        }),
     }
 }
 
@@ -146,6 +240,7 @@ struct Catalog {
     containers: BTreeMap<String, Report>,
     devices: BTreeMap<String, Report>,
     complete: [bool; 2],
+    arrivals: Arrivals,
 }
 impl Catalog {
     fn insert(&mut self, container: bool, info: DeviceInformation, fresh: bool) -> Result<()> {
@@ -201,9 +296,26 @@ impl Catalog {
             self.devices.remove(&id);
         }
     }
-    fn publish(&self, host: u32) {
+    fn publish(&mut self, host: u32) {
         if !self.complete.into_iter().all(|complete| complete) {
             return;
+        }
+        let lines: Vec<String> = self
+            .arrivals
+            .next(headsets(&self.containers, &self.devices))
+            .into_iter()
+            .map(|id| {
+                let container = &self.containers[&id];
+                arrival_line(&container.name, percent_of(&id, container, &self.devices).0)
+            })
+            .collect();
+        if !lines.is_empty() {
+            *ARRIVED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            ARRIVALS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(lines);
+            wake(host);
         }
         let next = rows(&self.containers, &self.devices);
         let mut last = ROWS.lock().unwrap_or_else(PoisonError::into_inner);

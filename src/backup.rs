@@ -50,6 +50,7 @@ const KEYS: &[&str] = &[
     "hidetaskbar",
     "clickthru",
     "clickkey",
+    "dlpill",
     "dockwidgets",
     "dockwidgetlimit",
     "netbits",

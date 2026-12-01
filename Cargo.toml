@@ -50,6 +50,8 @@ windows = { version = "=0.62.2", features = [
     "Win32_System_Registry",
     # GetDriveTypeW: a mapped network drive is not stat'ed on the host thread (slice S7).
     "Win32_Storage_FileSystem",
+    # OVERLAPPED and CancelIoEx: the opt-in Downloads folder watch (features downloads).
+    "Win32_System_IO",
     "Win32_UI_Shell_PropertiesSystem",
     # SHCreateDataObject: the screenshot pill drags its image out from memory.
     "Win32_UI_Shell_Common",

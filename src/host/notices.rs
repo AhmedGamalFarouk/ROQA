@@ -94,6 +94,12 @@ impl Desktop {
         for volume in crate::system_os::arrived() {
             self.drive_identified(volume);
         }
+        for line in crate::device_battery::arrivals() {
+            self.show_headphones(line);
+        }
+        if let Some((first, count)) = crate::downloads::saved() {
+            self.show_saved(&first, count);
+        }
         // A removed drive's Eject is stale: its letter may soon name another drive.
         let gone = native_window::removed_read();
         if let Some(volume) = self
@@ -121,6 +127,10 @@ impl Desktop {
         {
             return;
         }
+        // A headset's speaker interface comes with its own named line (`show_headphones`).
+        if !drive && bits & native_window::CAMERA_BIT == 0 && crate::device_battery::recent() {
+            return;
+        }
         let text = if drive {
             "Drive connected."
         } else if bits & native_window::CAMERA_BIT != 0 {
@@ -136,6 +146,55 @@ impl Desktop {
         ) {
             self.open_notches();
             self.request_notches(Repaint::Full, |_| true);
+        }
+    }
+    /// A headset or headphones connected (`device_battery.rs`): its name, and its battery when it reported one. The
+    /// generic speaker line that may already be showing for the same arrival gives way to it.
+    fn show_headphones(&mut self, text: String) {
+        if self.power.text() == Some("Speaker connected.") {
+            self.power.clear_plain();
+        }
+        if self
+            .power
+            .announce(text, Instant::now(), DEVICE_NOTICE, power::Extra::None)
+        {
+            self.open_notches();
+            self.request_notches(Repaint::Full, |_| true);
+        }
+    }
+    /// The Downloads folder watch, when the switch is on and Windows knows the folder.
+    pub(super) fn watch_downloads() -> Option<crate::downloads::Watch> {
+        // SAFETY: a scalar thread id query.
+        let host = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        crate::downloads::Watch::start(&crate::places::downloads()?, host)
+    }
+    /// Files finished downloading: a short pill with a bell, which opens the folder (the file selected, for one) when
+    /// clicked (`open_saved`).
+    fn show_saved(&mut self, first: &str, count: usize) {
+        let Some(folder) = crate::places::downloads() else {
+            return;
+        };
+        let text = crate::downloads::line(first, count);
+        let (path, select) = if count == 1 {
+            (format!("{folder}\\{first}"), true)
+        } else {
+            (folder, false)
+        };
+        crate::downloads::remember(&text, path, select);
+        self.pill_with(Some(text), DEVICE_NOTICE, power::Extra::Bell);
+    }
+    /// A click on the pill `show_saved` made: the folder opens, with the file selected when it was one file.
+    pub(super) fn open_saved(&mut self) {
+        let Some((path, select)) = self.power.text().and_then(crate::downloads::target) else {
+            return;
+        };
+        let opened = if select {
+            crate::shelf_os::reveal_local(&path)
+        } else {
+            dock::launch(&path)
+        };
+        if !opened {
+            self.show_open_failed();
         }
     }
     /// An arrived drive's identity came back (`system_os::identify_in_background`): it carries Eject only when it

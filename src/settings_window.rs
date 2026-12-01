@@ -146,6 +146,8 @@ const ADD_ALL: usize = 240;
 /// Click through while holding a key: the switch and the key list.
 const CLICK_THRU: usize = 241;
 const CLICK_KEY: usize = 242;
+/// "Say when downloads finish" in the notch card.
+const DOWNLOADS: usize = 243;
 /// The six shortcut switches (`hotkeys::KEYS` order).
 const HOTKEY: usize = 222;
 /// The hidden-apps list and its "Show in dock" button.
@@ -517,6 +519,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         CAPS_PILL => &mut s.caps_pill,
         HIDE_TASKBAR => &mut s.hide_taskbar,
         CLICK_THRU => &mut s.click_through,
+        DOWNLOADS => &mut s.download_pill,
         RSOUNDS => &mut s.reminder_sounds,
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,

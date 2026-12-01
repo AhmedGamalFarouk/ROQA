@@ -175,6 +175,9 @@ impl Desktop {
                 }
                 let now = Instant::now();
                 if let Some((_, extra, _)) = action.filter(|_| captured && pressed == action) {
+                    if extra == power::Extra::Bell && self.power.settled(now) {
+                        self.open_saved();
+                    }
                     if extra == power::Extra::Snooze {
                         self.snooze();
                     } else if self.power.settled(now) && self.power.clear_plain() {

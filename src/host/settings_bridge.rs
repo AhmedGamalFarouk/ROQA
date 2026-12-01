@@ -259,6 +259,13 @@ impl Desktop {
         if old.notifications != self.settings.notifications {
             self.toasts = self.settings.notifications.then(toast::Toasts::new);
         }
+        if old.download_pill != self.settings.download_pill {
+            self.downloads = self
+                .settings
+                .download_pill
+                .then(Self::watch_downloads)
+                .flatten();
+        }
         if old.hide_taskbar != self.settings.hide_taskbar {
             self.taskbar = self
                 .settings
