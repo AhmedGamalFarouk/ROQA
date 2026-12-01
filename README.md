@@ -2,7 +2,7 @@
   <img src="assets/icon.svg" width="72" height="72" alt="ROQA Logo">
   <h1>ROQA</h1>
   <p><strong>A fast, lightweight native Windows 11 dock and dynamic notch island built in Rust.</strong></p>
-  <p>Pure Win32 &bull; DirectComposition &bull; Direct2D &bull; 0% WebView &bull; Single ~1.5 MB Binary</p>
+  <p>Pure Win32 &bull; DirectComposition &bull; Direct2D &bull; 0% WebView &bull; Single ~2.2 MB Binary</p>
 </div>
 
 ---
@@ -11,7 +11,7 @@
 
 **ROQA** is a native desktop shell companion for Windows 11 written in Rust. It pairs a top dynamic notch island with a bottom application dock using pure Win32 windowing and DirectComposition/Direct2D rendering, with no WebView or runtime bloat.
 
-- **Single-Binary Footprint:** Compiles to a self-contained ~1.5 MB executable (`lto = "fat"`, `panic = "abort"`, stripped debug info).
+- **Single-Binary Footprint:** Compiles to a self-contained ~2.2 MB executable (`lto = "fat"`, `panic = "abort"`, stripped debug info).
 - **Hardware-Accelerated Rendering:** Sub-pixel Direct2D, DirectWrite, and WIC rendering via DirectComposition with three shared motion curves (`settle`, `pop`, `slide`) in `src/motion.rs` that tick frames only while animating.
 - **Event-Driven Single UI Thread:** Runs on one host UI thread (`src/host.rs`) with zero keyboard hooks and no idle polling—waking on Windows shell events, device/audio callbacks, and explicit deadlines.
 - **Multi-Monitor & DPI-Native:** Per-Monitor V2 DPI awareness, per-display enable/disable toggles, automatic full-screen suppression, and optional exclusion from screen sharing and recordings.
@@ -23,7 +23,7 @@
 
 ### Dynamic Notch Island & Shelf
 - **Interactive Top Capsule:** Displays time and date when collapsed, expanding on hover or click (configurable) with a **Mascot** (`eyes.rs`) that blinks, dozes, greets, and glances toward active timers or media.
-- **Compact Status Pills & Notices:** Shows transient pills on the notch row for power state changes, Caps Lock and keyboard layout switches, live audio level bars during playback, Windows notification peeks, and recent screenshots with drag-and-drop thumbnails (held in memory only).
+- **Compact Status Pills & Notices:** Shows transient pills on the notch row for power state changes, Caps Lock and keyboard layout switches, live audio level bars during playback, Windows notification peeks, headphones connecting (name and battery), finished downloads (opt-in, watches your Downloads folder), and recent screenshots with drag-and-drop thumbnails (held in memory only).
 - **Privacy Indicators:** Live microphone (orange) and camera (green) dots backed by Windows consent-store registry notifications, plus a muted-mic indicator you can click (or toggle via `Ctrl+Alt+M`) to mute/unmute your default recording device.
 - **Media Tab:** Full Windows GSMTC (`GlobalSystemMediaTransportControls`) integration with album art, track info, playback controls, scrubbable progress bar, volume slider, and output device switcher.
 - **Weather Tab:** Real-time weather, temperature (`°C`/`°F`), hourly forecast and, behind the calendar button, the next 4 days via Open-Meteo over `WinHTTP` (OS TLS), using either a manual city or opt-in Windows Geolocation.
@@ -35,7 +35,7 @@
 - **Window Grouping & Pins:** Tracks open windows via out-of-context `SetWinEventHook` events, matching by AppUserModelID (falling back to executable path) with drag-and-drop pin reordering, custom app groups/folders, and up to three faded recently closed apps.
 - **Live App Previews & Badges:** Hover any running app to inspect live window thumbnails or a scrollable window list with click-to-activate and standard `WM_CLOSE` buttons; optionally displays estimated notification badges inferred from window titles.
 - **Dock Layout & Auto-Hide:** Switch between a floating capsule or bottom-edge attached bar, left-aligned or centered icons, current-virtual-desktop filtering, and auto-hide behind windows with configurable reveal and hide delays.
-- **System Controls & Quick Links:** Optional **Start**, **Search**, **Task View**, **Show Desktop**, **Places** (drives and Recycle Bin), and **Hidden Icons** (`Tray`) buttons. Right-clicking the dock's Windows button opens ROQA quick links (Windows settings, Installed apps, System, Network, Power, File Explorer, Task Manager) while keeping left-click Start and `Win+X` native.
+- **System Controls & Quick Links:** Optional **Start**, **Search**, **Task View**, **Show Desktop**, **Places** (drives and Recycle Bin), and **Hidden Icons** (`Tray`) buttons. Right-clicking the dock's Windows button opens ROQA quick links (Windows settings, Installed apps, System, Network, Power, File Explorer, Task Manager, **Copy text from screen**) while keeping left-click Start and `Win+X` native.
 - **Command Center:** Capsule popover with Wi-Fi and Bluetooth toggles plus inline network/device lists, Airplane mode, mobile hotspot link, master volume and mute, Windows power mode, Keep Awake, Lock, Sleep, and Light/Dark theme switch.
 - **Dock Widgets & Popups:**
   - Choose which widgets appear on the dock (and the maximum shown): **Weather**, **Prayer**, **Calendar** (week and month view), **Water**, **System** (CPU, RAM, Disk, Network), and **Timer** (active countdown chip).
@@ -49,7 +49,9 @@
 ### Personalization & Shortcuts
 - **Settings Search:** Press `Ctrl+F` in Settings to search and jump directly to any control without changing its value.
 - **Five Themes:** *Classic (black)*, *Light*, *Midnight*, *Frosted tint*, and *Liquid glass* (baked sheen and rim without live blur), paired with the warm Lamp accent (`#FFB454`, or `#9A5200` on Light) or optional **Match Windows accent colour**.
-- **Opt-In Global Shortcuts (`Ctrl+Alt`):** `Ctrl+Alt+N` (toggle notch), `Ctrl+Alt+1..9` (dock apps), `Ctrl+Alt+D` (hide/show dock), `Ctrl+Alt+B` (hidden icons), and `Ctrl+Alt+M` (mute microphone).
+- **Opt-In Global Shortcuts (`Ctrl+Alt`):** `Ctrl+Alt+N` (toggle notch), `Ctrl+Alt+1..9` (dock apps), `Ctrl+Alt+D` (hide/show dock), `Ctrl+Alt+B` (hidden icons), `Ctrl+Alt+M` (mute microphone), and `Ctrl+Alt+T` (copy text from screen).
+- **Click-through key:** Hold Alt (or Ctrl or Shift, your choice in Settings > General) and the dock and notch fade and let clicks fall through to the window behind them. It reads only that one modifier through Windows raw input, with no hook and no timer, and only while something shows.
+- **Copy text from screen:** From the dock's quick links or `Ctrl+Alt+T`, the monitor under the pointer freezes and dims; drag over text and Windows' offline OCR (`Windows.Media.Ocr`) puts it on the clipboard. The picture and the text stay in memory and are never written to disk.
 
 - **Notch page order:** Settings > Notch > Tabs and tiles moves an enabled page earlier or later. Hidden pages keep their saved slots; the active page keeps its identity.
 - **Settings and pins backups:** Settings > About exports a `.roqa-backup` file or reviews one before importing. Review shows changed preferences, full paths, pins, folder members and hidden apps. Display choices, startup, diagnostics and tool permissions stay local; Shelf entries, copied text, notices, timers and other live content are excluded. Undo survives closing Settings, keeps later edits, and lasts until ROQA quits. Undo or Keep changes releases the import before another can begin.
@@ -68,6 +70,23 @@
 | **Audio** | Windows Core Audio (`IMMDeviceEnumerator`, `IAudioEndpointVolume`, `IAudioSessionManager2`) |
 | **Networking** | Windows WinHTTP (`winhttp.dll`) with OS-managed TLS |
 | **Persistence** | One atomic `key=value` file at `%LOCALAPPDATA%\ROQA\store.roqa` (clipboard history, notifications, and screenshots stay in memory only) |
+
+---
+
+## Footprint
+
+Measured on this project's Windows 11 PC with the release build, one monitor showing the dock and notch, idle for about a minute (2026-12-01):
+
+| Measure | Value |
+|---|---|
+| Executable | 2,257,920 bytes (about 2.2 MB) |
+| Private memory | about 16 MB (the 70 MB working set counts Windows DLL pages shared with other programs) |
+| Threads | 12 (ROQA's own, the GPU driver and the Windows thread pool) |
+| CPU at idle | 0 ms over 20 seconds (it waits on events; frames run only while something animates) |
+
+These move with your monitors, widgets and drivers. `./scripts/measure-idle.ps1` samples them on your machine.
+
+**What goes online:** only the Weather tab, and only when you set a city or turn on **Detect automatically**. It asks `api.open-meteo.com` (and `geocoding-api.open-meteo.com` for a typed city) for a forecast through Windows' own WinHTTP and TLS, sending that city or location and nothing else. There is no telemetry, no update check and no account. The opt-in Limits page runs your own `codex` or `agy` tools on your machine; those tools make their own connections. Everything else, including text read from the screen, the clipboard list, notices and screenshots, stays in memory.
 
 ---
 
