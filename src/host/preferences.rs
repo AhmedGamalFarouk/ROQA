@@ -6,6 +6,21 @@ use crate::{
     settings_window::{BackupView, ExtraAction},
 };
 
+const GREETING: [&str; 3] = [
+    "Hover to open me.",
+    "Pick a tab to switch.",
+    "Right-click for more.",
+];
+/// The hello's next line (1 to 3) after `last` (0 before any), or `None` while it waits: Settings closing, the
+/// notch opened by the user (not by a notice), a tab picked or the notch closing again.
+fn greeting_line(last: u8, ready: bool, user_open: bool, open: bool, picked: bool) -> Option<u8> {
+    match last {
+        0 if ready => Some(1),
+        1 if user_open => Some(2),
+        2 if picked || !open => Some(3),
+        _ => None,
+    }
+}
 pub(super) const FIRST_GUIDE: u32 = WM_APP + 112;
 pub(super) fn post_first_guide() {
     // SAFETY: scalar identity of the host, which already has a message queue.
@@ -24,6 +39,8 @@ enum Purpose {
 }
 pub(super) struct Preferences {
     pub first_run: bool,
+    /// The first-run hello: the line last shown (0 before the first) and the tab then (`refresh_greeting`).
+    greeting: Option<(u8, Tab)>,
     epoch: u64,
     dirty: bool,
     serial: u64,
@@ -39,6 +56,7 @@ impl Preferences {
     pub fn new(first_run: bool) -> Self {
         Self {
             first_run,
+            greeting: first_run.then_some((0, Tab::default())),
             epoch: 0,
             dirty: true,
             serial: 0,
@@ -121,6 +139,29 @@ impl Desktop {
             self.open_settings()?;
         }
         Ok(())
+    }
+    /// The first-run hello (`cook/design/first-run-greeting.md`): each notice line shows once the user has done what the
+    /// one before taught. A new install only; it waits for Settings to close and for a full-screen app to end.
+    pub(super) fn refresh_greeting(&mut self) {
+        let Some((last, tab)) = self.preferences.greeting else {
+            return;
+        };
+        let open = self.surfaces.iter().any(Surface::expanded);
+        let page = self.page();
+        let ready = self.settings_window.is_none() && !self.preferences.first_run;
+        let user_open = open && self.power.text().is_none();
+        let Some(line) = greeting_line(last, ready, user_open, open, page != tab) else {
+            return;
+        };
+        if !self.fullscreen.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        self.show_notice(GREETING[usize::from(line) - 1].into(), now);
+        self.preferences.greeting = (usize::from(line) < GREETING.len()).then_some((line, page));
+        if line == 1 && self.pages.eyes.as_mut().is_some_and(|eyes| eyes.poke(now)) {
+            self.request_notches(Repaint::Full, |_| true);
+        }
     }
     pub(super) fn mark_guide_seen(&mut self) {
         self.preferences.first_run = false;
@@ -637,6 +678,18 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_hello_goes_in_order_and_waits_for_what_the_user_does() {
+        assert_eq!(greeting_line(0, false, false, false, false), None);
+        assert_eq!(greeting_line(0, true, false, false, false), Some(1));
+        // A notice opening the notch is not the user opening it.
+        assert_eq!(greeting_line(1, true, false, true, false), None);
+        assert_eq!(greeting_line(1, true, true, true, false), Some(2));
+        assert_eq!(greeting_line(2, true, true, true, false), None);
+        assert_eq!(greeting_line(2, true, true, true, true), Some(3));
+        assert_eq!(greeting_line(2, true, false, false, false), Some(3));
+        assert_eq!(greeting_line(3, true, true, true, true), None);
+    }
     fn preview() -> Preview {
         Preview {
             path: r"C:\reviewed.roqa-backup".into(),

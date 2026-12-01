@@ -2200,6 +2200,7 @@ impl Desktop {
     /// deadline passed. With the setting off it returns at once. Returns the wait until the next step or show.
     #[inline(never)]
     fn refresh_eyes(&mut self) -> u32 {
+        self.refresh_greeting();
         let now = Instant::now();
         self.agents.prune(now);
         let facts = eyes::Facts {
