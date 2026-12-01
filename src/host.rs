@@ -3689,6 +3689,7 @@ impl Desktop {
                     });
                 if let Some(Hit::Button(button)) = surface.dock_hit(message.lParam, slots) {
                     self.pages.widget_readings.press(button, true);
+                    surface.live = true;
                 }
                 self.drag = from.map(|from| Drag {
                     from,
@@ -4541,7 +4542,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.dismiss_preview();
             }
             if message.message == WM_LBUTTONUP && desktop.dock_at(message.hwnd).is_some() {
-                desktop.pages.widget_readings.release();
+                desktop.release_widget_press();
                 let hit = desktop
                     .dock_at(message.hwnd)
                     .and_then(|dock| dock.dock_hit(message.lParam, desktop.dock_slots()));

@@ -450,6 +450,14 @@ impl Desktop {
         (near, self.pages.water_peek.is_some_and(|end| now < end))
     }
 
+    /// The pointer came up on the dock: a pressed tile springs back, and the dock paints the frames for it.
+    pub(super) fn release_widget_press(&mut self) {
+        self.pages.widget_readings.release();
+        for dock in &mut self.surfaces {
+            dock.live |= dock.kind() == SurfaceKind::Dock;
+        }
+    }
+
     pub(super) fn press_widget(&mut self, action: dock_menu::WidgetAction) {
         use dock_menu::WidgetAction::*;
         let button = match action {
