@@ -52,7 +52,7 @@ impl Desktop {
         }
     }
     /// The same ownership snapshot governs tuck, notch dismissal and visibility.
-    pub(super) fn interaction_owners(&self) -> [Option<HWND>; 5] {
+    pub(super) fn interaction_owners(&self) -> [Option<HWND>; 6] {
         [
             self.menu.as_ref().map(|m| m.dock()),
             self.hover_popup.as_ref().map(|m| m.dock()),
@@ -64,6 +64,7 @@ impl Desktop {
             }),
             self.native_popup.owner().map(|owner| owner.0),
             self.pending_popup.map(|(owner, _)| owner.0),
+            self.snip.as_ref().and_then(|snip| snip.owner),
         ]
     }
     /// The click-through key: raw key input is read only while the switch is on and something shows; while the
@@ -95,10 +96,11 @@ impl Desktop {
             }
         }
     }
-    /// One frame of the click-through fade: the whole canvas of each surface (and a notch's shadow) follows
-    /// `through_fx`; true while it runs.
-    pub(super) fn fade_through(&mut self, now: Instant) -> Result<bool> {
+    /// One pass of what draws over the surfaces: the screen-text picker, and the click-through fade, where the whole
+    /// canvas of each surface (and a notch's shadow) follows `through_fx`; true while either runs.
+    pub(super) fn refresh_overlays(&mut self, now: Instant) -> Result<bool> {
         self.refresh_click_through();
+        let picking = self.refresh_screen_text(now)?;
         let opacity = 1.0 - CLICK_THROUGH_FADE * self.through_fx.value(now);
         for surface in &self.surfaces {
             surface.canvas.set_opacity(opacity)?;
@@ -106,7 +108,7 @@ impl Desktop {
                 shadow.canvas.set_opacity(opacity)?;
             }
         }
-        Ok(self.through_fx.running(now))
+        Ok(picking || self.through_fx.running(now))
     }
     pub(super) fn refresh_interactions(&mut self) -> u32 {
         let now = Instant::now();

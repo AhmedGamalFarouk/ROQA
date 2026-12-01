@@ -654,6 +654,7 @@ pub(super) const PAGES: &[Page] = &[
                     r(HOTKEY + 2, C, "Hide or show the dock", "Ctrl+Alt+D"),
                     r(HOTKEY + 3, C, "Open hidden icons", "Ctrl+Alt+B"),
                     r(HOTKEY + 4, C, "Mute the microphone", "Ctrl+Alt+M"),
+                    r(HOTKEY + 5, C, "Copy text from screen", "Ctrl+Alt+T"),
                 ],
             },
             Card {
@@ -835,7 +836,7 @@ mod tests {
                     vec![ASK_BTN],
                 ]),
             ),
-            ("Hotkeys", range(HOTKEY, 5)),
+            ("Hotkeys", range(HOTKEY, 6)),
             (
                 "About",
                 vec![
@@ -870,8 +871,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 129 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 129);
+        // The map covers all 130 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 130);
     }
 
     #[test]

@@ -146,7 +146,7 @@ const ADD_ALL: usize = 240;
 /// Click through while holding a key: the switch and the key list.
 const CLICK_THRU: usize = 241;
 const CLICK_KEY: usize = 242;
-/// The five shortcut switches (`hotkeys::KEYS` order).
+/// The six shortcut switches (`hotkeys::KEYS` order).
 const HOTKEY: usize = 222;
 /// The hidden-apps list and its "Show in dock" button.
 const HIDDEN: usize = 230;
@@ -529,7 +529,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         311..=316 => &mut s.dock_buttons.widgets[id - WIDGET_FIRST],
         PILLLOW => &mut s.widgets.pill_low,
         AGENT_ON => &mut s.agent_status,
-        HOTKEY..=226 => &mut s.hotkeys[id - HOTKEY],
+        HOTKEY..=227 => &mut s.hotkeys[id - HOTKEY],
         TAB..=159 if id - TAB < 6 => &mut s.tabs[id - TAB],
         DBTN..=136 => &mut s.dock_buttons.shown[id - DBTN],
         _ => return None,

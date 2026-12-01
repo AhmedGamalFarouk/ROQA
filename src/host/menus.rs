@@ -1069,6 +1069,9 @@ impl Desktop {
         }
         // A new instance and Explorer take the foreground themselves.
         if !matches!(item, Item::NewInstance | Item::OpenFileLocation) {
+                Item::WindowsLink(dock_menu::WindowsLink::ScreenText) => {
+                    self.start_screen_text(Some(menu.dock()));
+                }
             dock::restore_foreground(menu.hwnd(), menu.return_to);
         }
         if menu.slot == dock_menu::APP {

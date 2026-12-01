@@ -77,6 +77,7 @@ const KEYS: &[&str] = &[
     "hkdock",
     "hktray",
     "hkmic",
+    "hkocr",
 ];
 
 pub type Values = BTreeMap<String, String>;

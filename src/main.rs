@@ -42,6 +42,7 @@ mod media;
 mod mic;
 mod motion;
 mod native_window;
+mod ocr;
 mod picker_font;
 mod pins;
 mod places;

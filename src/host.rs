@@ -6,6 +6,7 @@ mod menus;
 mod notch_clicks;
 mod notices;
 mod preferences;
+mod screen_text;
 mod settings_bridge;
 mod shots;
 use crate::{
@@ -1413,6 +1414,8 @@ struct Desktop {
     /// The click-through key is held: surfaces pass clicks, and `through_fx` is their fade (0 solid, 1 see-through).
     through: bool,
     through_fx: Tween,
+    /// The screen-text picker while it is open (`ocr.rs`).
+    snip: Option<crate::ocr::Snip>,
     /// Open only while the user has it up; created on demand, destroyed on close, so it costs nothing closed.
     palette: Palette,
     palette_dirty: bool,
@@ -1645,6 +1648,7 @@ impl Desktop {
             taskbar: settings.hide_taskbar.then(crate::taskbar::Taskbar::hide),
             through: false,
             through_fx: Tween::rest(0.0),
+            snip: None,
             palette: crate::theme::system_palette(settings.theme, effective_accent),
             palette_dirty: false,
             settings_window: None,
@@ -2480,7 +2484,7 @@ impl Desktop {
             .as_ref()
             .is_some_and(|popup| popup.running(now));
         let mut settled = false;
-        running |= self.fade_through(now)?;
+        running |= self.refresh_overlays(now)?;
         for surface in &mut self.surfaces {
             if let Role::Notch { intent, .. } = &mut surface.role
                 && intent.is_some_and(|at| now >= at)
@@ -3182,6 +3186,10 @@ impl Desktop {
 
     /// A global shortcut (`hotkeys.rs`) fired; a message queued just before its switch went off is ignored.
     fn hotkey(&mut self, id: usize) -> Result<()> {
+        if id == crate::ocr::ESC as usize {
+            self.close_screen_text();
+            return Ok(());
+        }
         let Some((group, index)) =
             hotkeys::action(id).filter(|&(group, _)| self.settings.hotkeys[group])
         else {
@@ -3195,6 +3203,7 @@ impl Desktop {
                 self.apply_visibility()?;
             }
             4 => self.toggle_mic(),
+            5 => self.start_screen_text(None),
             _ => {
                 let dock = self
                     .surfaces
@@ -4485,6 +4494,9 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             }
             if message.message == toast::SHOWN || message.message == keys::LOOK {
                 continue; // only wakes: `read_wakes` reads the line and the flag
+            }
+            if desktop.screen_text_message(&message) {
+                continue;
             }
             if message.message == crate::tray::SHOW {
                 desktop.tray_show();

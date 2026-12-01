@@ -138,6 +138,8 @@ pub enum WindowsLink {
     Power,
     Explorer,
     TaskManager,
+    /// Not a shell launch: the screen-text picker (`ocr.rs`); its target is empty.
+    ScreenText,
 }
 impl WindowsLink {
     pub const ALL: [Self; 7] = [
@@ -148,6 +150,7 @@ impl WindowsLink {
         Self::Power,
         Self::Explorer,
         Self::TaskManager,
+        Self::ScreenText,
     ];
     pub fn details(self) -> (&'static str, &'static str) {
         match self {
@@ -158,6 +161,7 @@ impl WindowsLink {
             Self::Power => ("Power and battery", "ms-settings:powersleep"),
             Self::Explorer => ("File Explorer", "explorer.exe"),
             Self::TaskManager => ("Task Manager", "taskmgr.exe"),
+            Self::ScreenText => ("Copy text from screen", ""),
         }
     }
 }
@@ -1049,6 +1053,7 @@ mod tests {
                 ("Power and battery", "ms-settings:powersleep"),
                 ("File Explorer", "explorer.exe"),
                 ("Task Manager", "taskmgr.exe"),
+                ("Copy text from screen", ""),
             ]
         );
     }
