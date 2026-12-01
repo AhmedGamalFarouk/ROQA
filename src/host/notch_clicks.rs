@@ -267,7 +267,7 @@ impl Desktop {
     }
     /// A click on a drawn media control sends its command, one on the progress bar seeks, and one
     /// on the volume bar sets the volume; the notch stays nonactivating.
-    pub(super) fn click_control(&mut self, notch: usize, lparam: LPARAM) -> bool {
+    fn click_control(&mut self, notch: usize, lparam: LPARAM) -> bool {
         // The mic dot, while it shows (in use, or muted), mutes or unmutes the mic, open or closed.
         let dots = self.pages.dots.alpha();
         if dots[0].max(dots[2]) > 0.0 {
@@ -367,6 +367,13 @@ impl Desktop {
             return true;
         }
         let page = self.page();
+        if page == Tab::Weather
+            && layout::days_button_at(width, dpi, progress, live, (x, y))
+            && self.pages.toggle_days()
+        {
+            self.request_notches(Repaint::Full, |_| true);
+            return true;
+        }
         // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
         // "Set city" button opens Settings.
         let view = self.pages.timer_view(&self.timers, now);
@@ -534,5 +541,39 @@ impl Desktop {
         } else if self.pages.track(&self.media).is_some() {
             self.audio.toggle_mute();
         }
+    }
+}
+
+impl Pages {
+    /// The Weather tile's switch: flips its hours and days, unless the page shows a message instead of data.
+    pub(super) fn toggle_days(&mut self) -> bool {
+        if self.weather.message.is_some() {
+            return false;
+        }
+        let to = 1.0 - self.days_fx.target();
+        self.days_fx.retarget(to, motion::PAGE_TIME, motion::SLIDE);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_weather_tile_switches_only_with_data_and_keeps_its_choice() {
+        let mut pages = Pages::new(&Settings::default(), Tab::Weather);
+        pages.weather.message = Some("Loading the weather.");
+        assert!(!pages.toggle_days(), "no tile to switch");
+        assert_eq!(pages.days_fx.target(), 0.0);
+        pages.weather.message = None;
+        assert!(pages.toggle_days());
+        assert_eq!(pages.days_fx.target(), 1.0);
+        let landed = Instant::now() + motion::PAGE_TIME;
+        assert!(!pages.days_fx.running(landed), "no frames at rest");
+        assert!(pages.tabs.select(Tab::Shelf, true));
+        assert_eq!(pages.days_fx.target(), 1.0, "a tab switch keeps days");
+        assert!(pages.toggle_days());
+        assert_eq!(pages.days_fx.target(), 0.0);
     }
 }

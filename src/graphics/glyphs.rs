@@ -85,8 +85,10 @@ pub enum Glyph {
     Hotspot,
     MoonTheme,
     Sliders,
+    /// The Weather page's hours/days switch.
+    Calendar,
 }
-const ALL: [Glyph; 54] = [
+const ALL: [Glyph; 55] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -141,6 +143,7 @@ const ALL: [Glyph; 54] = [
     Glyph::Hotspot,
     Glyph::MoonTheme,
     Glyph::Sliders,
+    Glyph::Calendar,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
@@ -272,6 +275,9 @@ impl Glyph {
             }
             Glyph::MoonTheme => "M20 16a8 8 0 0 1-12-11 8 8 0 1 0 12 11z",
             Glyph::Sliders => "M4 8h16M4 16h16M9 5v6m6 2v6",
+            Glyph::Calendar => {
+                "M5 4.8h14a3 3 0 0 1 3 3v10.2a3 3 0 0 1-3 3h-14a3 3 0 0 1-3-3v-10.2a3 3 0 0 1 3-3zM2 10.2h20M7.8 2.4v4.2M16.2 2.4v4.2"
+            }
             Glyph::Forward => "M9 6l6 6-6 6",
             Glyph::Shuffle => "M4 7h3l10 10h3M17 14l3 3l-3 3M4 17h3l3-3M14 10l3-3h3M17 4l3 3l-3 3",
             Glyph::Repeat => {

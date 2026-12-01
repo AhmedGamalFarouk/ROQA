@@ -252,6 +252,11 @@ pub fn idle_secs() -> u64 {
     }
 }
 
+/// The local date as a Unix day number: the Weather page shows the days after it.
+pub fn today() -> i32 {
+    crate::prayer_tab::day_number(crate::prayer_os::local_now().ymd) as i32
+}
+
 /// An hour of the day as the user's locale writes it ("2 PM", or "14").
 pub fn hour_label(hour: u8) -> String {
     let time = SYSTEMTIME {

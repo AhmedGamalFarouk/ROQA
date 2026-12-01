@@ -196,12 +196,13 @@ pub struct DockScene<'a> {
 }
 
 /// Transitions in flight, each 0 to 1 and 1 at rest: the page slide and fade (`dir` is +1 when it comes from the
-/// right) and the power notice's entry.
+/// right) and the power notice's entry. `days` is the Weather tile's switch, 0 hours to 1 days.
 #[derive(Clone, Copy)]
 pub struct Fx {
     pub page: f32,
     pub dir: f32,
     pub notice: f32,
+    pub days: f32,
 }
 impl Fx {
     #[cfg(test)]
@@ -209,6 +210,7 @@ impl Fx {
         page: 1.0,
         dir: 1.0,
         notice: 1.0,
+        days: 0.0,
     };
 }
 

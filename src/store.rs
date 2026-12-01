@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-pub const VERSION: u32 = 2;
+const VERSION: u32 = 2;
 /// Bigger files are never parsed (a newer build's head is still checked); saves refuse to exceed it.
 pub const MAX_BYTES: u64 = 64 * 1024;
 /// A burst of changes becomes one write this long after the last change (UNVERIFIED value; tune in S9).
 pub const COALESCE: Duration = Duration::from_millis(1500);
 /// A never-ending burst still writes this long after its first unwritten change (UNVERIFIED value).
-pub const MAX_WAIT: Duration = Duration::from_secs(10);
+const MAX_WAIT: Duration = Duration::from_secs(10);
 /// A failed write is retried this long after it, so a full or locked disk costs one wake per 30 s at most.
 pub const RETRY: Duration = Duration::from_secs(30);
 
@@ -73,7 +73,7 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// Pure: write once the last change is `COALESCE` old. At quit the host writes iff dirty, ignoring the delay.
-pub fn flush_decision(dirty: bool, last_change: Instant, now: Instant) -> Flush {
+fn flush_decision(dirty: bool, last_change: Instant, now: Instant) -> Flush {
     if !dirty {
         return Flush::Idle;
     }
@@ -86,7 +86,7 @@ pub fn flush_decision(dirty: bool, last_change: Instant, now: Instant) -> Flush 
 }
 
 /// As `flush_decision`, but a burst cannot postpone the write past `MAX_WAIT` after its first change.
-pub fn flush_decision_capped(first_change: Instant, last_change: Instant, now: Instant) -> Flush {
+fn flush_decision_capped(first_change: Instant, last_change: Instant, now: Instant) -> Flush {
     match flush_decision(true, last_change, now) {
         Flush::Wait(_) if now >= first_change + MAX_WAIT => Flush::Now,
         Flush::Wait(due) => Flush::Wait(due.min(first_change + MAX_WAIT)),
@@ -544,6 +544,7 @@ mod tests {
                     tenths: 251,
                     code: 1,
                 }],
+                days: vec![],
             }),
             water: (20_400, 3),
         }

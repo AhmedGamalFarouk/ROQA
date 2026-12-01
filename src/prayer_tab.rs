@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 /// The sound setting that means "no sound"; empty means "the default" (the first `takbeer*` file, if any).
 pub const SILENT: &str = "-";
 /// A reminder is announced up to this late (seconds); after a long sleep it is stale and skipped.
-pub const GRACE: i32 = 120;
+const GRACE: i32 = 120;
 /// Minutes before the prayer for the optional heads-up; 0 is off.
 pub const LEADS: [u32; 4] = [0, 5, 10, 15];
 /// The five prayers the page lists (sunrise is only a countdown target).
-pub const FIVE: [Prayer; 5] = [
+const FIVE: [Prayer; 5] = [
     Prayer::Fajr,
     Prayer::Dhuhr,
     Prayer::Asr,
@@ -176,7 +176,7 @@ impl MoonDay {
 }
 
 /// The civil date of a day number (the inverse of `day_number`).
-pub fn ymd_of(day: i64) -> Ymd {
+fn ymd_of(day: i64) -> Ymd {
     let z = day + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -189,9 +189,11 @@ pub fn ymd_of(day: i64) -> Ymd {
     (y as i32, m, d)
 }
 
+/// Weekday names from Sunday, ROQA's English copy (the Weather page's days use them too).
+pub(crate) const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
 /// "Tue 24 Nov".
 pub fn short_date(ymd: Ymd) -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -206,7 +208,7 @@ pub fn short_date(ymd: Ymd) -> String {
 }
 
 /// The first day after `ymd` that `hijri` (the Umm al-Qura text of a date) calls the 1st of a month: "1 Rajab".
-pub fn next_month(ymd: Ymd, hijri: &dyn Fn(Ymd) -> Option<String>) -> Option<(String, Ymd)> {
+fn next_month(ymd: Ymd, hijri: &dyn Fn(Ymd) -> Option<String>) -> Option<(String, Ymd)> {
     let today = day_number(ymd);
     (1..=30).map(|ahead| ymd_of(today + ahead)).find_map(|day| {
         let text = hijri(day)?;

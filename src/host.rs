@@ -187,9 +187,10 @@ struct Pages {
     hour: u8,
     hijri: String,
     /// The Weather page's text, rebuilt by `refresh_weather` only while that page shows, and the feed
-    /// revision and minute it was built for.
+    /// revision and minute it was built for; then its tile's hours (0) or days (1) switch, for the session.
     weather: weather::View,
     weather_key: Option<(u32, String)>,
+    days_fx: Tween,
     /// The Prayer page's text, rebuilt by `refresh_prayer` only while that page shows, and what it was built for.
     prayer: prayer_tab::View,
     prayer_key: Option<(String, u32, crate::prayer::Method, [i8; 6])>,
@@ -233,6 +234,7 @@ impl Pages {
             hijri: String::new(),
             weather: weather::View::default(),
             weather_key: None,
+            days_fx: Tween::rest(0.0),
             prayer: prayer_tab::View::default(),
             prayer_key: None,
             limits: limits::View::default(),
@@ -960,6 +962,7 @@ impl Surface {
                 page: self.page_fx.value(now),
                 dir: self.page_dir,
                 notice: self.notice_fx.value(now),
+                days: pages.days_fx.value(now),
             },
         };
         shadow.paint(&scene, self.window.0)?;
@@ -2110,7 +2113,7 @@ impl Desktop {
                 &self.weather,
                 configured,
                 fahrenheit,
-                ctx.wall,
+                (ctx.wall, weather_os::today()),
                 &weather_os::hour_label,
             );
             self.pages.weather_key = Some((self.weather.rev, self.clock.clone()));
@@ -2494,6 +2497,7 @@ impl Desktop {
                 surface.live = surface.motion.running(now)
                     || surface.volume_fill.running(now)
                     || surface.page_fx.running(now)
+                    || (surface.kind() == SurfaceKind::Notch && self.pages.days_fx.running(now))
                     || surface.notice_fx.running(now)
                     || self.shelf.shots.running(now)
                     || surface.rail_fx.running(now)

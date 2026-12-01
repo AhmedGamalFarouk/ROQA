@@ -421,6 +421,9 @@ pub(super) fn page(
         let eyes = (middle, layout::HEAD_Y + layout::HEAD_EYES.1 / 2.0, 0.55);
         panel_eyes(context, body, scale, reveal, frame, (eyes, toward), p)?;
     }
+    if tab == Tab::Weather && scene.weather.is_some_and(|view| view.message.is_none()) {
+        days_disc(&g, scene)?;
+    }
     slide(0.25);
     match tab {
         Tab::Timer => timer_page(&g, scene),
@@ -721,6 +724,30 @@ fn drop_zone(
     Ok(())
 }
 
+/// The Weather header's hours/days disc (`layout::days_button`): no fill on hours; on days the selected fill
+/// and the accent glyph, both following the switch (`fx.days`).
+fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
+    let days = scene.fx.days.clamp(0.0, 1.0);
+    let disc = g.slot(layout::days_button(scene.dpi));
+    g.fill(disc, None, g.ink(0.10 * days))?;
+    let inset = ((disc.right - disc.left - 16.0 * g.scale) / 2.0).round();
+    let square = D2D_RECT_F {
+        left: disc.left + inset,
+        top: disc.top + inset,
+        right: disc.right - inset,
+        bottom: disc.bottom - inset,
+    };
+    let (from, to) = (g.ink(0.8), g.accent(1.0));
+    let mix = |a: f32, b: f32| a + (b - a) * days;
+    let colour = D2D1_COLOR_F {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    };
+    glyphs::draw(g.context, square, Glyph::Calendar, colour)
+}
+
 fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.weather else {
         return Ok(());
@@ -752,29 +779,77 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.at(110.0, 80.0, 60.0, 16.0),
         g.ink(0.6),
     )?;
-    // The hours sit together on one soft tile, so the strip reads as a unit.
+    // The hours (or the days) sit together on one soft tile, so the strip reads as a unit.
     const PITCH: f32 = 42.0;
     let tile_x = layout::PAD + 328.0 - 4.0 * PITCH;
     g.tile(g.at(tile_x, 36.0, 4.0 * PITCH, 60.0))?;
-    for (index, cell) in view.hours.iter().take(4).enumerate() {
-        let x = tile_x + PITCH * index as f32;
+    // The switch goes out then in: the hours fade and slide 8 left over its first half, the days fade in from
+    // 8 right over the second (and back the other way). The tile stays.
+    let t = scene.fx.days.clamp(0.0, 1.0);
+    let (hours, days) = ((1.0 - 2.0 * t).max(0.0), (2.0 * t - 1.0).max(0.0));
+    let shift = -8.0 * (1.0 - hours);
+    for (index, cell) in view
+        .hours
+        .iter()
+        .take(4)
+        .enumerate()
+        .filter(|_| hours > 0.0)
+    {
+        let x = tile_x + PITCH * index as f32 + shift;
         g.text(
             &cell.label,
             &g.font(10.0, NORMAL, MIDDLE),
             g.at(x, 42.0, PITCH, 12.0),
-            g.ink(0.6),
+            g.ink(0.6 * hours),
         )?;
         glyphs::draw(
             g.context,
             g.at(x + (PITCH - 14.0) / 2.0, 56.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
-            g.ink(0.85),
+            g.ink(0.85 * hours),
         )?;
         g.text(
             &cell.temp,
             &g.font(12.0, SEMI, MIDDLE),
             g.at(x, 73.0, PITCH, 14.0),
-            g.ink(1.0),
+            g.ink(hours),
+        )?;
+    }
+    let shift = 8.0 * (1.0 - days);
+    if days > 0.0 && view.days.is_empty() {
+        g.text(
+            "Days arrive on next update",
+            &g.font(11.0, NORMAL, MIDDLE),
+            g.at(tile_x + shift, 58.0, 4.0 * PITCH, 16.0),
+            g.ink(0.6 * days),
+        )?;
+    }
+    for (index, cell) in view.days.iter().take(4).enumerate().filter(|_| days > 0.0) {
+        let x = tile_x + PITCH * index as f32 + shift;
+        let row = |y: f32, h: f32| g.at(x, y, PITCH, h);
+        g.text(
+            cell.label,
+            &g.font(10.0, NORMAL, MIDDLE),
+            row(41.0, 11.0),
+            g.ink(0.6 * days),
+        )?;
+        glyphs::draw(
+            g.context,
+            g.at(x + (PITCH - 14.0) / 2.0, 53.0, 14.0, 14.0),
+            Glyph::weather(cell.icon),
+            g.ink(0.85 * days),
+        )?;
+        g.text(
+            &cell.hi,
+            &g.font(12.0, SEMI, MIDDLE),
+            row(68.0, 12.0),
+            g.ink(days),
+        )?;
+        g.text(
+            &cell.lo,
+            &g.font(10.5, NORMAL, MIDDLE),
+            row(81.0, 11.0),
+            g.ink(0.6 * days),
         )?;
     }
     g.footer(scene, &view.footer, 0.45)
@@ -919,12 +994,12 @@ fn eye_centre(media: bool, body_width: f32) -> f32 {
 }
 
 /// How visible the eyes are at an open `progress`: fully until the hover swell, gone as the body opens.
-pub(super) fn eye_alpha(progress: f32) -> f32 {
+fn eye_alpha(progress: f32) -> f32 {
     1.0 - motion::smooth((progress - 0.08) / 0.15)
 }
 
 /// How much of the pill's time (plain) or title (media) the eyes have replaced right now, 0 to 1.
-pub(super) fn eyes_shown(scene: &NotchScene) -> f32 {
+fn eyes_shown(scene: &NotchScene) -> f32 {
     scene
         .eyes
         .map_or(0.0, |frame| frame.alpha * eye_alpha(scene.progress))

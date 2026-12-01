@@ -5,6 +5,8 @@ use crate::{
 };
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering::Relaxed};
 
+#[cfg(test)]
+mod days_tests;
 mod notice_footer;
 pub use notice_footer::{NoticeFooter, notice_glance_at, set_notice_footer};
 
@@ -37,7 +39,7 @@ pub const MEDIA_NOTCH: NotchShape = NotchShape {
     width: 262.0,
     ..NOTCH
 };
-pub const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
+const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
 
 /// The one grid every tab page sits on, in DIPs from the body's left and top edges. Pages differ in content, never
 /// in padding: a 16 side margin, a header row (title left, the tune disc right, one context action just before it), the
@@ -45,13 +47,13 @@ pub const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
 /// radius less a 14 inset). The footer line and the settings button share the bottom row.
 pub const PAD: f32 = 16.0;
 pub const HEAD_Y: f32 = 10.0;
-pub const HEAD_H: f32 = 18.0;
+const HEAD_H: f32 = 18.0;
 pub const BODY_Y: f32 = 38.0;
-pub const GUTTER: f32 = 8.0;
-pub const CHIP_H: f32 = 24.0;
+const GUTTER: f32 = 8.0;
+const CHIP_H: f32 = 24.0;
 pub const TILE_RADIUS: f32 = 14.0;
 /// The 420 wide page (Widgets).
-pub const WIDE_W: f32 = 420.0;
+const WIDE_W: f32 = 420.0;
 /// The notch HWND never moves or resizes: the media panel and ears plus room for the open
 /// overshoot and the soft shadow, keeping the plain panel's 40 DIP of side and 44 DIP of bottom
 /// shadow room. The height fits a tall page, its notice footer and the rail at open overshoot.
@@ -63,8 +65,8 @@ const NOTCH_HOVER_SLOP: f32 = 4.0;
 /// the host before each paint, like the pill size, so drawing and hit tests agree.
 static PAGE_HEIGHT: AtomicU16 = AtomicU16::new(0);
 /// The Widgets page's heights: one row of tiles, or two rows of compact ones. Both are 420 wide.
-pub const WIDGETS_PAGE: u16 = 140;
-pub const WIDGETS_TALL: u16 = 164;
+const WIDGETS_PAGE: u16 = 140;
+const WIDGETS_TALL: u16 = 164;
 fn wide_page() -> bool {
     matches!(PAGE_HEIGHT.load(Relaxed), WIDGETS_PAGE | WIDGETS_TALL)
 }
@@ -73,14 +75,14 @@ pub fn set_page_height(dips: u16) {
 }
 /// While a notice shows the plain panel grows by `NOTICE_ROOM` DIPs for its own row; `shown` (0 to 1) follows
 /// the notice's entry tween, in permille. Set by the host before each paint, like the page height.
-pub const NOTICE_ROOM: f32 = 8.0;
+const NOTICE_ROOM: f32 = 8.0;
 static NOTICE_SHOWN: AtomicU16 = AtomicU16::new(0);
 pub fn set_notice_shown(shown: f32) {
     NOTICE_SHOWN.store((shown.clamp(0.0, 1.0) * 1000.0).round() as u16, Relaxed);
 }
 /// A permission question's row holds two lines of the command, so its panel grows `ASK_ROOM` more. Set by the
 /// host while a notice shows; the last value stays through the notice's fade-out.
-pub const ASK_ROOM: f32 = 14.0;
+const ASK_ROOM: f32 = 14.0;
 static NOTICE_ASK: AtomicBool = AtomicBool::new(false);
 pub fn set_notice_ask(ask: bool) {
     NOTICE_ASK.store(ask, Relaxed);
@@ -91,12 +93,12 @@ pub fn notice_ask() -> bool {
 }
 /// The screenshot pill's row is `SHOT_ROOM` high in place of `NOTICE_ROOM` (design: moon-and-screenshot-pill).
 /// Set by the host while the pill shows; the last value stays through its fade-out, like `NOTICE_ASK`.
-pub const SHOT_ROOM: f32 = 36.0;
+const SHOT_ROOM: f32 = 36.0;
 static NOTICE_SHOT: AtomicBool = AtomicBool::new(false);
 pub fn set_notice_shot(shot: bool) {
     NOTICE_SHOT.store(shot, Relaxed);
 }
-pub fn notice_shot() -> bool {
+fn notice_shot() -> bool {
     NOTICE_SHOT.load(Relaxed)
 }
 /// The chip's width in DIPs: it follows its text, measured when drawn, so hit tests match the last frame.
@@ -524,6 +526,19 @@ pub fn gear_at(window_width: i32, dpi: u32, progress: f32, media: bool, x: i32, 
         && (g.y - slack..g.y + g.height + slack).contains(&y)
 }
 
+/// The Weather page's hours/days disc, in the header's action slot: the tune disc's size and row, 8 left of it.
+pub fn days_button(dpi: u32) -> Bounds {
+    let (_, y, w, h) = PAGE_TUNE;
+    scaled_bounds((panel_width() - PAD - 2.0 * w - GUTTER, y, w, h), dpi)
+}
+/// Whether a window point is on the days disc (2 DIPs of slack, 6 short of the tune disc's target); false closed.
+pub fn days_button_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
+    let (_, top, w, _) = PAGE_TUNE;
+    let x = panel_width() - PAD - 2.0 * w - GUTTER;
+    let target = scaled_bounds((x - 2.0, top - 2.0, w + 4.0, w + 4.0), dpi);
+    on_slot(target, window, dpi, progress, media, at.0, at.1)
+}
+
 /// The header row's action slot, centred on the header's middle line and ending 8 before the clock. Ends at y 29.
 #[cfg(test)]
 const ACTION: (f32, f32, f32, f32) = (240.0, 9.0, 72.0, 20.0);
@@ -697,7 +712,7 @@ pub fn page_value(dpi: u32) -> Bounds {
     scaled_bounds(PAGE_VALUE, dpi)
 }
 /// The panel's width on the current page (the 420 wide Widgets page, else the plain 360).
-pub fn panel_width() -> f32 {
+fn panel_width() -> f32 {
     if wide_page() {
         WIDE_W
     } else {
@@ -710,13 +725,13 @@ pub fn shelf_zone(dpi: u32) -> Bounds {
 }
 /// The tune disc's slot, right-aligned 16 from the page's right edge.
 #[cfg(test)]
-pub fn page_tune(_media: bool, dpi: u32) -> Bounds {
+fn page_tune(_media: bool, dpi: u32) -> Bounds {
     let (_, y, w, h) = PAGE_TUNE;
     scaled_bounds((panel_width() - PAD - w, y, w, h), dpi)
 }
 /// The header row's rects on a page `width` wide, in DIPs: title, eyes box, action, clock. They never overlap.
 #[cfg(test)]
-pub fn header_rects(width: f32) -> [(f32, f32, f32, f32); 4] {
+fn header_rects(width: f32) -> [(f32, f32, f32, f32); 4] {
     let (_, y, w, h) = PAGE_TUNE;
     [
         PAGE_TITLE,
@@ -1098,7 +1113,7 @@ fn rail_height(rail: Rail) -> f32 {
 }
 
 /// Only the hovered dot borrows room for a name; neighbours move with its width.
-pub fn rail_size(rail: Rail) -> (f32, f32) {
+fn rail_size(rail: Rail) -> (f32, f32) {
     (
         2.0 * RAIL_PAD_X
             + (0..rail.count).map(|i| rail_width(rail, i)).sum::<f32>()

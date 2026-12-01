@@ -11,7 +11,9 @@ use std::{
 pub const FORECAST_HOST: &str = "api.open-meteo.com";
 pub const GEOCODE_HOST: &str = "geocoding-api.open-meteo.com";
 /// The hours kept after "now", and the longest city the settings keep.
-pub const HOURS: usize = 4;
+const HOURS: usize = 4;
+/// The days after today kept for the Weather page's days tile.
+const DAYS: usize = 4;
 pub const MAX_CITY: usize = 64;
 /// Cached data older than this is refetched when the Weather page opens; the background rhythm is slower.
 const OPEN_STALE: u64 = 3600;
@@ -125,7 +127,15 @@ pub struct Hour {
     pub tenths: i16,
     pub code: u8,
 }
-/// One fetch: when (Unix seconds), the temperatures in tenths of a degree Celsius and the next hours.
+/// A day after today: its Unix day number (so a stale cache can drop days gone by) and its range and code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Day {
+    pub day: i32,
+    pub hi: i16,
+    pub lo: i16,
+    pub code: u8,
+}
+/// One fetch: when (Unix seconds), the temperatures in tenths of a degree Celsius, the next hours and days.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub at: u64,
@@ -134,6 +144,7 @@ pub struct Report {
     pub hi: i16,
     pub lo: i16,
     pub hours: Vec<Hour>,
+    pub days: Vec<Day>,
 }
 
 // ---- the scanner --------------------------------------------------------------------------------------
@@ -241,9 +252,26 @@ fn tenths(degrees: f64) -> i16 {
 fn wmo(code: f64) -> u8 {
     code.round().clamp(0.0, 99.0) as u8
 }
+/// The Unix day number of a quoted `"2026-12-02"`.
+fn date(text: &str) -> Option<i32> {
+    let text = text.strip_prefix('"')?;
+    let y = text.get(..4)?.parse().ok()?;
+    let m = text
+        .get(5..7)?
+        .parse()
+        .ok()
+        .filter(|m| (1..=12).contains(m))?;
+    let d = text
+        .get(8..10)?
+        .parse()
+        .ok()
+        .filter(|d| (1..=31).contains(d))?;
+    i32::try_from(crate::prayer_tab::day_number((y, m, d))).ok()
+}
 
 /// Reads an Open-Meteo forecast. `None` without a current temperature and code; the daily range falls
-/// back to the current temperature and a missing or cut hourly list gives no hours.
+/// back to the current temperature and a missing or cut hourly list gives no hours. Daily rows after the first
+/// are the days; a row with a bad date or a null drops only that day.
 pub fn parse_forecast(json: &str, at: u64) -> Option<Report> {
     let current = object(json, "current")?;
     let (now, code) = (
@@ -272,6 +300,23 @@ pub fn parse_forecast(json: &str, at: u64) -> Option<Report> {
         .take(HOURS)
         .collect()
     });
+    let days = daily.map_or_else(Vec::new, |daily| {
+        let rows = list(daily, "time")
+            .zip(list(daily, "temperature_2m_max"))
+            .zip(list(daily, "temperature_2m_min"))
+            .zip(list(daily, "weather_code"));
+        rows.skip(1)
+            .filter_map(|(((time, hi), lo), code)| {
+                Some(Day {
+                    day: date(time)?,
+                    hi: tenths(number(hi)?),
+                    lo: tenths(number(lo)?),
+                    code: wmo(number(code)?),
+                })
+            })
+            .take(DAYS)
+            .collect()
+    });
     Some(Report {
         at,
         tenths: now,
@@ -279,6 +324,7 @@ pub fn parse_forecast(json: &str, at: u64) -> Option<Report> {
         hi: day("temperature_2m_max"),
         lo: day("temperature_2m_min"),
         hours,
+        days,
     })
 }
 
@@ -319,8 +365,8 @@ fn fixed(micro: i32) -> String {
 pub fn forecast_path(place: &Place) -> String {
     format!(
         "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code\
-         &hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min\
-         &forecast_days=1&forecast_hours=6&timezone=auto",
+         &hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min\
+         &forecast_days=5&forecast_hours=6&timezone=auto",
         fixed(place.lat),
         fixed(place.lon)
     )
@@ -381,7 +427,7 @@ impl Place {
     }
 }
 impl Report {
-    /// `at,tenths,code,hi,lo` then `,hour:tenths:code` per hour.
+    /// `at,tenths,code,hi,lo` then `,hour:tenths:code` per hour, then `;day:hi:lo:code` parts joined by `,`.
     pub fn to_line(&self) -> String {
         let mut line = format!(
             "{},{},{},{},{}",
@@ -390,9 +436,29 @@ impl Report {
         for h in &self.hours {
             let _ = write!(line, ",{}:{}:{}", h.hour, h.tenths, h.code);
         }
+        for (index, d) in self.days.iter().enumerate() {
+            let sep = if index == 0 { ';' } else { ',' };
+            let _ = write!(line, "{sep}{}:{}:{}:{}", d.day, d.hi, d.lo, d.code);
+        }
         line
     }
+    /// A line from before the days (no `;`) reads with none; a junk days part drops only the days.
     pub fn from_line(line: &str) -> Option<Report> {
+        let (line, days) = line.split_once(';').unwrap_or((line, ""));
+        let days: Option<Vec<Day>> = days
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .take(DAYS)
+            .map(|part| {
+                let mut fields = part.split(':');
+                Some(Day {
+                    day: fields.next()?.parse().ok()?,
+                    hi: fields.next()?.parse().ok()?,
+                    lo: fields.next()?.parse().ok()?,
+                    code: fields.next()?.parse().ok().filter(|c| *c < 100)?,
+                })
+            })
+            .collect();
         let mut parts = line.split(',');
         let mut next = || parts.next();
         let report = Report {
@@ -402,6 +468,7 @@ impl Report {
             hi: next()?.parse().ok()?,
             lo: next()?.parse().ok()?,
             hours: Vec::new(),
+            days: days.unwrap_or_default(),
         };
         let mut hours = Vec::new();
         for part in parts.take(HOURS) {
@@ -622,6 +689,12 @@ pub struct Cell {
     pub icon: Icon,
     pub temp: String,
 }
+pub struct DayCell {
+    pub label: &'static str,
+    pub icon: Icon,
+    pub hi: String,
+    pub lo: String,
+}
 /// Everything the Weather page draws and says, as ready strings.
 #[derive(Default)]
 pub struct View {
@@ -631,6 +704,7 @@ pub struct View {
     pub range: String,
     pub cond: &'static str,
     pub hours: Vec<Cell>,
+    pub days: Vec<DayCell>,
     pub footer: String,
     /// Shown instead of the data when there is none.
     pub message: Option<&'static str>,
@@ -651,12 +725,13 @@ fn age_text(age: u64) -> Option<String> {
     }
 }
 
-/// The page for the feed's state. `label` formats an hour of the day the way the user's locale does.
+/// The page for the feed's state at `wall` on the local Unix day `today` (only later days show). `label`
+/// formats an hour of the day the way the user's locale does.
 pub fn view(
     feed: &Feed,
     configured: bool,
     fahrenheit: bool,
-    wall: u64,
+    (wall, today): (u64, i32),
     label: &dyn Fn(u8) -> String,
 ) -> View {
     let (Some(report), Some(place)) = (&feed.report, &feed.place) else {
@@ -693,6 +768,19 @@ pub fn view(
                 label: label(h.hour),
                 icon: Icon::from_wmo(h.code),
                 temp: temp(h.tenths),
+            })
+            .collect(),
+        days: report
+            .days
+            .iter()
+            .filter(|d| d.day > today)
+            .take(DAYS)
+            .map(|d| DayCell {
+                // 1970-01-01 was a Thursday.
+                label: crate::prayer_tab::DAYS[(i64::from(d.day) + 4).rem_euclid(7) as usize],
+                icon: Icon::from_wmo(d.code),
+                hi: temp(d.hi),
+                lo: temp(d.lo),
             })
             .collect(),
         footer,
@@ -743,6 +831,84 @@ mod tests {
         assert_eq!(
             num(object(FORECAST, "current").unwrap(), "temperature_2m"),
             Some(24.3)
+        );
+    }
+
+    const DAILY: &str = r#"{"current":{"time":"2026-12-01T14:15","temperature_2m":20,"weather_code":0},
+      "daily":{"time":["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05"],
+        "weather_code":[0,3,61,null,95],"temperature_2m_max":[21.0,22.5,null,19.0,18.0],
+        "temperature_2m_min":[12.0,13.0,11.0,10.0,9.5]}}"#;
+
+    #[test]
+    fn the_days_come_after_today_and_a_hole_drops_only_its_day() {
+        let report = parse_forecast(DAILY, 0).unwrap();
+        assert_eq!(
+            (report.hi, report.lo),
+            (210, 120),
+            "today stays in the hero"
+        );
+        // 2026-12-02 is day 20789; the null high (12-03) and null code (12-04) drop those days only.
+        let wed = 20_789;
+        assert_eq!(
+            report.days,
+            [
+                Day {
+                    day: wed,
+                    hi: 225,
+                    lo: 130,
+                    code: 3
+                },
+                Day {
+                    day: wed + 3,
+                    hi: 180,
+                    lo: 95,
+                    code: 95
+                },
+            ]
+        );
+        // No daily codes, or a one-day reply: no days, the range still read.
+        let codeless = DAILY.replace("\"weather_code\":[0,3,61,null,95],", "");
+        let report = parse_forecast(&codeless, 0).unwrap();
+        assert!(report.days.is_empty() && report.hi == 210);
+        assert!(parse_forecast(FORECAST, 0).unwrap().days.is_empty());
+        assert_eq!(date("\"2026-13-01\""), None);
+    }
+
+    #[test]
+    fn the_days_tile_names_later_days_only_in_the_chosen_units() {
+        let mut data = report(1_000);
+        data.days = (20_788..20_794)
+            .map(|day| Day {
+                day,
+                hi: 300,
+                lo: -55,
+                code: 61,
+            })
+            .collect();
+        let feed = Feed::new(Some(place()), Some(data), false);
+        let label = |h: u8| h.to_string();
+        let page = view(&feed, true, false, (1_000, 20_788), &label);
+        let cells: Vec<_> = page
+            .days
+            .iter()
+            .map(|d| (d.label, d.hi.as_str(), d.lo.as_str()))
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                ("Wed", "30°", "-5°"),
+                ("Thu", "30°", "-5°"),
+                ("Fri", "30°", "-5°"),
+                ("Sat", "30°", "-5°")
+            ]
+        );
+        assert_eq!(page.days[0].icon, Icon::Rain);
+        // A report cached two days ago: the days gone by drop out.
+        let later = view(&feed, true, true, (1_000, 20_791), &label);
+        assert_eq!(later.days.len(), 2);
+        assert_eq!(
+            (later.days[0].label, later.days[0].hi.as_str()),
+            ("Sat", "86°")
         );
     }
 
@@ -869,6 +1035,11 @@ mod tests {
         };
         let path = forecast_path(&place);
         assert!(
+            path.contains("daily=weather_code,temperature_2m_max,temperature_2m_min&")
+                && path.contains("&forecast_days=5&forecast_hours=6&"),
+            "{path}"
+        );
+        assert!(
             path.contains("latitude=30.0444&longitude=-1.2005&"),
             "{path}"
         );
@@ -904,6 +1075,7 @@ mod tests {
             hi: 250,
             lo: 150,
             hours: vec![],
+            days: vec![],
         }
     }
     fn place() -> Place {
@@ -1083,7 +1255,7 @@ mod tests {
         );
         assert!(feed.place.is_none() && feed.report.is_none());
         let label = |h: u8| h.to_string();
-        let page = view(&feed, true, false, 0, &label);
+        let page = view(&feed, true, false, (0, 0), &label);
         assert!(page.set_city);
         assert_eq!(page.message, Some("Location not found"));
     }
@@ -1093,15 +1265,15 @@ mod tests {
         let label = |hour: u8| format!("{hour}h");
         let empty = Feed::new(None, None, false);
         assert_eq!(
-            view(&empty, false, false, 0, &label).message,
+            view(&empty, false, false, (0, 0), &label).message,
             Some("Set a city for local weather")
         );
         assert_eq!(
-            view(&empty, true, false, 0, &label).message,
+            view(&empty, true, false, (0, 0), &label).message,
             Some("Loading the weather.")
         );
-        assert!(view(&empty, false, false, 0, &label).set_city);
-        assert!(!view(&empty, true, false, 0, &label).set_city);
+        assert!(view(&empty, false, false, (0, 0), &label).set_city);
+        assert!(!view(&empty, true, false, (0, 0), &label).set_city);
         let mut failed = Feed::new(None, None, false);
         let job = failed.start(Instant::now(), false, "x");
         failed.finish(
@@ -1113,15 +1285,15 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(
-            view(&failed, true, false, 0, &label).message,
+            view(&failed, true, false, (0, 0), &label).message,
             Some("No weather yet. Trying again soon.")
         );
 
-        assert!(!view(&failed, true, false, 0, &label).set_city);
+        assert!(!view(&failed, true, false, (0, 0), &label).set_city);
         let revision = failed.rev;
         failed.start(Instant::now() + Duration::from_secs(900), false, "x");
         assert_ne!(failed.rev, revision);
-        let retrying = view(&failed, true, false, 0, &label);
+        let retrying = view(&failed, true, false, (0, 0), &label);
         assert_eq!(retrying.message, Some("Trying again now."));
         assert!(!retrying.set_city);
 
@@ -1132,7 +1304,7 @@ mod tests {
             code: 61,
         }];
         let feed = Feed::new(Some(place()), Some(data), false);
-        let page = view(&feed, true, false, 1_000 + 2 * 3600 + 5, &label);
+        let page = view(&feed, true, false, (1_000 + 2 * 3600 + 5, 0), &label);
         assert!(!page.set_city);
         assert_eq!(
             (page.title.as_str(), page.temp.as_str(), page.range.as_str()),
@@ -1147,7 +1319,7 @@ mod tests {
             ),
             ("15h", "-5°", Icon::Rain)
         );
-        let fahrenheit = view(&feed, true, true, 1_000, &label);
+        let fahrenheit = view(&feed, true, true, (1_000, 0), &label);
         assert_eq!(
             (fahrenheit.temp.as_str(), fahrenheit.range.as_str()),
             ("68°", "H 77°  L 59°")
@@ -1217,6 +1389,34 @@ mod tests {
             },
         ];
         assert_eq!(Report::from_line(&data.to_line()), Some(data));
+        // The days ride after a `;`; an old line has none, and a junk days part keeps the rest.
+        let mut days = report(1_800_000_000);
+        days.days = vec![
+            Day {
+                day: 20_789,
+                hi: 300,
+                lo: 190,
+                code: 0,
+            },
+            Day {
+                day: 20_790,
+                hi: -28,
+                lo: -180,
+                code: 2,
+            },
+        ];
+        assert_eq!(
+            days.to_line(),
+            "1800000000,200,0,250,150;20789:300:190:0,20790:-28:-180:2"
+        );
+        assert_eq!(Report::from_line(&days.to_line()), Some(days));
+        let old = "1800000000,200,0,250,150,15:-5:61";
+        assert_eq!(
+            Report::from_line(old).map(|r| (r.hours.len(), r.days.len())),
+            Some((1, 0))
+        );
+        let junk = Report::from_line("1800000000,200,0,250,150;1:2:3:100,x").unwrap();
+        assert!(junk.days.is_empty() && junk.hi == 250);
         assert_eq!(
             Report::from_line("1,2,3,4,5"),
             Some(Report {
@@ -1225,7 +1425,8 @@ mod tests {
                 code: 3,
                 hi: 4,
                 lo: 5,
-                hours: vec![]
+                hours: vec![],
+                days: vec![],
             })
         );
         for bad in [
