@@ -114,7 +114,7 @@ impl Desktop {
         }
         let chip = timer_chip(&self.pages, &self.timers, Instant::now());
         let (prayer, today) = (&self.pages.prayer, prayer_os::local_now().ymd);
-        let has_prayer = prayer.message.is_none() && !prayer.rows.is_empty();
+        let has_prayer = self.prayer_live() && prayer.message.is_none() && !prayer.rows.is_empty();
         let weather = (self.pages.weather.message.is_none() && !self.pages.weather.temp.is_empty())
             .then_some((
                 self.pages.weather.icon,
@@ -136,7 +136,7 @@ impl Desktop {
                     let weekday = (prayer_tab::day_number(today) + 4).rem_euclid(7) as usize;
                     prayer_tab::DAYS[weekday].to_owned()
                 }
-                Button::Water => format!("{}/{}", self.water_today(), self.settings.water_cfg[0]),
+                Button::Water => water_reading(self.water_today(), self.settings.water_cfg[0]),
                 Button::Timer => chip
                     .as_ref()
                     .map_or_else(String::new, |view| timer::clock(view.left)),
@@ -442,13 +442,33 @@ impl Desktop {
         rows.into_iter().unzip()
     }
 
+    /// The cached Prayer page is rebuilt only while something shows it (`refresh_prayer`), so it is read only then:
+    /// otherwise it is frozen at the last look.
+    fn prayer_live(&self) -> bool {
+        matches!(self.page(), Tab::Prayer | Tab::Media) || self.visible_dock_widgets()[1]
+    }
+
     /// What the widgets tell the mascot: the next prayer is under 15 minutes away (the adhan mood, whatever page
-    /// shows: open pages hide the eyes), and a glass just met the day's goal (happy once, until `water_peek`).
-    /// Neither opens the notch.
-    pub(super) fn widget_moods(&self, now: Instant) -> (bool, bool) {
+    /// shows: open pages hide the eyes), a glass just met the day's goal (happy once, until `water_peek`), and rain
+    /// is in the report (only while a weather surface is on). None of them opens the notch.
+    pub(super) fn widget_moods(&self, now: Instant) -> (bool, bool, bool) {
         let prayer = &self.pages.prayer;
-        let near = prayer.message.is_none() && !prayer.next.is_empty() && prayer.secs < SOON_SECS;
-        (near, self.pages.water_peek.is_some_and(|end| now < end))
+        let near = self.prayer_live()
+            && prayer.message.is_none()
+            && !prayer.next.is_empty()
+            && prayer.secs < SOON_SECS;
+        let weather = self.pages.tabs.on(Tab::Weather) || self.visible_dock_widgets()[0];
+        let rain = weather
+            && self
+                .weather
+                .report
+                .as_ref()
+                .is_some_and(|report| is_rain(report.code));
+        (
+            near,
+            self.pages.water_peek.is_some_and(|end| now < end),
+            rain,
+        )
     }
 
     /// The pointer came up on the dock: a pressed tile springs back, and the dock paints the frames for it.
@@ -547,6 +567,19 @@ fn is_night(sun: Option<f32>, weather: bool) -> bool {
     sun.map_or(weather, |sun| sun >= 0.75 || sun <= 0.0)
 }
 
+/// The Water tile's reading: the count stops at 99, so "99/30" is the widest, as wide as "30/30".
+fn water_reading(drank: u8, goal: u16) -> String {
+    format!("{}/{goal}", drank.min(99))
+}
+
+/// Whether the weather code is drizzle, rain or a storm (the mascot droops).
+fn is_rain(code: u8) -> bool {
+    matches!(
+        Icon::from_wmo(code),
+        Icon::Drizzle | Icon::Rain | Icon::Storm
+    )
+}
+
 /// The Water card's line of voice, by how far along the day's glasses are.
 fn water_line(drank: u8, goal: u16) -> &'static str {
     let drank = u16::from(drank);
@@ -639,6 +672,19 @@ mod tests {
         assert_eq!(prayer_text("Isha", 5, "19:40"), "Isha 1m");
         assert_eq!(prayer_text("Fajr", 3600, "5:01"), "Fajr 5:01");
         assert_eq!(prayer_text("Fajr", 9 * 3600, "5:01"), "Fajr 5:01");
+    }
+
+    #[test]
+    fn the_water_tile_stops_counting_at_99() {
+        assert_eq!(water_reading(7, 30), "7/30");
+        assert_eq!(water_reading(100, 30), "99/30");
+        assert_eq!(water_reading(255, 8), "99/8");
+    }
+
+    #[test]
+    fn only_wet_weather_codes_droop_the_mascot() {
+        assert!(is_rain(51) && is_rain(63) && is_rain(95));
+        assert!(!is_rain(0) && !is_rain(3) && !is_rain(71));
     }
 
     #[test]

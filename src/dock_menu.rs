@@ -497,11 +497,15 @@ fn hero(items: &[Item], dpi: u32) -> i32 {
     }
 }
 
-/// A card never scrolls, so one taller than the work area (a six-week month at 200% on a short screen) shrinks to
-/// fit it. The menu works at this DPI throughout: window, drawing and hit tests all follow `Menu::dpi`.
+/// A card never scrolls, so one taller or wider than the work area (a six-week month at 200% on a short screen, any
+/// card at 200% on a narrow portrait one) shrinks to fit it. The menu works at this DPI throughout: window, drawing
+/// and hit tests all follow `Menu::dpi`.
 fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
     let mut fit = dpi;
-    while card::is_card(items) && fit > 48 && card::layout(fit, items).0.1 > work.height {
+    while card::is_card(items) && fit > 48 && {
+        let (width, height) = card::layout(fit, items).0;
+        width > work.width || height > work.height
+    } {
         fit -= 1;
     }
     fit
@@ -1358,6 +1362,20 @@ mod tests {
         assert!(fit < 192 && card::layout(fit, &items).0.1 <= 600);
         assert_eq!(fit_dpi(192, work(2000), &items), 192);
         assert_eq!(fit_dpi(192, work(10), &[Item::Label]), 192); // a plain list scrolls instead
+    }
+
+    #[test]
+    fn a_short_card_shrinks_to_a_narrow_work_area() {
+        let items = [Item::Head, Item::Widget(WidgetAction::WaterAdd)];
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 600,
+            height: 1600,
+        };
+        assert!(card::layout(192, &items).0.0 > 600); // 200% on a 600 px wide portrait screen overflows
+        let fit = fit_dpi(192, work, &items);
+        assert!(fit < 192 && card::layout(fit, &items).0.0 <= 600);
     }
 
     #[test]

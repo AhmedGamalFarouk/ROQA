@@ -593,7 +593,7 @@ mod tests {
         let others = [
             (Button::Weather, "-40\u{b0}"),
             (Button::Calendar, "Wed"),
-            (Button::Water, "30/30"),
+            (Button::Water, "99/30"), // the tile stops counting at 99
             (Button::Timer, "59:59"),
         ]
         .map(|(button, text)| (button, text.to_owned()));

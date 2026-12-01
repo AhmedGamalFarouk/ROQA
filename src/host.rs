@@ -2212,7 +2212,7 @@ impl Desktop {
         self.refresh_greeting();
         let now = Instant::now();
         self.agents.prune(now);
-        let (prayer_near, goal) = self.widget_moods(now);
+        let (prayer_near, goal, rain) = self.widget_moods(now);
         let facts = eyes::Facts {
             agent: self.agents.state(now),
             playing: self
@@ -2224,12 +2224,7 @@ impl Desktop {
             low: self.power.low_showing(),
             idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
             adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
-            rain: self.weather.report.as_ref().is_some_and(|report| {
-                matches!(
-                    weather::Icon::from_wmo(report.code),
-                    weather::Icon::Drizzle | weather::Icon::Rain | weather::Icon::Storm
-                )
-            }),
+            rain,
             hour: self.pages.hour,
         };
         let lean = if self.timers.running() {
