@@ -429,6 +429,10 @@ impl Eyes {
         }
         fresh && self.mood == Mood::Happy
     }
+    /// A timer finished while the last finish's alert still shows: the next `cheer` waves again.
+    pub fn rearm(&mut self) {
+        self.cheered = false;
+    }
     /// The eyes lean `dx` DIPs (a timer runs: +7, media plays: -8, else 0); takes effect on the next frame
     /// painted, never starts one.
     pub fn set_lean(&mut self, dx: f32) {
@@ -827,6 +831,10 @@ mod tests {
         assert!(!eyes.cheer(true, t0), "the same finish waves once");
         assert!(!eyes.cheer(false, t0));
         assert!(eyes.cheer(true, t0), "the next finish waves again");
+        // A second finish inside the first one's alert never sees `done` drop: the host re-arms it.
+        assert!(!eyes.cheer(true, t0));
+        eyes.rearm();
+        assert!(eyes.cheer(true, t0), "an overlapping finish waves too");
     }
 
     #[test]

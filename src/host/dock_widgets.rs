@@ -1,7 +1,51 @@
 use super::*;
 use crate::{weather::Icon, widgets};
 
+/// How long a finished timer's pill shows the mascot's wave before the notch opens over it: the squash, the
+/// stretch and the right eye's hop (`eyes::CHEER`), 730 ms.
+const WAVE_WAIT: Duration = Duration::from_millis(740);
+
 impl Desktop {
+    /// Opens every visible notch `wait` from now (at once for zero); a notch hidden by a full-screen app stays hidden.
+    pub(super) fn open_notches_in(&mut self, wait: Duration) {
+        self.peek_tucked_notches();
+        let at = Instant::now() + wait;
+        for surface in &mut self.surfaces {
+            if surface.visible
+                && let Role::Notch { intent, linger, .. } = &mut surface.role
+            {
+                linger.clear();
+                if wait.is_zero() || surface.motion.target() >= 1.0 {
+                    open_notch(intent, &mut surface.motion);
+                } else {
+                    // The frame loop opens it then; the intent keeps the loop running meanwhile.
+                    *intent = Some(at);
+                }
+                surface.live = true;
+            }
+        }
+    }
+
+    /// A timer finished: every visible notch opens (once, however many finished together) and the system sound
+    /// plays if enabled. With the mascot on the Timer page the pill waves first: each finish re-arms the wave,
+    /// and the open waits for it. No toast: notification packaging is M6.
+    pub(super) fn complete_timer(&mut self) {
+        let timer_page = self.pages.tabs.on(Tab::Timer);
+        if timer_page {
+            // The open it causes shows the finished timer, whatever page was last used.
+            self.pages.tabs.choice = Some(Tab::Timer);
+        }
+        let waves = timer_page
+            && self.pages.eyes.as_mut().is_some_and(|eyes| {
+                eyes.rearm();
+                true
+            });
+        self.open_notches_in(if waves { WAVE_WAIT } else { Duration::ZERO });
+        if self.settings.timer_beeps() {
+            chime();
+        }
+    }
+
     pub(super) fn refresh_stats(&mut self) -> u32 {
         let answer = widgets::system_answer();
         // Sampled only while somebody looks: the System popup, or the open notch on the Today page.
@@ -87,23 +131,24 @@ impl Desktop {
     pub(super) fn refresh_widget_readings(&mut self) -> Result<()> {
         let shown = self.visible_dock_widgets();
         let buttons = self.dock_buttons();
-        let changed = self
+        // Which tiles fit changed (a full relayout), or only the Timer tile's width moved (`retile_docks`).
+        let (mut changed, mut wider) = (false, false);
+        for dock in self
             .surfaces
             .iter()
             .filter(|dock| dock.kind() == SurfaceKind::Dock)
-            .any(|dock| {
-                self.monitors
-                    .iter()
-                    .find(|monitor| monitor.device == dock.monitor)
-                    .is_some_and(|monitor| {
-                        let fitted = buttons.fit_widgets(
-                            monitor.dock_room(self.settings.dock_style).width,
-                            dock.dpi,
-                        );
-                        dock.dock_buttons.widgets != fitted.widgets
-                            || dock.dock_buttons.timer_dips != fitted.timer_dips
-                    })
-            });
+        {
+            if let Some(monitor) = self
+                .monitors
+                .iter()
+                .find(|monitor| monitor.device == dock.monitor)
+            {
+                let room = monitor.dock_room(self.settings.dock_style).width;
+                let fitted = buttons.fit_widgets(room, dock.dpi);
+                changed |= dock.dock_buttons.widgets != fitted.widgets;
+                wider |= dock.dock_buttons.timer_dips != fitted.timer_dips;
+            }
+        }
         if let Some(Hit::Button(button)) =
             self.hover_popup.as_ref().and_then(|popup| popup.hover_hit)
             && let Some(index) = button.widget()
@@ -111,7 +156,7 @@ impl Desktop {
         {
             self.hover_popup = None;
         }
-        if !changed && !shown.contains(&true) {
+        if !changed && !wider && !shown.contains(&true) {
             return Ok(());
         }
         let chip = timer_chip(&self.pages, &self.timers, Instant::now());
@@ -172,6 +217,8 @@ impl Desktop {
         let moving = self.pages.widget_readings.running(Instant::now());
         if changed {
             self.relayout_docks()?;
+        } else if wider {
+            self.retile_docks()?;
         }
         // A moving tile width needs a frame of its own to lay out the next width.
         if repaint || moving {
@@ -190,6 +237,57 @@ impl Desktop {
             && (repaint || button == Button::Timer)
         {
             self.refresh_widget_popup(button);
+        }
+        Ok(())
+    }
+
+    /// Only the Timer tile's width moved: lay the docks out again without rebuilding the icons or the hover, and
+    /// touch the window and its surface only when the dock's own size changes (an attached dock never does).
+    /// A dock that did not resize paints in the frame loop; one that did paints here, once.
+    fn retile_docks(&mut self) -> Result<()> {
+        let (style, buttons, slots) = (
+            self.settings.dock_style,
+            self.dock_buttons(),
+            self.dock_slots(),
+        );
+        let mut icons = None;
+        for at in 0..self.surfaces.len() {
+            let dock = &self.surfaces[at];
+            let Some(monitor) = self.monitors.iter().find(|m| m.device == dock.monitor) else {
+                continue;
+            };
+            if dock.kind() != SurfaceKind::Dock {
+                continue;
+            }
+            let room = monitor.dock_room(style);
+            let buttons = buttons.fit_widgets(room.width, dock.dpi);
+            let bounds = placement_styled(room, dock.dpi, SurfaceKind::Dock, slots, style, buttons);
+            let resized = bounds != dock.bounds;
+            if resized && icons.is_none() {
+                icons = Some(
+                    self.animation_icons
+                        .take()
+                        .unwrap_or_else(|| self.dock_icons()),
+                );
+            }
+            let dock = &mut self.surfaces[at];
+            dock.dock_buttons = buttons;
+            let Some(icons) = icons.as_ref().filter(|_| resized) else {
+                dock.live = true;
+                continue;
+            };
+            dock.bounds = bounds;
+            dock.window.resize(bounds)?;
+            dock.canvas.resize(bounds)?;
+            dock.paint_dock(
+                &self.dock_items,
+                icons,
+                self.drag.as_ref(),
+                &self.pages.widget_readings,
+            )?;
+        }
+        if icons.is_some() {
+            self.animation_icons = icons;
         }
         Ok(())
     }
@@ -516,6 +614,9 @@ impl Desktop {
             }
             MonthToday => {
                 self.pages.month = None;
+                if let Some(popup) = &mut self.hover_popup {
+                    popup.cancel_weeks();
+                }
                 Button::Calendar
             }
             MonthBack | MonthNext => {

@@ -124,6 +124,10 @@ impl Readings {
         self.laid.set(dips);
         dips
     }
+    /// The width the Timer tile grows to for its reading, in DIPs.
+    pub fn chip_full(&self) -> u16 {
+        dock::timer_dips(self.timer_long, 1.0)
+    }
     /// The Timer tile is on screen or on its way: growing, or still shrinking away.
     pub fn chip_shown(&self, now: Instant) -> bool {
         self.chip.target() > 0.0 || self.chip.running(now)

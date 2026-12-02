@@ -1770,6 +1770,7 @@ impl Desktop {
             brightness: self.settings.edge_brightness,
             widgets: self.visible_dock_widgets(),
             timer_dips: self.pages.widget_readings.chip_dips(Instant::now()),
+            timer_full: self.pages.widget_readings.chip_full(),
             centre: if self.settings.dock_left {
                 0
             } else {
@@ -2335,16 +2336,7 @@ impl Desktop {
     }
     /// Opens every visible notch; a notch hidden by a full-screen app stays hidden.
     fn open_notches(&mut self) {
-        self.peek_tucked_notches();
-        for surface in &mut self.surfaces {
-            if surface.visible
-                && let Role::Notch { intent, linger, .. } = &mut surface.role
-            {
-                linger.clear();
-                open_notch(intent, &mut surface.motion);
-                surface.live = true;
-            }
-        }
+        self.open_notches_in(Duration::ZERO);
     }
     fn peek_tucked_notches(&mut self) {
         // An alert or a new song shows a tucked notch for a while, like Bloom's peek.
@@ -2454,18 +2446,6 @@ impl Desktop {
         self.popup = None;
         self.preview.dismiss();
     }
-    /// A timer finished: every visible notch opens (once, however many finished together) and the
-    /// system sound plays if enabled. No toast: notification packaging is M6.
-    fn complete_timer(&mut self) {
-        if self.pages.tabs.on(Tab::Timer) {
-            // The open it causes shows the finished timer, whatever page was last used.
-            self.pages.tabs.choice = Some(Tab::Timer);
-        }
-        self.open_notches();
-        if self.settings.timer_beeps() {
-            chime();
-        }
-    }
     /// Paints one frame of each running animation; returns true while any still runs.
     /// The final frame always lands exactly on the target before a surface goes idle.
     fn animate(&mut self) -> Result<bool> {
@@ -2482,10 +2462,14 @@ impl Desktop {
         } else {
             Vec::new()
         };
-        let mut running = self
-            .hover_popup
-            .as_ref()
-            .is_some_and(|popup| popup.running(now));
+        let mut running = false;
+        if let Some(popup) = &mut self.hover_popup {
+            running = popup.running(now);
+            // A slide can end between its last paint and this check: paint the settled rows once.
+            if !running && popup.paint().is_err() {
+                self.hover_popup = None;
+            }
+        }
         let mut settled = false;
         running |= self.refresh_overlays(now)?;
         for surface in &mut self.surfaces {

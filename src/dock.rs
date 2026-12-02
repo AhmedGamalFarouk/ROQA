@@ -394,6 +394,9 @@ pub struct Buttons {
     pub widgets: [bool; 6],
     /// The Timer tile's width in DIPs: 0 to `TIMER_DIPS` (or `TIMER_LONG_DIPS`) while its chip grows or leaves.
     pub timer_dips: u16,
+    /// The width that tile grows to (`TIMER_DIPS`, or `TIMER_LONG_DIPS` for an hour or more): `fit_widgets`
+    /// reserves it at once, so the room is right before the first DIP grows.
+    pub timer_full: u16,
     /// Mirrored for a right-to-left UI language: the dock runs from the right edge, as the taskbar does.
     /// The host sets it from the system; it is not a stored setting.
     pub rtl: bool,
@@ -415,13 +418,14 @@ impl Buttons {
             brightness: false,
             widgets: [false; 6],
             timer_dips: TIMER_DIPS,
+            timer_full: TIMER_DIPS,
             rtl: false,
             centre: 0,
         }
     }
     pub fn fit_widgets(mut self, width: i32, dpi: u32) -> Self {
-        // The Timer tile counts at its full width, so a growing chip never drops another tile.
-        let dips = std::mem::replace(&mut self.timer_dips, TIMER_DIPS);
+        // The Timer tile counts at its full width, so a growing chip never drops another tile or slot.
+        let dips = std::mem::replace(&mut self.timer_dips, self.timer_full);
         for index in (0..self.widgets.len()).rev() {
             if width_px(self, 1, dpi) <= width {
                 break;
@@ -1994,6 +1998,51 @@ mod tests {
             for dips in [TIMER_DIPS, TIMER_LONG_DIPS] {
                 assert_eq!(at(dips) - at(0), px(i32::from(dips), dpi));
             }
+        }
+    }
+
+    #[test]
+    fn a_dock_too_narrow_for_the_long_tile_never_admits_it() {
+        let tile = Buttons {
+            widgets: [false, false, false, false, false, true],
+            timer_dips: 0,
+            ..Buttons::NONE
+        };
+        // Room for the short tile, one DIP short of the long one: the fit counts the width it grows to.
+        let room = width_px(
+            Buttons {
+                timer_dips: TIMER_DIPS,
+                ..tile
+            },
+            1,
+            96,
+        );
+        assert!(tile.fit_widgets(room, 96).widgets[5]);
+        let long = Buttons {
+            timer_full: TIMER_LONG_DIPS,
+            ..tile
+        };
+        let fitted = long.fit_widgets(room, 96);
+        assert!(
+            !fitted.widgets[5],
+            "dropped before it grows, so no slot is lost later"
+        );
+        assert_eq!(fitted.timer_dips, 0, "the animated width is kept");
+        // Given the room it grows to, it stays through the whole growth.
+        let wide = width_px(
+            Buttons {
+                timer_dips: TIMER_LONG_DIPS,
+                ..tile
+            },
+            1,
+            96,
+        );
+        for dips in [0, 40, TIMER_LONG_DIPS] {
+            let step = Buttons {
+                timer_dips: dips,
+                ..long
+            };
+            assert!(step.fit_widgets(wide, 96).widgets[5]);
         }
     }
 

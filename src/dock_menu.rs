@@ -424,6 +424,35 @@ pub struct Spec {
     pub return_to: Option<WindowKey>,
 }
 
+/// A month change: the rows it replaced, its direction and how far it slid.
+struct WeekSlide {
+    rows: Vec<(Item, String)>,
+    dir: f32,
+    tween: Tween,
+}
+impl WeekSlide {
+    fn rest() -> Self {
+        Self {
+            rows: Vec::new(),
+            dir: 0.0,
+            tween: Tween::rest(1.0),
+        }
+    }
+    /// A month change: `shown` (the rows on screen now) slide out, the next rows slide in. While a slide runs,
+    /// a further change keeps it: it lands on the newest rows, with no snap to the month in between.
+    fn start(&mut self, shown: impl FnOnce() -> Vec<(Item, String)>, dir: f32, now: Instant) {
+        if self.tween.running(now) {
+            return;
+        }
+        (self.rows, self.dir, self.tween) = (shown(), dir, Tween::rest(0.0));
+        self.tween.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
+    }
+    /// Back to today: no slide, the rows swap at once.
+    fn cancel(&mut self) {
+        self.tween = Tween::rest(1.0);
+    }
+}
+
 pub struct Menu {
     pub targets: Vec<Identity>,
     canvas: Canvas,
@@ -446,10 +475,8 @@ pub struct Menu {
     pub hover_hit: Option<dock::Hit>,
     pub close_at: Option<Instant>,
     reveal: Tween,
-    /// A month change: the rows it replaced, its direction and how far it slid (see `slide_weeks`).
-    weeks: Vec<(Item, String)>,
-    weeks_dir: f32,
-    weeks_slide: Tween,
+    /// The calendar's month slide (see `slide_weeks`).
+    weeks: WeekSlide,
     visible_rows: usize,
     offset: usize,
     edit: Option<HWND>,
@@ -630,9 +657,7 @@ impl Menu {
             hover_hit: None,
             close_at: None,
             reveal: Tween::rest(1.0),
-            weeks: Vec::new(),
-            weeks_dir: 0.0,
-            weeks_slide: Tween::rest(1.0),
+            weeks: WeekSlide::rest(),
             visible_rows,
             offset: 0,
             edit: None,
@@ -711,23 +736,27 @@ impl Menu {
         self.paint()
     }
     pub fn running(&self, now: Instant) -> bool {
-        self.reveal.running(now) || self.weeks_slide.running(now)
+        self.reveal.running(now) || self.weeks.tween.running(now)
     }
     /// The calendar moves a month (`dir` +1 next, -1 back): the rows shown now slide out while the next rows
     /// (`update_rows`) slide in, 8 DIPs and a cross-fade (the slide curve).
     pub fn slide_weeks(&mut self, dir: f32) {
-        self.weeks = (0..self.items.len())
-            .map(|row| {
-                (
-                    self.items[row],
-                    row_label(&self.items, &self.titles, row).to_owned(),
-                )
-            })
-            .collect();
-        self.weeks_dir = dir;
-        self.weeks_slide = Tween::rest(0.0);
-        self.weeks_slide
-            .retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
+        let shown = || {
+            (0..self.items.len())
+                .map(|row| {
+                    (
+                        self.items[row],
+                        row_label(&self.items, &self.titles, row).to_owned(),
+                    )
+                })
+                .collect()
+        };
+        self.weeks.start(shown, dir, Instant::now());
+        self.drawn = None;
+    }
+    /// Today ends a running month slide: its rows swap at once.
+    pub fn cancel_weeks(&mut self) {
+        self.weeks.cancel();
         self.drawn = None;
     }
     pub fn closing(&self) -> bool {
@@ -921,11 +950,11 @@ impl Menu {
             panel,
             rows: &rows,
             hover: self.selected.map(|selected| selected - self.offset),
-            weeks: self.weeks_slide.running(now).then(|| {
+            weeks: self.weeks.tween.running(now).then(|| {
                 (
-                    self.weeks_slide.value(now).clamp(0.0, 1.0),
-                    self.weeks_dir,
-                    &self.weeks[..],
+                    self.weeks.tween.value(now).clamp(0.0, 1.0),
+                    self.weeks.dir,
+                    &self.weeks.rows[..],
                 )
             }),
         })?;
@@ -1138,6 +1167,27 @@ impl Drop for Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_month_change_mid_slide_keeps_the_slide_and_today_ends_it() {
+        let rows = |text: &str| vec![(Item::CalendarWeek(None), text.to_owned())];
+        let mut slide = WeekSlide::rest();
+        let now = Instant::now();
+        slide.start(|| rows("1\t2"), 1.0, now);
+        assert!(slide.tween.running(now));
+        // A second change: the in-between rows are never captured, the direction and the run stay.
+        slide.start(
+            || unreachable!("the running slide keeps its outgoing rows"),
+            -1.0,
+            now,
+        );
+        assert_eq!((&slide.rows, slide.dir), (&rows("1\t2"), 1.0));
+        slide.cancel();
+        assert!(!slide.tween.running(now));
+        slide.start(|| rows("3\t4"), -1.0, now);
+        assert_eq!((&slide.rows, slide.dir), (&rows("3\t4"), -1.0));
+        assert!(slide.tween.running(now));
+    }
 
     fn key_of(handle: usize) -> WindowKey {
         WindowKey {

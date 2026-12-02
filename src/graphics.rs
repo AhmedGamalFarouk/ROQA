@@ -1390,7 +1390,10 @@ fn draw_text(
     rect: D2D_RECT_F,
     color: D2D1_COLOR_F,
 ) -> Result<()> {
-    let layout = text_layout(text, font, rect.right - rect.left, rect.bottom - rect.top)?;
+    // A text that cannot be laid out is left out of the frame: a bad string or box must never exit ROQA.
+    let Ok(layout) = text_layout(text, font, rect.right - rect.left, rect.bottom - rect.top) else {
+        return Ok(());
+    };
     draw_layout(context, &layout, rect, color)
 }
 
@@ -1460,7 +1463,8 @@ fn text_layout(text: &str, font: &Font, width: f32, height: f32) -> Result<IDWri
             ..Default::default()
         };
         format.SetTrimming(&trimming, &ellipsis)?;
-        let layout = factory.CreateTextLayout(&text, &format, width, height)?;
+        // A growing or leaving tile is narrower than its padding: DirectWrite rejects a negative box.
+        let layout = factory.CreateTextLayout(&text, &format, width.max(0.0), height.max(0.0))?;
         if font.designator < 1.0 {
             for range in designator_ranges(&text) {
                 layout.SetFontSize(font.size * font.designator, range)?;
@@ -2320,6 +2324,7 @@ fn rgba(red: u8, green: u8, blue: u8, alpha: f32) -> D2D1_COLOR_F {
 
 #[cfg(test)]
 mod tests {
+    use super::{Font, text_layout};
     use super::{designator_ranges, is_loss};
     use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_FAIL, E_OUTOFMEMORY};
     use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
@@ -2335,6 +2340,20 @@ mod tests {
         }
         for code in [E_FAIL, E_OUTOFMEMORY] {
             assert!(!is_loss(code));
+        }
+    }
+
+    #[test]
+    fn a_text_box_narrower_than_nothing_still_lays_out() {
+        let font = Font {
+            family: windows::core::w!("Segoe UI Variable"),
+            size: 13.0,
+            weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL,
+            designator: 1.0,
+            align: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
+        };
+        for width in [-30.0, -0.5, 0.0] {
+            assert!(text_layout("12:34", &font, width, 20.0).is_ok());
         }
     }
 
