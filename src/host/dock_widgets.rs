@@ -1,10 +1,6 @@
 use super::*;
 use crate::{weather::Icon, widgets};
 
-/// How long a finished timer's pill shows the mascot's wave before the notch opens over it: the squash, the
-/// stretch and the right eye's hop (`eyes::CHEER`), 730 ms.
-const WAVE_WAIT: Duration = Duration::from_millis(740);
-
 impl Desktop {
     /// Opens every visible notch `wait` from now (at once for zero); a notch hidden by a full-screen app stays hidden.
     pub(super) fn open_notches_in(&mut self, wait: Duration) {
@@ -27,20 +23,18 @@ impl Desktop {
     }
 
     /// A timer finished: every visible notch opens (once, however many finished together) and the system sound
-    /// plays if enabled. With the mascot on the Timer page the pill waves first: each finish re-arms the wave,
-    /// and the open waits for it. No toast: notification packaging is M6.
+    /// plays if enabled. The notch opens at once (owner decision 2026-12-02); each finish still re-arms the
+    /// mascot's wave for when the pill shows it. No toast: notification packaging is M6.
     pub(super) fn complete_timer(&mut self) {
         let timer_page = self.pages.tabs.on(Tab::Timer);
         if timer_page {
             // The open it causes shows the finished timer, whatever page was last used.
             self.pages.tabs.choice = Some(Tab::Timer);
         }
-        let waves = timer_page
-            && self.pages.eyes.as_mut().is_some_and(|eyes| {
-                eyes.rearm();
-                true
-            });
-        self.open_notches_in(if waves { WAVE_WAIT } else { Duration::ZERO });
+        if timer_page && let Some(eyes) = self.pages.eyes.as_mut() {
+            eyes.rearm();
+        }
+        self.open_notches_in(Duration::ZERO);
         if self.settings.timer_beeps() {
             chime();
         }
