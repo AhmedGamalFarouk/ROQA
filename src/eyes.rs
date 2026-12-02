@@ -262,6 +262,21 @@ const RAIN: [Step; 6] = [
     (0.0, 0.0, false, R, 0),
 ];
 
+/// A timer finished: the event's squash and stretch, then the right eye hops once (the pop, no loop) and the
+/// eyes fade.
+const CHEER: [Step; 10] = [
+    (0.4, 0.0, false, SQ, 80),
+    (1.0, 0.0, false, SQ, 120),
+    (1.0, 0.0, false, ST, 120),
+    (1.0, 0.0, false, R, 250),
+    (1.0, 0.0, false, WV, 160),
+    (1.0, 0.0, false, R, 900),
+    (0.7, 0.0, false, R, 60),
+    (0.4, 0.0, false, R, 60),
+    (0.15, 0.0, false, R, 60),
+    (0.0, 0.0, false, R, 0),
+];
+
 /// Waking up (start-up, resume, back from sleepy): the eyes open from a squash, stretch, smile and fade.
 /// then wave: the right eye hops twice.
 const WAKE: [Step; 11] = [
@@ -314,6 +329,8 @@ pub struct Eyes {
     /// the last show was that doze.
     doze_due: Option<Instant>,
     dozed: bool,
+    /// The finished timer already got its wave (cleared when it is no longer finished).
+    cheered: bool,
 }
 
 impl Default for Eyes {
@@ -336,6 +353,7 @@ impl Eyes {
             lean: 0.0,
             doze_due: Some(now + DOZE_AFTER),
             dozed: false,
+            cheered: false,
         };
         eyes.next_show = now + eyes.gap();
         eyes
@@ -400,6 +418,16 @@ impl Eyes {
         };
         self.start(show, now);
         true
+    }
+    /// A timer just finished (`done`): once per finish, happy eyes wave once in place of the plain happy show.
+    /// Another mood that outranks happy keeps its own show. True when a show started (a repaint is needed).
+    pub fn cheer(&mut self, done: bool, now: Instant) -> bool {
+        let fresh = done && !self.cheered;
+        self.cheered = done;
+        if fresh && self.mood == Mood::Happy {
+            self.start(&CHEER, now);
+        }
+        fresh && self.mood == Mood::Happy
     }
     /// The eyes lean `dx` DIPs (a timer runs: +7, media plays: -8, else 0); takes effect on the next frame
     /// painted, never starts one.
@@ -776,6 +804,29 @@ mod tests {
         );
         assert!(eyes.set_mood(Mood::Surprised, t0));
         assert!(!eyes.set_mood(Mood::Idle, t0));
+    }
+
+    #[test]
+    fn a_finished_timer_waves_once_and_only_while_happy() {
+        let t0 = Instant::now();
+        let mut eyes = Eyes::new(t0, 3);
+        assert!(
+            !eyes.cheer(true, t0),
+            "a mood that is not happy keeps its show"
+        );
+        assert!(!eyes.cheer(false, t0));
+        assert!(eyes.set_mood(Mood::Happy, t0));
+        assert!(eyes.cheer(true, t0), "happy and fresh waves");
+        let (frames, _) = play(&mut eyes, t0);
+        assert_eq!(
+            frames.iter().filter(|f| f.pose == Pose::Wave).count(),
+            1,
+            "one hop, no loop"
+        );
+        assert!(frames.iter().all(|f| f.mood == Mood::Happy));
+        assert!(!eyes.cheer(true, t0), "the same finish waves once");
+        assert!(!eyes.cheer(false, t0));
+        assert!(eyes.cheer(true, t0), "the next finish waves again");
     }
 
     #[test]

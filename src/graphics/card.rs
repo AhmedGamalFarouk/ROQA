@@ -441,47 +441,7 @@ pub(super) fn draw(
                 )?;
             }
         }
-        Item::CalendarWeek(today) => {
-            // The weekday letters over the weeks; a week that starts mid-row has blank cells, never letters.
-            let header = text.chars().any(char::is_alphabetic);
-            let (size, weight, alpha) = if header {
-                (10.5, medium, 0.7)
-            } else {
-                (12.0, medium, 0.9)
-            };
-            let width = (cell.right - cell.left) / 7.0;
-            for (column, day) in text.split('\t').enumerate() {
-                let left = cell.left + width * column as f32;
-                let day_box = D2D_RECT_F {
-                    left,
-                    right: left + width,
-                    ..cell
-                };
-                let mut colour = ink(alpha);
-                if today == Some(column as u8) {
-                    let mid = ((left + left + width) / 2.0, (cell.top + cell.bottom) / 2.0);
-                    let half = 13.0 * scale;
-                    fill(
-                        context,
-                        D2D_RECT_F {
-                            left: mid.0 - half,
-                            right: mid.0 + half,
-                            top: mid.1 - half,
-                            bottom: mid.1 + half,
-                        },
-                        lamp(p),
-                    )?;
-                    colour = with_alpha(p.ink_on_accent(), 1.0);
-                }
-                draw_text(
-                    context,
-                    day,
-                    &font(TEXT_FONT, size * scale, weight, centre),
-                    day_box,
-                    colour,
-                )?;
-            }
-        }
+        Item::CalendarWeek(today) => week(context, cell, text, today, 1.0, scale, p)?,
         Item::Pair => {
             draw_text(
                 context,
@@ -556,6 +516,109 @@ pub(super) fn draw(
     Ok(())
 }
 
+/// A month change: the old week row leaves 8 DIPs in `dir` (+1 for the next month) and fades while the new one
+/// arrives from the other side (`slide` runs 0 to 1). Each row is a calendar week item with its text.
+pub(super) fn slide_week(
+    context: &ID2D1DeviceContext,
+    cell: D2D_RECT_F,
+    (old_item, old_text): (Item, &str),
+    (item, text): (Item, &str),
+    (slide, dir): (f32, f32),
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let today = |item| match item {
+        Item::CalendarWeek(today) => today,
+        _ => None,
+    };
+    let (gone, coming) = week_shifts(slide, dir, scale);
+    let moved = |shift: f32| D2D_RECT_F {
+        left: cell.left + shift,
+        right: cell.right + shift,
+        ..cell
+    };
+    week(
+        context,
+        moved(gone),
+        old_text,
+        today(old_item),
+        1.0 - slide,
+        scale,
+        p,
+    )?;
+    week(context, moved(coming), text, today(item), slide, scale, p)
+}
+
+/// How far (pixels) the old and the new week row sit from their place at `slide` (0 to 1): the old one leaves
+/// 8 DIPs against `dir` (+1 next month), the new one comes in from that side.
+fn week_shifts(slide: f32, dir: f32, scale: f32) -> (f32, f32) {
+    (
+        -slide * 8.0 * scale * dir,
+        (1.0 - slide) * 8.0 * scale * dir,
+    )
+}
+
+/// The weekday letters over the weeks; a week that starts mid-row has blank cells, never letters. `fade` scales
+/// every ink, the today circle included (a month change cross-fades two rows).
+fn week(
+    context: &ID2D1DeviceContext,
+    cell: D2D_RECT_F,
+    text: &str,
+    today: Option<u8>,
+    fade: f32,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let header = text.chars().any(char::is_alphabetic);
+    let (size, weight, alpha) = if header {
+        (10.5, DWRITE_FONT_WEIGHT(500), 0.7)
+    } else {
+        (12.0, DWRITE_FONT_WEIGHT(500), 0.9)
+    };
+    let width = (cell.right - cell.left) / 7.0;
+    for (column, day) in text.split('\t').enumerate() {
+        let left = cell.left + width * column as f32;
+        let day_box = D2D_RECT_F {
+            left,
+            right: left + width,
+            ..cell
+        };
+        let mut colour = tint(p.ink_dim(false, alpha * fade));
+        if today == Some(column as u8) {
+            let mid = ((left + left + width) / 2.0, (cell.top + cell.bottom) / 2.0);
+            let half = 13.0 * scale;
+            let brush = lamp(p);
+            fill(
+                context,
+                D2D_RECT_F {
+                    left: mid.0 - half,
+                    right: mid.0 + half,
+                    top: mid.1 - half,
+                    bottom: mid.1 + half,
+                },
+                D2D1_COLOR_F {
+                    a: brush.a * fade,
+                    ..brush
+                },
+            )?;
+            colour = with_alpha(p.ink_on_accent(), fade);
+        }
+        draw_text(
+            context,
+            day,
+            &font(
+                TEXT_FONT,
+                size * scale,
+                weight,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+            ),
+            day_box,
+            colour,
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,6 +635,71 @@ mod tests {
         assert!(reads.press_value(water, later) > 0.99);
         reads.release();
         assert!(reads.press_value(water, later) < 0.01);
+    }
+
+    /// The Timer chip grows with the pop and leaves with the settle; the dock keeps asking for frames until it has laid
+    /// out the end width, and the tile stays until its width is 0.
+    #[test]
+    fn the_timer_chip_grows_and_leaves_and_the_dock_lays_out_the_end() {
+        use crate::dock::{TIMER_DIPS, TIMER_LONG_DIPS};
+        use std::time::{Duration, Instant};
+        let mut reads = Readings::default();
+        let later = Instant::now() + Duration::from_secs(2);
+        assert!(!reads.running(later) && !reads.chip_shown(later));
+        assert!(reads.replace(Readings {
+            timer_on: true,
+            ..Default::default()
+        }));
+        assert!(
+            reads.chip_dips(Instant::now()) < 20,
+            "it starts from no width"
+        );
+        assert!(reads.running(Instant::now()));
+        assert_eq!(reads.chip_dips(later), TIMER_DIPS, "it lands on its width");
+        assert!(!reads.running(later), "and stops asking for frames");
+        // An hour or more left: the long tile.
+        assert!(reads.replace(Readings {
+            timer_on: true,
+            timer_long: true,
+            ..Default::default()
+        }));
+        assert_eq!(reads.chip_dips(later), TIMER_LONG_DIPS);
+        // The chip ends: it shrinks to nothing, staying until then.
+        assert!(reads.replace(Readings {
+            timer_long: true,
+            ..Default::default()
+        }));
+        assert!(reads.chip_shown(Instant::now()));
+        assert!(reads.running(later), "the dock still has to lay out 0");
+        assert_eq!(reads.chip_dips(later), 0);
+        assert!(!reads.running(later) && !reads.chip_shown(later));
+    }
+
+    /// A month change slides the old rows out and the new ones in 8 DIPs, against the direction it moves.
+    #[test]
+    fn the_month_slides_8_dips_in_its_direction() {
+        for dir in [1.0, -1.0] {
+            assert_eq!(
+                week_shifts(0.0, dir, 1.0),
+                (0.0, 8.0 * dir),
+                "starts at rest"
+            );
+            assert_eq!(
+                week_shifts(1.0, dir, 1.0),
+                (-8.0 * dir, 0.0),
+                "ends in place"
+            );
+            assert_eq!(
+                week_shifts(1.0, dir, 1.5).0,
+                -12.0 * dir,
+                "scales with the dpi"
+            );
+        }
+        let (gone, coming) = week_shifts(0.5, 1.0, 1.0);
+        assert!(
+            gone < 0.0 && coming > 0.0,
+            "next: out to the left, in from the right"
+        );
     }
 
     /// The widest reading each tile can show fits its text room at 13 DIPs (the room is the tile less its glyph).
@@ -601,5 +729,14 @@ mod tests {
             let width = text_width(&text, &font).unwrap();
             assert!(width <= reading_room(button) as f32, "{text}: {width}");
         }
+        // Past the hour the Timer tile widens for `h:mm:ss`.
+        let long_room = f32::from(crate::dock::TIMER_LONG_DIPS) - 39.0;
+        for text in ["1:05:00", "9:59:59", "23:59:59"] {
+            let width = text_width(text, &font).unwrap();
+            assert!(width <= long_room, "{text}: {width}");
+        }
+        // `23:59:59` (the longest, a timer is at most 24 hours) is wider than the short tile's room.
+        let longest = text_width("23:59:59", &font).unwrap();
+        assert!(longest > reading_room(Button::Timer) as f32, "{longest}");
     }
 }

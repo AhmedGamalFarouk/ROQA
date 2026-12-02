@@ -270,6 +270,9 @@ pub fn items_with_pins(model: &WindowModel, pins: &Pins, desktop_only: bool) -> 
 /// Taskbar-style buttons beside the app slots (features D2). Start, Search and Task View sit left of the
 /// slots; quick settings, the hidden-icons chevron and the show-desktop pill sit at the right end.
 const BTN_DIPS: i32 = 44;
+/// The Timer tile: wide enough for `59:59`, and for `h:mm:ss` once an hour or more is left.
+pub const TIMER_DIPS: u16 = 86;
+pub const TIMER_LONG_DIPS: u16 = 96;
 const SEP_DIPS: i32 = 8;
 /// The show-desktop cell: a full button plus the end pad. Its pill hugs the dock's end and the click target runs
 /// to the edge.
@@ -389,6 +392,8 @@ pub struct Buttons {
     pub volume: bool,
     pub brightness: bool,
     pub widgets: [bool; 6],
+    /// The Timer tile's width in DIPs: 0 to `TIMER_DIPS` (or `TIMER_LONG_DIPS`) while its chip grows or leaves.
+    pub timer_dips: u16,
     /// Mirrored for a right-to-left UI language: the dock runs from the right edge, as the taskbar does.
     /// The host sets it from the system; it is not a stored setting.
     pub rtl: bool,
@@ -409,17 +414,21 @@ impl Buttons {
             volume: false,
             brightness: false,
             widgets: [false; 6],
+            timer_dips: TIMER_DIPS,
             rtl: false,
             centre: 0,
         }
     }
     pub fn fit_widgets(mut self, width: i32, dpi: u32) -> Self {
+        // The Timer tile counts at its full width, so a growing chip never drops another tile.
+        let dips = std::mem::replace(&mut self.timer_dips, TIMER_DIPS);
         for index in (0..self.widgets.len()).rev() {
             if width_px(self, 1, dpi) <= width {
                 break;
             }
             self.widgets[index] = false;
         }
+        self.timer_dips = dips;
         self
     }
 
@@ -577,7 +586,7 @@ fn tail_px(buttons: Buttons, dpi: u32) -> i32 {
         + buttons
             .tail()
             .filter(|button| *button != Button::Desktop)
-            .map(|button| button_width(button, dpi))
+            .map(|button| cell_width(buttons, button, dpi))
             .sum::<i32>()
         + px(
             if buttons.on(Button::Desktop) {
@@ -637,7 +646,7 @@ fn button_dips(button: Button) -> i32 {
         Button::Weather => 72,
         Button::Calendar => 66,
         Button::Water => 76,
-        Button::Timer => 86,
+        Button::Timer => TIMER_DIPS as i32,
         Button::Prayer => 124,
         _ => BTN_DIPS,
     }
@@ -651,6 +660,21 @@ pub fn reading_room(button: Button) -> i32 {
 
 fn button_width(button: Button, dpi: u32) -> i32 {
     px(button_dips(button), dpi)
+}
+
+/// The Timer tile's width in DIPs for its reading (`m:ss` or `h:mm:ss`) at `grow` (0 to 1, the chip's tween).
+pub fn timer_dips(long: bool, grow: f32) -> u16 {
+    let full = if long { TIMER_LONG_DIPS } else { TIMER_DIPS };
+    (f32::from(full) * grow.clamp(0.0, 1.0)).round() as u16
+}
+
+/// A button's cell width in pixels: the Timer tile's is the animated one in `buttons`.
+fn cell_width(buttons: Buttons, button: Button, dpi: u32) -> i32 {
+    if button == Button::Timer {
+        px(i32::from(buttons.timer_dips), dpi)
+    } else {
+        button_width(button, dpi)
+    }
 }
 
 fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
@@ -675,9 +699,9 @@ fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
                 .skip_while(|b| *b != button)
                 .skip(1)
                 .filter(|b| *b != Button::Desktop)
-                .map(|next| button_width(next, dpi))
+                .map(|next| cell_width(buttons, next, dpi))
                 .sum::<i32>();
-            let width = button_width(button, dpi);
+            let width = cell_width(buttons, button, dpi);
             (width_px - px(end, dpi) - width - beside, width)
         }
         Hit::Button(button) => {
@@ -1943,6 +1967,34 @@ mod tests {
         // The glyph-only System tile is a plain button; every reading tile has room for glyph and text.
         assert!(dips.iter().all(|&width| width >= BTN_DIPS));
         assert_eq!(button_width(Button::Weather, 192), 144);
+    }
+
+    #[test]
+    fn the_timer_tile_grows_from_nothing_to_its_reading_and_never_overshoots() {
+        assert_eq!(timer_dips(false, 0.0), 0);
+        assert_eq!(timer_dips(false, 1.0), TIMER_DIPS);
+        assert_eq!(timer_dips(true, 1.0), TIMER_LONG_DIPS);
+        assert_eq!(
+            timer_dips(false, 1.06),
+            TIMER_DIPS,
+            "the pop's overshoot is clamped"
+        );
+        assert_eq!(timer_dips(false, -0.1), 0);
+        assert!(timer_dips(true, 0.5) > timer_dips(false, 0.5));
+        // The dock is as wide as its tile: each DIP the tile gains is a DIP the dock gains.
+        for dpi in [96, 144] {
+            let at = |dips| {
+                let tile = Buttons {
+                    widgets: [false, false, false, false, false, true],
+                    timer_dips: dips,
+                    ..Buttons::NONE
+                };
+                width_px(tile, 1, dpi)
+            };
+            for dips in [TIMER_DIPS, TIMER_LONG_DIPS] {
+                assert_eq!(at(dips) - at(0), px(i32::from(dips), dpi));
+            }
+        }
     }
 
     #[test]

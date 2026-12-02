@@ -1,5 +1,6 @@
 mod card;
 mod dock_art;
+mod readings;
 use crate::{
     audio::{BARS, Level},
     dock,
@@ -8,12 +9,13 @@ use crate::{
     icons::IconPixels,
     layout::{self, Bounds},
     media::{PLAY_PAUSE, Progress, Track},
-    motion::{self, Tween},
+    motion,
     power::Extra,
     tabs::Tab,
     theme::{Palette, Rgba, Sheen},
     timer,
 };
+pub use readings::Readings;
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -178,106 +180,6 @@ pub struct DockSlot<'a> {
     pub held: bool,
 }
 
-/// The dock widgets' readings and what their glyphs show: the Weather picture (and whether it is night), the Water
-/// glass level and the Timer ring (both in thousandths), the day number on the Calendar leaf, the Prayer sun
-/// turning Lamp, and whether the Timer chip's countdown is paused (drawn at 0.60 ink).
-pub struct Readings {
-    pub text: [String; 6],
-    pub timer_paused: bool,
-    pub weather: Option<(crate::weather::Icon, bool)>,
-    pub water: u16,
-    pub timer: u16,
-    pub day: u8,
-    pub prayer_soon: bool,
-    /// Each tile's reading before its last change and how far that change has slid (0 to 1), and how far each
-    /// tile is pressed. Motion only: they are not part of what `==` compares.
-    pub old: [String; 6],
-    pub slide: [Tween; 6],
-    pub press: [Tween; 6],
-    /// The Water glass's hop when a glass is added (0 to 1, once).
-    pub hop: Tween,
-}
-impl Default for Readings {
-    fn default() -> Self {
-        Self {
-            text: Default::default(),
-            timer_paused: false,
-            weather: None,
-            water: 0,
-            timer: 0,
-            day: 0,
-            prayer_soon: false,
-            old: Default::default(),
-            slide: [Tween::rest(1.0); 6],
-            press: [Tween::rest(0.0); 6],
-            hop: Tween::rest(1.0),
-        }
-    }
-}
-impl PartialEq for Readings {
-    fn eq(&self, other: &Self) -> bool {
-        self.text == other.text
-            && self.timer_paused == other.timer_paused
-            && self.weather == other.weather
-            && self.water == other.water
-            && self.timer == other.timer
-            && self.day == other.day
-            && self.prayer_soon == other.prayer_soon
-    }
-}
-impl Readings {
-    /// Takes `new` as the readings now; a tile whose text changed slides the old one out (the Timer's digits tick
-    /// every second and never slide). True when anything differs.
-    pub fn replace(&mut self, mut new: Readings) -> bool {
-        if *self == new {
-            return false;
-        }
-        new.hop = self.hop;
-        if new.water > self.water {
-            new.hop = Tween::rest(0.0);
-            new.hop.retarget(1.0, motion::POP_TIME, motion::POP);
-        }
-        let timer = dock::Button::Timer.widget();
-        for index in 0..6 {
-            new.old[index] = std::mem::take(&mut self.old[index]);
-            new.slide[index] = self.slide[index];
-            new.press[index] = self.press[index];
-            if new.text[index] != self.text[index] && Some(index) != timer {
-                new.old[index] = std::mem::take(&mut self.text[index]);
-                new.slide[index] = Tween::rest(0.0);
-                new.slide[index].retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
-            }
-        }
-        *self = new;
-        true
-    }
-    /// A press on a widget tile starts (`down`) or ends: its glyph shrinks to 0.92 and springs back.
-    pub fn press(&mut self, button: dock::Button, down: bool) {
-        if let Some(index) = button.widget() {
-            self.press[index].retarget(f32::from(u8::from(down)), motion::POP_TIME, motion::POP);
-        }
-    }
-    pub fn release(&mut self) {
-        for tween in &mut self.press {
-            tween.retarget(0.0, motion::POP_TIME, motion::POP);
-        }
-    }
-    fn slide_value(&self, index: usize, now: Instant) -> f32 {
-        self.slide[index].value(now).clamp(0.0, 1.0)
-    }
-    fn press_value(&self, index: usize, now: Instant) -> f32 {
-        self.press[index].value(now).clamp(0.0, 1.0)
-    }
-    /// A slide or a press is moving: the dock keeps painting frames.
-    pub fn running(&self, now: Instant) -> bool {
-        self.slide
-            .iter()
-            .chain(&self.press)
-            .chain([&self.hop])
-            .any(|tween| tween.running(now))
-    }
-}
-
 /// What the Today page shows: the glasses and the goal, the date and the system's three meters.
 #[derive(Default, PartialEq)]
 pub struct Today {
@@ -433,6 +335,9 @@ pub fn dock_label_width(label: &str, dpi: u32) -> Result<i32> {
     Ok((text_width(label, &font)?.min(190.0 * scale) + 48.0 * scale).ceil() as i32)
 }
 
+/// A calendar row a month change replaced: its item and text.
+pub type WeekRow = (crate::dock_menu::Item, String);
+
 pub struct ListScene<'a> {
     /// A widget card (`graphics::card`): a taller radius and a gentler open.
     pub card: bool,
@@ -441,6 +346,9 @@ pub struct ListScene<'a> {
     pub panel: Bounds,
     pub rows: &'a [ListRow<'a>],
     pub hover: Option<usize>,
+    /// A month change in flight (the calendar card): how far it slid (0 to 1), its direction (+1 next, -1 back) and
+    /// the rows it replaced, item and text per row. The weekday header and the month bar stay put.
+    pub weeks: Option<(f32, f32, &'a [WeekRow])>,
 }
 
 pub struct Canvas {
@@ -661,6 +569,16 @@ impl Canvas {
             for (index, row) in scene.rows.iter().enumerate() {
                 let cell = surface_rect(rect, row.rect);
                 if let Some(item) = row.card {
+                    let digits = !row.name.chars().any(char::is_alphabetic);
+                    if let Some((slide, dir, old)) = scene.weeks
+                        && matches!(item, crate::dock_menu::Item::CalendarWeek(_))
+                        && digits
+                        && let Some((old_item, old_text)) = old.get(index)
+                    {
+                        let rows = ((*old_item, old_text.as_str()), (item, row.name));
+                        card::slide_week(context, cell, rows.0, rows.1, (slide, dir), scale, &p)?;
+                        continue;
+                    }
                     card::draw(
                         context,
                         cell,
@@ -1628,15 +1546,19 @@ fn paint_slots(
         }
     }
     for &(button, hover) in &scene.buttons {
-        draw_button(
-            context,
-            &cell(dock::Hit::Button(button)),
-            button,
-            hover,
-            scene,
-            px,
-            p,
-        )?;
+        let at = cell(dock::Hit::Button(button));
+        // The Timer tile grows and leaves: it shows only what its current width holds.
+        let clip = button == dock::Button::Timer;
+        if clip {
+            // SAFETY: live draw context; balanced by the Pop below on the same context.
+            unsafe { context.PushAxisAlignedClip(&at, D2D1_ANTIALIAS_MODE_ALIASED) };
+        }
+        let drawn = draw_button(context, &at, button, hover, scene, px, p);
+        if clip {
+            // SAFETY: balances the PushAxisAlignedClip above.
+            unsafe { context.PopAxisAlignedClip() };
+        }
+        drawn?;
     }
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
     unsafe {

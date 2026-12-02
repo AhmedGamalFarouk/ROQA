@@ -1769,6 +1769,7 @@ impl Desktop {
             volume: self.settings.edge_volume,
             brightness: self.settings.edge_brightness,
             widgets: self.visible_dock_widgets(),
+            timer_dips: self.pages.widget_readings.chip_dips(Instant::now()),
             centre: if self.settings.dock_left {
                 0
             } else {
@@ -2213,6 +2214,7 @@ impl Desktop {
         let now = Instant::now();
         self.agents.prune(now);
         let (prayer_near, goal, rain) = self.widget_moods(now);
+        let timer = self.pages.tabs.on(Tab::Timer) && self.timers.finished();
         let facts = eyes::Facts {
             agent: self.agents.state(now),
             playing: self
@@ -2220,7 +2222,7 @@ impl Desktop {
                 .track(&self.media)
                 .is_some_and(|track| track.playing),
             alert: self.power.text().is_some(),
-            timer_done: (self.pages.tabs.on(Tab::Timer) && self.timers.finished()) || goal,
+            timer_done: timer || goal,
             low: self.power.low_showing(),
             idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
             adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
@@ -2238,7 +2240,8 @@ impl Desktop {
             return INFINITE;
         };
         eyes.set_lean(lean);
-        let changed = eyes.set_mood(eyes::mood(facts), now) | eyes.tick(now);
+        let changed =
+            eyes.set_mood(eyes::mood(facts), now) | eyes.cheer(timer, now) | eyes.tick(now);
         let due = self
             .agents
             .deadline()

@@ -72,7 +72,10 @@ impl Desktop {
             return [false; 6];
         }
         let mut shown = self.settings.dock_buttons.widgets;
-        shown[5] &= timer_chip(&self.pages, &self.timers, Instant::now()).is_some();
+        let now = Instant::now();
+        // The tile stays while its chip shrinks away.
+        shown[5] &= timer_chip(&self.pages, &self.timers, now).is_some()
+            || self.pages.widget_readings.chip_shown(now);
         let mut remaining = self.settings.widget_limit;
         for show in &mut shown {
             *show &= remaining > 0;
@@ -93,13 +96,12 @@ impl Desktop {
                     .iter()
                     .find(|monitor| monitor.device == dock.monitor)
                     .is_some_and(|monitor| {
-                        dock.dock_buttons.widgets
-                            != buttons
-                                .fit_widgets(
-                                    monitor.dock_room(self.settings.dock_style).width,
-                                    dock.dpi,
-                                )
-                                .widgets
+                        let fitted = buttons.fit_widgets(
+                            monitor.dock_room(self.settings.dock_style).width,
+                            dock.dpi,
+                        );
+                        dock.dock_buttons.widgets != fitted.widgets
+                            || dock.dock_buttons.timer_dips != fitted.timer_dips
                     })
             });
         if let Some(Hit::Button(button)) =
@@ -137,15 +139,23 @@ impl Desktop {
                     prayer_tab::DAYS[weekday].to_owned()
                 }
                 Button::Water => water_reading(self.water_today(), self.settings.water_cfg[0]),
-                Button::Timer => chip
-                    .as_ref()
-                    .map_or_else(String::new, |view| timer::clock(view.left)),
+                // A leaving chip keeps its last reading while the tile shrinks.
+                Button::Timer => chip.as_ref().map_or_else(
+                    || self.pages.widget_readings.text[index].clone(),
+                    |view| timer::clock(view.left),
+                ),
                 _ => String::new(),
             }
         });
         let reads = crate::graphics::Readings {
             text,
             timer_paused: chip.as_ref().is_some_and(|view| view.paused),
+            timer_on: shown[5] && chip.is_some(),
+            timer_long: chip
+                .as_ref()
+                .map_or(self.pages.widget_readings.timer_long, |view| {
+                    view.left >= 3600
+                }),
             weather,
             water: thousandths(
                 u32::from(self.water_today()),
@@ -159,9 +169,12 @@ impl Desktop {
             ..Default::default()
         };
         let repaint = self.pages.widget_readings.replace(reads);
+        let moving = self.pages.widget_readings.running(Instant::now());
         if changed {
             self.relayout_docks()?;
-        } else if repaint {
+        }
+        // A moving tile width needs a frame of its own to lay out the next width.
+        if repaint || moving {
             for dock in self
                 .surfaces
                 .iter_mut()
@@ -512,6 +525,11 @@ impl Desktop {
                     + if action == MonthBack { -1 } else { 1 })
                 .clamp(1601 * 12, 10_000 * 12 - 1);
                 self.pages.month = Some(((next / 12) as u16, (next % 12 + 1) as u16));
+                if self.widget_popup_is(Button::Calendar)
+                    && let Some(popup) = &mut self.hover_popup
+                {
+                    popup.slide_weeks(if action == MonthBack { -1.0 } else { 1.0 });
+                }
                 Button::Calendar
             }
             TimerPause | TimerResume | TimerCancel | TimerExtend => {

@@ -446,6 +446,10 @@ pub struct Menu {
     pub hover_hit: Option<dock::Hit>,
     pub close_at: Option<Instant>,
     reveal: Tween,
+    /// A month change: the rows it replaced, its direction and how far it slid (see `slide_weeks`).
+    weeks: Vec<(Item, String)>,
+    weeks_dir: f32,
+    weeks_slide: Tween,
     visible_rows: usize,
     offset: usize,
     edit: Option<HWND>,
@@ -626,6 +630,9 @@ impl Menu {
             hover_hit: None,
             close_at: None,
             reveal: Tween::rest(1.0),
+            weeks: Vec::new(),
+            weeks_dir: 0.0,
+            weeks_slide: Tween::rest(1.0),
             visible_rows,
             offset: 0,
             edit: None,
@@ -704,7 +711,24 @@ impl Menu {
         self.paint()
     }
     pub fn running(&self, now: Instant) -> bool {
-        self.reveal.running(now)
+        self.reveal.running(now) || self.weeks_slide.running(now)
+    }
+    /// The calendar moves a month (`dir` +1 next, -1 back): the rows shown now slide out while the next rows
+    /// (`update_rows`) slide in, 8 DIPs and a cross-fade (the slide curve).
+    pub fn slide_weeks(&mut self, dir: f32) {
+        self.weeks = (0..self.items.len())
+            .map(|row| {
+                (
+                    self.items[row],
+                    row_label(&self.items, &self.titles, row).to_owned(),
+                )
+            })
+            .collect();
+        self.weeks_dir = dir;
+        self.weeks_slide = Tween::rest(0.0);
+        self.weeks_slide
+            .retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
+        self.drawn = None;
     }
     pub fn closing(&self) -> bool {
         self.reveal.target() == 0.0
@@ -828,7 +852,7 @@ impl Menu {
 
     pub fn paint(&mut self) -> Result<()> {
         let now = Instant::now();
-        if self.drawn == Some(self.selected) && !self.reveal.running(now) {
+        if self.drawn == Some(self.selected) && !self.running(now) {
             return Ok(());
         }
         let (_, mut panel, grid) = popup_layout(self.dpi, self.visible_rows, &self.items);
@@ -897,8 +921,15 @@ impl Menu {
             panel,
             rows: &rows,
             hover: self.selected.map(|selected| selected - self.offset),
+            weeks: self.weeks_slide.running(now).then(|| {
+                (
+                    self.weeks_slide.value(now).clamp(0.0, 1.0),
+                    self.weeks_dir,
+                    &self.weeks[..],
+                )
+            }),
         })?;
-        self.drawn = if self.reveal.running(now) {
+        self.drawn = if self.running(now) {
             None
         } else {
             Some(self.selected)

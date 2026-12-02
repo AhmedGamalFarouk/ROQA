@@ -79,6 +79,8 @@ pub const CLOSE: Curve = Curve::Spring {
 pub const SETTLE: Curve = Curve::Bezier(0.2, 0.9, 0.3, 1.0);
 /// pop: hover grow, squash recover, greet (brand curve 2, 360 ms): about 6 % overshoot.
 pub const POP: Curve = Curve::Bezier(0.34, 1.45, 0.5, 1.0);
+/// settle's time.
+pub const SETTLE_TIME: Duration = Duration::from_millis(260);
 /// pop's time.
 pub const POP_TIME: Duration = Duration::from_millis(360);
 /// slide: tab and page switches, notices (brand curve 3, `PAGE_TIME`).
