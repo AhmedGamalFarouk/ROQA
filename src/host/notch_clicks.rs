@@ -11,6 +11,13 @@ struct PaintedFooter {
 }
 
 type NoticePress = (Instant, power::Extra, bool);
+/// An Eject, Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
+type ButtonPress = (Instant, power::Extra, usize);
+
+/// A release acts only on the button it was pressed on, on the same shown notice, with the capture kept.
+fn same_button(pressed: ButtonPress, captured: bool, over: Option<ButtonPress>) -> bool {
+    captured && over == Some(pressed)
+}
 
 impl PaintedFooter {
     fn identity(self) -> Option<NoticePress> {
@@ -24,6 +31,10 @@ pub(super) struct NoticeInput {
     footer: Option<PaintedFooter>,
     // A press anywhere in the notice is consumed. Only a press on its action carries an identity.
     press: Option<Option<NoticePress>>,
+    // A press on the Eject, Deny or Allow button of the shown notice; the release must meet the same one.
+    button: Option<ButtonPress>,
+    // A press on a plain notice row: its release closes the row only when it began there too.
+    row: bool,
     stationary: Option<(i32, i32)>,
     hover_dirty: bool,
 }
@@ -50,7 +61,7 @@ impl NoticeInput {
             self.hover_dirty |= [self.footer, footer]
                 .into_iter()
                 .flatten()
-                .any(|footer| footer.extra == power::Extra::Bell && footer.started.is_some());
+                .any(|footer| footer.extra.row() && footer.started.is_some());
             self.footer = footer;
         }
         if presentation == Some(true) && self.presentation != presentation {
@@ -65,6 +76,8 @@ impl NoticeInput {
         self.painted(None, None, power::Extra::None, None);
         self.stationary = None;
         self.press = None;
+        self.button = None;
+        self.row = false;
     }
 }
 
@@ -102,7 +115,9 @@ impl Desktop {
             return true;
         }
         self.shot_input(notch, message);
-        self.notice_input(notch, message);
+        if self.notice_button_input(notch, message) || self.notice_input(notch, message) {
+            return true;
+        }
         if message.message == WM_LBUTTONUP {
             self.pages.touch();
             let surface = &mut self.surfaces[notch];
@@ -127,6 +142,7 @@ impl Desktop {
         let input = &mut surface.notice_input;
         if matches!(message.message, WM_LBUTTONDOWN | WM_CAPTURECHANGED) {
             input.press = None;
+            input.button = None;
         }
         let footer = input.footer;
         let at = point(message.lParam);
@@ -142,16 +158,14 @@ impl Desktop {
             self.power.hover(
                 message.message == WM_MOUSEMOVE
                     && row
-                    && current.is_some_and(|footer| {
-                        matches!(footer.extra, power::Extra::Bell | power::Extra::Snoozed)
-                    }),
+                    && current.is_some_and(|footer| footer.extra.row()),
                 Instant::now(),
             );
             return false;
         }
         let action = current
             .filter(|footer| match footer.extra {
-                power::Extra::Bell | power::Extra::Snoozed => row,
+                extra if extra.row() => row,
                 power::Extra::Snooze => footer.layout.hit(at, true),
                 _ => false,
             })
@@ -203,7 +217,7 @@ impl Desktop {
         for surface in &mut self.surfaces {
             dirty |= std::mem::take(&mut surface.notice_input.hover_dirty);
         }
-        if !dirty || self.power.extra() != power::Extra::Bell {
+        if !dirty || !self.power.extra().row() {
             return INFINITE;
         }
         let mut at = POINT::default();
@@ -238,12 +252,13 @@ impl Desktop {
             .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
 
-    /// A plain notice row: the pointer on it holds it, and a click closes it once it has settled, so a click meant
-    /// for something under it is not taken. Never consumes the message.
-    fn notice_input(&mut self, notch: usize, message: &MSG) {
+    /// A plain notice row: the pointer on it holds it, and a click on it that began on it closes it once it has
+    /// settled, so a click meant for something under it is not taken. A click on the row is the row's: returns
+    /// whether `message` is consumed, so it never reaches the controls under it.
+    fn notice_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &self.surfaces[notch];
         if self.power.extra().footer() || surface.notice_input.footer.is_some() {
-            return;
+            return false;
         }
         let now = Instant::now();
         let media = self.pages.track(&self.media).is_some();
@@ -256,14 +271,124 @@ impl Desktop {
                 media,
                 point(message.lParam),
             );
+        let input = &mut self.surfaces[notch].notice_input;
         match message.message {
             WM_MOUSEMOVE => self.power.hover(on, now),
-            WM_MOUSELEAVE => self.power.hover(false, now),
-            WM_LBUTTONUP if on && self.power.settled(now) && self.power.clear_plain() => {
-                self.power.promote(now);
-                if self.power.text().is_none() && !self.shelf.shots.showing() {
-                    self.surfaces.iter_mut().for_each(Surface::close_alert);
+            WM_MOUSELEAVE => {
+                input.row = false;
+                self.power.hover(false, now);
+            }
+            WM_LBUTTONDOWN => input.row = on,
+            WM_LBUTTONUP => {
+                let pressed = std::mem::take(&mut input.row);
+                if on && pressed && self.power.settled(now) && self.power.clear_plain() {
+                    if self.power.promote(now) {
+                        self.present_notice();
+                    } else if !self.shelf.shots.showing() {
+                        self.surfaces.iter_mut().for_each(Surface::close_alert);
+                    }
+                    self.request_notches(Repaint::Full, |_| true);
                 }
+                return on;
+            }
+            _ => {}
+        }
+        false
+    }
+    /// The Eject, Deny or Allow button of the shown notice under `lparam`.
+    fn notice_button_at(&self, notch: usize, lparam: LPARAM) -> Option<ButtonPress> {
+        let (started, extra) = (self.power.started()?, self.power.extra());
+        let slots = match extra {
+            power::Extra::Eject(_) => 1,
+            power::Extra::Ask(_) => 2,
+            _ => return None,
+        };
+        let surface = &self.surfaces[notch];
+        let now = Instant::now();
+        let progress = surface.motion.value(now);
+        let entry = surface.notice_fx.value(now);
+        let live = self.pages.track(&self.media).is_some();
+        let (width, dpi) = (surface.bounds.width, surface.dpi);
+        (0..slots)
+            .find(|&slot| {
+                layout::notice_button_at(width, dpi, progress, entry, live, slot, point(lparam))
+            })
+            .map(|slot| (started, extra, slot))
+    }
+    /// Eject, Deny and Allow act only on a press and a release on the same button of the same shown notice, with
+    /// the capture kept between; any other press or release on a button is consumed and does nothing.
+    fn notice_button_input(&mut self, notch: usize, message: &MSG) -> bool {
+        let surface = &mut self.surfaces[notch];
+        match message.message {
+            WM_LBUTTONDOWN if !surface.grip.drag => {
+                let Some(button) = self.notice_button_at(notch, message.lParam) else {
+                    return false;
+                };
+                let surface = &mut self.surfaces[notch];
+                surface.notice_input.button = Some(button);
+                // SAFETY: captures to the owned notch during the press, including a release outside it.
+                unsafe { SetCapture(surface.window.0) };
+                true
+            }
+            WM_LBUTTONUP => {
+                let pressed = surface.notice_input.button.take();
+                let over = self.notice_button_at(notch, message.lParam);
+                let Some(pressed) = pressed else {
+                    // A release on a button with no press of its own is still the notice's, not a control under it.
+                    return over.is_some();
+                };
+                // SAFETY: reads the calling thread's capture HWND.
+                let captured = unsafe { GetCapture() } == self.surfaces[notch].window.0;
+                if captured {
+                    // SAFETY: this notch still owns the capture it took on press.
+                    let _ = unsafe { ReleaseCapture() };
+                }
+                if same_button(pressed, captured, over) {
+                    self.press_notice_button(pressed);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    /// An Eject, Deny or Allow press that matched its release (`notice_button_input`).
+    fn press_notice_button(&mut self, (_, extra, slot): ButtonPress) {
+        match extra {
+            power::Extra::Eject(letter) => {
+                // By the identity read at arrival, never the letter, which may name another drive by now.
+                let volume = self
+                    .arrival
+                    .clone()
+                    .filter(|volume| volume.letter == letter);
+                if volume.is_some_and(crate::system_os::eject_volume_in_background) {
+                    self.arrival = None;
+                    self.power.clear();
+                    self.power.announce(
+                        format!("Ejecting {letter}:"),
+                        Instant::now(),
+                        DRIVE_NOTICE,
+                        power::Extra::None,
+                    );
+                    self.request_notches(Repaint::Full, |_| true);
+                } else {
+                    // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
+                    self.show_notice("Still ejecting another drive.".into(), Instant::now());
+                }
+            }
+            power::Extra::Ask(hook) if self.power.settled(Instant::now()) => {
+                let allow = slot == 1;
+                let text = match (crate::ipc::answer(hook, allow), allow) {
+                    (false, _) => "Too late. Answer in the terminal.",
+                    (true, true) => "Allowed.",
+                    (true, false) => "Denied.",
+                };
+                self.power.clear();
+                self.power.announce(
+                    text.into(),
+                    Instant::now(),
+                    DEVICE_NOTICE,
+                    power::Extra::None,
+                );
                 self.request_notches(Repaint::Full, |_| true);
             }
             _ => {}
@@ -303,7 +428,6 @@ impl Desktop {
         let progress = surface.motion.value(now);
         let (width, dpi) = (surface.bounds.width, surface.dpi);
         let live = self.pages.track(&self.media).is_some();
-        let entry = surface.notice_fx.value(now);
         // The tab handle first: it hangs below the panel.
         if let Some(rail) = surface.tab_rail(&self.pages, live, now)
             && let Some(position) = layout::rail_tab_at(width, dpi, progress, live, rail, (x, y))
@@ -311,66 +435,6 @@ impl Desktop {
             if let Some(&tab) = self.pages.tabs.visible().as_slice().get(position) {
                 self.select_tab(tab);
             }
-            return true;
-        }
-        if let Some(letter) = self.power.eject()
-            && layout::notice_button_at(width, dpi, progress, entry, live, 0, (x, y))
-        {
-            // By the identity read at arrival, never the letter, which may name another drive by now.
-            let volume = self
-                .arrival
-                .clone()
-                .filter(|volume| volume.letter == letter);
-            if volume.is_some_and(crate::system_os::eject_volume_in_background) {
-                self.arrival = None;
-                self.power.clear();
-                self.power.announce(
-                    format!("Ejecting {letter}:"),
-                    Instant::now(),
-                    DRIVE_NOTICE,
-                    power::Extra::None,
-                );
-                self.request_notches(Repaint::Full, |_| true);
-            } else {
-                // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
-                self.show_notice("Still ejecting another drive.".into(), Instant::now());
-            }
-            return true;
-        }
-        if let power::Extra::Ask(hook) = self.power.extra()
-            && let Some(allow) =
-                [false, true]
-                    .into_iter()
-                    .enumerate()
-                    .find_map(|(from_right, allow)| {
-                        layout::notice_button_at(
-                            width,
-                            dpi,
-                            progress,
-                            entry,
-                            live,
-                            from_right,
-                            (x, y),
-                        )
-                        .then_some(allow)
-                    })
-        {
-            if !self.power.settled(Instant::now()) {
-                return true;
-            }
-            let text = match (crate::ipc::answer(hook, allow), allow) {
-                (false, _) => "Too late. Answer in the terminal.",
-                (true, true) => "Allowed",
-                (true, false) => "Denied",
-            };
-            self.power.clear();
-            self.power.announce(
-                text.into(),
-                Instant::now(),
-                DEVICE_NOTICE,
-                power::Extra::None,
-            );
-            self.request_notches(Repaint::Full, |_| true);
             return true;
         }
         let page = self.page();
@@ -570,6 +634,34 @@ impl Pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_acts_only_on_its_own_press_and_release() {
+        let (now, ask) = (Instant::now(), power::Extra::Ask(7));
+        let deny = (now, ask, 0);
+        assert!(same_button(deny, true, Some(deny)));
+        assert!(!same_button(deny, false, Some(deny)), "capture lost");
+        assert!(!same_button(deny, true, None), "released off the buttons");
+        assert!(
+            !same_button(deny, true, Some((now, ask, 1))),
+            "the other button"
+        );
+        let later = now + Duration::from_secs(1);
+        assert!(
+            !same_button(deny, true, Some((later, ask, 0))),
+            "a replaced notice"
+        );
+        assert!(!same_button(
+            deny,
+            true,
+            Some((now, power::Extra::Ask(8), 0))
+        ));
+        assert!(!same_button(
+            deny,
+            true,
+            Some((now, power::Extra::Eject('E'), 0))
+        ));
+    }
 
     #[test]
     fn the_weather_tile_switches_only_with_data_and_keeps_its_choice() {

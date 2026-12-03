@@ -127,16 +127,26 @@ pub enum Extra {
     Ask(u32),
     /// A bell before the text: an app's notification or a script's line. Otherwise a plain notice.
     Bell,
+    /// A short plain line in the compact row, with no icon (Caps Lock, a device, rain); it never opens the panel.
+    Peek,
 }
 
 impl Extra {
     pub fn footer(self) -> bool {
-        matches!(self, Self::Bell | Self::Snooze | Self::Snoozed)
+        matches!(self, Self::Bell | Self::Snooze | Self::Snoozed | Self::Peek)
+    }
+
+    /// A footer row a click on it closes: no button of its own.
+    pub fn row(self) -> bool {
+        matches!(self, Self::Bell | Self::Snoozed | Self::Peek)
     }
 
     /// No button or bar: the notice may wait in the queue and may be cut short or dismissed.
     fn plain(self) -> bool {
-        matches!(self, Extra::None | Extra::Bell | Extra::Snoozed)
+        matches!(
+            self,
+            Extra::None | Extra::Bell | Extra::Snoozed | Extra::Peek
+        )
     }
 }
 
@@ -640,5 +650,18 @@ mod tests {
         power.clear();
         assert!(power.promote(now));
         assert_eq!(power.extra(), Extra::Bell);
+    }
+
+    #[test]
+    fn a_peek_is_a_plain_footer_row_that_queues_and_closes_on_a_click() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let sec = Duration::from_secs;
+        assert!(Extra::Peek.footer() && Extra::Peek.row() && Extra::Peek.plain());
+        assert!(power.announce("Run it?".into(), now, sec(8), Extra::Ask(1)));
+        assert!(!power.announce("Caps Lock on.".into(), now, sec(4), Extra::Peek));
+        power.clear();
+        assert!(power.promote(now));
+        assert_eq!(power.extra(), Extra::Peek);
+        assert!(power.clear_plain());
     }
 }

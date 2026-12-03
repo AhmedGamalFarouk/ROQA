@@ -80,12 +80,14 @@ pub(super) fn draw(
         } else {
             Glyph::Clock
         };
-        glyphs::draw(
-            context,
-            pixel_square(plate.left + 9.0 * scale, middle - 9.0 * scale, 18.0 * scale),
-            glyph,
-            ink(0.82),
-        )?;
+        if scene.extra != Extra::Peek {
+            glyphs::draw(
+                context,
+                pixel_square(plate.left + 9.0 * scale, middle - 9.0 * scale, 18.0 * scale),
+                glyph,
+                ink(0.82),
+            )?;
+        }
         let font = Font {
             family: TEXT_FONT,
             size: 12.0 * scale,
@@ -93,6 +95,15 @@ pub(super) fn draw(
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
+        if scene.extra == Extra::Peek {
+            // No icon slot: the line starts where the icon would, centred in the row.
+            copy.left = plate.left + 16.0 * scale;
+            return if copy.right > copy.left {
+                draw_text(context, text, &font, copy, ink(1.0))
+            } else {
+                Ok(())
+            };
+        }
         if scene.extra == Extra::Bell {
             if copy.right <= copy.left {
                 return Ok(());

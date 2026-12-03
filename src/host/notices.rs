@@ -138,14 +138,22 @@ impl Desktop {
         } else {
             "Speaker connected."
         };
-        if self.power.announce(
-            text.into(),
-            Instant::now(),
-            DEVICE_NOTICE,
-            power::Extra::None,
-        ) {
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
+        // The drive's own line, which may carry Eject, still opens the panel; the others peek.
+        let extra = if drive {
+            power::Extra::None
+        } else {
+            power::Extra::Peek
+        };
+        if self
+            .power
+            .announce(text.into(), Instant::now(), DEVICE_NOTICE, extra)
+        {
+            if drive {
+                self.open_notches();
+                self.request_notches(Repaint::Full, |_| true);
+            } else {
+                self.present_notice();
+            }
         }
     }
     /// A headset or headphones connected (`device_battery.rs`): its name, and its battery when it reported one. The
@@ -156,7 +164,7 @@ impl Desktop {
         }
         if self
             .power
-            .announce(text, Instant::now(), DEVICE_NOTICE, power::Extra::None)
+            .announce(text, Instant::now(), DEVICE_NOTICE, power::Extra::Peek)
         {
             self.open_notches();
             self.request_notches(Repaint::Full, |_| true);
@@ -207,7 +215,7 @@ impl Desktop {
             });
         if self
             .power
-            .announce("Drive connected.".into(), Instant::now(), hold, extra)
+            .announce(drive_line(volume.as_ref()), Instant::now(), hold, extra)
         {
             self.arrival = volume;
             self.open_notches();
@@ -401,7 +409,7 @@ impl Desktop {
         self.key_pill(Some(crate::mic::toggle_text(muted).into()));
     }
     pub(super) fn pill(&mut self, text: Option<String>, hold: Duration) {
-        self.pill_with(text, hold, power::Extra::None);
+        self.pill_with(text, hold, power::Extra::Peek);
     }
     fn pill_with(&mut self, text: Option<String>, hold: Duration, extra: power::Extra) {
         let Some(text) = text else {
@@ -653,8 +661,30 @@ fn drive_gone(letter: char, mask: u32) -> bool {
 }
 
 #[cfg(test)]
+/// The arrival line: it names the drive when its letter is known.
+fn drive_line(volume: Option<&crate::system_os::Volume>) -> String {
+    match volume
+        .map(|volume| volume.letter)
+        .filter(char::is_ascii_uppercase)
+    {
+        Some(letter) => format!("Drive {letter}: connected."),
+        None => "Drive connected.".into(),
+    }
+}
+
 mod tests {
-    use super::drive_gone;
+    use super::{drive_gone, drive_line};
+    use crate::system_os::Volume;
+
+    #[test]
+    fn the_arrival_line_names_a_known_drive_only() {
+        assert_eq!(
+            drive_line(Some(&Volume::for_test('E'))),
+            "Drive E: connected."
+        );
+        assert_eq!(drive_line(Some(&Volume::for_test('?'))), "Drive connected.");
+        assert_eq!(drive_line(None), "Drive connected.");
+    }
 
     #[test]
     fn only_the_removed_letter_takes_the_arrival_eject_away() {
