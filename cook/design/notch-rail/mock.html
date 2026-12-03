@@ -1,0 +1,99 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Notch rail</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#696969;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;color:#fff;padding:16px;width:max-content}
+.sheet{display:none}.sheet.on{display:block}
+h1{font:600 15px "Segoe UI Variable Display","Segoe UI";margin:0 0 4px}
+.note{font:500 10.5px "Segoe UI Variable Text";color:#ECEEF2;margin:0 0 10px;max-width:820px}
+.grid{display:grid;gap:10px 16px}
+.cap{font:500 10.5px "Segoe UI Variable Text";color:#ECEEF2;margin-top:4px;max-width:400px}
+.cap b{font-weight:600;color:#fff}
+.stage{position:relative;width:400px;height:100px;background:#696969;overflow:hidden;border-radius:6px}
+.classic{--body:#000;--ink:#fff;--inkrgb:255,255,255;--acc:#FFB454}
+.light{--body:#ECEEF2;--ink:#14161A;--inkrgb:20,22,26;--acc:#9A5200}
+.glass{--body:rgba(20,28,50,.92);--rail:rgb(20,28,50);--ink:#fff;--inkrgb:255,255,255;--acc:#FFB454}
+.panel{position:absolute;left:20px;width:360px;top:-64px;height:120px;background:var(--body);border-radius:0 0 40px 40px}
+.glass .panel{background:linear-gradient(rgba(24,32,56,.86),rgba(14,20,38,.82));box-shadow:inset 0 -1px 0 rgba(255,255,255,.16)}
+.date{position:absolute;left:0;right:0;top:74px;text-align:center;font:400 12px "Segoe UI Variable Text";color:rgba(var(--inkrgb),.6)}
+.rail{position:absolute;top:56px;height:32px;background:var(--rail,var(--body));border-radius:0 0 16px 16px}
+.rail:before,.rail:after{content:"";position:absolute;top:0;width:3px;height:3px}
+.rail:before{left:-3px;background:radial-gradient(circle at 0 100%,transparent 2.6px,var(--rail,var(--body)) 3.2px)}
+.rail:after{right:-3px;background:radial-gradient(circle at 100% 100%,transparent 2.6px,var(--rail,var(--body)) 3.2px)}
+.slot{position:absolute;top:4px;height:24px;display:flex;align-items:center;justify-content:center}
+.fill{position:absolute;inset:1px 5px;border-radius:11px;background:rgba(var(--inkrgb),.10)}
+.slot svg{position:relative;width:16px;height:16px;fill:none;stroke:var(--ink);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.name{position:relative;font:600 10.5px "Segoe UI Variable Text";color:var(--ink);white-space:nowrap}
+.dash{position:absolute;bottom:1.5px;width:14px;height:3px;border-radius:1.5px;background:var(--acc)}
+.guide{position:absolute;top:0;height:32px;border-left:1px dashed rgba(255,180,84,.9)}
+.ptr{position:absolute;width:12px;height:18px}
+.ptr path{fill:#fff;stroke:#000;stroke-width:1}
+.old .cap1{position:absolute;inset:0;border-radius:12px;background:rgba(var(--inkrgb),.10)}
+</style></head><body>
+<div class="sheet" id="compare"><h1>Rail: hover moves nothing</h1><p class="note">Classic, 7 tabs, 100%. Top two rows are today (r21): hovering Prayer widens it 16 to 86 DIP and re-centres the rail, so Media jumps 35 px. Bottom rows are the fix: seven fixed 40 DIP slots; hover is a fill inside the slot; only the current tab is named.</p><div class="grid" id="g1"></div></div>
+<div class="sheet" id="counts"><h1>Two and seven tabs</h1><p class="note">Same 40 DIP slots; the handle is 40 n DIP wide. One tab shows no rail (unchanged).</p><div class="grid" id="g2"></div></div>
+<div class="sheet" id="dpi"><h1>Rail at this DPI</h1><p class="note" id="dpinote"></p><div class="grid" id="g3"></div></div>
+<div class="sheet" id="themes"><h1>Themes</h1><p class="note">Surface and ink change; slots, fill alpha and Lamp dash do not. Hovering Weather, Prayer current.</p><div class="grid" id="g4"></div></div>
+<pre id="metrics" style="display:none"></pre>
+<script>
+const I={
+ media:'<rect x="3.5" y="3.5" width="13" height="13" rx="3.5"/><path d="M8.5 7.5v5l4-2.5z"/>',
+ weather:'<path d="M6 15h8a3 3 0 0 0 0-6 4.5 4.5 0 0 0-8.6 1.2A2.5 2.5 0 0 0 6 15z"/>',
+ prayer:'<path d="M3 15h14M6 15a4 4 0 0 1 8 0M10 5v2M4.5 8l1.3 1.3M15.5 8l-1.3 1.3"/>',
+ timer:'<circle cx="10" cy="11" r="6"/><path d="M10 8v3l2 1.5M8 3.5h4"/>',
+ shelf:'<path d="M10 4v8M6.5 8.5 10 12l3.5-3.5M4 14v2h12v-2"/>',
+ limits:'<path d="M3.5 14a6.5 6.5 0 0 1 13 0"/><path d="M10 14l3-4"/>',
+ today:'<rect x="3.5" y="4.5" width="13" height="12" rx="3"/><path d="M3.5 8.5h13M7 3v3M13 3v3"/>'};
+const N={media:'Media',weather:'Weather',prayer:'Prayer',timer:'Timer',shelf:'Shelf',limits:'Limits',today:'Today'};
+const ALL=['media','weather','prayer','timer','shelf','limits','today'];
+const svg=(t,a)=>`<svg viewBox="0 0 20 20" style="opacity:${a}">${I[t]}</svg>`;
+const ptr=(x,y)=>`<svg class="ptr" viewBox="0 0 12 18" style="left:${x}px;top:${y}px"><path d="M1 1v14l3.5-3.5 2.5 5.5 2-1-2.5-5.2H11z"/></svg>`;
+const SLOT=40,PAD=0;
+// fixed rail: returns html and slot centres (stage coords)
+function fixed(tabs,active,hover,o={}){
+ const w=PAD*2+SLOT*tabs.length,left=Math.round((400-w)/2);let s='';
+ tabs.forEach((t,i)=>{const x=PAD+i*SLOT;
+  const inner=i===active?`<span class="name">${N[t]}</span>`:(i===hover?`<div class="fill"></div>`:'')+svg(t,i===hover?1:.55);
+  s+=`<div class="slot" style="left:${x}px;width:${SLOT}px">${inner}</div>`;
+  if(o.guides)s+=`<div class="guide" style="left:${x}px"></div>`+(i===tabs.length-1?`<div class="guide" style="left:${x+SLOT}px"></div>`:'');});
+ const dx=o.dashAt??active;s+=`<div class="dash" style="left:${PAD+dx*SLOT+SLOT/2-7}px"></div>`;
+ return {html:`<div class="rail" style="left:${left}px;width:${w}px">${s}</div>`,cx:i=>left+PAD+i*SLOT+SLOT/2};
+}
+// today's rail (layout.rs): active and hovered 86 wide with glyph+name, rest 16, gap 10
+function old(tabs,active,hover){
+ const wd=i=>(i===active||i===hover)?86:16;let w=16+tabs.reduce((a,_,i)=>a+wd(i),0)+10*(tabs.length-1);
+ const left=Math.round((400-w)/2);let x=8,s="",cx=[];
+ tabs.forEach((t,i)=>{const W=wd(i);cx.push(left+x+W/2);
+  s+=W>16?`<div class="slot old" style="left:${x}px;width:${W}px;justify-content:flex-start;padding-left:8px;gap:4px"><div class="cap1"></div>${svg(t,1).replace('style="','style="width:16px;')}<span class="name" style="margin-left:4px">${N[t]}</span></div>`
+  :`<div class="slot" style="left:${x}px;width:${W}px">${svg(t,.45).replace('style="','style="width:14px;height:14px;')}</div>`;
+  if(i===active)s+=`<div class="dash" style="left:${x+W/2-7}px"></div>`;x+=W+10;});
+ return {html:`<div class="rail" style="left:${left}px;width:${w}px">${s}</div>`,cx:i=>cx[i]};
+}
+const stage=(theme,r,extra='')=>`<div class="stage ${theme}"><div class="panel"><div class="date">Tuesday, 1 December 2026</div></div>${r.html}${extra}</div>`;
+const cell=(st,cap)=>`<div>${st}<div class="cap">${cap}</div></div>`;
+// sheet 1
+{const g=document.getElementById('g1');g.style.gridTemplateColumns='400px 400px';
+ const a=old(ALL,0,-1),b=old(ALL,0,2),c=fixed(ALL,0,-1),d=fixed(ALL,0,2),e=fixed(ALL,2,-1),f=fixed(ALL,0,2,{guides:1});
+ g.innerHTML=cell(stage('classic',a),`<b>Now, rest.</b> Media named, others 16 DIP glyphs.`)
+  +cell(stage('classic',b,ptr(b.cx(2)+5,78)),`<b>Now, hover Prayer.</b> Rail grows 70 DIP; Media moves ${Math.round(a.cx(0)-b.cx(0))} DIP left.`)
+  +cell(stage('classic',c),`<b>Fix, rest.</b> 280 DIP handle, flush with the panel's flat bottom, 40 DIP slots. Media named, Lamp dash under it.`)
+  +cell(stage('classic',d,ptr(d.cx(2)+5,78)),`<b>Fix, hover Prayer.</b> Fill 30 x 22 inside its slot, glyph to full ink. Nothing moves.`)
+  +cell(stage('classic',e,ptr(e.cx(2)+5,78)),`<b>Fix, after the click.</b> Prayer's glyph becomes its name, Media's name its glyph; the dash slides.`)
+  +cell(stage('classic',f),`<b>Fix, geometry.</b> Slot edges dashed: paint and hit test use the same 40 DIP cells.`);}
+// sheet 2
+{const g=document.getElementById('g2');g.style.gridTemplateColumns='400px 400px';
+ const two=['media','prayer'];const a=fixed(two,0,-1),b=fixed(two,0,1),c=fixed(ALL,6,-1),d=fixed(ALL,6,1);
+ g.innerHTML=cell(stage('classic',a),`<b>2 tabs, rest.</b> 80 DIP handle.`)+cell(stage('classic',b,ptr(b.cx(1)+5,78)),`<b>2 tabs, hover Prayer.</b>`)
+  +cell(stage('classic',c),`<b>7 tabs, Today current.</b> Last slot named.`)+cell(stage('classic',d,ptr(d.cx(1)+5,78)),`<b>7 tabs, hover Weather.</b> Widest name lives in a slot only when current.`);}
+// sheet 3
+{const g=document.getElementById('g3');g.style.gridTemplateColumns='400px';
+ document.getElementById('dpinote').textContent=`Rendered at ${Math.round(devicePixelRatio*100)}% (${Math.round(96*devicePixelRatio)} DPI). Slots 40 DIP = ${Math.round(40*devicePixelRatio)} px; dash 14 x 3 DIP; 16 DIP glyphs.`;
+ const a=fixed(ALL,1,3);g.innerHTML=cell(stage('classic',a,ptr(a.cx(3)+5,78)),`<b>Weather current, hover Timer.</b>`);}
+// sheet 4
+{const g=document.getElementById('g4');g.style.gridTemplateColumns='400px 400px 400px';
+ g.innerHTML=['classic','light','glass'].map(t=>{const r=fixed(ALL,2,1);return cell(stage(t,r,ptr(r.cx(1)+5,78)),`<b>${t==='glass'?'Liquid glass':t[0].toUpperCase()+t.slice(1)}</b>`)}).join('');}
+document.querySelector(location.hash||'#compare').classList.add('on');
+// widths of names at 10.5/600
+{const s=document.createElement('span');s.className='name';s.style.position="absolute";s.style.visibility="hidden";document.body.appendChild(s);
+ document.getElementById('metrics').textContent=ALL.map(t=>{s.textContent=N[t];s.style.fontWeight=600;const a=s.getBoundingClientRect().width;s.style.fontWeight=500;return N[t]+" 600:"+a.toFixed(1)+" 500:"+s.getBoundingClientRect().width.toFixed(1)}).join('\n')+'\nfont '+getComputedStyle(s).fontFamily;}
+</script></body></html>
