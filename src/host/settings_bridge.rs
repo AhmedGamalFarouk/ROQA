@@ -196,7 +196,7 @@ impl Desktop {
             let status = if self.pages.tabs.on(Tab::Timer) {
                 self.pomo_act(skip)
             } else {
-                "Switch the Timer tab on to use the Pomodoro.".to_owned()
+                "Turn on the Timer tab first.".to_owned()
             };
             if let Some(window) = &self.settings_window {
                 let _ = window.say(&status);
@@ -209,7 +209,7 @@ impl Desktop {
             let status = if self.pages.tabs.on(Tab::Timer) {
                 self.start_timer(seconds)
             } else {
-                "Switch the Timer tab on to start a timer.".to_owned()
+                "Turn on the Timer tab first.".to_owned()
             };
             if let Some(window) = &self.settings_window {
                 let _ = window.say(&status);

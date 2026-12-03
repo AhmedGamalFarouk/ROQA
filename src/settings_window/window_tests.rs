@@ -449,6 +449,8 @@ fn tab_order(w: &SettingsWindow) -> Vec<String> {
             "rail".to_owned()
         } else if next == w.nav {
             "picker".to_owned()
+        } else if next == w.pick {
+            "tab picker".to_owned()
         } else if next == w.search.edit {
             "search".to_owned()
         } else if next == w.close {
@@ -472,7 +474,6 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
     let ids = |list: &[usize]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
     let mut want: Vec<String> = vec!["rail".into(), "search".into()];
     want.extend(ids(&[
-        GUIDE_SHOW,
         DOCK,
         NOTCH,
         MONITOR,
@@ -483,6 +484,7 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
         RSOUNDS,
         CLICK_THRU,
         CLICK_KEY,
+        GUIDE_SHOW,
     ]));
     want.push("close".into());
     assert_eq!(
@@ -769,4 +771,59 @@ fn a_closed_drop_down_is_the_box_high_and_its_list_shows_at_most_eight_rows() {
         "a long list scrolls after eight rows, not {rows}"
     );
     assert!(rows >= 7, "and shows them whole");
+}
+
+#[test]
+fn reset_restores_the_notch_page_order_in_the_change_it_hands_over() {
+    let mut window = sample(1400, 900);
+    let custom = Settings {
+        page_order: crate::tabs::normalize_order("shelf,timer"),
+        ..Default::default()
+    };
+    window.set_current(&custom).unwrap();
+    assert!(window.take_change().is_none());
+    window.reset().unwrap();
+    let next = window
+        .take_change()
+        .expect("the order change reaches the host");
+    assert_eq!(next.page_order, Settings::default().page_order);
+    assert_eq!(window.current.page_order, next.page_order);
+}
+
+#[test]
+fn pin_move_buttons_turn_off_at_the_ends() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let window = sample(1400, 900);
+    let names: Vec<String> = ["a", "b", "c"].map(String::from).into();
+    let on = |id: usize| {
+        // SAFETY: a scalar query of a live test control.
+        unsafe { IsWindowEnabled(window.h(id)) }.as_bool()
+    };
+    window.set_pins(&names, 0);
+    assert!(!on(EARLIER) && on(LATER));
+    window.select_pin(1);
+    assert!(on(EARLIER) && on(LATER));
+    window.select_pin(2);
+    assert!(on(EARLIER) && !on(LATER));
+}
+
+#[test]
+fn local_tabs_become_a_drop_down_when_they_do_not_fit() {
+    let mut wide = sample(1400, 900);
+    wide.show_page(page_of(PIN)).unwrap();
+    assert!(visible_style(wide.tabs[page_of(PIN)]) && !visible_style(wide.pick));
+    let mut narrow = sample(344, 640);
+    narrow.show_page(page_of(PIN)).unwrap();
+    assert!(!visible_style(narrow.tabs[page_of(PIN)]) && visible_style(narrow.pick));
+    let first = pages_of(2).start;
+    assert_eq!(chosen_row(narrow.pick), Some(page_of(PIN) - first));
+    select(narrow.pick, Some(1));
+    let pick = MSG {
+        hwnd: narrow.window,
+        message: ACTION,
+        wParam: WPARAM(TABPICK | ((CBN_SELCHANGE as usize) << 16)),
+        ..Default::default()
+    };
+    narrow.message(&pick).unwrap();
+    assert_eq!(narrow.page, first + 1, "the drop-down reaches every page");
 }

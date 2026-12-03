@@ -109,22 +109,6 @@ pub(super) const PAGES: &[Page] = &[
         name: "",
         cards: &[
             Card {
-                label: "Get started",
-                rows: &[
-                    r(GUIDE_TEXT, Kind::Note, "", ""),
-                    r(
-                        GUIDE_SHOW,
-                        Kind::Btn,
-                        "Show guide",
-                        "Displays, notch, and Shelf.",
-                    ),
-                    r(GUIDE_TRY, Kind::Btn, "Show notch", ""),
-                    r(GUIDE_SKIP, Kind::Btn, "Skip", ""),
-                    r(GUIDE_BACK, Kind::Btn, "Back", ""),
-                    r(GUIDE_NEXT, Kind::Btn, "Next", ""),
-                ],
-            },
-            Card {
                 label: "Show ROQA",
                 rows: &[
                     r(DOCK, C, "Show the dock", ""),
@@ -150,18 +134,8 @@ pub(super) const PAGES: &[Page] = &[
                         "Hide from screen sharing",
                         "Recordings and shared screens skip ROQA",
                     ),
-                    r(
-                        FSHIDE,
-                        C,
-                        "Hide in full screen",
-                        "Hide the dock and notch over a full-screen app",
-                    ),
-                    r(
-                        RSOUNDS,
-                        C,
-                        "Reminder sounds",
-                        "Master switch for the timer and prayer sounds",
-                    ),
+                    r(FSHIDE, C, "Hide in full screen", "Over a full-screen app"),
+                    r(RSOUNDS, C, "Reminder sounds", "Timer and prayer sounds"),
                     r(
                         CLICK_THRU,
                         C,
@@ -169,6 +143,22 @@ pub(super) const PAGES: &[Page] = &[
                         "Hold it to click what's behind ROQA.",
                     ),
                     r(CLICK_KEY, Kind::Combo(120), "Click-through key", ""),
+                ],
+            },
+            Card {
+                label: "Get started",
+                rows: &[
+                    r(GUIDE_TEXT, Kind::Note, "", ""),
+                    r(
+                        GUIDE_SHOW,
+                        Kind::Btn,
+                        "Show guide",
+                        "Displays, notch, and Shelf.",
+                    ),
+                    r(GUIDE_TRY, Kind::Btn, "Show notch", ""),
+                    r(GUIDE_SKIP, Kind::Btn, "Skip", ""),
+                    r(GUIDE_BACK, Kind::Btn, "Back", ""),
+                    r(GUIDE_NEXT, Kind::Btn, "Next", ""),
                 ],
             },
         ],
@@ -185,7 +175,7 @@ pub(super) const PAGES: &[Page] = &[
                         MATCH_ACCENT,
                         C,
                         "Match Windows accent colour",
-                        "Tint progress bars and active tabs with the system accent",
+                        "Tints progress and active tabs",
                     ),
                 ],
             },
@@ -196,6 +186,7 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Edge timing",
                 rows: &[
+                    r(LABEL, Kind::Note, "For the dock and notch.", ""),
                     r(
                         REVEAL,
                         Kind::Combo(120),
@@ -236,7 +227,7 @@ pub(super) const PAGES: &[Page] = &[
                         DOCK_HIDE,
                         C,
                         "Hide behind windows",
-                        "Rest the pointer at the bottom edge to bring it back",
+                        "The bottom edge brings it back",
                     ),
                 ],
             },
@@ -257,27 +248,20 @@ pub(super) const PAGES: &[Page] = &[
     Page {
         route: 2,
         name: "Buttons",
-        cards: &[
-            Card {
-                label: "Dock buttons",
-                rows: &[
-                    r(DBTN, C, "Start button", ""),
-                    r(DBTN + 1, C, "Search button", ""),
-                    r(DBTN + 2, C, "Task View button", ""),
-                    r(DBTN + 3, C, "Show desktop pill", ""),
-                    r(DBTN + 4, C, "Command center button", ""),
-                    r(DBTN + 5, C, "Drives and Recycle Bin button", ""),
-                    r(DBTN + 6, C, "Hidden icons button", ""),
-                ],
-            },
-            Card {
-                label: "Volume and brightness",
-                rows: &[
-                    r(EDGE_VOLUME, C, "Volume button on the dock", ""),
-                    r(EDGE_BRIGHTNESS, C, "Brightness button on the dock", ""),
-                ],
-            },
-        ],
+        cards: &[Card {
+            label: "Dock buttons",
+            rows: &[
+                r(DBTN, C, "Start button", ""),
+                r(DBTN + 1, C, "Search button", ""),
+                r(DBTN + 2, C, "Task View button", ""),
+                r(DBTN + 3, C, "Show desktop pill", ""),
+                r(DBTN + 4, C, "Command center button", ""),
+                r(DBTN + 5, C, "Drives and Recycle Bin button", ""),
+                r(DBTN + 6, C, "Hidden icons button", ""),
+                r(EDGE_VOLUME, C, "Volume button on the dock", ""),
+                r(EDGE_BRIGHTNESS, C, "Brightness button on the dock", ""),
+            ],
+        }],
     },
     Page {
         route: 2,
@@ -344,7 +328,7 @@ pub(super) const PAGES: &[Page] = &[
                         NOTCH_HIDE,
                         C,
                         "Hide behind windows",
-                        "Rest the pointer at the top edge to bring it back",
+                        "The top edge brings it back",
                     ),
                 ],
             },
@@ -367,7 +351,7 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Shelf",
                 rows: &[
                     r(CLIP, C, "Keep copied text on the Shelf", ""),
-                    r(SHELF, Kind::Edit(70), "Shelf size", "Entries kept"),
+                    r(SHELF, Kind::Edit(70), "Shelf size", "Entries kept, 1 to 12"),
                 ],
             },
         ],
@@ -388,17 +372,17 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
-                label: "Page order",
+                label: "Tab order",
                 rows: &[
                     r(PAGE_SUMMARY, Kind::Note, "", ""),
-                    r(PAGE_PICK, Kind::Combo(216), "Page to move", ""),
+                    r(PAGE_PICK, Kind::Combo(216), "Tab to move", ""),
                     r(
                         PAGE_EARLIER,
                         Kind::Btn,
                         "Move earlier",
-                        "Toward the first page",
+                        "Toward the first tab",
                     ),
-                    r(PAGE_LATER, Kind::Btn, "Move later", "Toward the last page"),
+                    r(PAGE_LATER, Kind::Btn, "Move later", "Toward the last tab"),
                 ],
             },
             Card {
@@ -437,10 +421,10 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Timing",
                 rows: &[
-                    r(PCFG, Kind::Edit(70), pomo::LABELS[0], ""),
-                    r(PCFG + 1, Kind::Edit(70), pomo::LABELS[1], ""),
-                    r(PCFG + 2, Kind::Edit(70), pomo::LABELS[2], ""),
-                    r(PCFG + 3, Kind::Edit(70), pomo::LABELS[3], ""),
+                    r(PCFG, Kind::Edit(70), pomo::LABELS[0], "1 to 120"),
+                    r(PCFG + 1, Kind::Edit(70), pomo::LABELS[1], "1 to 60"),
+                    r(PCFG + 2, Kind::Edit(70), pomo::LABELS[2], "1 to 120"),
+                    r(PCFG + 3, Kind::Edit(70), pomo::LABELS[3], "1 to 12"),
                 ],
             },
             Card {
@@ -465,11 +449,11 @@ pub(super) const PAGES: &[Page] = &[
                         "Water reminders",
                         "A reminder to drink during the active hours",
                     ),
-                    r(WCFG, Kind::Edit(70), water::LABELS[0], ""),
-                    r(WCFG + 1, Kind::Edit(70), water::LABELS[1], ""),
-                    r(WCFG + 2, Kind::Edit(70), water::LABELS[2], ""),
-                    r(WCFG + 3, Kind::Edit(70), water::LABELS[3], ""),
-                    r(WCFG + 4, Kind::Edit(70), water::LABELS[4], ""),
+                    r(WCFG, Kind::Edit(70), water::LABELS[0], "1 to 30"),
+                    r(WCFG + 1, Kind::Edit(70), water::LABELS[1], "50 to 1000"),
+                    r(WCFG + 2, Kind::Edit(70), water::LABELS[2], "Hour, 0 to 23"),
+                    r(WCFG + 3, Kind::Edit(70), water::LABELS[3], "Hour, 1 to 24"),
+                    r(WCFG + 4, Kind::Edit(70), water::LABELS[4], "10 to 240"),
                 ],
             },
             Card {
@@ -489,14 +473,15 @@ pub(super) const PAGES: &[Page] = &[
                         DETECT,
                         C,
                         "Detect location automatically",
-                        "Shares your location with Open-Meteo. Hourly at most.",
+                        "Automatic location takes priority.",
                     ),
                     r(
                         CITY,
                         Kind::Edit(200),
                         "Weather city",
-                        "Looked up once on Open-Meteo. Leave empty for no weather.",
+                        "City is used if detection fails.",
                     ),
+                    r(LABEL, Kind::Note, "Sent to Open-Meteo, hourly at most.", ""),
                 ],
             },
             Card {
@@ -516,7 +501,7 @@ pub(super) const PAGES: &[Page] = &[
                         PRAYER,
                         C,
                         "Prayer reminders",
-                        "Worked out on this PC. Uses the Weather location.",
+                        "Worked out here from your Weather location.",
                     ),
                     r(PMETHOD, Kind::Combo(240), "Prayer method", ""),
                     r(PLEAD, Kind::Combo(170), "Heads-up before the prayer", ""),
@@ -524,7 +509,7 @@ pub(super) const PAGES: &[Page] = &[
                         PPAUSE,
                         C,
                         "Pause media at prayer time",
-                        "Pauses a playing player (Media tab on), never resumes",
+                        "Needs the Media tab. Never resumes.",
                     ),
                 ],
             },
@@ -583,7 +568,10 @@ pub(super) const PAGES: &[Page] = &[
         cards: &[
             Card {
                 label: "Dock",
-                rows: &[r(TAB + 5, C, "Show AI limits in the dock", "")],
+                rows: &[
+                    r(TAB + 5, C, "Show AI limits in the dock", ""),
+                    r(LIMGROUP, Kind::Combo(240), "Antigravity models", ""),
+                ],
             },
             Card {
                 label: "Permissions",
@@ -601,10 +589,6 @@ pub(super) const PAGES: &[Page] = &[
                         "Antigravity asks Google for your limits.",
                     ),
                 ],
-            },
-            Card {
-                label: "Display",
-                rows: &[r(LIMGROUP, Kind::Combo(240), "Antigravity models", "")],
             },
             Card {
                 label: "Claude Code",
@@ -630,7 +614,7 @@ pub(super) const PAGES: &[Page] = &[
                     AGENT_ON,
                     C,
                     "Show agent status",
-                    "The eyes and pill show a coding agent working",
+                    "Eyes show a coding agent working",
                 ),
                 r(ADD_ALL, Kind::Btn, "Add all", "Every detected agent"),
                 r(AGENT_BTN, Kind::Btn, "Add hook", "Claude Code"),
@@ -640,40 +624,25 @@ pub(super) const PAGES: &[Page] = &[
                 r(AGENT_BTN + 4, Kind::Btn, "Add hook", "Cursor"),
                 r(AGENT_BTN + 5, Kind::Btn, "Add hook", "Copilot CLI"),
                 r(AGENT_BTN + 6, Kind::Btn, "Add hook", "opencode"),
-                r(
-                    ASK_BTN,
-                    Kind::Btn,
-                    "Add hook",
-                    "Allow or deny Claude's questions in the notch",
-                ),
+                r(ASK_BTN, Kind::Btn, "Add hook", "Claude Code questions"),
             ],
         }],
     },
     Page {
         route: 8,
         name: "",
-        cards: &[
-            Card {
-                label: "Shortcuts",
-                rows: &[
-                    r(HOTKEY, C, "Open or close the notch", "Ctrl+Alt+N"),
-                    r(HOTKEY + 1, C, "Open dock apps by number", "Ctrl+Alt+1 to 9"),
-                    r(HOTKEY + 2, C, "Hide or show the dock", "Ctrl+Alt+D"),
-                    r(HOTKEY + 3, C, "Open hidden icons", "Ctrl+Alt+B"),
-                    r(HOTKEY + 4, C, "Mute the microphone", "Ctrl+Alt+M"),
-                    r(HOTKEY + 5, C, "Copy text from screen", "Ctrl+Alt+T"),
-                ],
-            },
-            Card {
-                label: "Why Ctrl and Alt",
-                rows: &[r(
-                    LABEL,
-                    Kind::Note,
-                    "Windows keeps Win+number, so these use Ctrl+Alt.",
-                    "",
-                )],
-            },
-        ],
+        cards: &[Card {
+            label: "Shortcuts",
+            rows: &[
+                r(HOTKEY, C, "Open or close the notch", "Ctrl+Alt+N"),
+                r(HOTKEY + 1, C, "Open dock apps by number", "Ctrl+Alt+1 to 9"),
+                r(HOTKEY + 2, C, "Hide or show the dock", "Ctrl+Alt+D"),
+                r(HOTKEY + 3, C, "Open hidden icons", "Ctrl+Alt+B"),
+                r(HOTKEY + 4, C, "Mute the microphone", "Ctrl+Alt+M"),
+                r(HOTKEY + 5, C, "Copy text from screen", "Ctrl+Alt+T"),
+                r(LABEL, Kind::Note, "Win+number belongs to Windows.", ""),
+            ],
+        }],
     },
     Page {
         route: 9,
@@ -699,7 +668,7 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[r(
                     LABEL,
                     Kind::Note,
-                    "Only Weather and Limits go online. The rest stays on this PC.",
+                    "Only Weather and Limits go online.",
                     "",
                 )],
             },
@@ -715,7 +684,12 @@ pub(super) const PAGES: &[Page] = &[
                     r(BACKUP_UNDO, Kind::Btn, "Undo import", ""),
                     r(BACKUP_KEEP, Kind::Btn, "Keep changes", ""),
                     r(BACKUP_EXPORT, Kind::Btn, "Export file", "Save a backup"),
-                    r(BACKUP_IMPORT, Kind::Btn, "Import file", "Restore a backup"),
+                    r(
+                        BACKUP_IMPORT,
+                        Kind::Btn,
+                        "Choose backup",
+                        "Restore a backup",
+                    ),
                     r(BACKUP_CANCEL, Kind::Btn, "Cancel", ""),
                     r(BACKUP_REFRESH, Kind::Btn, "Refresh preview", ""),
                     r(BACKUP_APPLY, Kind::Btn, "Import backup", ""),
@@ -732,12 +706,7 @@ pub(super) const PAGES: &[Page] = &[
             },
             Card {
                 label: "Reset",
-                rows: &[r(
-                    RESET,
-                    Kind::Btn,
-                    "Reset to defaults",
-                    "Every setting returns to its default",
-                )],
+                rows: &[r(RESET, Kind::Btn, "Reset settings", "Your pins stay.")],
             },
         ],
     },
@@ -765,9 +734,7 @@ mod tests {
             (
                 "General",
                 cat(&[
-                    vec![
-                        GUIDE_SHOW, GUIDE_TRY, GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT, DOCK, NOTCH,
-                    ],
+                    vec![DOCK, NOTCH],
                     vec![
                         AUTOSTART,
                         HIDE_CAPTURE,
@@ -776,6 +743,7 @@ mod tests {
                         CLICK_THRU,
                         CLICK_KEY,
                     ],
+                    vec![GUIDE_SHOW, GUIDE_TRY, GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT],
                 ]),
             ),
             ("Appearance", vec![THEME, MATCH_ACCENT, ANIM, REVEAL, HIDE]),
@@ -833,9 +801,9 @@ mod tests {
                 cat(&[
                     vec![
                         TAB + 5,
+                        LIMGROUP,
                         LIMCODEX,
                         LIMAGY,
-                        LIMGROUP,
                         LIMSNIP,
                         LIMCOPY,
                         AGENT_ON,

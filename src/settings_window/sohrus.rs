@@ -74,7 +74,7 @@ impl Extras {
             GUIDE_SHOW => self.guide.is_none(),
             GUIDE_TEXT | GUIDE_SKIP | GUIDE_NEXT => self.guide.is_some(),
             GUIDE_BACK => self.guide.is_some_and(|n| n > 0),
-            GUIDE_TRY => self.guide.is_some_and(|n| n > 0),
+            GUIDE_TRY => self.guide.is_some(),
             _ => true,
         }
     }
@@ -138,7 +138,11 @@ impl SettingsWindow {
         )?;
         set_text(
             self.h(BACKUP_IMPORT),
-            if b.busy { "Reading..." } else { "Import file" },
+            if b.busy {
+                "Reading..."
+            } else {
+                "Choose backup"
+            },
         )?;
         set_text(
             self.h(BACKUP_APPLY),
@@ -245,7 +249,7 @@ impl SettingsWindow {
     pub(super) fn refresh_guide(&mut self) -> Result<()> {
         if let Some(n) = self.extras.guide {
             let (a, b) = match n {
-                0 => ("Choose where ROQA appears.", "Use Displays below."),
+                0 => ("Choose where ROQA appears.", "Use Displays above."),
                 1 => (
                     if self.current.open_click {
                         "Click the capsule at the top."
@@ -277,7 +281,9 @@ impl SettingsWindow {
                 ),
             )?;
             set_text(self.h(GUIDE_NEXT), if n == 2 { "Done" } else { "Next" })?;
-            let action = if !self.current.notch {
+            let action = if n == 0 {
+                "Go to Displays"
+            } else if !self.current.notch {
                 "General settings"
             } else if n == 2 && !self.current.tabs[Tab::Shelf.index()] {
                 "Notch settings"
@@ -302,7 +308,7 @@ impl SettingsWindow {
         self.note(
             PAGE_SUMMARY,
             &if tabs.is_empty() {
-                "No pages on.".into()
+                "No tabs on.".into()
             } else {
                 tabs.iter()
                     .map(|t| t.name())
@@ -319,7 +325,7 @@ impl SettingsWindow {
             add_row(h, &format!("{} ({} of {})", t.name(), i + 1, tabs.len()));
         }
         if tabs.is_empty() {
-            add_row(h, "No pages on.");
+            add_row(h, "No tabs on.");
         }
         let at = self.extras.selected.and_then(|t| visible.position(t));
         select(h, Some(at.unwrap_or(0)));
@@ -402,6 +408,7 @@ impl SettingsWindow {
                     })?;
                 }
             }
+            GUIDE_TRY if self.extras.guide == Some(0) => self.focus_displays()?,
             GUIDE_TRY => self.extras.action = self.extras.guide.map(ExtraAction::GuideTry),
             BACKUP_EXPORT | BACKUP_IMPORT | BACKUP_CANCEL | BACKUP_APPLY | BACKUP_REFRESH
             | BACKUP_UNDO | BACKUP_KEEP => {

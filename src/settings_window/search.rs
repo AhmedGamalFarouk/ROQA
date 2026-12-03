@@ -139,6 +139,21 @@ mod tests {
     }
 
     #[test]
+    fn hook_rows_are_found_by_their_agent_name() {
+        for (word, id) in [("cursor", AGENT_BTN + 4), ("codex hook", AGENT_BTN + 1)] {
+            assert!(
+                matches(word, &[])[0].target == Target::Setting(id),
+                "{word}"
+            );
+        }
+        assert!(
+            matches("tab order", &[])
+                .iter()
+                .any(|hit| hit.label == "Tab to move")
+        );
+    }
+
+    #[test]
     fn display_results_follow_device_identity_not_tile_number() {
         let devices = [String::from("first"), String::from("second")];
         let before = matches("display 2", &devices);
@@ -176,7 +191,39 @@ unsafe extern "system" fn edit_proc(
         _ => {}
     }
     // SAFETY: forwards the native subclass message unchanged.
-    unsafe { DefSubclassProc(edit, message, wparam, lparam) }
+    let result = unsafe { DefSubclassProc(edit, message, wparam, lparam) };
+    if message == WM_PAINT {
+        cue(edit);
+    }
+    result
+}
+
+/// The empty field's cue in Settings ink: the native cue banner is a fixed grey that Classic cannot read.
+fn cue(edit: HWND) {
+    // SAFETY: a scalar length query of the live edit.
+    if unsafe { GetWindowTextLengthW(edit) } != 0 {
+        return;
+    }
+    PAINT.with(|cell| {
+        let Ok(guard) = cell.try_borrow() else { return };
+        let Some(p) = guard.as_ref() else { return };
+        let mut at = RECT::default();
+        // SAFETY: the live edit, its own DC (released below) and a local rectangle.
+        unsafe {
+            SendMessageW(
+                edit,
+                EM_GETRECT,
+                None,
+                Some(LPARAM(&mut at as *mut RECT as isize)),
+            );
+            let dc = GetDC(Some(edit));
+            let previous = SelectObject(dc, p.font.into());
+            SetBkMode(dc, TRANSPARENT);
+            write(dc, "Search settings", at, p.pal.text, DT_LEFT | DT_NOPREFIX);
+            SelectObject(dc, previous);
+            ReleaseDC(Some(edit), dc);
+        }
+    });
 }
 
 #[derive(PartialEq, Eq)]
@@ -279,7 +326,16 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     _ => "",
                 };
-                add(Target::Setting(row.id), row.title, aliases);
+                // The hook buttons all read "Add hook": the agent's name (the caption) tells them apart.
+                if matches!(row.id, AGENT_BTN..=221 | ASK_BTN) {
+                    add(
+                        Target::Setting(row.id),
+                        &format!("{} hook", row.caption),
+                        aliases,
+                    );
+                } else {
+                    add(Target::Setting(row.id), row.title, aliases);
+                }
             }
             if page.route == 0 && index == DISPLAYS_CARD {
                 for (index, device) in devices.iter().enumerate() {
@@ -339,16 +395,10 @@ impl SettingsWindow {
             ES_AUTOHSCROLL as u32 | WS_GROUP.0,
             WINDOW_EX_STYLE(0),
         )?;
-        // SAFETY: our new edit owns the subclass and copies the static cue synchronously.
+        // SAFETY: our new edit owns the subclass.
         unsafe {
             SetWindowSubclass(self.search.edit, Some(edit_proc), 1, 0).ok()?;
             SendMessageW(self.search.edit, EM_SETLIMITTEXT, Some(WPARAM(LIMIT)), None);
-            SendMessageW(
-                self.search.edit,
-                EM_SETCUEBANNER,
-                Some(WPARAM(1)),
-                Some(LPARAM(w!("Search settings").as_ptr() as isize)),
-            );
         }
         Ok(())
     }

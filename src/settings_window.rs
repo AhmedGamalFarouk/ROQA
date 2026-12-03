@@ -77,7 +77,7 @@ const PMOON: usize = 118;
 const CAPTION: usize = 119;
 const MONITOR: usize = 120;
 /// The "Displays" card (index in page 0): one switch row per display.
-const DISPLAYS_CARD: usize = 2;
+const DISPLAYS_CARD: usize = 1;
 /// One checkbox per dock button (`dock::Button::ALL` order).
 const DBTN: usize = 130;
 /// One checkbox per notch tab (`Tab::ALL` order), then the mascot eyes and the privacy dots.
@@ -156,6 +156,8 @@ const SHOW: usize = 231;
 const SIDE: usize = 98;
 /// The compact layout's category picker, and the local tabs (one radio button per page, `TABBTN + page`).
 const NAV: usize = 97;
+/// The local tabs' drop-down for a strip too wide for the window.
+const TABPICK: usize = 99;
 const TABBTN: usize = 330;
 const OK: usize = 1;
 /// `SS_NOTIFY`: the footer message takes clicks, so scrolled rows cannot be hit under it.
@@ -201,6 +203,8 @@ pub struct SettingsWindow {
     viewport: HWND,
     contents: Vec<HWND>,
     tabs: Vec<HWND>,
+    /// The local tabs as a drop-down, shown in their place when the strip does not fit the width.
+    pick: HWND,
     status: HWND,
     close: HWND,
     items: Vec<Item>,
@@ -640,6 +644,7 @@ impl SettingsWindow {
             viewport: none,
             contents: Vec::new(),
             tabs: Vec::new(),
+            pick: none,
             status: none,
             close: none,
             items: Vec::new(),
@@ -773,10 +778,9 @@ Other hooks stay. A copy of the file is kept.",
                 _ => Err("The file changed. Try again.".to_owned()),
             };
             match result {
-                Ok(()) if spec.id == "codex" && add => self.notify(
-                    "Added. Trust it once in Codex with /hooks.",
-                    MB_ICONINFORMATION,
-                ),
+                Ok(()) if spec.id == "codex" && add => {
+                    self.notify("Added. Trust it in Codex: /hooks.", MB_ICONINFORMATION)
+                }
                 Ok(()) => {}
                 Err(message) => self.notify(&message, MB_ICONWARNING),
             }
@@ -814,10 +818,7 @@ Other hooks stay. A copy of the file is kept.",
         if !problems.is_empty() {
             self.notify(&problems.join("\n"), MB_ICONWARNING);
         } else if todo.iter().any(|spec| spec.id == "codex") {
-            self.notify(
-                "Added. Trust it once in Codex with /hooks.",
-                MB_ICONINFORMATION,
-            );
+            self.notify("Added. Trust it in Codex: /hooks.", MB_ICONINFORMATION);
         }
         self.refresh_agents();
     }
@@ -862,9 +863,28 @@ Other hooks stay. A copy of the file is kept.",
         }
         select(pins, Some(clamp_selection(selected as isize, names.len())));
         // Nothing to reorder until something is pinned.
-        for id in [PIN, EARLIER, LATER] {
-            // SAFETY: our own live child controls.
-            let _ = unsafe { EnableWindow(self.h(id), !names.is_empty()) };
+        // SAFETY: our own live child control.
+        let _ = unsafe { EnableWindow(pins, !names.is_empty()) };
+        self.pin_buttons();
+    }
+    /// Each move button is on only when the chosen pin can go that way (none, with no pins).
+    fn pin_buttons(&self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        let pins = self.h(PIN);
+        // SAFETY: scalar queries and enables on our own live controls.
+        unsafe {
+            let count = SendMessageW(pins, CB_GETCOUNT, None, None).0.max(0) as usize;
+            let at = chosen_row(pins).filter(|_| IsWindowEnabled(pins).as_bool());
+            for (id, on) in [
+                (EARLIER, at.is_some_and(|row| row > 0)),
+                (LATER, at.is_some_and(|row| row + 1 < count)),
+            ] {
+                let _ = EnableWindow(self.h(id), on);
+                // A button that just went off cannot keep the focus.
+                if !on && GetFocus() == self.h(id) {
+                    let _ = SetFocus(Some(pins));
+                }
+            }
         }
     }
     /// The pin combo's current row (0 when none), so a refresh keeps the user's place.
@@ -883,6 +903,7 @@ Other hooks stay. A copy of the file is kept.",
             pins,
             Some(clamp_selection(row as isize, count.max(0) as usize)),
         );
+        self.pin_buttons();
     }
     pub fn take_move(&mut self) -> Option<(usize, bool)> {
         self.move_pin.take()
@@ -1183,6 +1204,22 @@ Other hooks stay. A copy of the file is kept.",
             };
             self.tabs.push(tab);
         }
+        self.pick = control(
+            window,
+            w!("ComboBox"),
+            "",
+            TABPICK,
+            CBS_DROPDOWNLIST as u32
+                | CBS_OWNERDRAWFIXED as u32
+                | CBS_HASSTRINGS as u32
+                | WS_VSCROLL.0
+                | WS_GROUP.0,
+            flat,
+        )?;
+        // SAFETY: owned native control, subclass lasts exactly as long as the HWND.
+        unsafe {
+            let _ = SetWindowSubclass(self.pick, Some(combo_proc), 1, 0);
+        }
         self.viewport = view::viewport(window)?;
         self.search.body = view::page(self.viewport)?;
         for _ in PAGES {
@@ -1319,6 +1356,16 @@ Other hooks stay. A copy of the file is kept.",
                 );
                 let _ = ShowWindow(tab, if here { SW_SHOWNA } else { SW_HIDE });
             }
+            SendMessageW(self.pick, CB_RESETCONTENT, None, None);
+            for index in tabbed.clone().filter(|_| tabbed.len() > 1) {
+                add_row(self.pick, PAGES[index].name);
+            }
+            SendMessageW(
+                self.pick,
+                CB_SETCURSEL,
+                Some(WPARAM(self.page.saturating_sub(tabbed.start))),
+                None,
+            );
             for (index, &content) in self.contents.iter().enumerate() {
                 let command = if !searching && index == self.page {
                     SW_SHOWNA
@@ -1567,6 +1614,20 @@ Other hooks stay. A copy of the file is kept.",
         Ok(())
     }
 
+    /// Every setting back to its default, applied like any change. The notch page order is not a control, so it
+    /// is set here too; the pins are not settings and stay.
+    fn reset(&mut self) -> Result<()> {
+        self.show(&Settings::default());
+        self.commit()?;
+        let order = Settings::default().page_order;
+        if self.current.page_order != order {
+            self.current.page_order = order;
+            self.change = Some(self.current.clone());
+            self.refresh_page_order()?;
+        }
+        Ok(())
+    }
+
     /// The footer's line; empty gives its resting words.
     pub fn say(&self, status: &str) -> Result<()> {
         set_text(
@@ -1618,6 +1679,7 @@ Other hooks stay. A copy of the file is kept.",
             unsafe { SendMessageW(h, CB_GETDROPPEDSTATE, None, None).0 != 0 }
         };
         dropped(self.nav)
+            || dropped(self.pick)
             || self
                 .items
                 .iter()
@@ -1674,6 +1736,10 @@ Other hooks stay. A copy of the file is kept.",
                     (NAV, _) if notification == CBN_SELCHANGE => {
                         self.show_route(chosen_row(self.nav).unwrap_or(0))?;
                     }
+                    (TABPICK, _) if notification == CBN_SELCHANGE => {
+                        let first = pages_of(self.route).start;
+                        self.show_page(first + chosen_row(self.pick).unwrap_or(0))?;
+                    }
                     (TABBTN..=0x1ff, _) if notification == BN_CLICKED => {
                         self.show_page(id - TABBTN)?;
                     }
@@ -1713,9 +1779,7 @@ Other hooks stay. A copy of the file is kept.",
                     (START, _) if notification == BN_CLICKED => {
                         match parse_timer(&text(self.h(TIMER), 8)) {
                             Some(seconds) => self.start = Some(seconds),
-                            None => self.say(
-                                "Enter minutes, m:ss or h:mm:ss, from 1 second to 24 hours.",
-                            )?,
+                            None => self.say("Use 1 second to 24 hours.")?,
                         }
                     }
                     (RESET, _) if notification == BN_CLICKED => {
@@ -1724,13 +1788,12 @@ Other hooks stay. A copy of the file is kept.",
                             MessageBoxW(
                                 Some(self.window),
                                 w!("Restore ROQA settings to their defaults?"),
-                                w!("Reset to defaults"),
+                                w!("Reset settings"),
                                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
                             )
                         };
                         if answer == IDYES {
-                            self.show(&Settings::default());
-                            self.commit()?;
+                            self.reset()?;
                         }
                     }
                     (CLOSE, _) => {
@@ -1740,6 +1803,7 @@ Other hooks stay. A copy of the file is kept.",
                     }
                     (OK, _) => self.commit()?,
                     (_, Some(Kind::Check)) if notification == BN_CLICKED => self.commit()?,
+                    (PIN, _) if notification == CBN_SELCHANGE => self.pin_buttons(),
                     (_, Some(Kind::Combo(_))) if notification == CBN_SELCHANGE => self.commit()?,
                     (_, Some(Kind::Edit(_))) if notification == EN_KILLFOCUS => self.commit()?,
                     _ => {}
@@ -1801,7 +1865,11 @@ Other hooks stay. A copy of the file is kept.",
             .items
             .iter()
             .flat_map(|i| [(i.h, field(i)), (i.label, false), (i.cap, false)])
-            .chain([(self.nav, true), (self.search.edit, true)])
+            .chain([
+                (self.nav, true),
+                (self.pick, true),
+                (self.search.edit, true),
+            ])
             .chain(
                 [self.side, self.status, self.close]
                     .into_iter()
@@ -1956,23 +2024,41 @@ Other hooks stay. A copy of the file is kept.",
             // The local tabs, side by side: the text and 28 DIPs of padding, 12 more for the selected dot.
             let dc = GetDC(Some(self.window));
             SelectObject(dc, handle.into());
-            let mut x = frame.tabs.left;
-            for index in tabs.filter(|_| frame.tabs.bottom > frame.tabs.top) {
-                let mut words: Vec<u16> = PAGES[index].name.encode_utf16().collect();
-                let mut measured = RECT::default();
-                DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE);
-                let wide = measured.right + px(40);
-                put(
-                    self.tabs[index],
-                    RECT {
-                        left: x,
-                        right: x + wide,
-                        ..frame.tabs
-                    },
-                )?;
-                x += wide + px(6);
-            }
+            let strip = frame.tabs.bottom > frame.tabs.top;
+            let widths: Vec<i32> = tabs
+                .clone()
+                .filter(|_| strip)
+                .map(|index| {
+                    let mut words: Vec<u16> = PAGES[index].name.encode_utf16().collect();
+                    let mut measured = RECT::default();
+                    DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE);
+                    measured.right + px(40)
+                })
+                .collect();
             ReleaseDC(Some(self.window), dc);
+            // A strip wider than the window becomes one drop-down, so no page is ever out of reach.
+            let gaps = px(6) * widths.len().saturating_sub(1) as i32;
+            let fits = widths.iter().sum::<i32>() + gaps <= frame.tabs.right - frame.tabs.left;
+            let mut x = frame.tabs.left;
+            for (index, wide) in tabs.zip(widths) {
+                show(self.tabs[index], fits);
+                if fits {
+                    put(
+                        self.tabs[index],
+                        RECT {
+                            left: x,
+                            right: x + wide,
+                            ..frame.tabs
+                        },
+                    )?;
+                    x += wide + px(6);
+                }
+            }
+            show(self.pick, strip && !fits);
+            if strip && !fits {
+                place::size_combo(self.pick, frame.tabs.bottom - frame.tabs.top, px(36));
+                put(self.pick, frame.tabs)?;
+            }
             put(self.viewport, frame.viewport)?;
             put(
                 self.search.edit,
@@ -2106,7 +2192,7 @@ fn footer_status(
 ) -> Option<&'static str> {
     if invalid_shift {
         // The box already shows the value that was kept, so the message explains the change.
-        Some("A shift is whole minutes from -30 to 30; the nearest is kept.")
+        Some("Use whole minutes, -30 to 30.")
     } else if !kept_a_kind {
         Some("Keep the dock or the notch on.")
     } else if monitor_kept {
@@ -2239,7 +2325,7 @@ mod tests {
         );
         assert_eq!(
             footer_status(true, false, false, true),
-            Some("A shift is whole minutes from -30 to 30; the nearest is kept.")
+            Some("Use whole minutes, -30 to 30.")
         );
     }
 }

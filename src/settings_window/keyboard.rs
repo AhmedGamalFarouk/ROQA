@@ -203,6 +203,7 @@ impl SettingsWindow {
         let controls = self.items.iter().map(|i| i.h).chain([
             self.side,
             self.nav,
+            self.pick,
             self.search.edit,
             self.close,
         ]);

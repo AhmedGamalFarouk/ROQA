@@ -210,7 +210,7 @@ fn is_push(h: HWND) -> bool {
 }
 
 /// A push button as a capsule: the few starting actions are solid accent with dark ink, the rest a quiet fill;
-/// lighter under the pointer, an accent ring while focused, dim text when disabled.
+/// lighter under the pointer, an ink ring while focused, dim text when disabled.
 fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
     let state = note.uItemState.0;
