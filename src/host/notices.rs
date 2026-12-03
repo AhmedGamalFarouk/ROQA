@@ -166,8 +166,7 @@ impl Desktop {
             .power
             .announce(text, Instant::now(), DEVICE_NOTICE, power::Extra::Peek)
         {
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
+            self.present_notice();
         }
     }
     /// The Downloads folder watch, when the switch is on and Windows knows the folder.
@@ -660,7 +659,6 @@ fn drive_gone(letter: char, mask: u32) -> bool {
         .is_some_and(|bit| bit < 26 && mask & 1 << bit != 0)
 }
 
-#[cfg(test)]
 /// The arrival line: it names the drive when its letter is known.
 fn drive_line(volume: Option<&crate::system_os::Volume>) -> String {
     match volume
@@ -672,6 +670,7 @@ fn drive_line(volume: Option<&crate::system_os::Volume>) -> String {
     }
 }
 
+#[cfg(test)]
 mod tests {
     use super::{drive_gone, drive_line};
     use crate::system_os::Volume;

@@ -11,12 +11,29 @@ struct PaintedFooter {
 }
 
 type NoticePress = (Instant, power::Extra, bool);
+/// A notice by its start and kind: what a press on its row or buttons must still meet on release.
+type Shown = (Instant, power::Extra);
 /// An Eject, Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
 type ButtonPress = (Instant, power::Extra, usize);
 
 /// A release acts only on the button it was pressed on, on the same shown notice, with the capture kept.
 fn same_button(pressed: ButtonPress, captured: bool, over: Option<ButtonPress>) -> bool {
     captured && over == Some(pressed)
+}
+
+/// The live notice, as a press may carry it: only when it is the one drawn on the last frame.
+fn painted_identity(shown: Option<Shown>, live: Option<Shown>) -> Option<Shown> {
+    live.filter(|&live| shown == Some(live))
+}
+
+/// A button-up while a volume drag is held ends the drag; no notice may take it first.
+fn ends_drag(message: u32, dragging: bool) -> bool {
+    message == WM_LBUTTONUP && dragging
+}
+
+/// A release closes a plain row only for a press that carried the painted identity, and only over the row.
+fn row_closes(pressed: Option<Shown>, painted: Option<Shown>, on: bool) -> bool {
+    on && pressed.is_some() && pressed == painted
 }
 
 impl PaintedFooter {
@@ -33,8 +50,11 @@ pub(super) struct NoticeInput {
     press: Option<Option<NoticePress>>,
     // A press on the Eject, Deny or Allow button of the shown notice; the release must meet the same one.
     button: Option<ButtonPress>,
-    // A press on a plain notice row: its release closes the row only when it began there too.
-    row: bool,
+    // A press on a plain notice row is consumed; it carries an identity only when that row was painted. Its release
+    // closes the row only while that is still the painted notice.
+    row: Option<Option<Shown>>,
+    // The notice painted on the last frame (not a footer), so a press on one never drawn is stale.
+    shown: Option<Shown>,
     stationary: Option<(i32, i32)>,
     hover_dirty: bool,
 }
@@ -47,6 +67,10 @@ impl NoticeInput {
         extra: power::Extra,
         started: Option<Instant>,
     ) {
+        // A plain row or its buttons: the notice this frame drew, so a press on one that arrived since is stale.
+        self.shown = started
+            .filter(|_| !extra.footer())
+            .map(|started| (started, extra));
         let footer = layout.map(|layout| PaintedFooter {
             layout,
             extra,
@@ -77,7 +101,7 @@ impl NoticeInput {
         self.stationary = None;
         self.press = None;
         self.button = None;
-        self.row = false;
+        self.row = None;
     }
 }
 
@@ -114,10 +138,14 @@ impl Desktop {
         if self.footer_input(notch, message) {
             return true;
         }
-        self.shot_input(notch, message);
-        if self.notice_button_input(notch, message) || self.notice_input(notch, message) {
+        // A release that ends a volume drag is the drag's, whatever notice it lands on.
+        let dragging = ends_drag(message.message, self.surfaces[notch].grip.drag);
+        if !dragging
+            && (self.notice_button_input(notch, message) || self.notice_input(notch, message))
+        {
             return true;
         }
+        self.shot_input(notch, message);
         if message.message == WM_LBUTTONUP {
             self.pages.touch();
             let surface = &mut self.surfaces[notch];
@@ -272,16 +300,31 @@ impl Desktop {
                 point(message.lParam),
             );
         let input = &mut self.surfaces[notch].notice_input;
+        let live = self
+            .power
+            .started()
+            .map(|started| (started, self.power.extra()));
+        let painted = painted_identity(input.shown, live);
         match message.message {
             WM_MOUSEMOVE => self.power.hover(on, now),
             WM_MOUSELEAVE => {
-                input.row = false;
+                input.row = None;
                 self.power.hover(false, now);
             }
-            WM_LBUTTONDOWN => input.row = on,
+            // A press on the row is the row's; it counts only if this notice was drawn.
+            WM_LBUTTONDOWN if on => {
+                input.row = Some(painted);
+                return true;
+            }
             WM_LBUTTONUP => {
-                let pressed = std::mem::take(&mut input.row);
-                if on && pressed && self.power.settled(now) && self.power.clear_plain() {
+                let Some(pressed) = input.row.take() else {
+                    return on;
+                };
+                // Its release is the row's too, wherever it lands and whatever the row became.
+                if row_closes(pressed, painted, on)
+                    && self.power.settled(now)
+                    && self.power.clear_plain()
+                {
                     if self.power.promote(now) {
                         self.present_notice();
                     } else if !self.shelf.shots.showing() {
@@ -289,7 +332,7 @@ impl Desktop {
                     }
                     self.request_notches(Repaint::Full, |_| true);
                 }
-                return on;
+                return true;
             }
             _ => {}
         }
@@ -325,6 +368,11 @@ impl Desktop {
                     return false;
                 };
                 let surface = &mut self.surfaces[notch];
+                // A button not yet drawn (a question that arrived since the last frame) is no press: consumed, never armed.
+                let live = Some((button.0, button.1));
+                if painted_identity(surface.notice_input.shown, live).is_none() {
+                    return true;
+                }
                 surface.notice_input.button = Some(button);
                 // SAFETY: captures to the owned notch during the press, including a release outside it.
                 unsafe { SetCapture(surface.window.0) };
@@ -661,6 +709,46 @@ mod tests {
             true,
             Some((now, power::Extra::Eject('E'), 0))
         ));
+    }
+
+    #[test]
+    fn a_press_meets_only_the_notice_that_was_drawn() {
+        let (now, ask) = (Instant::now(), power::Extra::Ask(7));
+        let drawn = Some((now, ask));
+        assert_eq!(painted_identity(drawn, drawn), drawn);
+        assert_eq!(painted_identity(None, drawn), None, "nothing drawn yet");
+        let arrived = Some((now + Duration::from_secs(1), ask));
+        assert_eq!(
+            painted_identity(drawn, arrived),
+            None,
+            "arrived since the last frame"
+        );
+        assert_eq!(painted_identity(drawn, None), None);
+    }
+
+    #[test]
+    fn a_release_during_a_volume_drag_belongs_to_the_drag() {
+        assert!(ends_drag(WM_LBUTTONUP, true));
+        assert!(!ends_drag(WM_LBUTTONUP, false));
+        assert!(!ends_drag(WM_MOUSEMOVE, true));
+    }
+
+    #[test]
+    fn a_plain_row_closes_only_for_the_press_it_drew() {
+        let (now, plain) = (Instant::now(), power::Extra::None);
+        let drawn = Some((now, plain));
+        assert!(row_closes(drawn, drawn, true));
+        assert!(!row_closes(drawn, drawn, false), "released off the row");
+        assert!(
+            !row_closes(None, drawn, true),
+            "the press was on an undrawn row"
+        );
+        let replaced = Some((now + Duration::from_secs(1), plain));
+        assert!(
+            !row_closes(drawn, replaced, true),
+            "a replacement in the same slot"
+        );
+        assert!(!row_closes(None, None, true));
     }
 
     #[test]
