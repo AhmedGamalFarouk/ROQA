@@ -1,0 +1,153 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dock more apps</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#2A2B30;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;color:#ECEEF2;padding:28px 32px;width:max-content;font-size:13px}
+h1{font:600 24px "Segoe UI Variable Display";margin-bottom:18px}
+.lbl{font:600 13px "Segoe UI Variable Text";margin:22px 0 8px}
+.cap{font:500 11px "Segoe UI Variable Text";color:#B9BCC4;margin-top:8px;max-width:760px;line-height:1.4}
+.row{display:flex;gap:40px;align-items:flex-end}
+.classic{--body:#000;--ink:#fff;--glyph:#DCE1E8;--sec:#9A9AA3;--acc:#FFB454;--hov:rgba(255,180,84,.22);--ph:#3A3A40;--sep:#3A3A40}
+.light{--body:#ECEEF2;--ink:#14161A;--glyph:#14161A;--sec:#5A5D66;--acc:#9A5200;--hov:rgba(154,82,0,.22);--ph:#C6CAD1;--sep:#C6CAD1}
+.surf{background:var(--body);color:var(--ink)}
+svg.g{width:20px;height:20px;fill:none;stroke:var(--glyph);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.dock{display:flex;align-items:center;height:64px;padding:0 12px;position:relative}
+.dock.float{border-radius:32px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.dock.att{border-radius:32px 32px 0 0}
+.c{height:64px;display:flex;align-items:center;justify-content:center;position:relative;flex:none}
+.b{width:44px}.s{width:56px}.sep{width:8px}.sep i{width:1.5px;height:22px;border-radius:1px;background:var(--sep)}
+.w{padding:0 10px;gap:5px;font:400 13px "Segoe UI Variable Text";font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+.app{width:40px;height:40px;border-radius:11px;background:var(--ph);display:flex;align-items:center;justify-content:center;font:600 15px "Segoe UI Variable Display";color:var(--sec)}
+.fold{display:grid;grid-template-columns:14px 14px;gap:3px;padding:4px;width:40px;height:40px;border-radius:11px;background:var(--ph)}
+.fold i{border-radius:4px;background:var(--sec);opacity:.55}
+.run{position:absolute;bottom:5px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:2px;background:var(--sec)}
+.fg{position:absolute;bottom:4px;left:50%;width:14px;height:4px;margin-left:-7px;border-radius:2px;background:var(--acc)}
+.hv{position:absolute;left:8px;right:8px;top:12px;bottom:12px;border-radius:20px;background:var(--hov)}
+.desk{width:24px}.desk i{width:4px;height:24px;border-radius:2px;background:var(--sec)}
+.ell{width:20px;height:20px;position:relative;z-index:1}
+.ell i{position:absolute;top:8.25px;width:3.5px;height:3.5px;border-radius:2px;background:var(--glyph)}
+/* menu = existing dock_menu list: panel 250, inset 6, row 34, radius 23, 8 DIP above the dock */
+.menu{width:250px;padding:6px;border-radius:23px;box-shadow:0 8px 24px rgba(0,0,0,.35);position:relative;overflow:hidden}
+.mr{height:34px;border-radius:17px;display:flex;align-items:center;padding:0 10px;gap:8px;font:400 13px "Segoe UI Variable Text";white-space:nowrap}
+.mr.h{background:var(--hov)}
+.mi{width:20px;height:20px;border-radius:6px;background:var(--ph);flex:none}
+.mi.f{display:grid;grid-template-columns:7px 7px;gap:2px;padding:2px;width:20px;height:20px;border-radius:6px;background:var(--ph)}
+.mi.f i{border-radius:2px;background:var(--sec);opacity:.6}
+.stage{position:relative;display:inline-flex;flex-direction:column;align-items:flex-start}
+.ann{font:500 10.5px "Segoe UI Variable Text";color:#14161A;background:#FFB454;border-radius:7px;padding:1px 7px;position:absolute;white-space:nowrap}
+.work{position:relative;background:#3A3B41;border-radius:18px;padding:0}
+.peek{height:17px;overflow:hidden}
+</style></head><body>
+<script>
+const P={
+ start:'<rect x="3" y="3" width="6.5" height="6.5" rx="1.5"/><rect x="10.5" y="3" width="6.5" height="6.5" rx="1.5"/><rect x="3" y="10.5" width="6.5" height="6.5" rx="1.5"/><rect x="10.5" y="10.5" width="6.5" height="6.5" rx="1.5"/>',
+ search:'<circle cx="8.5" cy="8.5" r="5.25"/><path d="M12.5 12.5l4.5 4.5"/>',
+ task:'<rect x="2.5" y="5" width="6" height="10" rx="2"/><rect x="11.5" y="5" width="6" height="10" rx="2"/>',
+ places:'<path d="M2.5 6.5a2 2 0 0 1 2-2h3.5l2 2h5.5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z"/>',
+ cloud:'<path d="M6 15.5h8.5a3.4 3.4 0 0 0 .5-6.75A4.7 4.7 0 0 0 6 9.5a3 3 0 0 0 0 6z"/>',
+ moon:'<path d="M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z"/>',
+ limits:'<path d="M4 16v-4M8 16V9M12 16V6M16 16V4"/>',
+ quick:'<path d="M3 7h14M3 13h14"/><circle cx="7" cy="7" r="1.6"/><circle cx="13" cy="13" r="1.6"/>',
+ vol:'<path d="M3.5 8h3l4-3.5v11l-4-3.5h-3z"/><path d="M13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5.5a6.3 6.3 0 0 1 0 9"/>',
+ bright:'<circle cx="10" cy="10" r="3"/><path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1 1M14.3 14.3l1 1M4.7 15.3l1-1M14.3 5.7l1-1"/>',
+ batt:'<rect x="2.5" y="6" width="13" height="8" rx="3"/><path d="M17.5 8.5v3"/>',
+ tray:'<path d="M5.5 12.5L10 8l4.5 4.5"/>',
+ cog:'<circle cx="10" cy="10" r="2.5"/><path d="M8.6 2.8h2.8l.5 2.1 1.6.9 2-.7 1.4 2.4-1.6 1.5v1.9l1.6 1.4-1.4 2.4-2-.7-1.6.9-.5 2.1H8.6l-.5-2.1-1.6-.9-2 .7-1.4-2.4 1.6-1.5V9.1L3.1 7.6l1.4-2.4 2 .7 1.6-.9z"/>',
+};
+const g=n=>`<svg class="g" viewBox="0 0 20 20">${P[n]}</svg>`;
+const B=n=>`<div class="c b">${g(n)}</div>`;
+const W=(n,t)=>`<div class="c w">${g(n)}<span>${t}</span></div>`;
+const SEP='<div class="c sep"><i></i></div>';
+const DESK='<div class="c desk"><i></i></div>';
+const NAMES=['Mail','Notes','Photos','Terminal','Music','Maps','Calendar','Paint','Code','Chat','Files','Clock'];
+const app=(i,m='')=>`<div class="c s"><div class="app">${NAMES[i][0]}</div>${m}</div>`;
+const ELL=(m='',hov=false)=>`<div class="c s">${hov?'<div class="hv"></div>':''}<div class="ell"><i style="left:2.25px"></i><i style="left:8.25px"></i><i style="left:14.25px"></i></div>${m}</div>`;
+const RUN='<div class="run"></div>',FG='<div class="fg"></div>';
+const lead=()=>B('start')+B('search')+B('task')+B('places');
+const tailFull=()=>W('cloud','29°')+B('moon')+B('limits')+B('quick')+B('vol')+B('bright')+B('batt')+B('tray')+B('cog')+DESK;
+const tailWide=()=>W('cloud','29°')+W('moon','Asr 12m')+B('moon')+B('limits')+B('quick')+B('vol')+B('bright')+B('batt')+B('tray')+B('cog')+DESK;
+function dock(theme,mode,slots,{rtl=false,tail=tailFull,width}={}){
+ let parts=[lead(),SEP,slots,SEP,tail()];
+ let inner=parts.join('');
+ const st=`${width?`width:${width}px;`:''}${rtl?'flex-direction:row-reverse;':''}`;
+ if(rtl){ // mirror whole order: reverse inner groups by wrapping
+  inner=`<div style="display:flex;flex-direction:row-reverse;align-items:center;flex:1">${lead()}${SEP}<div style="display:flex;flex-direction:row-reverse">${slots}</div><div style="flex:1"></div>${SEP}<div style="display:flex;flex-direction:row-reverse;align-items:center">${tail()}</div></div>`;
+  return `<div class="dock surf ${theme} ${mode}" style="${width?`width:${width}px`:''}">${inner}</div>`;
+ }
+ return `<div class="dock surf ${theme} ${mode}" style="${width?`width:${width}px`:''}">${lead()}${SEP}${slots}<div style="flex:1"></div>${SEP}${tail()}</div>`;
+}
+const row=(i,{h=false,fold=false,dir=false,name}={})=>`<div class="mr${h?' h':''}">${dir?g('places'):fold?'<div class="mi f"><i></i><i></i><i></i><i></i></div>':'<div class="mi"></div>'}<span>${name||NAMES[i]}</span></div>`;
+const head=(t,icon=false)=>`<div class="mr">${icon?'<div class="mi"></div>':''}<span>${t}</span></div>`;
+const menu=(theme,rows,extra='')=>`<div class="menu surf ${theme}" ${extra}>${rows}</div>`;
+const plain=(t,h=false)=>`<div class="mr${h?' h':''}"><span>${t}</span></div>`;
+const cap=t=>`<div class="cap">${t}</div>`;
+const lbl=t=>`<div class="lbl">${t}</div>`;
+// stage: menu placed above dock at x (centre of anchor cell), 8 DIP gap
+function stage(dockHtml,menuHtml,anchorX,menuW=250,dockW){
+ const left=Math.max(0,Math.min(anchorX-menuW/2,(dockW||9999)-menuW));
+ return `<div class="stage" style="width:${dockW}px"><div style="margin-left:${left}px;margin-bottom:8px">${menuHtml}</div>${dockHtml}</div>`;
+}
+const view=new URLSearchParams(location.search).get('view')||'layouts';
+let h='';
+const apps=n=>Array.from({length:n},(_,i)=>app(i,i==0?FG:i<3?RUN:'')).join('');
+if(view==='layouts'){
+ h=`<h1>Dock more apps: layouts</h1>
+ ${lbl('Normal, attached, Classic: every app fits, nothing changes')}
+ ${dock('classic','att',apps(6),{tail:tailWide,width:1180})}
+ ${cap('Six apps fit. No ellipsis, no extra width. Today\'s layout, untouched.')}
+ ${lbl('Narrow, attached, Classic: three cells fit, eight apps')}
+ ${dock('classic','att',app(0,FG)+app(1,RUN)+ELL(RUN),{width:784})}
+ ${cap('Room for three cells, eight apps. Two apps stay, the last cell becomes More apps. It carries a running dot because a clipped app runs. Same 56 DIP cell, no width added.')}
+ ${lbl('Narrow, attached, Classic: the foreground app is clipped')}
+ ${dock('classic','att',app(1,RUN)+app(2,RUN)+ELL(FG),{width:784})}
+ ${cap('The window in front belongs to a clipped app, so the ellipsis carries the Lamp foreground marker. Status never disappears with the icon.')}
+ ${lbl('One cell, attached, Classic: only More apps')}
+ ${dock('classic','att',ELL(RUN),{width:728})}
+ ${cap('The fit keeps one app cell (unchanged rule). With more than one app, that cell is More apps and every app is in its menu. With exactly one app, the app keeps the cell.')}
+ <div class="row">
+ <div>${lbl('Narrow, floating, Light')}${dock('light','float',app(0,FG)+app(1,RUN)+ELL(RUN))}${cap('Floating keeps its natural-width capsule; the ellipsis is ink #14161A, foreground marker #9A5200.')}</div>
+ </div>
+ ${lbl('Narrow, floating, Classic, RTL')}
+ ${dock('classic','float',app(0,FG)+app(1,RUN)+ELL(RUN),{rtl:true})}
+ ${cap('RTL mirrors the whole bar, as today. The ellipsis is still the last app cell in reading order, so it sits at the left end of the app lane.')}`;
+}
+if(view==='open'){
+ const d1W=784, d1=dock('classic','att',app(0,FG)+app(1,RUN)+ELL(RUN,true),{width:d1W});
+ const ellX=12+176+8+56*2+28;
+ const m1=menu('classic',head('More apps')+row(2,{h:true})+row(3)+row(4,{fold:true,name:'Work'})+row(5)+row(6)+row(7,{name:'Downloads',dir:true}));
+ h=`<h1>Dock more apps: open</h1>
+ ${lbl('Open, attached, Classic')}
+ ${stage(d1,m1,ellX,250,d1W)}
+ ${cap('Click the ellipsis: the existing dock list opens above it, anchored to that dock. Header "More apps", then the clipped items in dock order with their icons. The ellipsis keeps its hover capsule while the list is open. Click a row: the same action as clicking its dock cell. Right-click a row: that app\'s own menu.')}`;
+ const d2=dock('light','float',app(0,FG)+app(1,RUN)+ELL(RUN,true));
+ const m2=menu('light',head('Work')+row(8,{h:true})+row(9)+row(10));
+ const m2a=menu('light',head('More apps')+row(2)+row(3)+row(4,{fold:true,name:'Work',h:true})+row(5));
+ h+=`<div class="row" style="align-items:flex-end;margin-top:6px">
+  <div>${lbl('Open, floating, Light')}<div style="margin-left:150px;margin-bottom:8px">${m2a}</div>${d2}</div>
+  <div style="font:600 18px 'Segoe UI Variable Display';color:#ECEEF2;padding-bottom:120px">→</div>
+  <div>${lbl('App folder row, clicked')}<div style="margin-bottom:8px">${m2}</div>${cap('The same list relists in place to that folder\'s header and members, as the folder\'s own hover list does today. Leave or Esc closes.')}</div>
+ </div>
+ ${cap('A pinned filesystem folder row (Downloads above) opens in File Explorer. No reorder, Close all or window previews in this list.')}`;
+ // short work area
+ const m3=`<div class="menu surf classic">${head('More apps')}${row(2)}${row(3,{h:true})}${row(4)}${row(5)}<div class="peek">${row(6)}</div></div>`;
+ h+=`<div style="margin-top:6px">
+ <div>${lbl('Short work area, Classic')}
+ <div class="work" style="width:320px;height:260px;padding:6px 35px 0;display:flex;flex-direction:column;justify-content:flex-end">${m3}<div style="height:8px"></div></div>
+ ${cap('Rows that do not fit scroll, as every dock list does (wheel, 3 rows). New: the last slot shows half of the next row so more is visible. A click on a half row scrolls three rows toward it instead of choosing it.')}</div>
+ <div>${lbl('Open, floating, Classic, RTL')}
+ <div style="margin-left:399px;margin-bottom:8px">${menu('classic',head('More apps')+row(2,{h:true})+row(3)+row(4))}</div>
+ ${dock('classic','float',app(0,FG)+app(1,RUN)+ELL(RUN,true),{rtl:true,width:860})}
+ ${cap('RTL: the list anchors over the ellipsis at the left of the app lane, clamped to the work area. Row layout follows today\'s dock lists.')}</div>
+ </div>`;
+}
+if(view==='appmenu'){
+ const items=['New instance','Open file location','Close window','Keep on top','Pin to dock','Hide from dock','Add to folder'];
+ const mk=(t)=>menu(t,head('Chat',true)+items.map((x,i)=>plain(x,i==1)).join(''));
+ h=`<h1>App name at the top of its menu</h1><div class="col" style="display:flex;flex-direction:column;gap:6px">
+ <div>${lbl('Classic')}<div style="margin-bottom:8px;margin-left:187px">${mk('classic')}</div>${dock('classic','float',app(1,RUN)+app(9,FG)+app(3,RUN))}</div>
+ <div>${lbl('Light')}<div style="margin-bottom:8px;margin-left:187px">${mk('light')}</div>${dock('light','float',app(1,RUN)+app(9,FG)+app(3,RUN))}</div>
+ </div>
+ ${cap('The first row names the app with its 20 DIP icon: the existing read-only label row, the same one that heads a folder\'s list. It never highlights and does nothing on click. Rows below are unchanged here; their order is a separate council item.')}`;
+}
+document.body.innerHTML=h;
+</script></body></html>
