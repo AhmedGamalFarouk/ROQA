@@ -121,7 +121,7 @@ impl SettingsWindow {
                 return Ok(true);
             }
             if matches!(key, Some(k) if k == VK_RETURN.0 || k == VK_SPACE.0)
-                && matches!(kind, Some(Kind::Combo(_)))
+                && (matches!(kind, Some(Kind::Combo(_))) || h == self.pick)
                 && SendMessageW(h, CB_GETDROPPEDSTATE, None, None).0 == 0
             {
                 SendMessageW(h, CB_SHOWDROPDOWN, Some(WPARAM(1)), None);

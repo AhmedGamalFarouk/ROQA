@@ -1501,7 +1501,7 @@ Other hooks stay. A copy of the file is kept.",
     fn commit(&mut self) -> Result<()> {
         let mut next = self.current.clone();
         let mut off = Vec::new();
-        let mut invalid = false;
+        let mut fixed = None;
         for item in &self.items {
             let h = item.h;
             match item.kind {
@@ -1558,20 +1558,32 @@ Other hooks stay. A copy of the file is kept.",
                     }
                 }
                 Kind::Edit(_) => match item.id {
-                    SHELF => next.shelf_cap = text(h, 3).trim().parse().unwrap_or(next.shelf_cap),
+                    SHELF => match text(h, 3).trim().parse() {
+                        Ok(cap) => next.shelf_cap = cap,
+                        Err(_) => fixed = fixed.or(Some(item.id)),
+                    },
                     CITY => next.city = text(h, MAX_CITY),
                     PCFG..=191 => {
                         let slot = &mut next.pomo_cfg[item.id - PCFG];
-                        *slot = text(h, 4).trim().parse().unwrap_or(*slot);
+                        match text(h, 4).trim().parse() {
+                            Ok(value) => *slot = value,
+                            Err(_) => fixed = fixed.or(Some(item.id)),
+                        }
                     }
                     WCFG..=186 => {
                         let slot = &mut next.water_cfg[item.id - WCFG];
-                        *slot = text(h, 4).trim().parse().unwrap_or(*slot);
+                        match text(h, 4).trim().parse() {
+                            Ok(value) => *slot = value,
+                            Err(_) => fixed = fixed.or(Some(item.id)),
+                        }
                     }
                     PSHIFT..=174 => {
                         let slot = &mut next.prayer_shift[item.id - PSHIFT];
                         let (minutes, valid) = parse_shift(&text(h, 4), *slot);
-                        (*slot, invalid) = (minutes, invalid || !valid);
+                        *slot = minutes;
+                        if !valid {
+                            fixed = fixed.or(Some(item.id));
+                        }
                     }
                     DIAGNOSTICS => next.diagnostics = Some(text(h, MAX_PATH)),
                     _ => {}
@@ -1583,7 +1595,17 @@ Other hooks stay. A copy of the file is kept.",
         next.off_monitors.retain(|d| !self.devices.contains(d));
         next.off_monitors.extend(off);
         let kept_a_kind = next.dock || next.notch;
+        let asked = next.clone();
         let ranged = next.clamped();
+        // The first number box that was empty, not a number or out of range (the clamp also moves a Water end hour
+        // that is not after the start).
+        let fixed = fixed.or_else(|| {
+            [SHELF]
+                .into_iter()
+                .chain(PCFG..PCFG + 4)
+                .chain(WCFG..WCFG + 5)
+                .find(|&id| edit_number(&asked, id) != edit_number(&ranged, id))
+        });
         let mut next = ranged.clone().keep_one_monitor(&self.devices);
         if next != ranged
             && let Some(active) = self
@@ -1597,7 +1619,10 @@ Other hooks stay. A copy of the file is kept.",
         }
         self.show(&next);
         let changed = next != self.current;
-        if let Some(status) = footer_status(invalid, kept_a_kind, ranged != next, changed) {
+        if let Some(id) = fixed {
+            let (name, value) = edit_number(&ranged, id);
+            self.say(&format!("{name}: using {value}."))?;
+        } else if let Some(status) = footer_status(kept_a_kind, ranged != next, changed) {
             self.say(status)?;
         }
         if next != self.current {
@@ -2059,6 +2084,13 @@ Other hooks stay. A copy of the file is kept.",
                 place::size_combo(self.pick, frame.tabs.bottom - frame.tabs.top, px(36));
                 put(self.pick, frame.tabs)?;
             }
+            // The control that just hid must not keep the keyboard: hand it to its stand-in.
+            let focus = GetFocus();
+            match tab_handoff(strip, fits, self.tabs.contains(&focus), focus == self.pick) {
+                Some(Stop::Picker) => _ = SetFocus(Some(self.pick)),
+                Some(Stop::Tab) => _ = SetFocus(Some(self.tabs[self.page])),
+                None => {}
+            }
             put(self.viewport, frame.viewport)?;
             put(
                 self.search.edit,
@@ -2171,6 +2203,45 @@ impl Drop for SettingsWindow {
     }
 }
 
+/// Where the keyboard goes when the local tabs and their drop-down swap.
+#[derive(Debug, PartialEq)]
+enum Stop {
+    Picker,
+    Tab,
+}
+
+/// The stand-in for whichever of the tab strip and its drop-down just hid with the focus on it, if any.
+fn tab_handoff(strip: bool, fits: bool, on_tab: bool, on_picker: bool) -> Option<Stop> {
+    match (strip, fits) {
+        (true, false) if on_tab => Some(Stop::Picker),
+        (true, true) if on_picker => Some(Stop::Tab),
+        _ => None,
+    }
+}
+
+/// A number box's name and the value `settings` holds for it, for the footer line that says a typed one was changed.
+fn edit_number(settings: &Settings, id: usize) -> (String, i64) {
+    let plain = |label: &str| label.split(" (").next().unwrap_or(label).replace('&', "");
+    match id {
+        SHELF => ("Shelf size".to_owned(), settings.shelf_cap as i64),
+        PCFG..=191 => (
+            plain(crate::pomo::LABELS[id - PCFG]),
+            settings.pomo_cfg[id - PCFG].into(),
+        ),
+        WCFG..=186 => (
+            plain(crate::water::LABELS[id - WCFG]),
+            settings.water_cfg[id - WCFG].into(),
+        ),
+        _ => {
+            let who = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"][id - PSHIFT];
+            (
+                format!("{who} shift"),
+                settings.prayer_shift[id - PSHIFT].into(),
+            )
+        }
+    }
+}
+
 /// A typed prayer shift: the minutes and whether the text was valid. A number outside -30..=30 is brought to
 /// the nearest end; text that is not a whole number keeps `old`. Either way `false` makes the window say so.
 fn parse_shift(text: &str, old: i8) -> (i8, bool) {
@@ -2184,16 +2255,8 @@ fn parse_shift(text: &str, old: i8) -> (i8, bool) {
 /// The footer line after an edit, if any. `kept_a_kind` is whether the values the user asked for keep the dock or
 /// the notch on (not the clamped ones: a refused switch snaps back, so the clamped result looks unchanged),
 /// `monitor_kept` whether the last monitor was kept on, `changed` whether anything differs from before.
-fn footer_status(
-    invalid_shift: bool,
-    kept_a_kind: bool,
-    monitor_kept: bool,
-    changed: bool,
-) -> Option<&'static str> {
-    if invalid_shift {
-        // The box already shows the value that was kept, so the message explains the change.
-        Some("Use whole minutes, -30 to 30.")
-    } else if !kept_a_kind {
+fn footer_status(kept_a_kind: bool, monitor_kept: bool, changed: bool) -> Option<&'static str> {
+    if !kept_a_kind {
         Some("Keep the dock or the notch on.")
     } else if monitor_kept {
         Some("Keep at least one monitor on.")
@@ -2315,17 +2378,13 @@ mod tests {
     fn a_refused_last_switch_says_so_instead_of_applied() {
         // Asked for neither dock nor notch: refused even though the clamped result equals the current one.
         let refused = Some("Keep the dock or the notch on.");
-        assert_eq!(footer_status(false, false, false, false), refused);
-        assert_eq!(footer_status(false, false, false, true), refused);
-        assert_eq!(footer_status(false, true, false, true), Some("Applied."));
-        assert_eq!(footer_status(false, true, false, false), None);
+        assert_eq!(footer_status(false, false, false), refused);
+        assert_eq!(footer_status(false, false, true), refused);
+        assert_eq!(footer_status(true, false, true), Some("Applied."));
+        assert_eq!(footer_status(true, false, false), None);
         assert_eq!(
-            footer_status(false, true, true, true),
+            footer_status(true, true, true),
             Some("Keep at least one monitor on.")
-        );
-        assert_eq!(
-            footer_status(true, false, false, true),
-            Some("Use whole minutes, -30 to 30.")
         );
     }
 }

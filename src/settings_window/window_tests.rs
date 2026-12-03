@@ -827,3 +827,46 @@ fn local_tabs_become_a_drop_down_when_they_do_not_fit() {
     narrow.message(&pick).unwrap();
     assert_eq!(narrow.page, first + 1, "the drop-down reaches every page");
 }
+
+#[test]
+fn the_tab_strip_and_the_drop_down_hand_the_keyboard_to_each_other() {
+    // A hidden window cannot take focus, so the decision is tested on its own: resizing across the threshold.
+    assert_eq!(tab_handoff(true, false, true, false), Some(Stop::Picker));
+    assert_eq!(tab_handoff(true, true, false, true), Some(Stop::Tab));
+    assert_eq!(
+        tab_handoff(true, true, true, false),
+        None,
+        "a shown tab keeps it"
+    );
+    assert_eq!(
+        tab_handoff(true, false, false, true),
+        None,
+        "so does a shown picker"
+    );
+    assert_eq!(
+        tab_handoff(true, false, false, false),
+        None,
+        "and focus elsewhere stays"
+    );
+    assert_eq!(
+        tab_handoff(false, true, false, true),
+        None,
+        "no strip, no handoff"
+    );
+}
+
+#[test]
+fn a_corrected_number_says_which_box_and_the_value_used() {
+    let mut w = sample(1400, 900);
+    let say = |w: &mut SettingsWindow, id: usize, typed: &str| {
+        set_text(w.h(id), typed).unwrap();
+        w.commit().unwrap();
+        text(w.status, 80)
+    };
+    assert_eq!(say(&mut w, SHELF, "99"), "Shelf size: using 12.");
+    assert_eq!(say(&mut w, SHELF, "abc"), "Shelf size: using 12.");
+    assert_eq!(say(&mut w, PSHIFT + 3, "45"), "Maghrib shift: using 30.");
+    // The end hour cannot be at or before the start hour.
+    set_text(w.h(WCFG + 2), "10").unwrap();
+    assert_eq!(say(&mut w, WCFG + 3, "5"), "Active until: using 11.");
+}

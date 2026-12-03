@@ -211,12 +211,7 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Dock layout",
                 rows: &[
                     r(DOCKSTYLE, Kind::Combo(170), "Dock style", ""),
-                    r(
-                        DOCK_LEFT,
-                        C,
-                        "Icons at the start",
-                        "Instead of the middle of a full-width dock",
-                    ),
+                    r(DOCK_LEFT, C, "Icons at the start", "For a full-width dock"),
                     r(
                         DOCK_BADGES,
                         C,
@@ -447,12 +442,17 @@ pub(super) const PAGES: &[Page] = &[
                         WATER,
                         C,
                         "Water reminders",
-                        "A reminder to drink during the active hours",
+                        "Drink reminders during your active hours",
                     ),
                     r(WCFG, Kind::Edit(70), water::LABELS[0], "1 to 30"),
                     r(WCFG + 1, Kind::Edit(70), water::LABELS[1], "50 to 1000"),
                     r(WCFG + 2, Kind::Edit(70), water::LABELS[2], "Hour, 0 to 23"),
-                    r(WCFG + 3, Kind::Edit(70), water::LABELS[3], "Hour, 1 to 24"),
+                    r(
+                        WCFG + 3,
+                        Kind::Edit(70),
+                        water::LABELS[3],
+                        "Hour after the start, to 24",
+                    ),
                     r(WCFG + 4, Kind::Edit(70), water::LABELS[4], "10 to 240"),
                 ],
             },
