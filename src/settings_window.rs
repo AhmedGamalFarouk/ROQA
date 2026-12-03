@@ -233,6 +233,8 @@ pub struct SettingsWindow {
     scroll_max: i32,
     /// Carried sub-pixel remainder for fine wheel / touchpad deltas (in 120ths of a pixel).
     wheel_remainder: i32,
+    /// The footer shows a number correction: the next save's plain "Applied." must not replace it.
+    corrected: bool,
     /// What the host last got; a change is a difference from this.
     current: Settings,
     change: Option<Settings>,
@@ -665,6 +667,7 @@ impl SettingsWindow {
             scroll: 0,
             scroll_max: 0,
             wheel_remainder: 0,
+            corrected: false,
             current: current.clone(),
             change: None,
             start: None,
@@ -1325,6 +1328,7 @@ Other hooks stay. A copy of the file is kept.",
         self.last_page[self.route] = page;
         self.scroll = self.offsets[page];
         self.wheel_remainder = 0;
+        self.corrected = false;
         self.say("")?;
         self.select_route();
         self.layout()
@@ -1619,11 +1623,15 @@ Other hooks stay. A copy of the file is kept.",
         }
         self.show(&next);
         let changed = next != self.current;
+        let held = std::mem::take(&mut self.corrected);
         if let Some(id) = fixed {
-            let (name, value) = edit_number(&ranged, id);
-            self.say(&format!("{name}: using {value}."))?;
+            self.say(&correction(&asked, &ranged, id))?;
+            self.corrected = true;
         } else if let Some(status) = footer_status(kept_a_kind, ranged != next, changed) {
-            self.say(status)?;
+            // The click that took the focus off a corrected box saves again: that must not wipe its line.
+            if status != APPLIED || !held {
+                self.say(status)?;
+            }
         }
         if next != self.current {
             let restyle =
@@ -2064,6 +2072,9 @@ Other hooks stay. A copy of the file is kept.",
             // A strip wider than the window becomes one drop-down, so no page is ever out of reach.
             let gaps = px(6) * widths.len().saturating_sub(1) as i32;
             let fits = widths.iter().sum::<i32>() + gaps <= frame.tabs.right - frame.tabs.left;
+            // Read before anything hides: a hidden focused child passes the focus to its parent.
+            let focus = GetFocus();
+            let (on_tab, on_pick) = (self.tabs.contains(&focus), focus == self.pick);
             let mut x = frame.tabs.left;
             for (index, wide) in tabs.zip(widths) {
                 show(self.tabs[index], fits);
@@ -2085,8 +2096,7 @@ Other hooks stay. A copy of the file is kept.",
                 put(self.pick, frame.tabs)?;
             }
             // The control that just hid must not keep the keyboard: hand it to its stand-in.
-            let focus = GetFocus();
-            match tab_handoff(strip, fits, self.tabs.contains(&focus), focus == self.pick) {
+            match tab_handoff(strip, fits, on_tab, on_pick) {
                 Some(Stop::Picker) => _ = SetFocus(Some(self.pick)),
                 Some(Stop::Tab) => _ = SetFocus(Some(self.tabs[self.page])),
                 None => {}
@@ -2219,11 +2229,32 @@ fn tab_handoff(strip: bool, fits: bool, on_tab: bool, on_picker: bool) -> Option
     }
 }
 
+const APPLIED: &str = "Applied.";
+
+/// The footer line for a corrected number box. Fixing one Water hour can move the other: then both are named.
+fn correction(asked: &Settings, ranged: &Settings, id: usize) -> String {
+    let hours = [WCFG + 2, WCFG + 3];
+    if hours.contains(&id)
+        && hours
+            .iter()
+            .all(|&i| edit_number(asked, i) != edit_number(ranged, i))
+    {
+        return format!(
+            "Active hours: {} to {}.",
+            ranged.water_cfg[2], ranged.water_cfg[3]
+        );
+    }
+    let (name, value) = edit_number(ranged, id);
+    format!("{name}: using {value}.")
+}
+
 /// A number box's name and the value `settings` holds for it, for the footer line that says a typed one was changed.
 fn edit_number(settings: &Settings, id: usize) -> (String, i64) {
     let plain = |label: &str| label.split(" (").next().unwrap_or(label).replace('&', "");
     match id {
         SHELF => ("Shelf size".to_owned(), settings.shelf_cap as i64),
+        // The long label would break the footer's seven-word limit.
+        id if id == PCFG + 3 => ("Focus sessions".to_owned(), settings.pomo_cfg[3].into()),
         PCFG..=191 => (
             plain(crate::pomo::LABELS[id - PCFG]),
             settings.pomo_cfg[id - PCFG].into(),
@@ -2261,7 +2292,7 @@ fn footer_status(kept_a_kind: bool, monitor_kept: bool, changed: bool) -> Option
     } else if monitor_kept {
         Some("Keep at least one monitor on.")
     } else if changed {
-        Some("Applied.")
+        Some(APPLIED)
     } else {
         None
     }

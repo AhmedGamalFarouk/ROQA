@@ -830,7 +830,8 @@ fn local_tabs_become_a_drop_down_when_they_do_not_fit() {
 
 #[test]
 fn the_tab_strip_and_the_drop_down_hand_the_keyboard_to_each_other() {
-    // A hidden window cannot take focus, so the decision is tested on its own: resizing across the threshold.
+    // A hidden window cannot take focus (and a shown one would steal the owner's), so the decision is tested on
+    // its own, in both directions: `arrange` feeds it the focus read before anything hides.
     assert_eq!(tab_handoff(true, false, true, false), Some(Stop::Picker));
     assert_eq!(tab_handoff(true, true, false, true), Some(Stop::Tab));
     assert_eq!(
@@ -869,4 +870,21 @@ fn a_corrected_number_says_which_box_and_the_value_used() {
     // The end hour cannot be at or before the start hour.
     set_text(w.h(WCFG + 2), "10").unwrap();
     assert_eq!(say(&mut w, WCFG + 3, "5"), "Active until: using 11.");
+    // A start hour that drags the end with it names both, and the long Pomodoro label is cut for the footer.
+    set_text(w.h(WCFG + 3), "21").unwrap();
+    assert_eq!(say(&mut w, WCFG + 2, "99"), "Active hours: 23 to 24.");
+    assert_eq!(say(&mut w, PCFG + 3, "99"), "Focus sessions: using 12.");
+}
+
+#[test]
+fn a_switch_click_keeps_the_correction_the_leaving_edit_just_wrote() {
+    let mut w = sample(1400, 900);
+    set_text(w.h(SHELF), "99").unwrap();
+    w.commit().unwrap();
+    set_checked(w.h(WATER), !checked(w.h(WATER)));
+    w.commit().unwrap();
+    assert_eq!(text(w.status, 80), "Shelf size: using 12.", "kept once");
+    set_checked(w.h(WATER), !checked(w.h(WATER)));
+    w.commit().unwrap();
+    assert_eq!(text(w.status, 80), "Applied.", "the next save speaks again");
 }
