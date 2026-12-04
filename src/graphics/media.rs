@@ -36,7 +36,8 @@ pub(super) fn media_page(
         right: body.right - (12.0 + zone) * scale,
         bottom: body.top + (middle + half) * scale,
     };
-    let size = 15.0 + 17.0 * open;
+    // off-ladder: the pill clock grows from the title size to 32 as the panel opens.
+    let size = TITLE + 17.0 * open;
     let clock = Font {
         // Text optical size for the small pill clock, Display once it is large.
         family: if size < 20.0 { TEXT_FONT } else { DISPLAY_FONT },
@@ -58,7 +59,7 @@ pub(super) fn media_page(
     }
     let font = Font {
         family: TEXT_FONT,
-        size: 13.0 * scale,
+        size: LABEL * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -75,7 +76,7 @@ pub(super) fn media_page(
             context,
             scene.hijri,
             &Font {
-                size: 11.0 * scale,
+                size: CAPTION * scale,
                 ..font
             },
             row(100.0 - 6.0 * (1.0 - date), 9.0),
@@ -88,7 +89,7 @@ pub(super) fn media_page(
         context,
         "Media",
         &Font {
-            size: 13.0 * scale,
+            size: LABEL * scale,
             weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
             ..font
@@ -123,7 +124,7 @@ pub(super) fn media_page(
         return Ok(());
     };
     let font = Font {
-        size: 11.0 * scale,
+        size: CAPTION * scale,
         ..font
     };
     if wash > 0.0 {
@@ -328,7 +329,7 @@ fn player_chips<'a>(
                 alpha: reveal,
                 font: Font {
                     family: TEXT_FONT,
-                    size: 11.0 * scale,
+                    size: CAPTION * scale,
                     weight: DWRITE_FONT_WEIGHT_NORMAL,
                     designator: 1.0,
                     align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -343,7 +344,7 @@ fn player_chips<'a>(
 fn media_clock(open: f32, scale: f32) -> Font {
     Font {
         family: TEXT_FONT,
-        size: (15.0 - 3.0 * open) * scale,
+        size: (TITLE - (TITLE - BODY) * open) * scale,
         weight: if open < 0.5 {
             DWRITE_FONT_WEIGHT_BOLD
         } else {
@@ -465,7 +466,7 @@ fn media_plan<'a>(
         },
         Line {
             text: track.artist.as_str().into(),
-            font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
+            font: font(BODY, DWRITE_FONT_WEIGHT_NORMAL),
             rect: row(
                 // The artist lane ends before the visualizer slot (312).
                 (title.0, (body.left + 304.0 * scale).max(title.0)),
@@ -480,7 +481,7 @@ fn media_plan<'a>(
                 .map_or_else(String::new, |p| p.times()[0].clone())
                 .into(),
             // One line travels: the pill's elapsed time becomes the left label of the seek track.
-            font: font(at(12.0, 11.0), DWRITE_FONT_WEIGHT_NORMAL),
+            font: font(at(BODY, CAPTION), DWRITE_FONT_WEIGHT_NORMAL),
             rect: {
                 let (from, y, width, height) = layout::MEDIA_TIMES[0];
                 let pill_right = title.1.max(pill_text);
@@ -550,7 +551,7 @@ fn progress_row(
         text: played.times()[1].clone().into(),
         font: Font {
             family: TEXT_FONT,
-            size: 11.0 * scale,
+            size: CAPTION * scale,
             weight: DWRITE_FONT_WEIGHT_NORMAL,
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_TRAILING,

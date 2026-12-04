@@ -29,7 +29,7 @@ pub(super) fn paint(
     };
     let font = |weight, align| Font {
         family: TEXT_FONT,
-        size: 13.0 * scale,
+        size: LABEL * scale,
         weight,
         designator: 1.0,
         align,
@@ -168,7 +168,7 @@ pub(super) fn refresh(
         text,
         &Font {
             family: TEXT_FONT,
-            size: 13.0 * scale,
+            size: LABEL * scale,
             weight: DWRITE_FONT_WEIGHT_MEDIUM,
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,

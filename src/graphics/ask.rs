@@ -16,7 +16,7 @@ pub fn ask_fits_at(text: &str, dpi: u32, spare: f32) -> bool {
     let width = (layout::notice_button(false, dpi, 1).x - slot.x) as f32 - 6.0 * scale - spare;
     let font = Font {
         family: TEXT_FONT,
-        size: 11.0 * scale,
+        size: CAPTION * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -51,7 +51,7 @@ pub(super) fn wrapped(text: &str, width: f32, fits: impl Fn(&str) -> bool) -> [S
 
 /// `text` on at most two lines, `fits` telling whether a string is one line wide: the first line breaks after a space
 /// when it has one, and a text too long for two keeps its start and its end around an ellipsis in the middle.
-pub(super) fn two_lines(text: &str, fits: impl Fn(&str) -> bool) -> [String; 2] {
+fn two_lines(text: &str, fits: impl Fn(&str) -> bool) -> [String; 2] {
     let chars: Vec<char> = text.chars().collect();
     let wrap = |chars: &[char]| {
         let (mut low, mut high) = (0, chars.len());

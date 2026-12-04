@@ -320,6 +320,15 @@ pub struct ShelfSlot<'a> {
 const ICON_LIFT_DIPS: f32 = 5.0;
 const TEXT_FONT: PCWSTR = w!("Segoe UI Variable Text");
 const DISPLAY_FONT: PCWSTR = w!("Segoe UI Variable Display");
+// The type ladder (cook/brand/BRAND.md): no size outside it. Heroes fit fixed tiles.
+const CAPTION: f32 = 10.5;
+const BODY: f32 = 12.0;
+const LABEL: f32 = 13.0;
+const TITLE: f32 = 15.0;
+const HERO_S: f32 = 22.0;
+const HERO_M: f32 = 24.0;
+const TIMER: f32 = 30.0;
+const HERO_L: f32 = 34.0;
 /// The time's digits lead; "pm" and similar designators sit smaller beside them.
 const TIME_DESIGNATOR: f32 = 0.72;
 
@@ -328,7 +337,7 @@ pub fn dock_label_width(label: &str, dpi: u32) -> Result<i32> {
     let scale = dpi as f32 / 96.0;
     let font = Font {
         family: TEXT_FONT,
-        size: 13.0 * scale,
+        size: LABEL * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -561,7 +570,7 @@ impl Canvas {
             )?;
             let font = Font {
                 family: TEXT_FONT,
-                size: 13.0 * scale,
+                size: LABEL * scale,
                 weight: DWRITE_FONT_WEIGHT_NORMAL,
                 designator: 1.0,
                 align: DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1136,7 +1145,7 @@ fn timer_text(
     let top = body.top + slot.y as f32;
     let font = Font {
         family: TEXT_FONT,
-        size: 12.0 * scale,
+        size: BODY * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -1191,7 +1200,7 @@ fn notice_text(
     let ask = layout::notice_ask();
     let font = Font {
         family: TEXT_FONT,
-        size: if ask { 11.0 } else { 12.0 } * scale,
+        size: if ask { CAPTION } else { BODY } * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -1277,7 +1286,7 @@ fn notice_text(
             context.FillRoundedRectangle(&rounded(cell, (cell.bottom - cell.top) / 2.0), &fill);
         }
         let label = Font {
-            size: 11.0 * scale,
+            size: CAPTION * scale,
             ..font
         };
         draw_text(

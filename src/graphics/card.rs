@@ -84,14 +84,14 @@ pub(super) fn draw(
             draw_text(
                 context,
                 label,
-                &font(DISPLAY_FONT, 15.0 * scale, bold, leading),
+                &font(DISPLAY_FONT, TITLE * scale, bold, leading),
                 line,
                 ink(1.0),
             )?;
             draw_text(
                 context,
                 value,
-                &font(TEXT_FONT, 12.0 * scale, normal, trailing),
+                &font(TEXT_FONT, BODY * scale, normal, trailing),
                 line,
                 ink(SECONDARY),
             )?;
@@ -101,7 +101,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 label,
-                &font(TEXT_FONT, 12.0 * scale, normal, leading),
+                &font(TEXT_FONT, BODY * scale, normal, leading),
                 line,
                 ink(SECONDARY),
             )?;
@@ -133,7 +133,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 place,
-                &font(TEXT_FONT, 13.0 * scale, bold, trailing),
+                &font(TEXT_FONT, LABEL * scale, bold, trailing),
                 side_box,
                 ink(1.0),
             )?;
@@ -141,7 +141,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 sky,
-                &font(TEXT_FONT, 11.5 * scale, normal, trailing),
+                &font(TEXT_FONT, CAPTION * scale, normal, trailing),
                 sky_box,
                 ink(SECONDARY),
             )?;
@@ -168,7 +168,7 @@ pub(super) fn draw(
                 draw_text(
                     context,
                     time,
-                    &font(TEXT_FONT, 10.5 * scale, medium, centre),
+                    &font(TEXT_FONT, CAPTION * scale, medium, centre),
                     at(4.0, 14.0),
                     ink(SECONDARY),
                 )?;
@@ -188,7 +188,7 @@ pub(super) fn draw(
                 draw_text(
                     context,
                     temp,
-                    &font(TEXT_FONT, 12.0 * scale, bold, centre),
+                    &font(TEXT_FONT, BODY * scale, bold, centre),
                     at(37.0, 16.0),
                     ink(1.0),
                 )?;
@@ -269,7 +269,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 text,
-                &font(DISPLAY_FONT, 22.0 * scale, bold, centre),
+                &font(DISPLAY_FONT, HERO_S * scale, bold, centre),
                 line,
                 ink(dim),
             )?;
@@ -346,7 +346,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 label,
-                &font(TEXT_FONT, 13.0 * scale, weight, leading),
+                &font(TEXT_FONT, LABEL * scale, weight, leading),
                 name,
                 ink(alpha),
             )?;
@@ -357,7 +357,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 value,
-                &font(TEXT_FONT, 13.0 * scale, weight, trailing),
+                &font(TEXT_FONT, LABEL * scale, weight, trailing),
                 time,
                 ink(alpha),
             )?;
@@ -403,7 +403,7 @@ pub(super) fn draw(
                 draw_text(
                     context,
                     "Today",
-                    &font(TEXT_FONT, 11.5 * scale, bold, centre),
+                    &font(TEXT_FONT, CAPTION * scale, bold, centre),
                     today,
                     ink(1.0),
                 )?;
@@ -412,7 +412,7 @@ pub(super) fn draw(
             draw_text(
                 context,
                 label,
-                &font(DISPLAY_FONT, 15.0 * scale, bold, centre),
+                &font(DISPLAY_FONT, TITLE * scale, bold, centre),
                 title,
                 ink(1.0),
             )?;
@@ -421,14 +421,14 @@ pub(super) fn draw(
             draw_text(
                 context,
                 label,
-                &font(TEXT_FONT, 12.0 * scale, normal, leading),
+                &font(TEXT_FONT, BODY * scale, normal, leading),
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
                 ink(SECONDARY),
             )?;
             draw_text(
                 context,
                 value,
-                &font(TEXT_FONT, 12.0 * scale, medium, trailing),
+                &font(TEXT_FONT, BODY * scale, medium, trailing),
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
                 ink(if percent.is_some() { 1.0 } else { SECONDARY }),
             )?;
@@ -451,14 +451,14 @@ pub(super) fn draw(
             draw_text(
                 context,
                 label,
-                &font(TEXT_FONT, 12.0 * scale, normal, leading),
+                &font(TEXT_FONT, BODY * scale, normal, leading),
                 cell,
                 ink(SECONDARY),
             )?;
             draw_text(
                 context,
                 value,
-                &font(TEXT_FONT, 12.0 * scale, medium, trailing),
+                &font(TEXT_FONT, BODY * scale, medium, trailing),
                 cell,
                 ink(1.0),
             )?;
@@ -483,7 +483,7 @@ pub(super) fn draw(
                 draw_text(
                     context,
                     label,
-                    &font(TEXT_FONT, 13.0 * scale, bold, centre),
+                    &font(TEXT_FONT, LABEL * scale, bold, centre),
                     cell,
                     with_alpha(p.ink_on_accent(), 1.0),
                 )?;
@@ -509,7 +509,7 @@ pub(super) fn draw(
                     draw_text(
                         context,
                         label,
-                        &font(TEXT_FONT, 13.0 * scale, bold, centre),
+                        &font(TEXT_FONT, LABEL * scale, bold, centre),
                         cell,
                         ink(1.0),
                     )?;
@@ -528,7 +528,7 @@ pub(super) fn draw(
             };
             faint(context, p, cell, radius, level)?;
             let ink = ink(if busy { TERTIARY } else { 1.0 });
-            let text_font = font(TEXT_FONT, 13.0 * scale, bold, leading);
+            let text_font = font(TEXT_FONT, LABEL * scale, bold, leading);
             let (side, gap) = (16.0 * scale, 8.0 * scale);
             // The glyph and the words are one group, centred.
             let left =
@@ -611,9 +611,9 @@ fn week(
 ) -> Result<()> {
     let header = text.chars().any(char::is_alphabetic);
     let (size, weight, alpha) = if header {
-        (10.5, DWRITE_FONT_WEIGHT(500), SECONDARY)
+        (CAPTION, DWRITE_FONT_WEIGHT(500), SECONDARY)
     } else {
-        (12.0, DWRITE_FONT_WEIGHT(500), 0.9) // off-ladder: day digits sit just under primary
+        (BODY, DWRITE_FONT_WEIGHT(500), 0.9) // off-ladder: day digits sit just under primary
     };
     let width = (cell.right - cell.left) / 7.0;
     for (column, day) in text.split('\t').enumerate() {
@@ -748,7 +748,7 @@ mod tests {
         use crate::dock::{Button, reading_room};
         let font = Font {
             family: windows::core::w!("Segoe UI Variable"),
-            size: 13.0,
+            size: LABEL,
             weight: DWRITE_FONT_WEIGHT_NORMAL,
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,

@@ -2,9 +2,9 @@
 //! a `tile` capsule with the newest thumbnail, the next-older one peeking behind it, and two lines.
 
 use super::{
-    DWRITE_TEXT_ALIGNMENT_LEADING, Font, ID2D1Bitmap1, ID2D1DeviceContext, IconPixels, NotchScene,
-    Palette, Result, TEXT_FONT, cached, draw_text, layout, motion, rgba, rounded, text_width,
-    upload, with_alpha,
+    BODY, CAPTION, DWRITE_TEXT_ALIGNMENT_LEADING, Font, ID2D1Bitmap1, ID2D1DeviceContext,
+    IconPixels, NotchScene, Palette, Result, TEXT_FONT, cached, draw_text, layout, motion, rgba,
+    rounded, text_width, upload, with_alpha,
 };
 use crate::{shots, theme::Rgba};
 use std::cell::RefCell;
@@ -146,7 +146,7 @@ pub fn chip(
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
-    let (big, small) = (font(12.0), font(10.5));
+    let (big, small) = (font(BODY), font(CAPTION));
     let text = text_width(&first, &big)?.max(text_width(second, &small)?) / scale;
     // 4 inset, 64 thumbnail, 10 gap, the text, 18 right pad.
     layout::set_shot_width((96.0 + text).ceil() as u16);

@@ -388,8 +388,8 @@ fn the_panel_draws_elapsed_bar_and_total_between_the_text_and_the_controls() {
     assert_eq!(
         lines(&panel)[3..],
         [
-            ("1:23", rect(148.0, 63.0, 184.0, 79.0), 11.0, SECONDARY),
-            ("-3:33", rect(348.0, 63.0, 384.0, 79.0), 11.0, SECONDARY),
+            ("1:23", rect(148.0, 63.0, 184.0, 79.0), CAPTION, SECONDARY),
+            ("-3:33", rect(348.0, 63.0, 384.0, 79.0), CAPTION, SECONDARY),
         ]
     );
     let total = &panel.lines[4].font;

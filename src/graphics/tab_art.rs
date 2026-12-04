@@ -105,7 +105,7 @@ pub(super) fn rail(
 fn rail_font(scale: f32) -> Font {
     Font {
         family: TEXT_FONT,
-        size: 10.5 * scale,
+        size: CAPTION * scale,
         weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -315,7 +315,7 @@ impl Page<'_> {
             (self.ink(SELECTED), self.ink(STRONG))
         };
         self.fill(rect, None, fill)?;
-        self.text(label, &self.font(11.0, SEMI, MIDDLE), rect, ink)
+        self.text(label, &self.font(CAPTION, SEMI, MIDDLE), rect, ink)
     }
     /// A page's one-line message, with the chip under it its state asks for: "Set city" without a place,
     /// "Refresh" to retry a read (a dim "Updating..." that ignores the pointer while one runs).
@@ -323,7 +323,7 @@ impl Page<'_> {
         use crate::weather::Action;
         self.text(
             text,
-            &self.font(12.0, NORMAL, LEAD),
+            &self.font(BODY, NORMAL, LEAD),
             self.at(layout::PAD, layout::BODY_Y, 328.0, 18.0),
             self.ink(STRONG),
         )?;
@@ -336,7 +336,7 @@ impl Page<'_> {
                 self.fill(slot, None, self.ink(RAISED))?;
                 self.text(
                     "Updating...",
-                    &self.font(11.0, SEMI, MIDDLE),
+                    &self.font(CAPTION, SEMI, MIDDLE),
                     slot,
                     self.ink(TERTIARY),
                 )?;
@@ -412,7 +412,7 @@ pub(super) fn page(
     } else {
         g.text(
             title,
-            &g.font(13.0, SEMI, LEAD),
+            &g.font(LABEL, SEMI, LEAD),
             g.slot(layout::page_title(scene.dpi)),
             g.ink(1.0),
         )?;
@@ -468,13 +468,13 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let [(wx, wy, ..), (cx, cy, cw, _), (sx, sy, sw, _)] = layout::TODAY_TILES;
     g.text(
         "Water",
-        &g.font(11.0, NORMAL, LEAD),
+        &g.font(CAPTION, NORMAL, LEAD),
         g.at(wx + 12.0, wy + 8.0, 60.0, 14.0),
         g.ink(SECONDARY),
     )?;
     g.text(
         &format!("{}/{}", today.drank, today.goal),
-        &g.display(22.0, SEMI, LEAD),
+        &g.display(HERO_S, SEMI, LEAD),
         g.at(wx + 12.0, wy + 22.0, 52.0, 28.0),
         g.ink(1.0),
     )?;
@@ -495,22 +495,22 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let (px, py, pw, ph) = layout::TODAY_PLUS;
     let plus = g.at(px, py, pw, ph);
     g.fill(plus, None, g.accent(1.0))?;
-    g.text("+1", &g.font(12.0, SEMI, MIDDLE), plus, g.on_accent())?;
+    g.text("+1", &g.font(BODY, SEMI, MIDDLE), plus, g.on_accent())?;
     g.text(
         &today.day.to_string(),
-        &g.display(30.0, SEMI, LEAD),
+        &g.display(TIMER, SEMI, LEAD),
         g.at(cx + 12.0, cy + 6.0, cw - 24.0, 36.0),
         g.ink(1.0),
     )?;
     g.text(
         &format!("{}, {}", today.weekday, today.month),
-        &g.font(11.5, NORMAL, LEAD),
+        &g.font(CAPTION, NORMAL, LEAD),
         g.at(cx + 12.0, cy + 42.0, cw - 20.0, 14.0),
         g.ink(STRONG),
     )?;
     g.text(
         &today.hijri,
-        &g.font(10.0, NORMAL, LEAD),
+        &g.font(CAPTION, NORMAL, LEAD),
         g.at(cx + 12.0, cy + 57.0, cw - 20.0, 12.0),
         g.ink(SECONDARY),
     )?;
@@ -522,7 +522,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let top = sy + 8.0 + 21.0 * row as f32;
         g.text(
             label,
-            &g.font(10.0, NORMAL, LEAD),
+            &g.font(CAPTION, NORMAL, LEAD),
             g.at(sx + 12.0, top, 40.0, 14.0),
             g.ink(SECONDARY),
         )?;
@@ -557,7 +557,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         };
         g.text(
             line,
-            &g.display(15.0, SEMI, LEAD),
+            &g.display(TITLE, SEMI, LEAD),
             g.at(layout::PAD, layout::BODY_Y, 228.0, 22.0),
             g.ink(1.0),
         )?;
@@ -576,7 +576,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             let step = 12.0 * g.scale * line as f32;
             g.text(
                 text,
-                &g.font(10.5, NORMAL, LEAD),
+                &g.font(CAPTION, NORMAL, LEAD),
                 D2D_RECT_F {
                     top: hint.top + step,
                     bottom: hint.top + step + 13.0 * g.scale,
@@ -589,7 +589,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     };
     g.text(
         &view.panel,
-        &g.display(30.0, BOLD, LEAD),
+        &g.display(TIMER, BOLD, LEAD),
         g.slot(layout::page_value(scene.dpi)),
         g.ink(if view.paused { SECONDARY } else { 1.0 }),
     )?;
@@ -601,7 +601,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if view.watch {
         return g.text(
             &view.laps,
-            &g.font(11.0, NORMAL, LEAD),
+            &g.font(CAPTION, NORMAL, LEAD),
             g.at(layout::PAD, 92.0, 328.0, 14.0),
             g.ink(SECONDARY),
         );
@@ -613,7 +613,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if word_left + 44.0 <= controls_left {
         g.text(
             if view.paused { "Paused" } else { "left" },
-            &g.font(11.0, NORMAL, LEAD),
+            &g.font(CAPTION, NORMAL, LEAD),
             g.at(word_left, 54.0, 44.0, 14.0),
             g.ink(SECONDARY),
         )?;
@@ -622,7 +622,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if view.paused {
         g.text(
             &format!("Paused at {}", view.panel),
-            &g.font(11.0, NORMAL, LEAD),
+            &g.font(CAPTION, NORMAL, LEAD),
             g.at(layout::PAD, 92.0, 200.0, 14.0),
             g.ink(SECONDARY),
         )?;
@@ -642,7 +642,7 @@ fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
         let row = g.slot(layout::remind_row(index, scene.dpi));
         let cancel = g.slot(layout::remind_cancel(index, scene.dpi));
         let time_end = row.left + 52.0 * g.scale;
-        let font = g.font(11.0, NORMAL, LEAD);
+        let font = g.font(CAPTION, NORMAL, LEAD);
         let across = D2D_RECT_F {
             right: time_end,
             ..row
@@ -727,13 +727,13 @@ fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         g.text(
             "Drop a file here.",
-            &g.font(13.0, SEMI, LEAD),
+            &g.font(LABEL, SEMI, LEAD),
             g.at(layout::PAD + 56.0, 48.0, 250.0, 20.0),
             g.ink(STRONG),
         )?;
         g.text(
             "It will wait.",
-            &g.font(11.0, NORMAL, LEAD),
+            &g.font(CAPTION, NORMAL, LEAD),
             g.at(layout::PAD + 56.0, 70.0, 250.0, 16.0),
             g.ink(SECONDARY),
         )?;
@@ -749,7 +749,12 @@ fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
         if !scene.shelf.is_empty() {
             let slot = g.slot(layout::clear_button(scene.dpi));
             g.fill(slot, None, g.ink(HOVER))?;
-            g.text("Clear", &g.font(10.5, NORMAL, MIDDLE), slot, g.ink(STRONG))?;
+            g.text(
+                "Clear",
+                &g.font(CAPTION, NORMAL, MIDDLE),
+                slot,
+                g.ink(STRONG),
+            )?;
         }
     } else {
         // The add button is always there: a quiet disc with a plus.
@@ -791,7 +796,7 @@ fn shelf_switch(g: &Page, scene: &NotchScene) -> Result<()> {
             g.fill(rect, None, g.ink(SELECTED))?;
         }
         let ink = if on { g.ink(1.0) } else { g.ink(STRONG) };
-        g.text(label, &g.font(10.5, NORMAL, MIDDLE), rect, ink)?;
+        g.text(label, &g.font(CAPTION, NORMAL, MIDDLE), rect, ink)?;
     }
     Ok(())
 }
@@ -815,13 +820,13 @@ fn copied_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let at = |dy: f32, h: f32| g.at(layout::PAD + 48.0, layout::BODY_Y + dy, 270.0, h);
         g.text(
             "Nothing copied yet.",
-            &g.font(13.0, SEMI, LEAD),
+            &g.font(LABEL, SEMI, LEAD),
             at(9.0, 18.0),
             g.ink(STRONG),
         )?;
         return g.text(
             "Copy some text. It waits here.",
-            &g.font(11.0, NORMAL, LEAD),
+            &g.font(CAPTION, NORMAL, LEAD),
             at(28.0, 16.0),
             g.ink(SECONDARY),
         );
@@ -907,19 +912,19 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     )?;
     g.text(
         &view.temp,
-        &g.display(34.0, BOLD, LEAD),
+        &g.display(HERO_L, BOLD, LEAD),
         g.at(60.0, 36.0, 108.0, 42.0),
         g.ink(1.0),
     )?;
     g.text(
         view.cond,
-        &g.font(12.0, NORMAL, LEAD),
+        &g.font(BODY, NORMAL, LEAD),
         g.at(layout::PAD, 80.0, 96.0, 16.0),
         g.ink(STRONG),
     )?;
     g.text(
         &view.range,
-        &g.font(11.0, NORMAL, LEAD),
+        &g.font(CAPTION, NORMAL, LEAD),
         g.at(110.0, 80.0, 60.0, 16.0),
         g.ink(SECONDARY),
     )?;
@@ -945,7 +950,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let x = tile_x + hour_pitch * index as f32 + shift;
         g.text(
             &cell.label,
-            &g.font(10.0, NORMAL, MIDDLE),
+            &g.font(CAPTION, NORMAL, MIDDLE),
             g.at(x, 42.0, hour_pitch, 12.0),
             g.ink(SECONDARY * hours),
         )?;
@@ -957,7 +962,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         g.text(
             &cell.temp,
-            &g.font(12.0, SEMI, MIDDLE),
+            &g.font(BODY, SEMI, MIDDLE),
             g.at(x, 73.0, hour_pitch, 14.0),
             g.ink(hours),
         )?;
@@ -966,7 +971,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if days > 0.0 && view.days.is_empty() {
         g.text(
             "Days arrive on next update",
-            &g.font(11.0, NORMAL, MIDDLE),
+            &g.font(CAPTION, NORMAL, MIDDLE),
             g.at(tile_x + shift, 58.0, TILE_W, 16.0),
             g.ink(SECONDARY * days),
         )?;
@@ -976,7 +981,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let row = |y: f32, h: f32| g.at(x, y, pitch(view.days.len()), h);
         g.text(
             cell.label,
-            &g.font(10.0, NORMAL, MIDDLE),
+            &g.font(CAPTION, NORMAL, MIDDLE),
             row(41.0, 11.0),
             g.ink(SECONDARY * days),
         )?;
@@ -988,13 +993,13 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         g.text(
             &cell.hi,
-            &g.font(12.0, SEMI, MIDDLE),
+            &g.font(BODY, SEMI, MIDDLE),
             row(68.0, 12.0),
             g.ink(days),
         )?;
         g.text(
             &cell.lo,
-            &g.font(10.5, NORMAL, MIDDLE),
+            &g.font(CAPTION, NORMAL, MIDDLE),
             row(81.0, 11.0),
             g.ink(SECONDARY * days),
         )?;
@@ -1017,13 +1022,13 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     }
     g.text(
         &view.next,
-        &g.display(24.0, BOLD, LEAD),
+        &g.display(HERO_M, BOLD, LEAD),
         g.at(layout::PAD, 28.0, 176.0, 26.0),
         g.ink(1.0),
     )?;
     g.text(
         &view.left,
-        &g.display(14.0, SEMI, LEAD),
+        &g.display(LABEL, SEMI, LEAD),
         g.at(layout::PAD, 54.0, 176.0, 18.0),
         g.ink(STRONG),
     )?;
@@ -1073,14 +1078,14 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         };
         g.text(
             row.name,
-            &g.font(9.5, NORMAL, MIDDLE),
+            &g.font(CAPTION, NORMAL, MIDDLE),
             line(3.0, 12.0),
             g.ink(alpha),
         )?;
         let weight = if row.current { SEMI } else { NORMAL };
         g.text(
             &row.time,
-            &g.font(11.0, weight, MIDDLE),
+            &g.font(CAPTION, weight, MIDDLE),
             line(13.0, 13.0),
             g.ink(if row.current { 1.0 } else { STRONG }),
         )?;
@@ -1417,7 +1422,7 @@ fn shelf_row(
         let name = if slot.more { "Next" } else { slot.name };
         let font = Font {
             family: TEXT_FONT,
-            size: 11.5 * scale,
+            size: CAPTION * scale,
             weight: DWRITE_FONT_WEIGHT_NORMAL,
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
