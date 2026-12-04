@@ -6,9 +6,11 @@ mod menus;
 mod notch_clicks;
 mod notices;
 mod preferences;
+mod rail;
 mod screen_text;
 mod settings_bridge;
 mod shots;
+mod weather_feed;
 use crate::{
     agent,
     audio::{self, Audio},
@@ -57,6 +59,7 @@ use crate::{
     window_catalog::{self, Catalog},
     window_model::{Identity, WindowKey, WindowModel},
 };
+use rail::RailFx;
 use std::{
     cell::Cell,
     mem::size_of,
@@ -72,8 +75,8 @@ use windows::Win32::{
     UI::{
         Controls::WM_MOUSELEAVE,
         Input::KeyboardAndMouse::{
-            GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-            VK_CONTROL, VK_MENU,
+            GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
+            TrackMouseEvent, VK_CONTROL, VK_MENU,
         },
         WindowsAndMessaging::*,
     },
@@ -324,70 +327,10 @@ impl Pages {
         visible.handle().then_some(layout::Rail {
             count: visible.as_slice().len(),
             active,
-            expansion: [0.0; 7],
         })
     }
     fn touch(&mut self) {
         self.last_input = Instant::now();
-    }
-}
-
-/// Dot expansion and the sliding indicator share the existing frame clock. Reduced motion lands instantly.
-#[derive(Clone, Copy)]
-struct RailFx {
-    ind: Tween,
-    pop: Tween,
-    expansion: [Tween; 7],
-    press: Tween,
-    /// The wash behind the Media page's glance line while the pointer is on it (`tabs::glance`).
-    line: Tween,
-    /// The selected tab: it stays open (glyph and name) so the rail reads as tabs, not as dots.
-    active: usize,
-}
-
-impl RailFx {
-    fn new() -> Self {
-        Self {
-            ind: Tween::rest(0.0),
-            pop: Tween::rest(1.0),
-            expansion: std::array::from_fn(|index| Tween::rest(f32::from(index == 0))),
-            press: Tween::rest(0.0),
-            line: Tween::rest(0.0),
-            active: 0,
-        }
-    }
-    fn running(&self, now: Instant) -> bool {
-        [self.ind, self.pop, self.press, self.line]
-            .iter()
-            .chain(self.expansion.iter())
-            .any(|tween| tween.running(now))
-    }
-    /// Opens the hovered dot and the selected one; the others settle, including interrupted transitions.
-    fn aim(&mut self, hover: Option<usize>) {
-        for (index, tween) in self.expansion.iter_mut().enumerate() {
-            let hovered = hover == Some(index);
-            Self::go(
-                tween,
-                if hovered || index == self.active {
-                    1.0
-                } else {
-                    0.0
-                },
-                if hovered {
-                    motion::POP_TIME
-                } else {
-                    motion::HOVER_IN_TIME
-                },
-                if hovered { motion::POP } else { motion::SETTLE },
-            );
-        }
-    }
-    fn go(tween: &mut Tween, to: f32, time: Duration, curve: motion::Curve) {
-        tween.retarget(
-            to,
-            if motion::calm() { Duration::ZERO } else { time },
-            curve,
-        );
     }
 }
 
@@ -432,6 +375,9 @@ struct Surface {
     last_notice: String,
     last_notice_extra: power::Extra,
     notice_input: notch_clicks::NoticeInput,
+    /// Notch: the Weather or Prayer recovery chip (Refresh, Set city) a press landed on, with its page; its release
+    /// counts only on the same enabled one (`notch_clicks::recovery_chip_at`).
+    recovery_press: Option<(Tab, weather::Action)>,
     page_dir: f32,
     page_fx: Tween,
     notice_fx: Tween,
@@ -550,6 +496,7 @@ impl Surface {
             last_notice: String::new(),
             last_notice_extra: power::Extra::None,
             notice_input: notch_clicks::NoticeInput::default(),
+            recovery_press: None,
             page_dir: 1.0,
             page_fx: Tween::rest(1.0),
             notice_fx: Tween::rest(0.0),
@@ -585,10 +532,10 @@ impl Surface {
             // while it leaves just turns the slide around.
             if !visible && !self.leaving {
                 (self.leaving, self.live) = (true, true);
-                self.slide.retarget(0.0, dock::SLIDE_TIME, motion::SETTLE);
+                self.slide.retarget(0.0, motion::PAGE_TIME, motion::SLIDE);
             } else if visible && self.leaving {
                 (self.leaving, self.live) = (false, true);
-                self.slide.retarget(1.0, dock::SLIDE_TIME, motion::SETTLE);
+                self.slide.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
             }
             if self.leaving || visible {
                 return;
@@ -614,8 +561,8 @@ impl Surface {
             }
         }
         if visible && matches!(self.role, Role::Dock { .. }) {
-            // The dock was painted below its window (slide 0): it rises over `SLIDE_TIME`.
-            self.slide.retarget(1.0, dock::SLIDE_TIME, motion::SETTLE);
+            // The dock was painted below its window (slide 0): it rises over `motion::PAGE_TIME`.
+            self.slide.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
             self.live = true;
         }
         if !visible {
@@ -624,10 +571,7 @@ impl Surface {
             (self.hovered, self.live, self.motion) = (false, false, Tween::rest(0.0));
             self.slide = Tween::rest(0.0);
             self.tab_hover = None;
-            let active = self.rail_fx.active;
-            self.rail_fx.expansion =
-                std::array::from_fn(|index| Tween::rest(f32::from(index == active)));
-            self.rail_fx.press = Tween::rest(0.0);
+            self.rail_fx.settle();
             match &mut self.role {
                 Role::Notch {
                     engaged,
@@ -653,7 +597,7 @@ impl Surface {
             self.live = true;
         }
     }
-    /// The pointer is on a rail dot (or left it): that dot opens.
+    /// The pointer is on a rail slot (or left it): only the wash changes.
     fn set_tab_hover(&mut self, tab: Option<usize>) {
         if tab == self.tab_hover {
             return;
@@ -674,13 +618,9 @@ impl Surface {
             self.live = true;
         }
     }
-    fn tab_rail(&self, pages: &Pages, media: bool, now: Instant) -> Option<layout::Rail> {
-        pages.rail(media).map(|mut rail| {
-            rail.expansion = self.rail_fx.expansion.map(|tween| tween.value(now));
-            rail
-        })
-    }
     fn leave(&mut self) {
+        self.recovery_press = None;
+        self.rail_fx.down = None;
         if self.hovered {
             self.hovered = false;
             if self.kind() == SurfaceKind::Dock {
@@ -838,7 +778,7 @@ impl Surface {
             _ => [0.0; audio::BARS],
         };
         self.bars = layout::meter_heights(peaks, self.dpi);
-        let rail = self.tab_rail(pages, track.is_some(), now);
+        let rail = pages.rail(track.is_some());
         let Role::Notch { shadow, area, .. } = &mut self.role else {
             return Ok(());
         };
@@ -946,6 +886,8 @@ impl Surface {
             rail: rail.map(|layout| RailScene {
                 layout,
                 tabs: visible.as_slice(),
+                hover: self.rail_fx.hover.map(|tween| tween.value(now)),
+                name: self.rail_fx.name.map(|tween| tween.value(now)),
                 ind: self.rail_fx.ind.value(now),
                 pop: self.rail_fx.pop.value(now),
                 press: self.rail_fx.press.value(now),
@@ -1171,14 +1113,22 @@ impl Surface {
             slide,
         })
     }
-    /// The slot or button under the pointer.
+    /// The slot or button under the pointer; none off the bar (a captured release reports places far off it).
     fn dock_hit(&self, lparam: LPARAM, slots: usize) -> Option<Hit> {
-        let x = i32::from((lparam.0 & 0xffff) as u16 as i16);
-        dock::hit_at(self.dock_buttons, x, self.bounds.width, self.dpi, slots)
+        let (x, y) = point(lparam);
+        dock::in_bar((x, y), (self.bounds.width, self.bounds.height))
+            .then(|| dock::hit_at(self.dock_buttons, x, self.bounds.width, self.dpi, slots))
+            .flatten()
     }
-    /// The item a drag at window x lands on, and whether x is on that slot's middle (a folder drop).
-    fn drop_at(&self, x: i32, items: usize, slots: usize) -> Option<(usize, bool)> {
+    /// The item a drag at window point `(x, y)` lands on, and whether x is on that slot's middle (a folder drop).
+    /// Off the app lane there is no drop (`dock::in_lane`).
+    fn drop_at(&self, at: (i32, i32), items: usize, slots: usize) -> Option<(usize, bool)> {
         let (buttons, width, dpi) = (self.dock_buttons, self.bounds.width, self.dpi);
+        let size = (width, self.bounds.height);
+        let x = at.0;
+        if !dock::in_lane(buttons, at, size, dpi) {
+            return None;
+        }
         let slot = dock::drop_index(buttons, x, width, dpi, slots, items)?;
         let (left, cell) = dock::span(buttons, width, dpi, Hit::Slot(slot));
         Some((slot, dock::folder_drop(x - left, cell, dpi)))
@@ -1214,7 +1164,7 @@ fn take_foreground(notch: HWND) -> bool {
     // SAFETY: scalar foreground request for our own live notch HWND; never forced.
     unsafe { SetForegroundWindow(notch).as_bool() || GetForegroundWindow() == notch }
 }
-/// The notch volume bar eases to a new level over this long.
+/// The notch volume bar eases to a new level over this long: it tracks the wheel, so it is not a brand transition.
 const VOLUME_EASE: Duration = Duration::from_millis(120);
 /// After a swipe skips a track, further sideways wheel movement is ignored this long.
 const SWIPE_PAUSE: Duration = Duration::from_millis(600);
@@ -1308,6 +1258,8 @@ const MK_LBUTTON: usize = 0x0001;
 /// enough to be a reorder (`dock::drag_started`) rather than a click.
 struct Drag {
     from: usize,
+    /// The dock and app the press lifted: a refresh that moves another app into `from` cancels the drag.
+    origin: dock::Press,
     x: i32,
     active: bool,
     /// Pointer x now, the slot the gap eases to (held on a slot's middle, a folder drop), and that middle slot.
@@ -1316,11 +1268,25 @@ struct Drag {
     group: Option<usize>,
 }
 
-/// Ends a dock drag, releasing the pointer capture its press took; no drag leaves any capture alone.
+impl Drag {
+    /// Whether `window` is the dock the drag began on and `items` still hold its app in the dragged slot.
+    fn holds(&self, window: HWND, items: &[dock::DockItem]) -> bool {
+        self.origin
+            .matches(window.0 as usize, Some(Hit::Slot(self.from)), items)
+    }
+}
+
+/// Ends a dock drag, releasing the pointer capture its press took while its dock still holds it; no drag leaves
+/// any capture alone.
 fn take_drag(drag: &mut Option<Drag>) -> Option<Drag> {
     let drag = drag.take()?;
-    // SAFETY: releases this thread's own pointer capture; harmless if it is already gone.
-    let _ = unsafe { ReleaseCapture() };
+    let dock = HWND(drag.origin.window() as *mut _);
+    // SAFETY: scalar capture query, then releases this thread's own capture only if it is this dock's.
+    unsafe {
+        if GetCapture() == dock {
+            let _ = ReleaseCapture();
+        }
+    }
     Some(drag)
 }
 
@@ -1509,6 +1475,10 @@ struct Desktop {
     pending_popup: Option<(crate::anchored::Owner, Instant)>,
     /// The dock button whose press just closed its own popup: its release ends that click (`swallow_release`).
     swallow_up: Option<(HWND, Button)>,
+    /// The left press on a dock that a click needs its release to match (`dock::Press`).
+    press: Option<dock::Press>,
+    /// Which widget tiles show, built once per wake or message (`visible_dock_widgets`; it builds the Timer chip).
+    shown_widgets: std::cell::Cell<Option<[bool; 6]>>,
     /// Wheel movement left over after the last whole notch, one per control (`edge::Wheel`).
     wheel: [i32; 3],
     /// Sideways wheel movement kept toward a track skip, and when the next skip is allowed (one skip per swipe).
@@ -1537,7 +1507,7 @@ struct Desktop {
     /// The registered global shortcuts and the dock's hidden-by-shortcut state (this run only).
     hotkeys: hotkeys::Hotkeys,
     /// The hour whose coming rain the notch already announced (`weather::rain_soon`), so it says it once.
-    rain_told: Option<u8>,
+    rain_told: Option<u64>,
     dock_away: bool,
     /// When the next water reminder is due; `None` until `refresh_water` computes it.
     water_due: Option<Instant>,
@@ -1712,6 +1682,8 @@ impl Desktop {
             native_popup: Default::default(),
             pending_popup: None,
             swallow_up: None,
+            press: None,
+            shown_widgets: Default::default(),
             wheel: [0; 3],
             swipe: 0,
             swipe_until: Instant::now(),
@@ -2001,6 +1973,8 @@ impl Desktop {
         if self.timers.take_done(now) {
             self.timers
                 .write_to(&mut self.store, &mut self.pending, now);
+            self.shown_widgets.take(); // the chip may be gone
+            self.end_timer_card(); // the soonest, which the card shows, is what ran out
             self.complete_timer();
             if self.timers.take_pomo_done() {
                 // The next phase follows by itself; Start or pause stops the round.
@@ -2071,78 +2045,12 @@ impl Desktop {
         }
         self.request_notches(Repaint::Full, |_| true);
     }
-    /// Weather (features W1): takes a finished worker's answer, starts a job when `Feed::wants` says so and
-    /// keeps the page text current. It sets no deadline of its own: the minute clock's wake runs it, so a due
-    /// refresh lands within a minute, and a switched-off tab costs nothing but this early return.
-    #[inline(never)]
-    fn refresh_weather(&mut self) {
-        let now = Instant::now();
-        while let Some((id, outcome)) = self.weather_io.poll() {
-            if self.weather.finish(id, outcome, now) {
-                self.store.place = self.weather.place.clone();
-                self.store.report = self.weather.report.clone();
-                self.pending.mark(now);
-            }
-        }
-        self.weather.expire(now);
-        let (on, prayer) = (
-            self.pages.tabs.on(Tab::Weather) || self.visible_dock_widgets()[0],
-            self.pages.tabs.on(Tab::Prayer) || self.visible_dock_widgets()[1],
-        );
-        if !weather::feed_wanted(on, prayer, self.weather.place.is_some()) {
-            return; // no fetch, no worker, no page
-        }
-        let shown = self.page() == Tab::Weather || self.visible_dock_widgets()[0];
-        let (detect, configured) = (
-            self.settings.detect,
-            weather::configured(self.settings.detect, &self.settings.city),
-        );
-        let ctx = weather::Ctx {
-            enabled: true,
-            configured,
-            visible: self.surfaces.iter().any(|s| {
-                s.visible && (s.kind() == SurfaceKind::Notch || self.visible_dock_widgets()[0])
-            }),
-            open: shown
-                && (self.surfaces.iter().any(Surface::expanded) || self.visible_dock_widgets()[0]),
-            wall: timer::wall_now(),
-        };
-        let idle = || weather_os::idle_secs() >= weather_os::IDLE_AFTER_SECS;
-        if self.weather.wants(&ctx, now, idle) {
-            let job = self.weather.start(now, detect, &self.settings.city);
-            let id = job.id;
-            if !self.weather_io.spawn(job) {
-                self.weather.request_failed(id, now);
-            }
-        }
-        // The text is rebuilt when the data or the minute (the age) changed, and only while it shows.
-        let current = |key: &Option<(u32, String)>| {
-            key.as_ref()
-                .is_some_and(|(rev, clock)| *rev == self.weather.rev && *clock == self.clock)
-        };
-        let reads = shown || self.page() == Tab::Media; // and for the Media page glance (`tabs::glance`)
-        if reads && self.pages.tabs.on(Tab::Weather) && !current(&self.pages.weather_key) {
-            let fahrenheit = self.settings.units.fahrenheit(&self.region);
-            self.pages.weather = weather::view(
-                &self.weather,
-                configured,
-                fahrenheit,
-                (ctx.wall, weather_os::today()),
-                &weather_os::hour_label,
-            );
-            self.pages.weather_key = Some((self.weather.rev, self.clock.clone()));
-            self.request_notches(Repaint::Full, |s| motion::reveal(s.motion.value(now)) > 0.0);
-        }
-    }
     /// Limits (features U1): takes a finished worker's answer, starts one job when the dock's Limits popup newly
     /// opens (the worker reads only what changed or aged out), and keeps its rows current while it shows. No
     /// timer and no watcher: a closed popup costs nothing but this early return.
     #[inline(never)]
     fn refresh_limits(&mut self) {
-        self.limits.configure(
-            (self.settings.limits_codex, self.settings.limits_agy),
-            self.settings.limits_group,
-        );
+        self.configure_limits();
         let now = limits_os::now();
         while let Some(outcome) = self.limits_io.poll() {
             self.limits.finish(outcome, now);
@@ -2150,6 +2058,9 @@ impl Desktop {
         let open = self.limits_popup();
         if !open {
             self.limits_io.cancel();
+            self.limits.drop_queued();
+        } else if let Some(manual) = self.limits.take_waiting() {
+            self.start_limits(now, manual);
         }
         if open && !self.limits_open {
             self.start_limits(now, false);
@@ -2159,15 +2070,7 @@ impl Desktop {
             self.pages.limits_key = None;
             return;
         }
-        let key = (self.limits.rev, self.limits.busy(), self.clock.clone());
-        if self.pages.limits_key.as_ref() != Some(&key) {
-            self.pages.limits = limits::view(
-                &self.limits.rows,
-                now,
-                &limits::clock(prayer_os::local_now().offset_min),
-                key.1,
-            );
-            self.pages.limits_key = Some(key);
+        if self.limits_page(now) {
             let (items, titles) = self.limits_items();
             if let Some(popup) = &mut self.hover_popup
                 && popup.relist(items, titles, Vec::new()).is_err()
@@ -2176,20 +2079,52 @@ impl Desktop {
             }
         }
     }
+    /// Rebuilds the Limits page when its rows, Refresh state or clock changed; true if it did.
+    fn limits_page(&mut self, now: i64) -> bool {
+        let key = (
+            self.limits.rev,
+            self.limits.refresh_busy(),
+            self.clock.clone(),
+        );
+        if self.pages.limits_key.as_ref() == Some(&key) {
+            return false;
+        }
+        let at = limits::clock(prayer_os::local_now().offset_min);
+        self.pages.limits = limits::view(&self.limits.rows, self.limits.marks(), now, &at);
+        self.pages.limits_key = Some(key);
+        true
+    }
     /// Whether the hover popup showing is the dock's Limits one.
     fn limits_popup(&self) -> bool {
         self.hover_popup.as_ref().is_some_and(|popup| {
             popup.hover_hit == Some(Hit::Button(Button::Limits)) && !popup.closing()
         })
     }
-    /// The Limits popup's rows from the current view: a bar per window, text for the rest.
+    /// The Limits popup's rows from the current view: a header per tool, a bar per window, then Refresh.
     fn limits_items(&self) -> (Vec<Item>, Vec<String>) {
+        use limits::Row;
         limits::popup_rows(&self.pages.limits)
             .into_iter()
-            .map(|(text, bar)| (bar.map_or(Item::Label, Item::Limit), text))
+            .map(|(row, text)| {
+                let item = match row {
+                    Row::Head => Item::LimitHead,
+                    Row::Bar(pct) => Item::Limit(pct),
+                    Row::Wait => Item::LimitWait,
+                    Row::Note => Item::Label,
+                    Row::Refresh(busy) => Item::Refresh(busy),
+                };
+                (item, text)
+            })
             .unzip()
     }
-    /// A job for the Limits worker (`Limits::start` says no inside the cooldown or while one runs).
+    /// Hands Settings to Limits; a job started under others is cancelled.
+    fn configure_limits(&mut self) {
+        let allow = (self.settings.limits_codex, self.settings.limits_agy);
+        if self.limits.configure(allow, self.settings.limits_group) {
+            self.limits_io.cancel();
+        }
+    }
+    /// A job for the Limits worker (`Limits::start` says no inside the cooldown; a Refresh during a read waits).
     fn start_limits(&mut self, now: i64, manual: bool) {
         let allow = (self.settings.limits_codex, self.settings.limits_agy);
         if let Some(job) = self
@@ -2579,6 +2514,14 @@ impl Desktop {
     /// Start or pause (false) or skip (true) from Settings; returns what to tell the user.
     fn pomo_act(&mut self, skip: bool) -> String {
         let now = Instant::now();
+        if skip
+            && self
+                .pages
+                .timer_view(&self.timers, now)
+                .is_some_and(|view| view.tagged)
+        {
+            self.end_timer_card(); // the shown phase is skipped; only a card showing a phase ends
+        }
         let left = self.timers.stop_pomo(now);
         if skip {
             self.pages.pomo.advance(&self.settings.pomo_cfg);
@@ -2647,6 +2590,7 @@ impl Desktop {
             Ctl::Focus | Ctl::Pause | Ctl::Resume => self.pomo_act(false),
             Ctl::Skip => self.pomo_act(true),
             Ctl::Cancel => {
+                self.end_timer_card(); // Cancel acts on the countdown the card shows
                 let view = self.pages.timer_view(&self.timers, now);
                 if view.as_ref().is_some_and(|view| view.tagged) {
                     self.timers.stop_pomo(now);
@@ -2992,7 +2936,7 @@ impl Desktop {
                 self.hover_popup = None;
                 return INFINITE;
             }
-            if same || popup.under_pointer() {
+            if (same || popup.under_pointer()) && !popup.ended() {
                 popup.close_at = None;
                 if popup.closing() {
                     popup.set_open(true);
@@ -3131,19 +3075,13 @@ impl Desktop {
             return;
         };
         let now = limits_os::now();
-        self.limits.configure(
-            (self.settings.limits_codex, self.settings.limits_agy),
-            self.settings.limits_group,
-        );
+        self.limits_io.cancel();
+        self.limits.drop_queued();
+        self.configure_limits();
         self.start_limits(now, false);
         self.limits_open = true;
-        self.pages.limits = limits::view(
-            &self.limits.rows,
-            now,
-            &limits::clock(prayer_os::local_now().offset_min),
-            self.limits.busy(),
-        );
-        self.pages.limits_key = Some((self.limits.rev, self.limits.busy(), self.clock.clone()));
+        self.pages.limits_key = None;
+        self.limits_page(now);
         let (items, titles) = self.limits_items();
         let hit = Hit::Button(Button::Limits);
         let (left, width) = dock::span(buttons, bounds.width, dpi, hit);
@@ -3248,55 +3186,6 @@ impl Desktop {
                 .map_or(0, SettingsWindow::pin_selection);
             self.sync_settings_pins(selected);
         }
-    }
-    /// Left button released on a dock. Returns true when it ended a reorder drag (so it is not a click):
-    /// the pin moves to the slot under the pointer, as one store change.
-    fn end_drag(&mut self, hwnd: HWND, lparam: LPARAM) -> bool {
-        let Some(drag) = take_drag(&mut self.drag) else {
-            return false;
-        };
-        if !drag.active {
-            return false;
-        }
-        let slots = self.dock_slots();
-        // The lifted icon and the gap go (a drop that changes nothing still needs this repaint).
-        if let Some(dock) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd) {
-            dock.live = true;
-        }
-        let drop = self
-            .dock_at(hwnd)
-            .and_then(|dock| dock.drop_at(point(lparam).0, self.dock_items.len(), slots));
-        if let Some((slot, group)) = drop
-            && let (Some(item), Some(source)) =
-                (self.dock_items.get(slot), self.dock_items.get(drag.from))
-        {
-            let target = dock::pinned_as(item, &self.pins).unwrap_or_else(|| item.identity.clone());
-            let group = group && source.members.is_empty();
-            let source =
-                dock::pinned_as(source, &self.pins).unwrap_or_else(|| source.identity.clone());
-            let mut full = false;
-            self.change_pins(|pins| {
-                if group {
-                    return pins.group(&source, &target);
-                }
-                // A running app that is not pinned pins where it is dropped (never on its own slot).
-                let added = pins.position(&source).is_none();
-                if added && (slot == drag.from || !menus::add_pin(pins, source.clone(), &mut full))
-                {
-                    return false;
-                }
-                let moved = pins
-                    .position(&source)
-                    .zip(
-                        pins.position(&target)
-                            .or_else(|| pins.items().len().checked_sub(1)),
-                    )
-                    .is_some_and(|(from, to)| pins.move_to(from, to));
-                added || moved
-            });
-            self.say_pins_full(full);
-        }
-        true
     }
     /// Applies queued drops without extracting file artwork or polling the file system.
     #[inline(never)]
@@ -3668,12 +3557,16 @@ impl Desktop {
                             crate::pins::launch_target(&item.identity).is_some()
                         })
                     });
-                if let Some(Hit::Button(button)) = surface.dock_hit(message.lParam, slots) {
+                let hit = surface.dock_hit(message.lParam, slots);
+                let window = surface.window.0.0 as usize;
+                self.press = Some(dock::Press::new(window, hit, &self.dock_items));
+                if let Some(Hit::Button(button)) = hit {
                     self.pages.widget_readings.press(button, true);
                     surface.live = true;
                 }
                 self.drag = from.map(|from| Drag {
                     from,
+                    origin: dock::Press::new(window, Some(Hit::Slot(from)), &self.dock_items),
                     x: point(message.lParam).0,
                     active: false,
                     at: 0,
@@ -3690,24 +3583,36 @@ impl Desktop {
             WM_MOUSEMOVE => {
                 let entered = surface.track_pointer()?;
                 if let Some(drag) = &mut self.drag {
-                    if message.wParam.0 & MK_LBUTTON == 0 {
-                        // The release was lost: no drag, no click. ROQA is never the foreground app, so a
-                        // capture it still holds would take every pointer move over its windows (the edge
-                        // strips included) and nothing would reveal.
+                    if message.wParam.0 & MK_LBUTTON == 0
+                        || !drag.holds(message.hwnd, &self.dock_items)
+                    {
+                        // The release was lost, or a refresh put another app in the slot: no drag, no click.
+                        // ROQA is never the foreground app, so a capture it still holds would take every
+                        // pointer move over its windows (the edge strips included) and nothing would reveal.
                         take_drag(&mut self.drag);
+                        self.press = None;
                         surface.live = true;
                     } else {
-                        let x = point(message.lParam).0;
+                        let (x, y) = point(message.lParam);
                         drag.active |= dock::drag_started(drag.x, x, surface.dpi);
                         if drag.active {
                             drag.at = x;
-                            let drop = surface.drop_at(x, self.dock_items.len(), slots);
-                            drag.group = drop
-                                .filter(|&(slot, middle)| middle && slot != drag.from)
-                                .map(|(slot, _)| slot);
-                            if let (None, Some((slot, _))) = (drag.group, drop) {
-                                drag.gap
-                                    .retarget(slot as f32, motion::POP_TIME, motion::POP);
+                            let drop = surface.drop_at((x, y), self.dock_items.len(), slots);
+                            let kind =
+                                dock::classify_drop(drop, drag.from, &self.dock_items, &self.pins);
+                            drag.group = match kind {
+                                Some(dock::DropKind::Group(slot)) => Some(slot),
+                                _ => None,
+                            };
+                            // Off the lane, or on a drop that cannot succeed, the gap closes back on the held
+                            // item: no insertion cue. A folder cue holds the gap where it is.
+                            let gap = match kind {
+                                Some(dock::DropKind::Reorder(slot)) => Some(slot),
+                                Some(dock::DropKind::Group(_)) => None,
+                                _ => Some(drag.from),
+                            };
+                            if let Some(gap) = gap {
+                                drag.gap.retarget(gap as f32, motion::POP_TIME, motion::POP);
                             }
                             surface.live = true;
                         }
@@ -3730,7 +3635,7 @@ impl Desktop {
                     let progress = surface.motion.value(now);
                     let width = surface.bounds.width;
                     let media = self.pages.track(&self.media).is_some();
-                    let rail = surface.tab_rail(&self.pages, media, now);
+                    let rail = self.pages.rail(media);
                     let over = layout::notch_hit(width, surface.dpi, progress, media, rail, x, y);
                     // While a menu is open the notch does not open under it.
                     let was = matches!(surface.role, Role::Notch { engaged: true, .. });
@@ -3779,16 +3684,6 @@ impl Desktop {
                     }
                 }
             }
-            WM_LBUTTONDOWN if surface.tab_hover.is_some() => {
-                RailFx::go(
-                    &mut surface.rail_fx.press,
-                    1.0,
-                    motion::HOVER_IN_TIME / 3,
-                    motion::SETTLE,
-                );
-                surface.request(Repaint::Full);
-                surface.live = true;
-            }
             WM_LBUTTONDOWN if volume_ui && matches!(surface.role, Role::Notch { .. }) => {
                 let (x, y) = point(message.lParam);
                 let (width, progress) =
@@ -3810,6 +3705,17 @@ impl Desktop {
                 }
             }
             WM_CAPTURECHANGED => surface.end_grip(),
+            native_window::PRESS_LOST => {
+                interactions::cancel_dock_gesture(
+                    &mut self.drag,
+                    &mut self.press,
+                    surface.window.0,
+                    false,
+                );
+                surface.recovery_press = None;
+                self.pages.widget_readings.release();
+                surface.live |= surface.kind() == SurfaceKind::Dock;
+            }
             WM_MOUSEWHEEL if volume_ui && surface.grip.hover => {
                 let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
                 let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Volume, delta);
@@ -3853,6 +3759,12 @@ impl Desktop {
                     SurfaceKind::Notch => &mut self.tuck_notch,
                 };
                 tuck.release(&surface.monitor, Instant::now());
+                interactions::cancel_dock_gesture(
+                    &mut self.drag,
+                    &mut self.press,
+                    surface.window.0,
+                    true,
+                );
                 surface.leave();
                 self.pages.widget_readings.release(); // a press that ends off the dock sends no button-up
                 surface.live |= surface.kind() == SurfaceKind::Dock;
@@ -4081,6 +3993,7 @@ impl Desktop {
     /// One pass of state refreshes and frames; returns the clock, progress and visualizer wait and
     /// whether animation runs.
     fn update(&mut self, model: &WindowModel) -> Result<(u32, bool)> {
+        self.shown_widgets.take();
         self.refresh_topology()?;
         self.read_wakes();
         // The accent changed (the event only flagged it): rebuild like any palette change.
@@ -4161,13 +4074,13 @@ impl Desktop {
         self.refresh_dock(model)?;
         self.refresh_shelf();
         self.refresh_weather();
-        self.refresh_limits();
         // The foreground window's own move or resize counts as a change too.
         let stamp = model.generation.wrapping_add(window_catalog::frames());
         self.refresh_fullscreen(stamp)?;
         let native_wait = self.refresh_interactions();
         let preview_wait = self.refresh_preview(model);
         let hover_wait = self.refresh_hover_popup();
+        self.refresh_limits(); // after the hover popup's close, so an expired popup never starts a waiting Refresh
         self.refresh_menu();
         let close_wait = self.refresh_close();
         self.refresh_tuck(stamp)?;
@@ -4466,6 +4379,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             && PeekMessageW(&mut message, None::<HWND>, 0, 0, PM_REMOVE).as_bool()
         {
             dispatched += 1;
+            desktop.shown_widgets.take(); // a message may change what shows
             if message.message == WM_QUIT {
                 if message.wParam.0 != 0 {
                     return Err(Error::new(
@@ -4506,11 +4420,18 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             if catalog.message(&message)? {
                 continue;
             }
-            if desktop
+            let preview_took = desktop
                 .popup
                 .as_mut()
-                .is_some_and(|popup| popup.message(&message))
+                .is_some_and(|popup| popup.message(&message));
+            if let Some(failure) = desktop
+                .popup
+                .as_mut()
+                .and_then(preview::Popup::take_failure)
             {
+                desktop.show_notice(failure.into(), Instant::now());
+            }
+            if preview_took {
                 desktop.dismiss_preview();
                 continue;
             }
@@ -4530,7 +4451,11 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                     .dock_at(message.hwnd)
                     .and_then(|dock| dock.dock_hit(message.lParam, desktop.dock_slots()));
                 let swallowed = desktop.swallow_release(message.hwnd, hit);
-                if !desktop.end_drag(message.hwnd, message.lParam) && !swallowed {
+                // A click needs its press on the same dock and item; a lost or moved press is no click.
+                let pressed = desktop.press.take().is_some_and(|press| {
+                    press.matches(message.hwnd.0 as usize, hit, &desktop.dock_items)
+                });
+                if !desktop.end_drag(message.hwnd, message.lParam) && !swallowed && pressed {
                     let clicked = desktop.activate(message.hwnd, hit);
                     desktop.recover(clicked, "Dock click");
                 }
@@ -4630,7 +4555,6 @@ mod clock_wait_tests {
 
     #[test]
     fn ending_a_dock_drag_releases_its_capture_and_no_drag_leaves_others() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
         let _class = WindowClass::register().unwrap();
         let at = Bounds {
             x: 0,
@@ -4645,17 +4569,36 @@ mod clock_wait_tests {
         assert!(take_drag(&mut none).is_none());
         // SAFETY: scalar capture query on this thread.
         assert_eq!(unsafe { GetCapture() }, window.0);
-        let mut drag = Some(Drag {
-            from: 0,
-            x: 0,
-            active: false,
-            at: 0,
-            gap: Tween::rest(0.0),
-            group: None,
-        });
+        let drag_on = |dock: usize| {
+            Some(Drag {
+                from: 0,
+                origin: dock::Press::new(dock, Some(Hit::Slot(0)), &[]),
+                x: 0,
+                active: false,
+                at: 0,
+                gap: Tween::rest(0.0),
+                group: None,
+            })
+        };
+        // A drag begun on another dock never releases this window's capture.
+        let mut other = drag_on(1);
+        assert!(take_drag(&mut other).is_some() && other.is_none());
+        // SAFETY: scalar capture query on this thread.
+        assert_eq!(unsafe { GetCapture() }, window.0);
+        let mut drag = drag_on(window.0.0 as usize);
         assert!(take_drag(&mut drag).is_some() && drag.is_none());
         // SAFETY: scalar capture query on this thread.
         assert!(unsafe { GetCapture() }.is_invalid());
+        // A leave keeps a drag that still holds the capture; losing it ends the drag and releases nothing else.
+        let mut press = None;
+        drag = drag_on(window.0.0 as usize);
+        // SAFETY: this thread's own hidden test window.
+        unsafe { SetCapture(window.0) };
+        interactions::cancel_dock_gesture(&mut drag, &mut press, window.0, true);
+        assert!(drag.is_some());
+        interactions::cancel_dock_gesture(&mut drag, &mut press, window.0, false);
+        // SAFETY: scalar capture query on this thread.
+        assert!(drag.is_none() && unsafe { GetCapture() }.is_invalid());
     }
 
     #[test]

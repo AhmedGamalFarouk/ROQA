@@ -1,9 +1,30 @@
 //! Anchored interaction ownership, dismissal and surface visibility.
 use super::*;
 
-/// The click-through key fades the dock and notch by this much, over `CLICK_THROUGH_TIME`.
+/// The click-through key fades the dock and notch by this much, over `motion::SETTLE_TIME`.
 const CLICK_THROUGH_FADE: f32 = 0.45;
-const CLICK_THROUGH_TIME: std::time::Duration = std::time::Duration::from_millis(260);
+
+/// A dock lost its pointer (capture taken away, or the pointer left with the button up elsewhere): its press and
+/// drag end with no click and no write, so a later release cannot complete them. `unless_captured` keeps them
+/// while the dock still holds the capture (a leave during a drag).
+pub(super) fn cancel_dock_gesture(
+    drag: &mut Option<Drag>,
+    press: &mut Option<dock::Press>,
+    dock: HWND,
+    unless_captured: bool,
+) {
+    // SAFETY: scalar capture query on this thread.
+    if unless_captured && unsafe { GetCapture() } == dock {
+        return;
+    }
+    let window = dock.0 as usize;
+    if drag.as_ref().is_some_and(|d| d.origin.window() == window) {
+        take_drag(drag);
+    }
+    if press.as_ref().is_some_and(|p| p.window() == window) {
+        *press = None;
+    }
+}
 
 impl Desktop {
     /// Opens a shell interaction with an explicit origin before injecting its opening input.
@@ -51,6 +72,68 @@ impl Desktop {
             eprintln!("Shell popup: another interaction is open or Windows refused input");
         }
     }
+    /// Left button released on a dock. Returns true when it ended a reorder drag (so it is not a click):
+    /// the pin moves to the slot under the pointer, as one store change. A drag whose dock or app no longer
+    /// holds its slot (a refresh moved the list) writes nothing.
+    pub(super) fn end_drag(&mut self, hwnd: HWND, lparam: LPARAM) -> bool {
+        let Some(drag) = take_drag(&mut self.drag) else {
+            return false;
+        };
+        if !drag.active {
+            return false;
+        }
+        let slots = self.dock_slots();
+        // The lifted icon and the gap go (a drop that changes nothing still needs this repaint).
+        let origin = HWND(drag.origin.window() as *mut _);
+        if let Some(dock) = self.surfaces.iter_mut().find(|s| s.window.0 == origin) {
+            dock.live = true;
+        }
+        if !drag.holds(hwnd, &self.dock_items) {
+            return true;
+        }
+        // Released off the app lane there is no drop: nothing is written.
+        let drop = self
+            .dock_at(hwnd)
+            .and_then(|dock| dock.drop_at(point(lparam), self.dock_items.len(), slots));
+        let (slot, group) = match dock::classify_drop(drop, drag.from, &self.dock_items, &self.pins)
+        {
+            Some(dock::DropKind::Reorder(slot)) => (slot, false),
+            Some(dock::DropKind::Group(slot)) => (slot, true),
+            Some(dock::DropKind::Full) => {
+                self.say_pins_full(true);
+                return true;
+            }
+            Some(dock::DropKind::Refused) | None => return true,
+        };
+        let key = |item: &dock::DockItem| {
+            dock::pinned_as(item, &self.pins).unwrap_or_else(|| item.identity.clone())
+        };
+        let (target, source) = (
+            key(&self.dock_items[slot]),
+            key(&self.dock_items[drag.from]),
+        );
+        let mut full = false;
+        self.change_pins(|pins| {
+            if group {
+                return pins.group(&source, &target);
+            }
+            // A running app that is not pinned pins where it is dropped (never on its own slot).
+            let added = pins.position(&source).is_none();
+            if added && (slot == drag.from || !menus::add_pin(pins, source.clone(), &mut full)) {
+                return false;
+            }
+            let moved = pins
+                .position(&source)
+                .zip(
+                    pins.position(&target)
+                        .or_else(|| pins.items().len().checked_sub(1)),
+                )
+                .is_some_and(|(from, to)| pins.move_to(from, to));
+            added || moved
+        });
+        self.say_pins_full(full);
+        true
+    }
     /// The same ownership snapshot governs tuck, notch dismissal and visibility.
     pub(super) fn interaction_owners(&self) -> [Option<HWND>; 6] {
         [
@@ -76,7 +159,7 @@ impl Desktop {
         if held != self.through {
             self.through = held;
             self.through_fx
-                .retarget(f32::from(held), CLICK_THROUGH_TIME, motion::SETTLE);
+                .retarget(f32::from(held), motion::SETTLE_TIME, motion::SETTLE);
             if held {
                 let now = Instant::now();
                 for surface in &mut self.surfaces {
@@ -313,5 +396,60 @@ mod tests {
         linger.leave(now);
         linger.clear();
         assert_eq!(linger.refresh(now, false, false), None);
+    }
+    #[test]
+    fn a_lost_capture_or_a_leave_ends_the_dock_gesture_without_a_click() {
+        let (a, b) = (HWND(2 as *mut _), HWND(3 as *mut _));
+        let (wa, wb) = (2, 3);
+        let arm = |drag: &mut Option<Drag>, press: &mut Option<dock::Press>, window| {
+            *press = Some(dock::Press::new(window, Some(Hit::Slot(0)), &[]));
+            *drag = Some(Drag {
+                from: 0,
+                origin: dock::Press::new(window, Some(Hit::Slot(0)), &[]),
+                x: 0,
+                active: true,
+                at: 0,
+                gap: Tween::rest(0.0),
+                group: None,
+            });
+        };
+        let (mut drag, mut press) = (None, None);
+        // Capture lost: a gesture of this dock ends whole; another dock's is left alone.
+        arm(&mut drag, &mut press, wa);
+        cancel_dock_gesture(&mut drag, &mut press, b, false);
+        assert!(drag.is_some() && press.is_some());
+        cancel_dock_gesture(&mut drag, &mut press, a, false);
+        assert!(drag.is_none() && press.is_none());
+        // A leave ends a gesture whose dock no longer holds the capture (the held case: host's capture test).
+        arm(&mut drag, &mut press, wb);
+        cancel_dock_gesture(&mut drag, &mut press, b, true);
+        assert!(drag.is_none() && press.is_none());
+    }
+    #[test]
+    fn a_drag_whose_app_left_its_slot_no_longer_holds_it() {
+        use crate::window_model::Identity;
+        let item = |id: &str| dock::DockItem {
+            members: Vec::new(),
+            identity: Identity::Application(id.into()),
+            executable: None,
+            windows: Vec::new(),
+            active: false,
+            badge: dock::Badge::None,
+            recent: false,
+        };
+        let drag = Drag {
+            from: 0,
+            origin: dock::Press::new(7, Some(Hit::Slot(0)), &[item("A"), item("B")]),
+            x: 0,
+            active: true,
+            at: 0,
+            gap: Tween::rest(0.0),
+            group: None,
+        };
+        let dock = HWND(7 as *mut _);
+        assert!(drag.holds(dock, &[item("A"), item("B")]));
+        // A was removed and B slid into slot 0, or the dock is another one.
+        assert!(!drag.holds(dock, &[item("B")]));
+        assert!(!drag.holds(HWND(8 as *mut _), &[item("A"), item("B")]));
     }
 }
