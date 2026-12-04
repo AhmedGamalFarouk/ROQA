@@ -562,11 +562,11 @@ impl Canvas {
                     M32: panel.bottom * (1.0 - stretch),
                 });
             }
-            // Every popover shares one radius: the row capsule's (17) plus the list inset (6).
+            // Every popover shares one radius: the row capsule's (18) plus the list inset (6).
             self.panel(
                 context,
                 panel,
-                (scene.panel.height as f32 / 2.0).min(if scene.card { 40.0 } else { 23.0 } * scale),
+                (scene.panel.height as f32 / 2.0).min(if scene.card { 40.0 } else { 24.0 } * scale),
             )?;
             let font = Font {
                 family: TEXT_FONT,

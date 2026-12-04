@@ -5,17 +5,18 @@ use crate::{dock::px, layout::Bounds};
 use std::time::{Duration, Instant};
 
 /// How long the dock's tuck hides after the pointer leaves.
-pub const HIDE_DELAY: Duration = Duration::from_millis(800);
+const HIDE_DELAY: Duration = Duration::from_millis(800);
 /// Brightness writes go out at most this often (about 5 a second); the latest value wins.
-pub const WRITE_GAP: Duration = Duration::from_millis(200);
+const WRITE_GAP: Duration = Duration::from_millis(200);
 /// A brightness reading that has not come back this long after the popup showed means "not supported"
 /// (a hung DDC call would otherwise leave an empty row).
 pub const READ_LIMIT: Duration = Duration::from_secs(2);
 
 // Geometry in DIPs.
 const MARGIN: i32 = 8;
-const LIST_W: i32 = 250;
-const ROW_H: i32 = 34;
+const LIST_W: i32 = 256;
+/// One row rhythm for every list menu, card button and drop-down.
+pub const ROW_H: i32 = 36;
 const LIST_PAD: i32 = 6;
 /// A mixer row's left end, in DIPs, where a click mutes the app instead of setting its level.
 pub const MIX_ICON: i32 = 40;
@@ -40,6 +41,8 @@ pub struct ListRow<'a> {
     pub level: Option<(u8, bool)>,
     /// An AI limit row: its used percent, drawn as a thin bar under the text.
     pub bar: Option<u8>,
+    /// A Limits popup row that is not a bar: a tool's header, a window awaiting its update, or the Refresh row.
+    pub limit: Option<crate::dock_menu::Item>,
     /// The moon popup's hero (its lit share and lit limb); `name` holds its three lines.
     pub moon: Option<(f32, bool)>,
     /// Clipboard QR's card; `name` holds the caption line, then the module rows.
@@ -241,9 +244,17 @@ mod tests {
     }
 
     #[test]
+    fn a_list_row_is_36_dips_at_every_scale() {
+        for (dpi, row) in [(96, 36), (120, 45), (144, 54)] {
+            let (_, panel) = list_layout(dpi, 2);
+            assert_eq!(row_rect(dpi, panel, 1).height, row);
+        }
+    }
+
+    #[test]
     fn the_device_list_picks_the_row_under_the_pointer() {
         let (size, panel) = list_layout(96, 3);
-        assert_eq!(size, (266, 3 * 34 + 12 + 16));
+        assert_eq!(size, (272, 3 * 36 + 12 + 16));
         let row = |i| row_rect(96, panel, i);
         assert_eq!(row_at(96, 3, row(1).x + 4, row(1).y + 4), Some(1));
         assert_eq!(
