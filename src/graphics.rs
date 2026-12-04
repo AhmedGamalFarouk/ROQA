@@ -1,6 +1,7 @@
 mod card;
 mod dock_art;
 mod readings;
+use crate::theme::{DISABLED, HOVER, RAISED, SECONDARY, SELECTED, TERTIARY};
 use crate::{
     audio::{BARS, Level},
     dock,
@@ -294,8 +295,10 @@ pub struct NotchScene<'a> {
 pub struct RailScene<'a> {
     pub layout: layout::Rail,
     pub tabs: &'a [Tab],
+    pub hover: [f32; 7],
+    pub name: [f32; 7],
     /// The sliding indicator's fractional tab position, its arrival pop (0 to 1, overshoots), the fading
-    /// hover wash (tab, strength) and the press squash (0 to 1).
+    /// press squash (0 to 1).
     pub ind: f32,
     pub pop: f32,
     pub press: f32,
@@ -319,8 +322,6 @@ const TEXT_FONT: PCWSTR = w!("Segoe UI Variable Text");
 const DISPLAY_FONT: PCWSTR = w!("Segoe UI Variable Display");
 /// The time's digits lead; "pm" and similar designators sit smaller beside them.
 const TIME_DESIGNATOR: f32 = 0.72;
-/// Opacity of a control the player does not accept now.
-const DISABLED: f32 = 0.30;
 
 /// Dock labels share a 190 DIP text cap and 48 DIP budget for row insets and pixel rounding.
 pub fn dock_label_width(label: &str, dpi: u32) -> Result<i32> {
@@ -618,6 +619,19 @@ impl Canvas {
                     moon::date_row(context, cell, row.name, value, scale, &p)?;
                     continue;
                 }
+                if let Some(item) = row.limit {
+                    let hover = scene.hover == Some(index);
+                    match item {
+                        crate::dock_menu::Item::LimitHead => {
+                            limit_row::head(context, &p, cell, row.name, scale)?;
+                        }
+                        crate::dock_menu::Item::Refresh(busy) => {
+                            limit_row::refresh(context, &p, cell, (row.name, busy, hover), scale)?;
+                        }
+                        _ => limit_row::paint(context, &p, cell, row.name, None, scale)?,
+                    }
+                    continue;
+                }
                 let (left, middle) = (cell.left + 12.0 * scale, (cell.top + cell.bottom) / 2.0);
                 // A mixer row is a capsule slider: the track, and the level filled in the accent.
                 if let Some((percent, muted)) = row.level {
@@ -663,7 +677,7 @@ impl Canvas {
                     }
                 }
                 if let Some(percent) = row.bar {
-                    limit_row::paint(context, &p, cell, row.name, percent, scale)?;
+                    limit_row::paint(context, &p, cell, row.name, Some(percent), scale)?;
                     continue;
                 }
                 // Only a marked row keeps room for its dot; the others start on the inset.

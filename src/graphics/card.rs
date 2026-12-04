@@ -93,7 +93,7 @@ pub(super) fn draw(
                 value,
                 &font(TEXT_FONT, 12.0 * scale, normal, trailing),
                 line,
-                ink(0.7),
+                ink(SECONDARY),
             )?;
         }
         Item::Note | Item::Label => {
@@ -103,7 +103,7 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, 12.0 * scale, normal, leading),
                 line,
-                ink(0.7),
+                ink(SECONDARY),
             )?;
         }
         Item::Hero(icon) => {
@@ -143,12 +143,12 @@ pub(super) fn draw(
                 sky,
                 &font(TEXT_FONT, 11.5 * scale, normal, trailing),
                 sky_box,
-                ink(0.7),
+                ink(SECONDARY),
             )?;
         }
         Item::Hours => {
             let band_rect = band(cell, scale, (0.0, 0.0), (6.0, 56.0));
-            faint(context, p, band_rect, 14.0 * scale, 0.07)?;
+            faint(context, p, band_rect, 14.0 * scale, RAISED)?;
             let hours: Vec<&str> = text.lines().collect();
             let column = (band_rect.right - band_rect.left) / hours.len().max(1) as f32;
             for (index, hour) in hours.iter().enumerate() {
@@ -170,7 +170,7 @@ pub(super) fn draw(
                     time,
                     &font(TEXT_FONT, 10.5 * scale, medium, centre),
                     at(4.0, 14.0),
-                    ink(0.7),
+                    ink(SECONDARY),
                 )?;
                 if let Some(icon) = picture.and_then(|n| crate::weather::Icon::ALL.get(n)) {
                     let side = 16.0 * scale;
@@ -220,6 +220,7 @@ pub(super) fn draw(
                             p,
                             rect,
                             pip / 2.0,
+                            // off-ladder: pips need to read over a card that is already raised
                             if index == drank { 0.28 } else { 0.16 },
                         )?;
                     }
@@ -230,7 +231,7 @@ pub(super) fn draw(
                     bottom: mid + 3.0 * scale,
                     ..cell
                 };
-                faint(context, p, rect, 3.0 * scale, 0.18)?;
+                faint(context, p, rect, 3.0 * scale, SELECTED)?;
                 let share = (f32::from(drank) / f32::from(goal)).min(1.0);
                 if share > 0.0 {
                     fill(
@@ -253,7 +254,10 @@ pub(super) fn draw(
                 mid,
                 radius,
                 8.0 * scale,
-                (tint(p.track(0.18 * dim)), tint(p.accent_dim(paused, dim))),
+                (
+                    tint(p.track(SELECTED * dim)),
+                    tint(p.accent_dim(paused, dim)),
+                ),
                 f32::from(thousandths) / 1000.0,
             )?;
             let line = D2D_RECT_F {
@@ -283,7 +287,7 @@ pub(super) fn draw(
                     bottom: mid + 3.0 * scale,
                 },
                 3.0 * scale,
-                0.12,
+                HOVER,
             )?;
             let at = |share: f32| left + (right - left) * share;
             let sun = f32::from(thousandths) / 1000.0;
@@ -301,7 +305,7 @@ pub(super) fn draw(
                     p,
                     dot,
                     4.0 * scale,
-                    if share <= sun { 0.5 } else { 0.22 },
+                    if share <= sun { SECONDARY } else { SELECTED },
                 )?;
             }
             let x = at(sun);
@@ -319,7 +323,7 @@ pub(super) fn draw(
         Item::Slot(state) => {
             // 0 passed (faint), 1 next (raised, with the Lamp dot), 2 later.
             if state == 1 {
-                faint(context, p, cell, (cell.bottom - cell.top) / 2.0, 0.10)?;
+                faint(context, p, cell, (cell.bottom - cell.top) / 2.0, RAISED)?;
                 let mid = (cell.top + cell.bottom) / 2.0;
                 fill(
                     context,
@@ -332,7 +336,8 @@ pub(super) fn draw(
                     lamp(p),
                 )?;
             }
-            let alpha = [0.5, 1.0, 0.9][usize::from(state.min(2))];
+            // off-ladder: the dimmed prayer row reads just under primary
+            let alpha = [TERTIARY, 1.0, 0.9][usize::from(state.min(2))];
             let weight = if state == 1 { bold } else { normal };
             let name = D2D_RECT_F {
                 left: cell.left + 28.0 * scale,
@@ -371,7 +376,7 @@ pub(super) fn draw(
                 capsule(cell.right - arrow, arrow),
             );
             for (rect, shape) in [(back, Glyph::Back), (next, Glyph::Forward)] {
-                faint(context, p, rect, 14.0 * scale, 0.09)?;
+                faint(context, p, rect, 14.0 * scale, RAISED)?;
                 let side = 16.0 * scale;
                 let (x, y) = ((rect.left + rect.right) / 2.0, mid);
                 glyphs::draw(
@@ -393,7 +398,7 @@ pub(super) fn draw(
                     p,
                     today,
                     14.0 * scale,
-                    if hover { 0.16 } else { 0.10 },
+                    if hover { HOVER } else { RAISED },
                 )?;
                 draw_text(
                     context,
@@ -418,17 +423,17 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, 12.0 * scale, normal, leading),
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
-                ink(0.7),
+                ink(SECONDARY),
             )?;
             draw_text(
                 context,
                 value,
                 &font(TEXT_FONT, 12.0 * scale, medium, trailing),
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
-                ink(if percent.is_some() { 1.0 } else { 0.7 }),
+                ink(if percent.is_some() { 1.0 } else { SECONDARY }),
             )?;
             let bar = band(cell, scale, (0.0, 0.0), (24.0, 6.0));
-            faint(context, p, bar, 3.0 * scale, 0.18)?;
+            faint(context, p, bar, 3.0 * scale, SELECTED)?;
             if let Some(percent) = percent.filter(|&percent| percent > 0) {
                 let width = (bar.right - bar.left) * f32::from(percent.min(100)) / 100.0;
                 fill(
@@ -448,7 +453,7 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, 12.0 * scale, normal, leading),
                 cell,
-                ink(0.7),
+                ink(SECONDARY),
             )?;
             draw_text(
                 context,
@@ -483,7 +488,7 @@ pub(super) fn draw(
                     with_alpha(p.ink_on_accent(), 1.0),
                 )?;
             } else {
-                faint(context, p, cell, radius, if hover { 0.16 } else { 0.10 })?;
+                faint(context, p, cell, radius, if hover { HOVER } else { RAISED })?;
                 if action == WidgetAction::WaterRemove {
                     let (x, y) = (
                         (cell.left + cell.right) / 2.0,
@@ -510,6 +515,41 @@ pub(super) fn draw(
                     )?;
                 }
             }
+        }
+        Item::Refresh(busy) => {
+            // The recovery action: ink only. While a read runs it is dimmer and ignores the pointer.
+            let radius = (cell.bottom - cell.top) / 2.0;
+            let level = if busy {
+                RAISED
+            } else if hover {
+                HOVER
+            } else {
+                RAISED
+            };
+            faint(context, p, cell, radius, level)?;
+            let ink = ink(if busy { TERTIARY } else { 1.0 });
+            let text_font = font(TEXT_FONT, 13.0 * scale, bold, leading);
+            let (side, gap) = (16.0 * scale, 8.0 * scale);
+            // The glyph and the words are one group, centred.
+            let left =
+                (cell.left + cell.right - (side + gap + text_width(label, &text_font)?)) / 2.0;
+            let middle = (cell.top + cell.bottom) / 2.0;
+            glyphs::draw(
+                context,
+                pixel_square(left, middle - side / 2.0, side),
+                Glyph::Refresh,
+                ink,
+            )?;
+            draw_text(
+                context,
+                label,
+                &text_font,
+                D2D_RECT_F {
+                    left: left + side + gap,
+                    ..cell
+                },
+                ink,
+            )?;
         }
         _ => {}
     }
@@ -571,9 +611,9 @@ fn week(
 ) -> Result<()> {
     let header = text.chars().any(char::is_alphabetic);
     let (size, weight, alpha) = if header {
-        (10.5, DWRITE_FONT_WEIGHT(500), 0.7)
+        (10.5, DWRITE_FONT_WEIGHT(500), SECONDARY)
     } else {
-        (12.0, DWRITE_FONT_WEIGHT(500), 0.9)
+        (12.0, DWRITE_FONT_WEIGHT(500), 0.9) // off-ladder: day digits sit just under primary
     };
     let width = (cell.right - cell.left) / 7.0;
     for (column, day) in text.split('\t').enumerate() {
