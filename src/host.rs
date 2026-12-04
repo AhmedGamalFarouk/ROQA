@@ -1990,7 +1990,11 @@ impl Desktop {
                 let finished = self.pages.pomo.phase.label();
                 self.pages.pomo.advance(&self.settings.pomo_cfg);
                 let status = self.pomo_start(now);
-                self.show_notice(format!("{finished} done. {status}"), now);
+                self.show_notice_with(
+                    format!("{finished} done. {status}"),
+                    now,
+                    power::Extra::Peek(power::Mark::Timer),
+                );
             }
             self.request_notches(Repaint::Full, |_| true);
         }
@@ -2621,7 +2625,7 @@ impl Desktop {
         if pomo::is_start_status(&status) {
             self.clear_notice();
         } else {
-            self.show_notice(status, now);
+            self.show_notice_with(status, now, power::Extra::Peek(power::Mark::Timer));
         }
     }
     /// Ends a plain notice at once when what it said no longer holds; a question or button row stays.
@@ -3957,8 +3961,7 @@ impl Desktop {
         }
         self.take_shots();
         if native_window::power_read() && self.power.update(power::Raw::read(), Instant::now()) {
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
+            self.present_notice();
         }
         self.device_wakes();
         if native_window::wake_read() {
@@ -3970,10 +3973,7 @@ impl Desktop {
         }
         if let Some((letter, answer)) = crate::system_os::ejected() {
             let text = answer.notice(letter);
-            self.power
-                .announce(text, Instant::now(), DEVICE_NOTICE, power::Extra::None);
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
+            self.pill(Some(text), DEVICE_NOTICE, power::Mark::Drive);
         }
         if keys::looking() {
             let said = self.keys.looked();
@@ -4069,10 +4069,15 @@ impl Desktop {
             } else {
                 format!("Volume {}%", level.percent)
             };
-            self.power
-                .announce(text, Instant::now(), VOLUME_NOTICE, power::Extra::None);
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
+            self.pill(
+                Some(text),
+                VOLUME_NOTICE,
+                if level.muted {
+                    power::Mark::Muted
+                } else {
+                    power::Mark::Speaker
+                },
+            );
         } else if redraw {
             self.request_notches(Repaint::Full, |_| true);
         } else if volume && shown {

@@ -471,13 +471,11 @@ impl Desktop {
                 if volume.is_some_and(crate::system_os::eject_volume_in_background) {
                     self.arrival = None;
                     self.power.clear();
-                    self.power.announce(
-                        format!("Ejecting {letter}:"),
-                        Instant::now(),
+                    self.pill_with(
+                        Some(format!("Ejecting {letter}:")),
                         DRIVE_NOTICE,
-                        power::Extra::None,
+                        power::Extra::Peek(power::Mark::Drive),
                     );
-                    self.request_notches(Repaint::Full, |_| true);
                 } else {
                     // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
                     self.show_notice("Still ejecting another drive.".into(), Instant::now());
@@ -491,13 +489,11 @@ impl Desktop {
                     (true, false) => "Denied.",
                 };
                 self.power.clear();
-                self.power.announce(
-                    text.into(),
-                    Instant::now(),
+                self.pill_with(
+                    Some(text.into()),
                     DEVICE_NOTICE,
-                    power::Extra::None,
+                    power::Extra::Peek(power::Mark::Info),
                 );
-                self.request_notches(Repaint::Full, |_| true);
             }
             _ => {}
         }

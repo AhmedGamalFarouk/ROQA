@@ -28,25 +28,23 @@ impl Desktop {
         let admitted = self
             .power
             .announce_prayer(prayer_tab::notice(event), now, PRAYER_NOTICE);
-        self.reveal_notice(admitted, power::Extra::None);
+        self.reveal_prayer(admitted);
     }
     /// Expands every notch with `text` for `PRAYER_NOTICE`; on a monitor a full-screen app covers it appears
     /// over the app (topmost, never activated) and hides again once retracted.
     pub(super) fn show_notice(&mut self, text: String, now: Instant) {
-        self.show_notice_with(text, now, power::Extra::None);
+        self.show_notice_with(text, now, power::Extra::Peek(power::Mark::Info));
     }
-    /// `show_notice`, with a button or bar on its row.
-    fn show_notice_with(&mut self, text: String, now: Instant, extra: power::Extra) {
-        let admitted = self.power.announce(text, now, PRAYER_NOTICE, extra);
-        self.reveal_notice(admitted, extra);
-    }
-    /// Shows the notch for a notice that took the row; one that waits shows later (`refresh_power`).
-    fn reveal_notice(&mut self, admitted: bool, extra: power::Extra) {
-        if !admitted {
-            return;
-        }
-        if extra.footer() || self.power.extra().footer() {
+    /// `show_notice`, with another extra (a mark, or a button) on its row.
+    pub(super) fn show_notice_with(&mut self, text: String, now: Instant, extra: power::Extra) {
+        if self.power.announce(text, now, PRAYER_NOTICE, extra) {
             self.present_notice();
+        }
+    }
+    /// Shows the notch for a prayer that took the row, over a full-screen app too; one that waits shows later
+    /// (`refresh_power`).
+    fn reveal_prayer(&mut self, admitted: bool) {
+        if !admitted {
             return;
         }
         for surface in &mut self.surfaces {
@@ -67,8 +65,7 @@ impl Desktop {
                 }
             }
         }
-        self.open_notches();
-        self.request_notches(Repaint::Full, |_| true);
+        self.present_notice();
     }
     /// Said once at start when the settings could not be read: this run keeps no change.
     pub(super) fn startup_notice(&mut self) {
@@ -140,26 +137,12 @@ impl Desktop {
             "Speaker connected."
         };
         // The drive's own line, which may carry Eject, still opens the panel; the others peek.
-        let extra = if drive {
-            power::Extra::None
-        } else {
-            power::Extra::Peek(if camera {
-                power::Mark::None
-            } else {
-                power::Mark::Speaker
-            })
+        let mark = match (drive, camera) {
+            (true, _) => power::Mark::Drive,
+            (_, true) => power::Mark::None,
+            _ => power::Mark::Speaker,
         };
-        if self
-            .power
-            .announce(text.into(), Instant::now(), DEVICE_NOTICE, extra)
-        {
-            if drive {
-                self.open_notches();
-                self.request_notches(Repaint::Full, |_| true);
-            } else {
-                self.present_notice();
-            }
-        }
+        self.pill_with(Some(text.into()), DEVICE_NOTICE, power::Extra::Peek(mark));
     }
     /// A headset or headphones connected (`device_battery.rs`): its name, and its battery when it reported one. The
     /// generic speaker line that may already be showing for the same arrival gives way to it.
@@ -214,18 +197,16 @@ impl Desktop {
     /// An arrived drive's identity came back (`system_os::identify_in_background`): it carries Eject only when it
     /// is one USB volume alone on its device, as in Places, and the click ejects by that identity, never the letter.
     fn drive_identified(&mut self, volume: Option<crate::system_os::Volume>) {
-        let (hold, extra) = volume
-            .as_ref()
-            .map_or((DEVICE_NOTICE, power::Extra::None), |volume| {
-                (DRIVE_NOTICE, power::Extra::Eject(volume.letter))
-            });
+        let (hold, extra) = volume.as_ref().map_or(
+            (DEVICE_NOTICE, power::Extra::Peek(power::Mark::Drive)),
+            |volume| (DRIVE_NOTICE, power::Extra::Eject(volume.letter)),
+        );
         if self
             .power
             .announce(drive_line(volume.as_ref()), Instant::now(), hold, extra)
         {
             self.arrival = volume;
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
+            self.present_notice();
         }
     }
     /// Reads what coding agents reported since the last time: the latest shows on the pill for the notice's
@@ -370,10 +351,11 @@ Reminder",
         } else {
             format!("{} reminders are already waiting.", remind::MAX)
         };
-        self.power
-            .announce(text, now, DEVICE_NOTICE, power::Extra::None);
-        self.open_notches();
-        self.request_notches(Repaint::Full, |_| true);
+        self.pill_with(
+            Some(text),
+            DEVICE_NOTICE,
+            power::Extra::Peek(power::Mark::Clock),
+        );
     }
     /// A keyboard pill (the language, or Caps Lock's state) on the notice row for a moment; it never replaces a question
     /// or another notice that carries a button.
@@ -425,7 +407,7 @@ Reminder",
     pub(super) fn pill(&mut self, text: Option<String>, hold: Duration, mark: power::Mark) {
         self.pill_with(text, hold, power::Extra::Peek(mark));
     }
-    fn pill_with(&mut self, text: Option<String>, hold: Duration, extra: power::Extra) {
+    pub(super) fn pill_with(&mut self, text: Option<String>, hold: Duration, extra: power::Extra) {
         let Some(text) = text else {
             return;
         };

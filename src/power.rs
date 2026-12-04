@@ -112,10 +112,7 @@ fn text(state: State, percent: u8) -> String {
 
 /// The glyph on a notice's round icon disc (`graphics/notice_footer.rs` maps it to a drawn glyph).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[expect(
-    dead_code,
-    reason = "most marks are first used by the later notice slices"
-)]
+#[expect(dead_code, reason = "Glass is first used by the water notice")]
 pub enum Mark {
     /// No disc: the line starts at the left.
     #[default]
@@ -233,7 +230,12 @@ impl Power {
         if self.battery {
             self.clear();
         }
-        let shown = self.announce(text(state, percent), now, NOTICE, Extra::None);
+        let mark = if state == State::Charging {
+            Mark::Charging
+        } else {
+            Mark::Battery
+        };
+        let shown = self.announce(text(state, percent), now, NOTICE, Extra::Peek(mark));
         self.battery = shown;
         shown
     }
@@ -298,7 +300,7 @@ impl Power {
     /// a button row keeps the row it waits first in line.
     pub fn announce_prayer(&mut self, text: String, now: Instant, hold: Duration) -> bool {
         self.yield_shot();
-        self.offer(text, now, hold, Extra::None, true)
+        self.offer(text, now, hold, Extra::Peek(Mark::Prayer), true)
     }
 
     fn offer(
@@ -535,7 +537,7 @@ mod tests {
         assert!(power.update(raw(1, 9, 59), now));
         assert_eq!(
             (power.text(), power.extra()),
-            (Some("Charging 59%"), Extra::None)
+            (Some("Charging 59%"), Extra::Peek(Mark::Charging))
         );
     }
 
