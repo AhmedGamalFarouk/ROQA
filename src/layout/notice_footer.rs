@@ -1,21 +1,40 @@
 use super::*;
 use crate::tabs::Tab;
 
-const PLATE_HEIGHT: f32 = 36.0;
+const PLATE_HEIGHT: f32 = 44.0;
 const INSET: f32 = 24.0;
-const BUTTON_WIDTH: f32 = 92.0;
-const COMPACT_WIDTH: f32 = 296.0;
-const COMPACT_ROW_HEIGHT: f32 = 30.0;
+const PRIMARY_WIDTH: f32 = 64.0;
+const QUIET_WIDTH: f32 = 72.0;
+const BUTTON_HEIGHT: f32 = 28.0;
+const COMPACT_ROW_HEIGHT: f32 = 40.0;
 static TOP: AtomicU16 = AtomicU16::new(0);
+/// How many buttons the notice on the footer carries (0, 1 primary, 2 quiet and primary).
+static BUTTONS: AtomicU8 = AtomicU8::new(0);
+
+fn compact_width() -> f32 {
+    if BUTTONS.load(Relaxed) > 1 {
+        360.0
+    } else {
+        320.0
+    }
+}
+
+/// A clickable part of the footer: the row, the rightmost (primary) button, or the quiet one left of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Row,
+    Primary,
+    Quiet,
+}
 
 pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
     if !active() {
         return from;
     }
     NotchShape {
-        width: from.width + (COMPACT_WIDTH - from.width).max(0.0) * shown,
-        height: from.height + 34.0 * shown,
-        radius: from.radius + 17.0 * shown,
+        width: from.width + (compact_width() - from.width).max(0.0) * shown,
+        height: from.height + 44.0 * shown,
+        radius: from.radius + 22.0 * shown,
         ..from
     }
 }
@@ -33,13 +52,15 @@ fn plate_top(page: Tab, track: bool, height: u16) -> u16 {
     (base - 8).max(last_target + 8)
 }
 
-pub fn set_notice_footer(page: Tab, track: bool, present: bool) {
-    let top = if present {
+/// `buttons` is `None` when no footer shows, else how many buttons it carries.
+pub fn set_notice_footer(page: Tab, track: bool, buttons: Option<u8>) {
+    let top = if buttons.is_some() {
         plate_top(page, track, PAGE_HEIGHT.load(Relaxed))
     } else {
         0
     };
     TOP.store(top, Relaxed);
+    BUTTONS.store(buttons.unwrap_or(0), Relaxed);
 }
 
 pub(super) fn active() -> bool {
@@ -55,7 +76,9 @@ pub(super) fn grown_height(base: f32, shown: f32) -> Option<f32> {
 pub struct NoticeFooter {
     pub plate: Bounds,
     pub text: Bounds,
-    pub button: Bounds,
+    /// The primary (rightmost) button, and the quiet one left of it, when the notice carries them.
+    pub button: Option<Bounds>,
+    pub quiet: Option<Bounds>,
     pub compact: bool,
     body: NotchBody,
     radius: f32,
@@ -89,6 +112,7 @@ impl NoticeFooter {
             dpi,
             top + 5.0 * (1.0 - shown),
             compact,
+            BUTTONS.load(Relaxed),
         );
         (footer.plate.y < body.height).then_some(footer)
     }
@@ -100,33 +124,55 @@ impl NoticeFooter {
         dpi: u32,
         top: f32,
         compact: bool,
+        buttons: u8,
     ) -> Self {
         let (inset, height, padding) = if compact {
-            (10.0, COMPACT_ROW_HEIGHT, 12.0)
+            (10.0, COMPACT_ROW_HEIGHT, 6.0)
         } else {
-            (INSET, PLATE_HEIGHT, 12.0)
+            (INSET, PLATE_HEIGHT, 8.0)
         };
         let mut plate = scaled_bounds((0.0, top, 0.0, height), dpi);
         let width = if compact {
-            body.width.min(scaled(COMPACT_WIDTH, dpi))
+            body.width.min(scaled(compact_width(), dpi))
         } else {
             body.width
         };
         plate.width = width.min(window_width) - 2 * scaled(inset, dpi);
         plate.x = (body.width - plate.width).div_euclid(2);
-        let right = plate.x + plate.width - scaled(padding, dpi);
-        let mut button = scaled_bounds((0.0, top + (height - 24.0) / 2.0, BUTTON_WIDTH, 24.0), dpi);
-        button.x = right - button.width;
-        let left = plate.x + scaled(if compact { 34.0 } else { 36.0 }, dpi);
+        let mut right = plate.x + plate.width - scaled(padding, dpi);
+        let mut slot = |width: f32| {
+            let mut slot = scaled_bounds(
+                (
+                    0.0,
+                    top + (height - BUTTON_HEIGHT) / 2.0,
+                    width,
+                    BUTTON_HEIGHT,
+                ),
+                dpi,
+            );
+            slot.x = right - slot.width;
+            right = slot.x - scaled(6.0, dpi);
+            slot
+        };
+        let button = (buttons > 0).then(|| slot(PRIMARY_WIDTH));
+        let quiet = (buttons > 1).then(|| slot(QUIET_WIDTH));
+        // The text ends 8 DIP before the leftmost button, or 12 before the row's end.
+        let end = if buttons > 0 {
+            right - scaled(2.0, dpi)
+        } else {
+            plate.x + plate.width - scaled(12.0, dpi)
+        };
+        let left = plate.x + scaled(46.0, dpi);
         let text = Bounds {
             x: left,
-            width: right - left,
+            width: end - left,
             ..plate
         };
         Self {
             plate,
             text,
             button,
+            quiet,
             compact,
             body,
             radius,
@@ -134,15 +180,24 @@ impl NoticeFooter {
         }
     }
 
+    /// The round icon disc: 30 DIP in the compact row, 28 on the open plate.
+    pub fn disc(self) -> Bounds {
+        let (x, y, size) = if self.compact {
+            (6.0, 5.0, 30.0)
+        } else {
+            (8.0, 8.0, 28.0)
+        };
+        let mut disc = scaled_bounds((x, y, size, size), self.dpi);
+        disc.x += self.plate.x;
+        disc.y += self.plate.y;
+        disc
+    }
+
     pub fn plate_radius(self) -> f32 {
-        (if self.compact { 15.0 } else { 16.0 }) * self.dpi as f32 / 96.0
+        self.plate.height as f32 / 2.0
     }
 
-    pub fn label_right(self) -> i32 {
-        self.button.x - scaled(8.0, self.dpi)
-    }
-
-    pub fn hit(self, point: (i32, i32), action: bool) -> bool {
+    pub fn hit(self, point: (i32, i32), part: Part) -> bool {
         let (x, y) = (
             (point.0 - self.body.left) as f32 + 0.5,
             point.1 as f32 + 0.5,
@@ -154,13 +209,12 @@ impl NoticeFooter {
         if x < edge || x >= self.body.width as f32 - edge {
             return false;
         }
-        let bounds = if action { self.button } else { self.plate };
-        let radius = if action {
-            bounds.height as f32 / 2.0
-        } else {
-            self.plate_radius()
+        let bounds = match part {
+            Part::Row => Some(self.plate),
+            Part::Primary => self.button,
+            Part::Quiet => self.quiet,
         };
-        rounded_hit(bounds, radius, x, y)
+        bounds.is_some_and(|bounds| rounded_hit(bounds, bounds.height as f32 / 2.0, x, y))
     }
 }
 
@@ -205,23 +259,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compact_snooze_uses_the_drawn_capsule_and_respects_the_body_clip() {
+    fn compact_buttons_use_the_drawn_capsules_and_respect_the_body_clip() {
         for dpi in [96, 120, 144] {
             let shape = NotchShape {
-                width: 296.0,
-                height: 64.0,
-                radius: 32.0,
+                width: 360.0,
+                height: 74.0,
+                radius: 37.0,
                 ..NOTCH
             };
             let body = notch_body(scaled(440.0, dpi), dpi, shape);
             let radius = notch_radius(body, shape, dpi);
-            let row = NoticeFooter::new(body, radius, scaled(440.0, dpi), dpi, 28.0, true);
-            let x = body.left + row.button.x + row.button.width / 2;
-            let y = row.button.y + row.button.height / 2;
-            assert!(row.hit((x, y), true));
-            assert!(row.hit((body.left + row.text.x, y), false));
-            assert!(!row.hit((body.left + row.text.x, y), true));
-            assert!(!row.hit((body.left + row.button.x, row.button.y), true));
+            let row = NoticeFooter::new(body, radius, scaled(440.0, dpi), dpi, 28.0, true, 2);
+            let (primary, quiet) = (row.button.unwrap(), row.quiet.unwrap());
+            let centre = |b: Bounds| (body.left + b.x + b.width / 2, b.y + b.height / 2);
+            let (x, y) = centre(primary);
+            assert!(row.hit((x, y), Part::Primary));
+            assert!(!row.hit((x, y), Part::Quiet));
+            assert!(row.hit(centre(quiet), Part::Quiet));
+            assert!(!row.hit(centre(quiet), Part::Primary));
+            assert!(row.hit((body.left + row.text.x, y), Part::Row));
+            assert!(!row.hit((body.left + row.text.x, y), Part::Primary));
+            assert!(!row.hit((body.left + primary.x, primary.y), Part::Primary));
+            assert!(quiet.x + quiet.width < primary.x, "a gap between them");
+            assert!(
+                row.text.x + row.text.width < quiet.x,
+                "text ends before the quiet button"
+            );
             let cropped = NoticeFooter::new(
                 NotchBody { height: y, ..body },
                 radius,
@@ -229,9 +292,24 @@ mod tests {
                 dpi,
                 28.0,
                 true,
+                2,
             );
-            assert!(!cropped.hit((x, y), true));
+            assert!(!cropped.hit((x, y), Part::Primary));
         }
+    }
+
+    #[test]
+    fn a_notice_without_buttons_has_none_to_hit() {
+        let shape = NotchShape {
+            width: 320.0,
+            height: 74.0,
+            radius: 37.0,
+            ..NOTCH
+        };
+        let body = notch_body(440, 96, shape);
+        let row = NoticeFooter::new(body, 37.0, 440, 96, 28.0, true, 0);
+        assert!(row.button.is_none() && row.quiet.is_none());
+        assert!(!row.hit((body.left + body.width / 2, 48), Part::Primary));
     }
 
     #[test]

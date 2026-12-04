@@ -310,9 +310,13 @@ impl Desktop {
                 chime();
             }
             let copy = if label.is_empty() {
-                String::new()
+                "Reminder".to_owned()
             } else {
-                remind::shown(&label)
+                format!(
+                    "{}
+Reminder",
+                    remind::shown(&label)
+                )
             };
             self.show_notice_with(copy, now, power::Extra::Snooze);
             self.last_reminder = label;
@@ -435,7 +439,11 @@ impl Desktop {
         self.power.clear();
         if self.pages.reminders.waiting().len() >= remind::MAX {
             self.power.announce(
-                format!("{} reminders are already waiting.", remind::MAX),
+                format!(
+                    "Reminder
+{} reminders are already waiting.",
+                    remind::MAX
+                ),
                 now,
                 DEVICE_NOTICE,
                 power::Extra::Snooze,

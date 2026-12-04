@@ -136,6 +136,11 @@ impl Extra {
         matches!(self, Self::Bell | Self::Snooze | Self::Snoozed | Self::Peek)
     }
 
+    /// How many buttons the footer row carries: the quiet one and the primary one.
+    pub fn buttons(self) -> u8 {
+        u8::from(matches!(self, Self::Snooze)) * 2
+    }
+
     /// A footer row a click on it closes: no button of its own.
     pub fn row(self) -> bool {
         matches!(self, Self::Bell | Self::Snoozed | Self::Peek)

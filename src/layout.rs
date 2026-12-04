@@ -3,12 +3,12 @@ use crate::{
     dock::{self, Buttons},
     motion,
 };
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
 #[cfg(test)]
 mod days_tests;
 mod notice_footer;
-pub use notice_footer::{NoticeFooter, notice_glance_at, set_notice_footer};
+pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer};
 
 /// Notch outline in DIPs: body size, bottom corner radius and the concave "ear" fillets that
 /// blend the top corners into the screen edge.

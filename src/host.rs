@@ -745,7 +745,11 @@ impl Surface {
             extra
         };
         let shown = self.notice_fx.value(now);
-        layout::set_notice_footer(page, track.is_some(), notice.is_some() && extra.footer());
+        layout::set_notice_footer(
+            page,
+            track.is_some(),
+            (notice.is_some() && extra.footer()).then(|| extra.buttons()),
+        );
         // The plain panel makes room for the notice's row as it eases in, and gives it back as it leaves.
         if power.text().is_some() {
             layout::set_notice_ask(matches!(power.extra(), power::Extra::Ask(_)));

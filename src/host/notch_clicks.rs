@@ -49,6 +49,8 @@ pub(super) struct NoticeInput {
     footer: Option<PaintedFooter>,
     // A press anywhere in the notice is consumed. Only a press on its action carries an identity.
     press: Option<Option<NoticePress>>,
+    // The footer part that press began on (a quiet or primary button), which its release must meet.
+    part: Option<layout::Part>,
     // A press on the Eject, Deny or Allow button of the shown notice; the release must meet the same one.
     button: Option<ButtonPress>,
     // A press on a plain notice row is consumed; it carries an identity only when that row was painted. Its release
@@ -214,7 +216,12 @@ impl Desktop {
         }
         let footer = input.footer;
         let at = point(message.lParam);
-        let row = footer.is_some_and(|footer| footer.layout.hit(at, false));
+        let row = footer.is_some_and(|footer| footer.layout.hit(at, layout::Part::Row));
+        let part = footer.and_then(|footer| {
+            [layout::Part::Primary, layout::Part::Quiet]
+                .into_iter()
+                .find(|&part| footer.layout.hit(at, part))
+        });
         let current = footer.filter(|footer| {
             footer.started.is_some()
                 && footer.started == self.power.started()
@@ -234,7 +241,7 @@ impl Desktop {
         let action = current
             .filter(|footer| match footer.extra {
                 extra if extra.row() => row,
-                power::Extra::Snooze => footer.layout.hit(at, true),
+                power::Extra::Snooze => part.is_some(),
                 _ => false,
             })
             .and_then(PaintedFooter::identity);
@@ -243,12 +250,14 @@ impl Desktop {
         match message.message {
             WM_LBUTTONDOWN if (row || apron) && !surface.grip.drag => {
                 surface.notice_input.press = Some(action);
+                surface.notice_input.part = part;
                 // SAFETY: captures to the owned notch during the press, including a release outside it.
                 unsafe { SetCapture(surface.window.0) };
                 true
             }
             WM_LBUTTONUP if surface.notice_input.press.is_some() => {
                 let pressed = surface.notice_input.press.take().flatten();
+                let began = surface.notice_input.part.take();
                 // SAFETY: reads the calling thread's capture HWND.
                 let captured = unsafe { GetCapture() } == surface.window.0;
                 if captured {
@@ -256,13 +265,24 @@ impl Desktop {
                     let _ = unsafe { ReleaseCapture() };
                 }
                 let now = Instant::now();
-                if let Some((_, extra, _)) = action.filter(|_| captured && pressed == action) {
+                if let Some((_, extra, _)) =
+                    action.filter(|_| captured && pressed == action && began == part)
+                {
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
                     }
-                    if extra == power::Extra::Snooze {
-                        self.snooze();
-                    } else if self.power.settled(now) && self.power.clear_plain() {
+                    if extra == power::Extra::Snooze && part == Some(layout::Part::Quiet) {
+                        if self.power.settled(now) {
+                            self.snooze();
+                        }
+                    } else if self.power.settled(now)
+                        // Done on a reminder clears it like a row dismiss.
+                        && if extra == power::Extra::Snooze {
+                            self.power.clear()
+                        } else {
+                            self.power.clear_plain()
+                        }
+                    {
                         if self.power.promote(now) {
                             self.present_notice();
                         } else {
@@ -305,7 +325,7 @@ impl Desktop {
                     if unsafe { GetWindowRect(hwnd, &mut bounds) }.is_ok() {
                         on = footer
                             .layout
-                            .hit((at.x - bounds.left, at.y - bounds.top), false);
+                            .hit((at.x - bounds.left, at.y - bounds.top), layout::Part::Row);
                         if on {
                             let _ = surface.track_pointer();
                         }
