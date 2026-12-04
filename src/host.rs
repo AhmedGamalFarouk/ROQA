@@ -3977,11 +3977,11 @@ impl Desktop {
         }
         if keys::looking() {
             let said = self.keys.looked();
-            self.key_pill(said);
+            self.key_pill(said, power::Mark::Keys);
         }
         self.worker_answers();
         if native_window::caps_read() {
-            self.key_pill(Some(keys::caps_text()));
+            self.key_pill(Some(keys::caps_text()), power::Mark::Keys);
         }
         // A Windows notification's line and a finished file picker are read here, not on their wake: a modal loop can
         // swallow the wake, and the line would wait for the next toast.
@@ -4400,7 +4400,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             }
             if message.message == WM_HOTKEY {
                 if keys::Keys::is_caps(message.wParam.0) {
-                    desktop.key_pill(keys::hand_back().then(keys::caps_text));
+                    desktop.key_pill(keys::hand_back().then(keys::caps_text), power::Mark::Keys);
                 } else {
                     let shortcut = desktop.hotkey(message.wParam.0);
                     desktop.recover(shortcut, "Shortcut");

@@ -76,12 +76,7 @@ pub(super) fn draw(
         if !footer.compact {
             fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
         }
-        let mark = match scene.extra {
-            Extra::Bell => Some(Glyph::Bell),
-            Extra::Snooze | Extra::Snoozed => Some(Glyph::Clock),
-            _ => None,
-        };
-        if let Some(glyph) = mark {
+        if let Some(glyph) = mark_glyph(scene.extra.mark()) {
             let disc = rect(footer.disc());
             fill(
                 disc,
@@ -210,6 +205,25 @@ fn bell_text(
     }
     let top = (rect.top + rect.bottom) / 2.0 - step;
     draw_layout(context, &layout, D2D_RECT_F { top, ..rect }, ink)
+}
+
+fn mark_glyph(mark: Mark) -> Option<Glyph> {
+    Some(match mark {
+        Mark::None => return None,
+        Mark::Bell => Glyph::Bell,
+        Mark::Clock => Glyph::Clock,
+        Mark::Glass => Glyph::Glass,
+        Mark::Prayer => Glyph::Prayer,
+        Mark::Timer => Glyph::Timer,
+        Mark::Battery => Glyph::Battery,
+        Mark::Charging => Glyph::Charging,
+        Mark::Speaker => Glyph::Speaker,
+        Mark::Muted => Glyph::Muted,
+        Mark::Drive => Glyph::Drive,
+        Mark::Keys => Glyph::Keys,
+        Mark::Rain => Glyph::Rain,
+        Mark::Info => Glyph::Info,
+    })
 }
 
 /// Longer than this with no title and subtitle split, a bell line wraps over two lines instead.

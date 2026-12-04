@@ -110,6 +110,31 @@ fn text(state: State, percent: u8) -> String {
     }
 }
 
+/// The glyph on a notice's round icon disc (`graphics/notice_footer.rs` maps it to a drawn glyph).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    dead_code,
+    reason = "most marks are first used by the later notice slices"
+)]
+pub enum Mark {
+    /// No disc: the line starts at the left.
+    #[default]
+    None,
+    Bell,
+    Clock,
+    Glass,
+    Prayer,
+    Timer,
+    Battery,
+    Charging,
+    Speaker,
+    Muted,
+    Drive,
+    Keys,
+    Rain,
+    Info,
+}
+
 /// What the notice row carries besides its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Extra {
@@ -127,13 +152,26 @@ pub enum Extra {
     Ask(u32),
     /// A bell before the text: an app's notification or a script's line. Otherwise a plain notice.
     Bell,
-    /// A short plain line in the compact row, with no icon (Caps Lock, a device, rain); it never opens the panel.
-    Peek,
+    /// A short plain line in the compact row (Caps Lock, a device, rain) with its mark; it never opens the panel.
+    Peek(Mark),
 }
 
 impl Extra {
     pub fn footer(self) -> bool {
-        matches!(self, Self::Bell | Self::Snooze | Self::Snoozed | Self::Peek)
+        matches!(
+            self,
+            Self::Bell | Self::Snooze | Self::Snoozed | Self::Peek(_)
+        )
+    }
+
+    /// The glyph on the notice's icon disc.
+    pub fn mark(self) -> Mark {
+        match self {
+            Self::Bell => Mark::Bell,
+            Self::Snooze | Self::Snoozed => Mark::Clock,
+            Self::Peek(mark) => mark,
+            _ => Mark::None,
+        }
     }
 
     /// How many buttons the footer row carries: the quiet one and the primary one.
@@ -143,14 +181,14 @@ impl Extra {
 
     /// A footer row a click on it closes: no button of its own.
     pub fn row(self) -> bool {
-        matches!(self, Self::Bell | Self::Snoozed | Self::Peek)
+        matches!(self, Self::Bell | Self::Snoozed | Self::Peek(_))
     }
 
     /// No button or bar: the notice may wait in the queue and may be cut short or dismissed.
     fn plain(self) -> bool {
         matches!(
             self,
-            Extra::None | Extra::Bell | Extra::Snoozed | Extra::Peek
+            Extra::None | Extra::Bell | Extra::Snoozed | Extra::Peek(_)
         )
     }
 }
@@ -661,12 +699,16 @@ mod tests {
     fn a_peek_is_a_plain_footer_row_that_queues_and_closes_on_a_click() {
         let (mut power, now) = (Power::default(), Instant::now());
         let sec = Duration::from_secs;
-        assert!(Extra::Peek.footer() && Extra::Peek.row() && Extra::Peek.plain());
+        assert!(
+            Extra::Peek(Mark::None).footer()
+                && Extra::Peek(Mark::None).row()
+                && Extra::Peek(Mark::None).plain()
+        );
         assert!(power.announce("Run it?".into(), now, sec(8), Extra::Ask(1)));
-        assert!(!power.announce("Caps Lock on.".into(), now, sec(4), Extra::Peek));
+        assert!(!power.announce("Caps Lock on.".into(), now, sec(4), Extra::Peek(Mark::Keys)));
         power.clear();
         assert!(power.promote(now));
-        assert_eq!(power.extra(), Extra::Peek);
+        assert_eq!(power.extra(), Extra::Peek(Mark::Keys));
         assert!(power.clear_plain());
     }
 }

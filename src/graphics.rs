@@ -11,7 +11,7 @@ use crate::{
     layout::{self, Bounds},
     media::{PLAY_PAUSE, Progress, Track},
     motion,
-    power::Extra,
+    power::{Extra, Mark},
     tabs::Tab,
     theme::{Palette, Rgba, Sheen},
     timer,

@@ -122,18 +122,19 @@ impl Desktop {
     /// does not show over a full-screen app. A drive's notice waits for its identity, read on a worker.
     fn show_device(&mut self, bits: u32) {
         let drive = bits & native_window::DRIVE_BIT != 0;
+        let camera = bits & native_window::CAMERA_BIT != 0;
         if drive
             && native_window::drive_read().is_some_and(crate::system_os::identify_in_background)
         {
             return;
         }
         // A headset's speaker interface comes with its own named line (`show_headphones`).
-        if !drive && bits & native_window::CAMERA_BIT == 0 && crate::device_battery::recent() {
+        if !drive && !camera && crate::device_battery::recent() {
             return;
         }
         let text = if drive {
             "Drive connected."
-        } else if bits & native_window::CAMERA_BIT != 0 {
+        } else if camera {
             "Camera connected."
         } else {
             "Speaker connected."
@@ -142,7 +143,11 @@ impl Desktop {
         let extra = if drive {
             power::Extra::None
         } else {
-            power::Extra::Peek
+            power::Extra::Peek(if camera {
+                power::Mark::None
+            } else {
+                power::Mark::Speaker
+            })
         };
         if self
             .power
@@ -162,10 +167,12 @@ impl Desktop {
         if self.power.text() == Some("Speaker connected.") {
             self.power.clear_plain();
         }
-        if self
-            .power
-            .announce(text, Instant::now(), DEVICE_NOTICE, power::Extra::Peek)
-        {
+        if self.power.announce(
+            text,
+            Instant::now(),
+            DEVICE_NOTICE,
+            power::Extra::Peek(power::Mark::Speaker),
+        ) {
             self.present_notice();
         }
     }
@@ -370,8 +377,8 @@ Reminder",
     }
     /// A keyboard pill (the language, or Caps Lock's state) on the notice row for a moment; it never replaces a question
     /// or another notice that carries a button.
-    pub(super) fn key_pill(&mut self, text: Option<String>) {
-        self.pill(text, KEY_NOTICE);
+    pub(super) fn key_pill(&mut self, text: Option<String>, mark: power::Mark) {
+        self.pill(text, KEY_NOTICE, mark);
     }
     /// A Windows notification's line (`toast.rs`) on the notice row, a short peek like a device alert.
     pub(super) fn notification_peek(&mut self) {
@@ -404,16 +411,19 @@ Reminder",
             && self.rain_told != Some(key)
         {
             self.rain_told = Some(key);
-            self.pill(Some(text), DEVICE_NOTICE);
+            self.pill(Some(text), DEVICE_NOTICE, power::Mark::Rain);
         }
     }
     /// Ctrl+Alt+M or a click on the mic dot: mutes or unmutes the recording device and says which.
     pub(super) fn toggle_mic(&mut self) {
         let muted = self.mic.toggle();
-        self.key_pill(Some(crate::mic::toggle_text(muted).into()));
+        self.key_pill(
+            Some(crate::mic::toggle_text(muted).into()),
+            power::Mark::None,
+        );
     }
-    pub(super) fn pill(&mut self, text: Option<String>, hold: Duration) {
-        self.pill_with(text, hold, power::Extra::Peek);
+    pub(super) fn pill(&mut self, text: Option<String>, hold: Duration, mark: power::Mark) {
+        self.pill_with(text, hold, power::Extra::Peek(mark));
     }
     fn pill_with(&mut self, text: Option<String>, hold: Duration, extra: power::Extra) {
         let Some(text) = text else {
