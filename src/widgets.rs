@@ -251,7 +251,7 @@ pub fn disk(letter: Option<u8>) -> Option<Usage> {
 }
 
 /// Monday-first day numbers for the week containing a valid local date.
-pub fn week_numbers(year: u16, month: u16, day: u16, sunday_first_weekday: u16) -> [u16; 7] {
+fn week_numbers(year: u16, month: u16, day: u16, sunday_first_weekday: u16) -> [u16; 7] {
     let today = (sunday_first_weekday + 6) % 7;
     let previous_month = if month == 1 { 12 } else { month - 1 };
     let previous_year = if month == 1 { year - 1 } else { year };

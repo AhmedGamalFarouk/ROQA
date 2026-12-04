@@ -125,6 +125,9 @@ pub fn countdown(secs_left: u32) -> String {
     format!("in {}", parts.join(" "))
 }
 
+/// The message while the first location lookup runs (the dock card captions it `Loading...`).
+pub const FINDING: &str = "Finding your location…";
+
 pub struct Row {
     pub name: &'static str,
     pub time: String,
@@ -136,7 +139,8 @@ pub struct Row {
 pub struct View {
     /// Shown instead of the data when there is none.
     pub message: Option<&'static str>,
-    pub set_city: bool,
+    /// What the message page offers (a place to set, or a read to run); never set while times show.
+    pub action: crate::weather::Action,
     pub next: String,
     pub left: String,
     /// Seconds to the next prayer, and the time of day it falls at.
@@ -322,7 +326,7 @@ pub fn view(
     let (next_name, short) = (ahead.name(), countdown(left));
     View {
         message: None,
-        set_city: false,
+        action: crate::weather::Action::None,
         next: next_name.to_owned(),
         left: short,
         secs: left,

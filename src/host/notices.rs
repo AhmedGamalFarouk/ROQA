@@ -10,7 +10,7 @@ const NOTIFICATION_READ: Duration = Duration::from_secs(7);
 impl Desktop {
     /// A reminder is due: the sound plays unless Reminder sounds is off. The notch expands with the prayer's name; on a monitor a
     /// full-screen app covers it appears over the app (topmost, never activated) and hides again once retracted.
-    pub(super) fn fire_prayer(&mut self, event: prayer_tab::Event, now: Instant) {
+    fn fire_prayer(&mut self, event: prayer_tab::Event, now: Instant) {
         if self.settings.reminder_plays() {
             self.play_prayer_sound(now);
         }
@@ -36,7 +36,7 @@ impl Desktop {
         self.show_notice_with(text, now, power::Extra::None);
     }
     /// `show_notice`, with a button or bar on its row.
-    pub(super) fn show_notice_with(&mut self, text: String, now: Instant, extra: power::Extra) {
+    fn show_notice_with(&mut self, text: String, now: Instant, extra: power::Extra) {
         let admitted = self.power.announce(text, now, PRAYER_NOTICE, extra);
         self.reveal_notice(admitted, extra);
     }
@@ -246,7 +246,7 @@ impl Desktop {
     /// A permission question from a hook shows on the notice row with Allow and Deny, a short peek that stays under
     /// a full-screen app (the agent's own prompt is still there). It waits as long as the hook does. When the row is
     /// busy or no notch can show, the hook is told at once (`ipc::pass`) so its agent asks in the terminal.
-    pub(super) fn show_ask(&mut self, id: u32, text: String, now: Instant) {
+    fn show_ask(&mut self, id: u32, text: String, now: Instant) {
         // The hook measured at 96 DPI; a notch at another scale may cut the question, and Allow must not show then.
         let whole = self
             .surfaces
@@ -277,7 +277,7 @@ impl Desktop {
     }
     /// A script's progress shows on the notice row with an accent bar; like a device alert it is a short peek
     /// that stays under a full-screen app. Each report renews the hold; "done" shows briefly and hides.
-    pub(super) fn show_progress(&mut self, name: &str, percent: u8, now: Instant) {
+    fn show_progress(&mut self, name: &str, percent: u8, now: Instant) {
         let hold = if percent >= 100 {
             PROGRESS_DONE
         } else {
@@ -344,7 +344,7 @@ impl Desktop {
         }
         Ok(true)
     }
-    pub(super) fn set_reminder(&mut self, delay: u64, label: String) {
+    fn set_reminder(&mut self, delay: u64, label: String) {
         let now = Instant::now();
         let text = if self.pages.reminders.add(timer::wall_now(), delay, label) {
             self.pages
@@ -388,18 +388,19 @@ impl Desktop {
     }
     /// On the minute clock: a short pill when the fetched forecast turns wet next hour, once per such hour.
     pub(super) fn rain_soon(&mut self, hour: u8, minute: u8) {
-        let next = (hour + 1) % 24;
-        if !self.pages.tabs.on(Tab::Weather) || self.rain_told == Some(next) {
+        if !self.pages.tabs.on(Tab::Weather) {
             return;
         }
-        let text = self
+        let soon = self
             .weather
             .report
             .as_ref()
-            .and_then(|report| weather::rain_soon(report, hour, minute));
-        if text.is_some() {
-            self.rain_told = Some(next);
-            self.pill(text, DEVICE_NOTICE);
+            .and_then(|report| weather::rain_soon(report, timer::wall_now(), hour, minute));
+        if let Some((key, text)) = soon
+            && self.rain_told != Some(key)
+        {
+            self.rain_told = Some(key);
+            self.pill(Some(text), DEVICE_NOTICE);
         }
     }
     /// Ctrl+Alt+M or a click on the mic dot: mutes or unmutes the recording device and says which.
@@ -471,12 +472,12 @@ impl Desktop {
             .prayer
             .sound_end
             .map_or(INFINITE, |end| milliseconds_until(end, now));
-        if !self.pages.tabs.on(Tab::Prayer) && !self.visible_dock_widgets()[1] {
+        let tile = self.fitted_dock_widgets()[1];
+        if !self.pages.tabs.on(Tab::Prayer) && !tile {
             return sound_wait;
         }
         // The plain Media page's glance (`tabs::glance`) reads the page's next prayer too.
-        let shown =
-            matches!(self.page(), Tab::Prayer | Tab::Media) || self.visible_dock_widgets()[1];
+        let shown = matches!(self.page(), Tab::Prayer | Tab::Media) || tile;
         let remind = self.settings.prayer_remind;
         if !shown && !remind {
             return sound_wait;
@@ -501,13 +502,11 @@ impl Desktop {
             let key = (self.clock.clone(), self.weather.rev, method, shift);
             if self.pages.prayer_key.as_ref() != Some(&key) {
                 let configured = weather::configured(self.settings.detect, &self.settings.city);
-                let (message, set_city) = match self.weather.last_fail {
-                    _ if !configured => ("Set a city for prayer times", true),
-                    Some(_) if self.weather.fetching() => ("Retrying location lookup…", false),
-                    Some(weather::Fail::Unlocated) => ("Location not found", true),
-                    Some(_) => ("Couldn't load your location", false),
-                    None => ("Finding your location…", false),
-                };
+                let (message, action) = super::weather_feed::prayer_message(
+                    configured,
+                    self.weather.last_fail,
+                    self.weather.fetching(),
+                );
                 self.pages.prayer = prayer_tab::view(
                     params.as_ref(),
                     message,
@@ -515,9 +514,12 @@ impl Desktop {
                     prayer_os::hijri(local.ymd).unwrap_or_default(),
                     &prayer_os::time_label,
                 );
-                self.pages.prayer.set_city = params.is_none() && set_city;
+                if params.is_none() {
+                    self.pages.prayer.action = action;
+                }
                 self.pages.prayer_key = Some(key);
                 self.request_notches(Repaint::Full, |s| motion::reveal(s.motion.value(now)) > 0.0);
+                self.refresh_widget_popup(Button::Prayer);
             }
         }
         let Some(params) = params.filter(|_| remind) else {

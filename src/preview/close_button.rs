@@ -34,21 +34,10 @@ pub(super) struct CloseButton {
     window: NativeWindow,
     palette: Palette,
     side: i32,
-    /// Where `place` put it; the picture is presented there.
+    /// Where `place_at` put it; the picture is presented there.
     at: Cell<Bounds>,
     hovered: bool,
     pressed: bool,
-}
-
-fn bounds(preview: Bounds, work: Bounds, side: i32) -> Bounds {
-    // Tiny sources still get the full hit area; keep it inside the monitor's work area.
-    Bounds {
-        x: (preview.x + preview.width - side)
-            .clamp(work.x, (work.x + work.width - side).max(work.x)),
-        y: preview.y.min(preview.y + preview.height - side).max(work.y),
-        width: side,
-        height: side,
-    }
 }
 
 pub(super) fn color((r, g, b): Rgb) -> u32 {
@@ -97,10 +86,6 @@ impl CloseButton {
             hovered: false,
             pressed: false,
         })
-    }
-
-    pub(super) fn place(&self, preview: Bounds, work: Bounds) -> Result<()> {
-        self.place_at(bounds(preview, work, self.side))
     }
 
     pub(super) fn place_at(&self, at: Bounds) -> Result<()> {
@@ -272,50 +257,6 @@ mod tests {
                     "{side}: the circle edge has only {soft} soft pixels"
                 );
             }
-        }
-    }
-    #[test]
-    fn close_stays_full_size_on_tiny_sources_and_negative_monitors() {
-        let work = Bounds {
-            x: -1920,
-            y: -200,
-            width: 1920,
-            height: 1040,
-        };
-        let preview = Bounds {
-            x: -1920,
-            y: 100,
-            width: 1,
-            height: 1,
-        };
-        let button = bounds(preview, work, 48);
-        assert_eq!(
-            (button.x, button.y, button.width, button.height),
-            (-1920, 53, 48, 48)
-        );
-        let at_top = bounds(Bounds { y: -200, ..preview }, work, 32);
-        assert_eq!(at_top.y, -200);
-    }
-
-    #[test]
-    fn close_aligns_with_the_preview_at_each_dpi() {
-        let work = Bounds {
-            x: 1920,
-            y: 0,
-            width: 1920,
-            height: 1040,
-        };
-        let preview = Bounds {
-            x: 2300,
-            y: 600,
-            width: 360,
-            height: 200,
-        };
-        for dpi in [96, 120, 144, 192] {
-            let side = dock::px(32, dpi);
-            let button = bounds(preview, work, side);
-            assert_eq!((button.x + button.width, button.y), (2660, 600));
-            assert_eq!((button.width, button.height), (side, side));
         }
     }
 }

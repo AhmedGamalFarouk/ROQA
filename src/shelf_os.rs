@@ -481,7 +481,7 @@ fn start_open(file: &str, parameters: Option<&str>, local: Option<&str>) -> bool
 
 /// `GetDriveType` of the path's drive letter, 0 (unknown) for anything else. It asks the mount manager, not
 /// the network, so a mapped drive is classified (`shelf::DRIVE_REMOTE`) without touching its share.
-pub fn drive_type(path: &str) -> u32 {
+fn drive_type(path: &str) -> u32 {
     let bytes = path.as_bytes();
     if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
         return 0;

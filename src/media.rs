@@ -90,7 +90,7 @@ pub struct Track {
 }
 
 /// The most player chips the panel shows.
-pub const MAX_PLAYERS: usize = 3;
+const MAX_PLAYERS: usize = 3;
 
 /// What the panel's progress row draws: whole seconds elapsed and in total, and the bar's filled
 /// pixels.
@@ -177,7 +177,7 @@ impl Track {
         })
     }
     /// The position at `fraction` (0 to 1) of the bar; none without a duration.
-    pub fn seek_target(&self, fraction: f64) -> Option<i64> {
+    fn seek_target(&self, fraction: f64) -> Option<i64> {
         let total = self.duration()?;
         Some(self.timeline.start + (total as f64 * fraction.clamp(0.0, 1.0)) as i64)
     }

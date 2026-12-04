@@ -84,13 +84,13 @@ impl Desktop {
         self.show_owned_dock_popup(hwnd, Button::Quick, items, titles);
     }
 
-    pub(super) fn command_open(&self) -> bool {
+    fn command_open(&self) -> bool {
         self.hover_popup
             .as_ref()
             .is_some_and(|popup| popup.hover_hit == Some(Hit::Button(Button::Quick)))
     }
 
-    pub(super) fn command_rows(&self) -> (Vec<Item>, Vec<String>) {
+    fn command_rows(&self) -> (Vec<Item>, Vec<String>) {
         let mut rows = Vec::new();
         if let Some(page) = self.center.page {
             return page_rows(page, self.center.rows.as_deref(), self.center.refused)

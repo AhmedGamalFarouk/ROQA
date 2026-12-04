@@ -50,7 +50,7 @@ fn height(item: Item) -> i32 {
         Item::Slot(_) | Item::CalendarWeek(_) | Item::Pair => 32,
         Item::Month(_) => 44,
         Item::Meter(_) => 38,
-        Item::Widget(_) => BUTTON + GAP,
+        Item::Widget(_) | Item::Refresh(_) => BUTTON + GAP,
         _ => 26,
     }
 }
@@ -76,7 +76,7 @@ pub fn layout(dpi: u32, items: &[Item]) -> ((i32, i32), Bounds, Vec<Bounds>) {
     while at < items.len() {
         let item = items[at];
         let block = px(height(item), dpi);
-        if let Item::Widget(_) = item {
+        if let Item::Widget(_) | Item::Refresh(_) = item {
             let top = y + px(GAP, dpi);
             let row = |left: i32, width: i32| Bounds {
                 x: left,
@@ -153,6 +153,24 @@ mod tests {
         assert_eq!(rects[1].x + rects[1].width + 8, rects[2].x);
         let one = [Item::Head, Item::Widget(WidgetAction::WaterAdd)];
         assert_eq!(layout(96, &one).2[1].width, 252);
+    }
+
+    #[test]
+    fn the_refresh_button_is_one_full_width_block_at_the_end() {
+        let items = [
+            Item::Hero(crate::weather::Icon::Clear),
+            Item::Refresh(false),
+        ];
+        let (_, panel, rects) = layout(96, &items);
+        assert_eq!(rects[1].width, 252);
+        assert_eq!(rects[1].height, 36);
+        assert_eq!(height(Item::Refresh(true)), 44);
+        assert_eq!(rects[1].x, panel.x + 26);
+        // A lone button never pairs with the Refresh that follows a pair.
+        let next = [Item::Widget(WidgetAction::SetCity), Item::Refresh(false)];
+        let (_, _, rects) = layout(96, &next);
+        assert_eq!((rects[0].width, rects[1].width), (252, 252));
+        assert!(rects[0].y + rects[0].height < rects[1].y);
     }
 
     #[test]

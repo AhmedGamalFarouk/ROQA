@@ -100,7 +100,19 @@ impl Desktop {
         }
         Ok(())
     }
-    pub(super) fn sync_settings_hotkeys(&mut self) {
+    /// Settings on the city field: the card or page "Set city" button.
+    pub(super) fn open_city_settings(&mut self) {
+        let opened = self.open_settings().and_then(|()| {
+            if let Some(window) = &mut self.settings_window {
+                window.focus_city()?;
+            }
+            Ok(())
+        });
+        if let Err(error) = opened {
+            eprintln!("Settings: {error}");
+        }
+    }
+    fn sync_settings_hotkeys(&mut self) {
         if let Some(window) = &mut self.settings_window {
             window.set_hotkeys(&self.hotkeys.notes());
         }
@@ -129,6 +141,7 @@ impl Desktop {
     /// Takes what the settings window produced in its last message: a change to apply live and a timer to
     /// start. The window is told how the timer went.
     pub(super) fn settings_changed(&mut self, catalog: &mut Catalog) -> Result<()> {
+        self.shown_widgets.take(); // a setting may change what shows
         let Some(window) = &mut self.settings_window else {
             return Ok(());
         };
@@ -254,6 +267,7 @@ impl Desktop {
         }
         self.preferences.changed();
         let old = std::mem::replace(&mut self.settings, next);
+        self.configure_limits();
         self.settings.apply_globals();
         self.water_due = None; // the schedule follows the new hours
         if old.notifications != self.settings.notifications {

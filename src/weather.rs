@@ -20,6 +20,19 @@ const OPEN_STALE: u64 = 3600;
 const BACKGROUND: u64 = 3 * 3600;
 /// A job with no answer after this is given up on (its late result is ignored).
 const DEAD: Duration = Duration::from_secs(60);
+/// A manual Refresh inside this of the last one does nothing (no feedback, as Limits).
+const MANUAL_COOLDOWN: Duration = Duration::from_secs(30);
+/// The dock tile reads `--` once the report is this old; the card keeps the last-known data with its age.
+pub const TILE_STALE: u64 = 6 * 3600;
+/// What a message page or card offers under its text: nothing, the city field in Settings, or a weather read
+/// (inert while one runs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Action {
+    #[default]
+    None,
+    SetCity,
+    Refresh(bool),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Units {
@@ -103,15 +116,35 @@ impl Icon {
     }
 }
 
-/// The "rain soon" pill from the forecast already fetched: "Rain in 40 min" when the hour now (local `hour`, at
-/// `minute`) is dry and the next hour's forecast is wet; `None` otherwise. Nothing is fetched for it.
-pub fn rain_soon(report: &Report, hour: u8, minute: u8) -> Option<String> {
+/// The "rain soon" pill from the forecast already fetched: "Rain in 40 min" when the hour now is dry and the next
+/// hour's forecast is wet; `None` otherwise. Nothing is fetched for it. The key says which wet hour it is, so it is
+/// told once: the hour's Unix start for a report that kept them (the hour now is the row that holds `wall`, else the
+/// report's own code), else, for a report cached before that, the next hour of the day read from the local `hour`
+/// and `minute`.
+pub fn rain_soon(report: &Report, wall: u64, hour: u8, minute: u8) -> Option<(u64, String)> {
     let wet = |code| {
         matches!(
             Icon::from_wmo(code),
             Icon::Drizzle | Icon::Rain | Icon::Storm
         )
     };
+    if report.hours.first().is_some_and(|row| row.at != 0) {
+        let next = report
+            .hours
+            .iter()
+            .find(|row| row.at > wall && row.at - wall <= 3600)?;
+        let now = report
+            .hours
+            .iter()
+            .find(|row| row.at <= wall && wall - row.at < 3600)
+            .map_or(report.code, |row| row.code);
+        return (!wet(now) && wet(next.code)).then(|| {
+            (
+                next.at,
+                format!("Rain in {} min", (next.at - wall).div_ceil(60)),
+            )
+        });
+    }
     let code_at = |h| {
         report
             .hours
@@ -120,8 +153,12 @@ pub fn rain_soon(report: &Report, hour: u8, minute: u8) -> Option<String> {
             .map(|row| row.code)
     };
     let now = code_at(hour).unwrap_or(report.code);
-    (!wet(now) && code_at((hour + 1) % 24).is_some_and(wet))
-        .then(|| format!("Rain in {} min", 60 - u16::from(minute.min(59))))
+    (!wet(now) && code_at((hour + 1) % 24).is_some_and(wet)).then(|| {
+        (
+            u64::from((hour + 1) % 24),
+            format!("Rain in {} min", 60 - u16::from(minute.min(59))),
+        )
+    })
 }
 
 /// A place in 1e-4 degrees (about 11 m), and whether the device located it (else it was geocoded).
@@ -137,6 +174,9 @@ pub struct Hour {
     pub hour: u8,
     pub tenths: i16,
     pub code: u8,
+    /// Unix second this hour begins (the place's own zone, from the reply's offset); 0 for a report cached before
+    /// it was kept, which `ahead` then reads by position.
+    pub at: u64,
 }
 /// A day after today: its Unix day number (so a stale cache can drop days gone by) and its range and code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,17 +337,27 @@ pub fn parse_forecast(json: &str, at: u64) -> Option<Report> {
         let first = daily.and_then(|daily| list(daily, key).next());
         first.and_then(number).map_or(now, tenths)
     };
+    // shortcut: one offset for the whole band, so an hour after a DST change inside the six fetched can be an
+    // hour out; upgrade by asking for `timeformat=unixtime`.
+    let offset = num(json, "utc_offset_seconds").map(|secs| secs as i64);
     let hours = object(json, "hourly").map_or_else(Vec::new, |hourly| {
         let rows = list(hourly, "time")
             .zip(list(hourly, "temperature_2m"))
             .zip(list(hourly, "weather_code"));
         rows.filter_map(|((time, temp), code)| {
+            let quoted = time;
             let time = time.strip_prefix('"')?;
             (time.get(..13)? > this_hour).then_some(())?;
+            let hour: u8 = time.get(11..13)?.parse().ok().filter(|hour| *hour < 24)?;
+            let begins = offset.and_then(|offset| {
+                let local = i64::from(date(quoted)?) * 86_400 + i64::from(hour) * 3600;
+                u64::try_from(local - offset).ok()
+            });
             Some(Hour {
-                hour: time.get(11..13)?.parse().ok().filter(|hour| *hour < 24)?,
+                hour,
                 tenths: tenths(number(temp)?),
                 code: wmo(number(code)?),
+                at: begins.unwrap_or(0),
             })
         })
         .take(HOURS)
@@ -441,7 +491,8 @@ impl Place {
     }
 }
 impl Report {
-    /// `at,tenths,code,hi,lo` then `,hour:tenths:code` per hour, then `;day:hi:lo:code` parts joined by `,`.
+    /// `at,tenths,code,hi,lo` then `,hour:tenths:code:begins` per hour (`begins` is missing in older lines), then
+    /// `;day:hi:lo:code` parts joined by `,`.
     pub fn to_line(&self) -> String {
         let mut line = format!(
             "{},{},{},{},{}",
@@ -449,6 +500,9 @@ impl Report {
         );
         for h in &self.hours {
             let _ = write!(line, ",{}:{}:{}", h.hour, h.tenths, h.code);
+            if h.at != 0 {
+                let _ = write!(line, ":{}", h.at);
+            }
         }
         for (index, d) in self.days.iter().enumerate() {
             let sep = if index == 0 { ';' } else { ',' };
@@ -492,6 +546,7 @@ impl Report {
                 hour: fields.next()?.parse().ok().filter(|h| *h < 24)?,
                 tenths: fields.next()?.parse().ok()?,
                 code: fields.next()?.parse().ok().filter(|c| *c < 100)?,
+                at: fields.next().and_then(|at| at.parse().ok()).unwrap_or(0),
             });
         }
         Some(Report { hours, ..report })
@@ -558,8 +613,10 @@ pub struct Ctx {
     pub configured: bool,
     /// A notch is shown (not hidden, not suppressed by a full-screen app).
     pub visible: bool,
-    /// The Weather page is open on a visible notch.
+    /// The Weather page is open on a visible notch: it ignores idleness. A dock card never does.
     pub open: bool,
+    /// A visible dock fits the Weather tile: it keeps data an hour old while the user is around.
+    pub tile: bool,
     pub wall: u64,
 }
 
@@ -577,6 +634,14 @@ pub struct Feed {
     next_id: u64,
     fails: u32,
     blocked_until: Option<Instant>,
+    /// When the last read failed (shown as its age while the old report stays).
+    failed_at: Option<Instant>,
+    manual_at: Option<Instant>,
+}
+
+/// The same weather: within 0.1 degree (about 11 km), so a detected place that only jitters keeps its report.
+fn same_place(a: &Place, b: &Place) -> bool {
+    (a.lat - b.lat).abs() <= 1000 && (a.lon - b.lon).abs() <= 1000
 }
 
 /// 15 minutes after the first failure, then an hour: no retry loop.
@@ -596,6 +661,8 @@ impl Feed {
             next_id: 0,
             fails: 0,
             blocked_until: None,
+            failed_at: None,
+            manual_at: None,
         }
     }
     /// The city or auto-detect changed: forget the place and what was fetched for it, and allow a fetch now.
@@ -612,8 +679,8 @@ impl Feed {
         let report = self.report.as_ref()?;
         Some(wall.checked_sub(report.at).unwrap_or(u64::MAX))
     }
-    /// Time for a job? Open on the page: data older than an hour. Otherwise, only with a notch showing and
-    /// the user around: data older than three hours (or none). Never off, unconfigured, hidden (for the
+    /// Time for a job? Open on the page or card, or with the dock tile shown and the user around: data older
+    /// than an hour. Otherwise, only with a notch showing and the user around: older than three hours (or none). Never off, unconfigured, hidden (for the
     /// background), in flight or backing off. `idle` is asked last, only when it could matter.
     pub fn wants(&self, c: &Ctx, now: Instant, idle: impl FnOnce() -> bool) -> bool {
         if !c.enabled || !c.configured || !c.visible {
@@ -624,7 +691,11 @@ impl Feed {
         {
             return false;
         }
-        let limit = if c.open { OPEN_STALE } else { BACKGROUND };
+        let limit = if c.open || c.tile {
+            OPEN_STALE
+        } else {
+            BACKGROUND
+        };
         if self.age(c.wall).is_some_and(|age| age < limit) {
             return false;
         }
@@ -653,11 +724,46 @@ impl Feed {
         self.inflight.is_some()
     }
 
+    /// The card's Refresh: a job now, clearing the passive back-off; `None` while one runs or inside
+    /// `MANUAL_COOLDOWN` of the last click. A failed manual read sets the normal back-off again.
+    pub fn refresh_now(&mut self, now: Instant, detect: bool, city: &str) -> Option<Job> {
+        if self.inflight.is_some_and(|(_, since)| now < since + DEAD)
+            || self.manual_at.is_some_and(|at| now < at + MANUAL_COOLDOWN)
+        {
+            return None;
+        }
+        self.manual_at = Some(now);
+        self.blocked_until = None;
+        Some(self.start(now, detect, city))
+    }
+
+    /// The card's Refresh shows when there is no report, it is an hour old, or the last read failed.
+    pub fn refresh_shown(&self, wall: u64) -> bool {
+        self.age(wall).is_none_or(|age| age >= OPEN_STALE) || self.last_fail.is_some()
+    }
+
+    /// The dock tile shows the temperature only while the report is younger than `TILE_STALE`.
+    pub fn tile_reads(&self, wall: u64) -> bool {
+        self.age(wall).is_some_and(|age| age < TILE_STALE)
+    }
+
+    /// The card's status line while a report is kept: `Updating...`, `Failed, 23 min ago`, `Updated 2 h ago`;
+    /// none when it is fresh (or there is no report).
+    pub fn status(&self, wall: u64, now: Instant) -> Option<String> {
+        let age = self.age(wall)?;
+        if self.fetching() {
+            Some("Updating...".to_owned())
+        } else if let (Some(_), Some(at)) = (self.last_fail, self.failed_at) {
+            let since = now.saturating_duration_since(at).as_secs();
+            Some(format!("Failed, {}", crate::limits::ago(since)))
+        } else {
+            (age >= OPEN_STALE).then(|| format!("Updated {}", crate::limits::ago(age)))
+        }
+    }
+
     pub fn start(&mut self, now: Instant, detect: bool, city: &str) -> Job {
         self.next_id += 1;
-        if self.report.is_none() && self.last_fail.is_some() {
-            self.rev = self.rev.wrapping_add(1);
-        }
+        self.rev = self.rev.wrapping_add(1); // the card says `Updating...`
         self.inflight = Some((self.next_id, now));
         let held = self.place.as_ref();
         let locate = detect && (self.redetect || held.is_none_or(|place| !place.detected));
@@ -676,17 +782,27 @@ impl Feed {
         }
         self.inflight = None;
         self.rev = self.rev.wrapping_add(1);
-        if outcome.place.is_some() {
-            self.place = outcome.place;
+        if let Some(place) = outcome.place {
+            // A report fetched for another place must not read under the new one if this forecast failed; Prayer
+            // keeps the new coordinates on their own.
+            if self
+                .place
+                .as_ref()
+                .is_none_or(|old| !same_place(old, &place))
+            {
+                self.report = None;
+            }
+            self.place = Some(place);
         }
         match outcome.result {
             Ok(report) => {
                 (self.report, self.last_fail, self.fails) = (Some(report), None, 0);
-                (self.blocked_until, self.redetect) = (None, false);
+                (self.blocked_until, self.redetect, self.failed_at) = (None, false, None);
             }
             Err(fail) => {
                 self.fails += 1;
                 self.last_fail = Some(fail);
+                self.failed_at = Some(now);
                 self.blocked_until = Some(now + backoff(self.fails));
                 if fail == Fail::Unlocated {
                     (self.place, self.report) = (None, None);
@@ -725,8 +841,12 @@ pub struct View {
     pub night: bool,
     /// Shown instead of the data when there is none.
     pub message: Option<&'static str>,
-    pub set_city: bool,
+    /// What the message page offers (never set while data shows).
+    pub action: Action,
 }
+
+/// The message while the first report loads (the dock card captions it `Loading...`).
+pub const LOADING: &str = "Loading the weather.";
 
 /// Whole degrees from tenths of a degree Celsius.
 fn degrees(tenths: i16, fahrenheit: bool) -> i32 {
@@ -748,7 +868,7 @@ pub fn view(
     feed: &Feed,
     configured: bool,
     fahrenheit: bool,
-    (wall, today): (u64, i32),
+    (wall, today, now): (u64, i32, Instant),
     label: &dyn Fn(u8) -> String,
 ) -> View {
     let (Some(report), Some(place)) = (&feed.report, &feed.place) else {
@@ -757,19 +877,27 @@ pub fn view(
             Some(_) if feed.fetching() => "Trying again now.",
             Some(Fail::Unlocated) => "Location not found",
             Some(_) => "No weather yet. Trying again soon.",
-            None => "Loading the weather.",
+            None => LOADING,
         };
         return View {
             title: "Weather".to_owned(),
             message: Some(message),
-            set_city: !configured || (!feed.fetching() && feed.last_fail == Some(Fail::Unlocated)),
+            action: if !configured || (!feed.fetching() && feed.last_fail == Some(Fail::Unlocated))
+            {
+                Action::SetCity
+            } else {
+                Action::Refresh(feed.fetching())
+            },
             ..View::default()
         };
     };
     let temp = |tenths| format!("{}°", degrees(tenths, fahrenheit));
     let icon = Icon::from_wmo(report.code);
     let mut footer = String::from("Open-Meteo");
-    if let Some(age) = feed.age(wall).and_then(age_text) {
+    if let Some(at) = feed.failed_at.filter(|_| feed.last_fail.is_some()) {
+        let since = now.saturating_duration_since(at).as_secs();
+        let _ = write!(footer, " · failed, {}", crate::limits::ago(since));
+    } else if let Some(age) = feed.age(wall).and_then(age_text) {
         let _ = write!(footer, " · updated {age}");
     }
     View {
@@ -803,8 +931,40 @@ pub fn view(
         footer,
         night: report.night,
         message: None,
-        set_city: false,
+        action: Action::None,
     }
+}
+
+/// The hours of the last report that still lie ahead at `wall`: those whose own start (`Hour::at`, so gaps and the
+/// place's zone count) is later. A report cached before the start was kept reads by position instead: entry `i`
+/// begins `i + 1` hours after the report's own hour in the user's `offset_min`.
+pub fn ahead(report: &Report, wall: u64, offset_min: i32) -> &[Hour] {
+    if report.hours.first().is_some_and(|hour| hour.at != 0) {
+        let begun = report.hours.partition_point(|hour| hour.at <= wall);
+        return &report.hours[begun..];
+    }
+    let hour = |secs: u64| (secs as i64 + i64::from(offset_min) * 60).div_euclid(3600);
+    let gone = (hour(wall) - hour(report.at)).max(0) as usize;
+    report.hours.get(gone..).unwrap_or_default()
+}
+
+/// The dock card's forecast band: at most four of the hours still `ahead`, as ready cells.
+pub fn band(
+    report: &Report,
+    wall: u64,
+    offset_min: i32,
+    fahrenheit: bool,
+    label: &dyn Fn(u8) -> String,
+) -> Vec<Cell> {
+    ahead(report, wall, offset_min)
+        .iter()
+        .take(4)
+        .map(|hour| Cell {
+            label: label(hour.hour),
+            icon: Icon::from_wmo(hour.code),
+            temp: format!("{}°", degrees(hour.tenths, fahrenheit)),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -914,7 +1074,7 @@ mod tests {
             .collect();
         let feed = Feed::new(Some(place()), Some(data), false);
         let label = |h: u8| h.to_string();
-        let page = view(&feed, true, false, (1_000, 20_788), &label);
+        let page = view(&feed, true, false, (1_000, 20_788, Instant::now()), &label);
         let cells: Vec<_> = page
             .days
             .iter()
@@ -931,7 +1091,7 @@ mod tests {
         );
         assert_eq!(page.days[0].icon, Icon::Rain);
         // A report cached two days ago: the days gone by drop out.
-        let later = view(&feed, true, true, (1_000, 20_791), &label);
+        let later = view(&feed, true, true, (1_000, 20_791, Instant::now()), &label);
         assert_eq!(later.days.len(), 2);
         assert_eq!(
             (later.days[0].label, later.days[0].hi.as_str()),
@@ -1091,6 +1251,7 @@ mod tests {
             configured: true,
             visible: true,
             open: false,
+            tile: false,
             wall,
         }
     }
@@ -1121,19 +1282,66 @@ mod tests {
             hour,
             tenths: 200,
             code,
+            at: 0,
         };
         let mut forecast = report(0);
         forecast.hours = vec![hour(15, 61), hour(16, 61)];
-        assert_eq!(rain_soon(&forecast, 14, 20), Some("Rain in 40 min".into()));
+        // A report cached before hours kept their start reads by the local clock; its key is the next hour of day.
+        assert_eq!(
+            rain_soon(&forecast, 0, 14, 20),
+            Some((15, "Rain in 40 min".into()))
+        );
         // Raining already, or a dry next hour: nothing to say.
         forecast.code = 63;
-        assert_eq!(rain_soon(&forecast, 14, 20), None);
-        assert_eq!(rain_soon(&forecast, 15, 0), None);
+        assert_eq!(rain_soon(&forecast, 0, 14, 20), None);
+        assert_eq!(rain_soon(&forecast, 0, 15, 0), None);
         forecast.hours = vec![hour(0, 95)];
         forecast.code = 0;
-        assert_eq!(rain_soon(&forecast, 23, 59), Some("Rain in 1 min".into()));
+        assert_eq!(
+            rain_soon(&forecast, 0, 23, 59),
+            Some((0, "Rain in 1 min".into()))
+        );
         forecast.hours = vec![hour(15, 3)];
-        assert_eq!(rain_soon(&forecast, 14, 20), None);
+        assert_eq!(rain_soon(&forecast, 0, 14, 20), None);
+    }
+
+    #[test]
+    fn rain_soon_counts_to_the_wet_hours_own_unix_start() {
+        const WALL: u64 = 1_800_000_000; // on an hour (a multiple of 3600)
+        let row = |at, code| Hour {
+            hour: 0, // the clock the wall stands for is not read
+            tenths: 200,
+            code,
+            at,
+        };
+        let mut forecast = report(0);
+        forecast.code = 0;
+        forecast.hours = vec![row(WALL + 3600, 61), row(WALL + 7200, 61)];
+        // 20 minutes in: 40 minutes to the wet hour, keyed by its start whatever the local clock says.
+        let at = WALL + 20 * 60;
+        let said = Some((WALL + 3600, "Rain in 40 min".to_owned()));
+        assert_eq!(rain_soon(&forecast, at, 3, 59), said);
+        assert_eq!(rain_soon(&forecast, at, 14, 20), said);
+        // Seconds round up, and an hour start still ahead by a full hour counts.
+        assert_eq!(
+            rain_soon(&forecast, at + 30, 0, 0).unwrap().1,
+            "Rain in 40 min"
+        );
+        assert_eq!(
+            rain_soon(&forecast, WALL, 0, 0).unwrap().1,
+            "Rain in 60 min"
+        );
+        // The wet hour is more than an hour off, or has begun: not soon.
+        assert_eq!(rain_soon(&forecast, WALL - 1, 0, 0), None);
+        // Once the wet hour holds the wall, it is raining now; the next wet one is not an arrival.
+        assert_eq!(rain_soon(&forecast, WALL + 3600 + 60, 0, 0), None);
+        // The hour now, when the report holds it, decides over the report's own code.
+        forecast.hours = vec![row(WALL, 0), row(WALL + 3600, 61)];
+        forecast.code = 63;
+        assert_eq!(rain_soon(&forecast, at, 0, 0), said);
+        forecast.hours = vec![row(WALL, 63), row(WALL + 3600, 61)];
+        forecast.code = 0;
+        assert_eq!(rain_soon(&forecast, at, 0, 0), None);
     }
 
     #[test]
@@ -1189,6 +1397,273 @@ mod tests {
         assert!(!feed.wants(&wall(60), t0, || panic!("asked")));
         // A report from the future (clock set back) is refetched.
         assert!(feed.wants(&ctx(5), t0, || false));
+    }
+
+    #[test]
+    fn a_dock_tile_alone_keeps_data_an_hour_old_only_while_the_user_is_around() {
+        let t0 = Instant::now();
+        let feed = Feed::new(Some(place()), Some(report(10_000)), false);
+        let tile = |secs: u64| Ctx {
+            tile: true,
+            ..ctx(10_000 + secs)
+        };
+        assert!(!feed.wants(&tile(3599), t0, || false));
+        assert!(feed.wants(&tile(2 * 3600), t0, || false), "user around");
+        assert!(
+            !feed.wants(&tile(2 * 3600), t0, || true),
+            "idle: asks nothing"
+        );
+        let page = Ctx {
+            open: true,
+            ..tile(2 * 3600)
+        };
+        assert!(
+            feed.wants(&page, t0, || true),
+            "an open notch page ignores idle"
+        );
+        assert!(
+            !feed.wants(&ctx(10_000 + 2 * 3600), t0, || false),
+            "no tile: still the three hour rhythm"
+        );
+    }
+
+    #[test]
+    fn a_manual_refresh_waits_for_the_running_read_and_the_cooldown_and_clears_the_back_off() {
+        let t0 = Instant::now();
+        let mut feed = Feed::new(Some(place()), Some(report(1)), false);
+        let first = feed.refresh_now(t0, false, "Cairo").expect("a job");
+        assert!(feed.refresh_now(t0, false, "Cairo").is_none(), "one runs");
+        let fail = Outcome {
+            place: None,
+            result: Err(Fail::Network),
+        };
+        assert!(feed.finish(first.id, fail, t0 + Duration::from_secs(5)));
+        let now = t0 + Duration::from_secs(10);
+        assert!(
+            !feed.wants(&ctx(1 + 4 * 3600), now, || false),
+            "passive back-off"
+        );
+        assert!(
+            feed.refresh_now(now, false, "Cairo").is_none(),
+            "inside 30 s"
+        );
+        let later = t0 + Duration::from_secs(31);
+        let job = feed
+            .refresh_now(later, false, "Cairo")
+            .expect("after the cooldown");
+        assert!(feed.fetching() && job.id > first.id);
+        // An answer of the older job is ignored; the new one lands.
+        let old = Outcome {
+            place: None,
+            result: Ok(report(2)),
+        };
+        assert!(!feed.finish(first.id, old, later));
+        assert_eq!(feed.report.as_ref().map(|r| r.at), Some(1));
+        let late = t0 + Duration::from_secs(40);
+        assert!(feed.finish(
+            job.id,
+            Outcome {
+                place: None,
+                result: Ok(report(3))
+            },
+            late
+        ));
+        assert_eq!(feed.report.as_ref().map(|r| r.at), Some(3));
+        // A read given up on (past `DEAD`) does not block a Refresh once the cooldown passed.
+        let stuck = t0 + Duration::from_secs(100);
+        assert!(feed.refresh_now(stuck, false, "Cairo").is_some());
+        assert!(feed.refresh_now(stuck + DEAD, false, "Cairo").is_some());
+    }
+
+    #[test]
+    fn the_card_status_and_refresh_follow_the_state() {
+        let t0 = Instant::now();
+        let wall = 10_000_000;
+        let at = |age: u64| Feed::new(Some(place()), Some(report(wall - age)), false);
+        // W1: fresh, no status, no Refresh.
+        let fresh = at(59 * 60);
+        assert_eq!(
+            (fresh.status(wall, t0), fresh.refresh_shown(wall)),
+            (None, false)
+        );
+        // W2: stale, the age wording of Limits.
+        for (age, text) in [
+            (61 * 60, "Updated 1 h ago"),
+            (3 * 3600, "Updated 3 h ago"),
+            (2 * 86_400, "Updated 48 h ago"),
+        ] {
+            let feed = at(age);
+            assert_eq!(feed.status(wall, t0).as_deref(), Some(text));
+            assert!(feed.refresh_shown(wall));
+        }
+        // W3: a read runs, the report is kept.
+        let mut updating = at(2 * 3600);
+        updating.start(t0, false, "Cairo");
+        assert_eq!(updating.status(wall, t0).as_deref(), Some("Updating..."));
+        // W4: failed with a kept report, in minutes then hours.
+        let mut failed = at(10 * 60);
+        let job = failed.start(t0, false, "Cairo");
+        let fail = Outcome {
+            place: None,
+            result: Err(Fail::Network),
+        };
+        failed.finish(job.id, fail, t0);
+        for (secs, text) in [
+            (23 * 60, "Failed, 23 min ago"),
+            (2 * 3600, "Failed, 2 h ago"),
+        ] {
+            let now = t0 + Duration::from_secs(secs);
+            assert_eq!(failed.status(wall, now).as_deref(), Some(text));
+        }
+        assert!(failed.refresh_shown(wall), "fresh data but a failed read");
+        // W5 to W7: no report; the page offers Refresh (busy while a read runs) or Set city.
+        let label = |h: u8| h.to_string();
+        let page =
+            |feed: &Feed, configured| view(feed, configured, false, (wall, 0, t0), &label).action;
+        let mut none = Feed::new(None, None, false);
+        assert!(none.status(wall, t0).is_none() && none.refresh_shown(wall));
+        assert_eq!(page(&none, true), Action::Refresh(false));
+        assert_eq!(page(&none, false), Action::SetCity);
+        let job = none.start(t0, false, "Cairo");
+        assert_eq!(page(&none, true), Action::Refresh(true));
+        none.finish(
+            job.id,
+            Outcome {
+                place: None,
+                result: Err(Fail::Data),
+            },
+            t0,
+        );
+        assert_eq!(page(&none, true), Action::Refresh(false));
+        let job = none.start(t0, false, "Cairo");
+        none.finish(
+            job.id,
+            Outcome {
+                place: None,
+                result: Err(Fail::Unlocated),
+            },
+            t0,
+        );
+        assert_eq!(page(&none, true), Action::SetCity);
+        // The notch footer reads the failure too.
+        let footer = view(
+            &failed,
+            true,
+            false,
+            (wall, 0, t0 + Duration::from_secs(23 * 60)),
+            &label,
+        )
+        .footer;
+        assert_eq!(footer, "Open-Meteo · failed, 23 min ago");
+    }
+
+    #[test]
+    fn the_tile_reads_a_temperature_only_under_six_hours() {
+        let wall = 10_000_000;
+        let at = |age: u64| Feed::new(Some(place()), Some(report(wall - age)), false);
+        assert!(at(6 * 3600 - 1).tile_reads(wall));
+        assert!(!at(6 * 3600).tile_reads(wall));
+        assert!(!Feed::new(None, None, false).tile_reads(wall));
+    }
+
+    #[test]
+    fn the_hour_band_drops_hours_that_have_begun() {
+        let hour = |hour| Hour {
+            hour,
+            tenths: 0,
+            code: 0,
+            at: 0,
+        };
+        // Fetched at 14:20 local (UTC+2:30 shifts a :30 offset): the band is 15, 16, 17, 18.
+        let offset = 150;
+        let at = 14 * 3600 + 20 * 60 - 150 * 60;
+        let mut data = report(at);
+        data.hours = vec![hour(15), hour(16), hour(17), hour(18)];
+        let starts = |wall: u64| ahead(&data, wall, offset).first().map(|h| h.hour);
+        assert_eq!(starts(at), Some(15));
+        assert_eq!(starts(at + 39 * 60), Some(15), "14:20 to 14:59 same hour");
+        assert_eq!(starts(at + 3600), Some(16), "15:20: 15 has begun");
+        assert_eq!(ahead(&data, at + 3 * 3600, offset).len(), 1);
+        assert!(
+            ahead(&data, at + 4 * 3600, offset).is_empty(),
+            "empty band, no block"
+        );
+        assert!(ahead(&data, at + 40 * 3600, offset).is_empty());
+        // Across midnight: fetched 23:10, at 00:10 the 00 entry has begun.
+        let late = 23 * 3600 + 10 * 60;
+        let mut data = report(late);
+        data.hours = vec![hour(0), hour(1)];
+        assert_eq!(
+            ahead(&data, late + 3600, 0).first().map(|h| h.hour),
+            Some(1)
+        );
+        // A clock set back never shows more than there is.
+        assert_eq!(ahead(&data, 0, 0).len(), 2);
+    }
+
+    #[test]
+    fn hours_keep_their_real_start_so_a_gap_or_another_zone_still_counts_right() {
+        // Cairo, UTC+2: 15:00 local on 2026-11-12 (day 20769) is 13:00 UTC.
+        let zoned = FORECAST.replace("\"timezone\"", "\"utc_offset_seconds\":7200,\"timezone\"");
+        let start = |hour: u64| 20_769 * 86_400 + (hour - 2) * 3600;
+        let report = parse_forecast(&zoned, 1000).unwrap();
+        let begins: Vec<_> = report.hours.iter().map(|h| h.at).collect();
+        assert_eq!(begins, [start(15), start(16), start(17), start(18)]);
+        // The user's own offset (any) never matters once the starts are known.
+        let starts = |report: &Report, wall| {
+            ahead(report, wall, -300)
+                .iter()
+                .map(|h| h.hour)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(starts(&report, start(15) + 1800), [16, 17, 18]);
+        assert_eq!(starts(&report, start(16)), [17, 18], "16:00 has begun");
+        assert!(starts(&report, start(18)).is_empty());
+        // A row with no reading leaves a gap, and the hour after it is not mistaken for the missing one.
+        let gap = parse_forecast(&zoned.replace("25.1", "null"), 1000).unwrap();
+        assert_eq!(
+            gap.hours.iter().map(|h| h.hour).collect::<Vec<_>>(),
+            [16, 17, 18, 19]
+        );
+        assert_eq!(starts(&gap, start(15) + 1800), [16, 17, 18, 19]);
+        // A reply without an offset reads by position, as a report cached before the starts were kept does.
+        let plain = parse_forecast(FORECAST, 1000).unwrap();
+        assert!(plain.hours.iter().all(|h| h.at == 0));
+        let old = Report::from_line("1800000000,200,0,250,150,15:-5:61,16:-4:61").unwrap();
+        assert_eq!(old.hours.iter().map(|h| h.at).collect::<Vec<_>>(), [0, 0]);
+        assert_eq!(Report::from_line(&report.to_line()), Some(report));
+    }
+
+    #[test]
+    fn a_failed_read_for_a_new_place_drops_the_old_places_forecast_but_keeps_the_place() {
+        let t0 = Instant::now();
+        let mut feed = Feed::new(Some(place()), Some(report(1)), false);
+        let moved = Place {
+            lat: place().lat + 20_000,
+            name: "Alexandria".into(),
+            ..place()
+        };
+        let job = feed.start(t0, true, "");
+        let fail = Outcome {
+            place: Some(moved.clone()),
+            result: Err(Fail::Network),
+        };
+        assert!(feed.finish(job.id, fail, t0));
+        assert!(feed.report.is_none(), "no old city under the new name");
+        assert_eq!(feed.place, Some(moved), "Prayer keeps the coordinates");
+        // The same spot (a detection that only jitters) keeps its report through a failure.
+        let mut feed = Feed::new(Some(place()), Some(report(1)), false);
+        let near = Place {
+            lat: place().lat + 12,
+            ..place()
+        };
+        let job = feed.start(t0, true, "");
+        let fail = Outcome {
+            place: Some(near),
+            result: Err(Fail::Network),
+        };
+        assert!(feed.finish(job.id, fail, t0));
+        assert!(feed.report.is_some());
     }
 
     #[test]
@@ -1283,8 +1758,8 @@ mod tests {
         );
         assert!(feed.place.is_none() && feed.report.is_none());
         let label = |h: u8| h.to_string();
-        let page = view(&feed, true, false, (0, 0), &label);
-        assert!(page.set_city);
+        let page = view(&feed, true, false, (0, 0, Instant::now()), &label);
+        assert_eq!(page.action, Action::SetCity);
         assert_eq!(page.message, Some("Location not found"));
     }
 
@@ -1293,15 +1768,21 @@ mod tests {
         let label = |hour: u8| format!("{hour}h");
         let empty = Feed::new(None, None, false);
         assert_eq!(
-            view(&empty, false, false, (0, 0), &label).message,
+            view(&empty, false, false, (0, 0, Instant::now()), &label).message,
             Some("Set a city for local weather")
         );
         assert_eq!(
-            view(&empty, true, false, (0, 0), &label).message,
+            view(&empty, true, false, (0, 0, Instant::now()), &label).message,
             Some("Loading the weather.")
         );
-        assert!(view(&empty, false, false, (0, 0), &label).set_city);
-        assert!(!view(&empty, true, false, (0, 0), &label).set_city);
+        assert_eq!(
+            view(&empty, false, false, (0, 0, Instant::now()), &label).action,
+            Action::SetCity
+        );
+        assert_eq!(
+            view(&empty, true, false, (0, 0, Instant::now()), &label).action,
+            Action::Refresh(false)
+        );
         let mut failed = Feed::new(None, None, false);
         let job = failed.start(Instant::now(), false, "x");
         failed.finish(
@@ -1313,27 +1794,37 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(
-            view(&failed, true, false, (0, 0), &label).message,
+            view(&failed, true, false, (0, 0, Instant::now()), &label).message,
             Some("No weather yet. Trying again soon.")
         );
 
-        assert!(!view(&failed, true, false, (0, 0), &label).set_city);
+        assert_eq!(
+            view(&failed, true, false, (0, 0, Instant::now()), &label).action,
+            Action::Refresh(false)
+        );
         let revision = failed.rev;
         failed.start(Instant::now() + Duration::from_secs(900), false, "x");
         assert_ne!(failed.rev, revision);
-        let retrying = view(&failed, true, false, (0, 0), &label);
+        let retrying = view(&failed, true, false, (0, 0, Instant::now()), &label);
         assert_eq!(retrying.message, Some("Trying again now."));
-        assert!(!retrying.set_city);
+        assert_eq!(retrying.action, Action::Refresh(true));
 
         let mut data = report(1_000);
         data.hours = vec![Hour {
             hour: 15,
             tenths: -55,
             code: 61,
+            at: 0,
         }];
         let feed = Feed::new(Some(place()), Some(data), false);
-        let page = view(&feed, true, false, (1_000 + 2 * 3600 + 5, 0), &label);
-        assert!(!page.set_city);
+        let page = view(
+            &feed,
+            true,
+            false,
+            (1_000 + 2 * 3600 + 5, 0, Instant::now()),
+            &label,
+        );
+        assert_eq!(page.action, Action::None);
         assert_eq!(
             (page.title.as_str(), page.temp.as_str(), page.range.as_str()),
             ("Cairo", "20°", "H 25°  L 15°")
@@ -1347,7 +1838,7 @@ mod tests {
             ),
             ("15h", "-5°", Icon::Rain)
         );
-        let fahrenheit = view(&feed, true, true, (1_000, 0), &label);
+        let fahrenheit = view(&feed, true, true, (1_000, 0, Instant::now()), &label);
         assert_eq!(
             (fahrenheit.temp.as_str(), fahrenheit.range.as_str()),
             ("68°", "H 77°  L 59°")
@@ -1406,11 +1897,13 @@ mod tests {
                 hour: 0,
                 tenths: -3,
                 code: 3,
+                at: 0,
             },
             Hour {
                 hour: 23,
                 tenths: 301,
                 code: 95,
+                at: 0,
             },
         ];
         assert_eq!(Report::from_line(&data.to_line()), Some(data));

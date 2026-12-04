@@ -17,12 +17,12 @@ pub(super) struct Geometry {
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
-pub(super) const BOX: i32 = 32;
+const BOX: i32 = 32;
 const LIST_ROW: i32 = 36;
 
 /// How wide a row's value control is, in DIPs: numbers 80, the timer 128, the usual pickers 216, long pickers
 /// and path fields 260.
-pub(super) fn control_width(kind: Kind) -> i32 {
+fn control_width(kind: Kind) -> i32 {
     match kind {
         Kind::Combo(w) if w >= 230 => 260,
         Kind::Combo(_) => 216,

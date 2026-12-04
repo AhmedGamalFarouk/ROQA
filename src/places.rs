@@ -18,7 +18,7 @@ use windows::{
 };
 
 /// How many files a folder stack lists.
-pub const STACK: usize = 8;
+const STACK: usize = 8;
 
 /// The user's Downloads folder, as the shell knows it (it may be moved off the profile).
 pub fn downloads() -> Option<String> {
@@ -33,7 +33,7 @@ pub fn downloads() -> Option<String> {
 
 /// The newest `count` files of `dir` (folders, hidden files and `desktop.ini` left out), newest first. Only the best
 /// `count` are kept while the folder is read, so a huge folder costs one pass and no sorted copy.
-pub fn newest_files(dir: &Path, count: usize) -> Vec<PathBuf> {
+fn newest_files(dir: &Path, count: usize) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };

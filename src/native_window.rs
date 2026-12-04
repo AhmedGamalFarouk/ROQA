@@ -50,6 +50,8 @@ pub const CLOSE_SURFACE: u32 = WM_APP + 2;
 pub const PANIC_PROBE: u32 = WM_APP + 3;
 /// Posted when a window loses the foreground; only an open menu (the one window that takes it) ever has it.
 pub const DEACTIVATED: u32 = WM_APP + 6;
+/// Posted when a surface is told to cancel its mouse mode or loses the capture: a press that began on it is over.
+pub const PRESS_LOST: u32 = WM_APP + 140;
 /// Posted on a power-status change (plugged in, unplugged, low battery); the host reads the status.
 pub const POWER_STATUS: u32 = WM_APP + 7;
 /// A `POWER_STATUS` post is queued and the host has not read the status yet.
@@ -102,7 +104,7 @@ pub fn power_read() -> bool {
 pub const DEVICE: u32 = WM_APP + 13;
 pub const DRIVE_BIT: u32 = 1;
 pub const CAMERA_BIT: u32 = 2;
-pub const SPEAKER_BIT: u32 = 4;
+const SPEAKER_BIT: u32 = 4;
 static DEVICE_BITS: AtomicU32 = AtomicU32::new(0);
 /// The drive letters (bit 0 is A) of the arrivals since the last `drive_read`.
 static DRIVE_MASK: AtomicU32 = AtomicU32::new(0);
@@ -1007,6 +1009,10 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
                 if wparam.0 & 0xffff == WA_INACTIVE as usize {
                     let _ = PostMessageW(Some(hwnd), DEACTIVATED, WPARAM(0), LPARAM(0));
                 }
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+            WM_CANCELMODE | WM_CAPTURECHANGED => {
+                let _ = PostMessageW(Some(hwnd), PRESS_LOST, WPARAM(0), LPARAM(0));
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             #[cfg(debug_assertions)]

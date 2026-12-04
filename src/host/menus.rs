@@ -88,23 +88,17 @@ impl Desktop {
             Event::Ignored => false,
             Event::Consumed => true,
             Event::Dismiss => {
+                // A click on its own tile keeps the glance showing; its release is the click (`open_popup`).
                 if message.message == WM_LBUTTONDOWN
                     && message.hwnd == hwnd
                     && let Some(Hit::Button(button)) = origin
-                    && (button.widget().is_some()
-                        || button == Button::Quick
-                        || matches!(button, Button::Moon | Button::Volume | Button::Brightness))
+                    && keeps_glance(button)
                     && self
                         .dock_at(hwnd)
                         .and_then(|surface| surface.dock_hit(message.lParam, self.dock_slots()))
                         == origin
                 {
-                    self.swallow_up = Some((hwnd, button));
-                    self.hover_spot = Some((
-                        hwnd.0 as usize,
-                        Hit::Button(button),
-                        Instant::now() + Duration::from_secs(86_400),
-                    ));
+                    return false;
                 }
                 self.hover_popup = None;
                 false
@@ -154,6 +148,15 @@ impl Desktop {
                 self.press_widget(action);
                 true
             }
+            Event::Choose(Item::Refresh(_)) => {
+                // Limits and the Weather and Prayer cards share the one Refresh kind; the popup knows which.
+                if origin == Some(Hit::Button(Button::Limits)) {
+                    self.start_limits(crate::limits_os::now(), true);
+                } else {
+                    self.weather_refresh();
+                }
+                true
+            }
             Event::Choose(Item::Label) => true,
             Event::Choose(_) => {
                 self.hover_popup = None;
@@ -200,21 +203,21 @@ impl Desktop {
         }
         Ok(())
     }
-    /// A click on the moon, volume or brightness does what hover does: opens its popup now, or closes it and keeps
-    /// it closed until the pointer leaves the button.
-    fn toggle_popup(&mut self, hwnd: HWND, button: Button) {
-        let (hit, now) = (Hit::Button(button), Instant::now());
-        if self
+    /// A click on a widget tile, the quick settings, volume, brightness, the moon or Limits opens its popup at once, or keeps the glance hover already
+    /// opened (the press that came first did not close it, and a click never toggles it shut). It never reads:
+    /// only a card's Refresh does.
+    fn open_popup(&mut self, hwnd: HWND, button: Button) {
+        let hit = Hit::Button(button);
+        if let Some(popup) = self
             .hover_popup
-            .as_ref()
-            .is_some_and(|popup| popup.hover_hit == Some(hit) && !popup.closing())
+            .as_mut()
+            .filter(|popup| shows(popup.hover_hit, popup.closing(), popup.dock(), hit, hwnd))
         {
-            self.hover_popup = None;
-            self.hover_spot = Some((hwnd.0 as usize, hit, now + Duration::from_secs(86_400)));
-        } else {
-            self.hover_spot = Some((hwnd.0 as usize, hit, now));
-            self.show_hover_popup(hwnd, hit);
+            popup.close_at = None;
+            return;
         }
+        self.hover_spot = Some((hwnd.0 as usize, hit, Instant::now()));
+        self.show_hover_popup(hwnd, hit);
     }
     /// The moon's popup over its dock button: today's phase, lit share and Hijri date, then the next full moon,
     /// new moon and Hijri month.
@@ -536,7 +539,9 @@ impl Desktop {
         if folder.is_some_and(|folder| item.identity != Identity::Executable(folder.to_owned())) {
             return;
         }
-        if let Some(action) = dock::action(item, dock::foreground_key()) {
+        let foreground = dock::foreground_key();
+        let recent = crate::preview::background_target(&item.windows);
+        if let Some(action) = dock::action(item, foreground, recent) {
             self.run_dock_action(action);
         }
     }
@@ -646,11 +651,7 @@ impl Desktop {
         }
     }
     /// A listed file's shell icon: cached, or queued on the icon worker (`None` until it arrives).
-    pub(super) fn stack_icon(
-        &mut self,
-        file: &std::path::Path,
-        size: u32,
-    ) -> Option<Arc<IconPixels>> {
+    fn stack_icon(&mut self, file: &std::path::Path, size: u32) -> Option<Arc<IconPixels>> {
         let identity = Identity::Executable(file.to_string_lossy().into_owned());
         let sources = icons::sources(&identity, None);
         self.icons.icon(&identity, sources, size)
@@ -707,21 +708,16 @@ impl Desktop {
     pub(super) fn press_button(&mut self, hwnd: HWND, button: Button) {
         if button != Button::Places {
             crate::places::invalidate(); // Places asks, and an accepted ask supersedes the older answer itself
+            self.pending_popup = None;
+        }
+        match (button, button.keys()) {
+            (Button::Battery, _) => self.open_status_menu(hwnd, button),
             (Button::Settings, _) => {
                 if let Err(error) = self.open_settings() {
                     eprintln!("Settings: {error}");
                 }
             }
-            self.pending_popup = None;
-        }
-        match (button, button.keys()) {
-            (Button::Battery, _) => self.open_status_menu(hwnd, button),
-            (Button::Limits, _) => self.start_limits(crate::limits_os::now(), true),
-            (Button::Moon | Button::Volume | Button::Brightness, _) => {
-                self.toggle_popup(hwnd, button)
-            }
-            (button, _) if button.widget().is_some() => self.toggle_popup(hwnd, button),
-            (Button::Quick, _) => self.toggle_popup(hwnd, button),
+            (button, _) if keeps_glance(button) => self.open_popup(hwnd, button),
             (Button::Places, _) => self.ask_places(hwnd),
             (Button::Tray, _) => self.open_flyout(hwnd, crate::anchored::Kind::Tray),
             (Button::Start, _) => self.open_flyout(hwnd, crate::anchored::Kind::Start),
@@ -764,7 +760,7 @@ impl Desktop {
         };
         self.open_item_menu(hwnd, slot, item);
     }
-    pub(super) fn open_item_menu(&mut self, hwnd: HWND, slot: usize, item: DockItem) {
+    fn open_item_menu(&mut self, hwnd: HWND, slot: usize, item: DockItem) {
         self.hover_popup = None;
         let Some(dock) = self.dock_at(hwnd) else {
             return;
@@ -782,7 +778,11 @@ impl Desktop {
             slot,
             identity: item.identity.clone(),
             windows: item.windows.clone(),
-            items: dock_menu::items(&item, &self.pins),
+            items: dock_menu::items(
+                &item,
+                &self.pins,
+                !self.group_choices(&item.identity).is_empty(),
+            ),
             dock_bounds: dock.bounds,
             work,
             dpi: dock.dpi,
@@ -804,6 +804,32 @@ impl Desktop {
             Ok(_) => eprintln!("Dock menu: Windows kept another app in front; not opened"),
             Err(error) => eprintln!("Dock menu: {error}"),
         }
+    }
+    /// The pin `identity` stands for when it joins a folder: its pin, else itself.
+    fn group_source(&self, identity: &Identity) -> Identity {
+        self.dock_items
+            .iter()
+            .flat_map(|tile| std::iter::once(tile).chain(tile.members.iter()))
+            .find(|candidate| candidate.identity == *identity)
+            .and_then(|source| dock::pinned_as(source, &self.pins))
+            .unwrap_or_else(|| identity.clone())
+    }
+    /// The dock items app `identity` can join into a folder: launchable, not itself, and `Pins::can_group` says yes
+    /// (the same check the drag uses, so a choice never fails when picked).
+    fn group_choices(&self, identity: &Identity) -> Vec<&DockItem> {
+        let source = self.group_source(identity);
+        self.dock_items
+            .iter()
+            .filter(|target| {
+                target.identity != *identity
+                    && crate::pins::launch_target(&target.identity).is_some()
+                    && self.pins.can_group(
+                        &source,
+                        &dock::pinned_as(target, &self.pins)
+                            .unwrap_or_else(|| target.identity.clone()),
+                    )
+            })
+            .collect()
     }
     /// Right-click on the notch, or on the dock outside an app slot: Settings and Quit, below the notch or
     /// above the dock. Needs the foreground like the slot menu.
@@ -946,7 +972,7 @@ impl Desktop {
         }
     }
     /// Ends the open menu, giving the foreground back to the window it came from if the menu still holds it.
-    pub(super) fn close_menu(&mut self) {
+    fn close_menu(&mut self) {
         if self.pending_popup.take().is_some() {
             crate::places::invalidate();
         }
@@ -986,7 +1012,7 @@ impl Desktop {
     }
     /// Does the chosen action on the slot's app, if the slot still holds it. A new instance leaves the
     /// foreground to the app it starts; the rest return it to the window the menu came from.
-    pub(super) fn run_menu(&mut self, item: Item) {
+    fn run_menu(&mut self, item: Item) {
         let Some(mut menu) = self.menu.take() else {
             return;
         };
@@ -1010,18 +1036,10 @@ impl Desktop {
             return;
         }
         if item == Item::Group {
-            let choices: Vec<_> = self
-                .dock_items
-                .iter()
-                .enumerate()
-                .filter(|(_, target)| {
-                    target.identity != menu.identity
-                        && crate::pins::launch_target(&target.identity).is_some()
-                })
-                .collect();
+            let choices = self.group_choices(&menu.identity);
             let labels = choices
                 .iter()
-                .map(|(_, target)| {
+                .map(|target| {
                     self.pins.folder(&target.identity).map_or_else(
                         || {
                             format!(
@@ -1036,7 +1054,7 @@ impl Desktop {
             if !choices.is_empty() {
                 menu.targets = choices
                     .iter()
-                    .map(|(_, target)| {
+                    .map(|target| {
                         dock::pinned_as(target, &self.pins)
                             .unwrap_or_else(|| target.identity.clone())
                     })
@@ -1047,8 +1065,8 @@ impl Desktop {
                 }
                 self.menu = Some(menu);
             } else {
+                // The choices went away since the menu opened.
                 dock::restore_foreground(menu.hwnd(), menu.return_to);
-                self.show_notice("Drag another app here to group it.".into(), Instant::now());
             }
             return;
         }
@@ -1060,27 +1078,23 @@ impl Desktop {
         }
         if let Item::GroupTarget(index) = item {
             if let Some(target) = menu.targets.get(index).cloned() {
-                let source = self
-                    .dock_items
-                    .iter()
-                    .flat_map(|tile| std::iter::once(tile).chain(tile.members.iter()))
-                    .find(|candidate| candidate.identity == menu.identity)
-                    .and_then(|source| dock::pinned_as(source, &self.pins))
-                    .unwrap_or_else(|| menu.identity.clone());
+                let source = self.group_source(&menu.identity);
+                let full = self.pins.group_full(&source, &target);
                 self.change_pins(|pins| pins.group(&source, &target));
+                self.say_pins_full(full);
             }
             dock::restore_foreground(menu.hwnd(), menu.return_to);
             return;
         }
         // A new instance and Explorer take the foreground themselves.
         if !matches!(item, Item::NewInstance | Item::OpenFileLocation) {
-                Item::WindowsLink(dock_menu::WindowsLink::ScreenText) => {
-                    self.start_screen_text(Some(menu.dock()));
-                }
             dock::restore_foreground(menu.hwnd(), menu.return_to);
         }
         if menu.slot == dock_menu::APP {
             match item {
+                Item::WindowsLink(dock_menu::WindowsLink::ScreenText) => {
+                    self.start_screen_text(Some(menu.dock()));
+                }
                 Item::WindowsLink(link) => {
                     if !dock::launch(link.details().1) {
                         self.show_open_failed();
@@ -1239,7 +1253,14 @@ impl Desktop {
             | Item::Label
             | Item::Battery
             | Item::Limit(_)
+            | Item::LimitHead
+            | Item::LimitWait
+            | Item::Refresh(_)
             | Item::Moon(..)
+            | Item::Qr
+            | Item::Pair
+            | Item::CalendarWeek(_)
+            | Item::Widget(_)
             | Item::Head
             | Item::Note
             | Item::Hero(_)
@@ -1250,10 +1271,6 @@ impl Desktop {
             | Item::Slot(_)
             | Item::Month(_)
             | Item::Meter(_)
-            | Item::Qr
-            | Item::Pair
-            | Item::CalendarWeek(_)
-            | Item::Widget(_)
             | Item::Level(..)
             | Item::Device(..) => {}
         }
@@ -1291,6 +1308,19 @@ fn quote_path(path: &str) -> String {
     format!("\"{path}{tail}\"")
 }
 
+/// Tiles whose popup a click keeps open when the hover glance already shows it: the six widgets, the moon, Limits,
+/// Quick, Volume and Brightness. A second click never closes them; only the pointer leaving or Esc does.
+fn keeps_glance(button: Button) -> bool {
+    button.widget().is_some()
+        || matches!(
+            button,
+            Button::Moon | Button::Limits | Button::Quick | Button::Volume | Button::Brightness
+        )
+}
+/// A hover popup is the one `hit` on `hwnd` asks for, and is not closing.
+fn shows(origin: Option<Hit>, closing: bool, popup_dock: HWND, hit: Hit, hwnd: HWND) -> bool {
+    origin == Some(hit) && !closing && popup_dock == hwnd
+}
 /// The dock button whose own popup lists these rows, so a second click on it closes that popup.
 fn toggled_by(items: &[Item]) -> Option<Button> {
     match items.first()? {
@@ -1328,7 +1358,9 @@ pub(super) fn add_pin(pins: &mut Pins, identity: Identity, full: &mut bool) -> b
 }
 #[cfg(test)]
 mod tests {
-    use super::{Identity, Pins, add_pin, quote_path, toggle_press, toggled_by};
+    use super::{
+        Identity, Pins, add_pin, keeps_glance, quote_path, shows, toggle_press, toggled_by,
+    };
     use crate::dock::{Button, Hit};
     use crate::dock_menu::{Item, Quick};
     use windows::Win32::Foundation::HWND;
@@ -1362,6 +1394,38 @@ mod tests {
         assert_eq!(toggled_by(&[Item::Pin]), None);
         assert_eq!(toggled_by(&[Item::Battery]), Some(Button::Battery));
         assert_eq!(toggled_by(&[Item::Place(0)]), Some(Button::Places));
+    }
+
+    #[test]
+    fn a_click_keeps_the_hover_popup_of_every_glance_tile() {
+        // Widgets, moon, Limits, Quick, Volume and Brightness: hover opens, a click keeps it, never a flip.
+        for button in Button::WIDGETS.into_iter().chain([
+            Button::Moon,
+            Button::Limits,
+            Button::Quick,
+            Button::Volume,
+            Button::Brightness,
+        ]) {
+            assert!(keeps_glance(button), "{button:?}");
+        }
+        assert!(!keeps_glance(Button::Places) && !keeps_glance(Button::Battery));
+    }
+
+    #[test]
+    fn a_click_keeps_only_the_popup_of_its_own_tile_on_its_own_dock() {
+        let (dock, other) = (HWND(1 as _), HWND(2 as _));
+        let hit = |button| Hit::Button(button);
+        let own = Some(hit(Button::Water));
+        assert!(shows(own, false, dock, hit(Button::Water), dock));
+        assert!(!shows(own, true, dock, hit(Button::Water), dock), "closing");
+        assert!(
+            !shows(own, false, dock, hit(Button::Timer), dock),
+            "another widget replaces it"
+        );
+        assert!(
+            !shows(own, false, dock, hit(Button::Water), other),
+            "another dock"
+        );
     }
 
     #[test]

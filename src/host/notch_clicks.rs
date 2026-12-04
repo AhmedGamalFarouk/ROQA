@@ -1,6 +1,7 @@
 //! Clicks on the notch: its buttons, widgets, month and the pressed controls.
 
 use super::*;
+use crate::weather::Action;
 use windows::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::GetCapture};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -135,35 +136,74 @@ impl Desktop {
         else {
             return false;
         };
+        // Every button-up ends the chip press, whichever early return follows; only `click_control` may act on it.
+        let armed = if message.message == WM_LBUTTONUP {
+            self.surfaces[notch].recovery_press.take()
+        } else {
+            None
+        };
+        // A release that ends a volume drag is the drag's, whatever notice it lands on.
+        let dragging = ends_drag(message.message, self.surfaces[notch].grip.drag);
+        if message.message == WM_LBUTTONUP
+            && self.surfaces[notch].rail_fx.down.is_some()
+            && !dragging
+            && self.rail_input(notch, message)
+        {
+            return true;
+        }
         if self.footer_input(notch, message) {
             return true;
         }
-        // A release that ends a volume drag is the drag's, whatever notice it lands on.
-        let dragging = ends_drag(message.message, self.surfaces[notch].grip.drag);
         if !dragging
             && (self.notice_button_input(notch, message) || self.notice_input(notch, message))
         {
             return true;
         }
+        if !dragging && self.rail_input(notch, message) {
+            return true;
+        }
         self.shot_input(notch, message);
         if message.message == WM_LBUTTONUP {
             self.pages.touch();
-            let surface = &mut self.surfaces[notch];
-            if surface.rail_fx.press.target() > 0.0 {
-                RailFx::go(
-                    &mut surface.rail_fx.press,
-                    0.0,
-                    motion::POP_TIME,
-                    motion::POP,
-                );
-                surface.live = true;
-            }
         }
         if message.message == WM_LBUTTONUP && self.surfaces[notch].grip.drag {
             self.surfaces[notch].end_grip();
             return true;
         }
-        message.message == WM_LBUTTONUP && self.click_control(notch, message.lParam)
+        if message.message == WM_LBUTTONDOWN {
+            self.surfaces[notch].recovery_press = self.recovery_chip_at(notch, message.lParam);
+        }
+        if message.message != WM_LBUTTONUP {
+            return false;
+        }
+        self.surfaces[notch].recovery_press = armed;
+        let clicked = self.click_control(notch, message.lParam);
+        self.surfaces[notch].recovery_press = None;
+        clicked
+    }
+    /// The enabled Refresh or Set city chip of the Weather or Prayer page under `lparam`, with its page and action.
+    /// A click is a press and a release on this same one (`Surface::recovery_press`); a busy chip is not one.
+    fn recovery_chip_at(&self, notch: usize, lparam: LPARAM) -> Option<(Tab, Action)> {
+        let page = self.page();
+        let action = match page {
+            Tab::Weather => self.pages.weather.action,
+            Tab::Prayer => self.pages.prayer.action,
+            _ => return None,
+        };
+        let surface = &self.surfaces[notch];
+        let progress = surface.motion.value(Instant::now());
+        let live = self.pages.track(&self.media).is_some();
+        let on = matches!(action, Action::SetCity | Action::Refresh(false));
+        (on && layout::page_button_at(
+            surface.bounds.width,
+            surface.dpi,
+            progress,
+            live,
+            (1, false),
+            point(lparam),
+        )
+        .is_some())
+        .then_some((page, action))
     }
     fn footer_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
@@ -476,15 +516,6 @@ impl Desktop {
         let progress = surface.motion.value(now);
         let (width, dpi) = (surface.bounds.width, surface.dpi);
         let live = self.pages.track(&self.media).is_some();
-        // The tab handle first: it hangs below the panel.
-        if let Some(rail) = surface.tab_rail(&self.pages, live, now)
-            && let Some(position) = layout::rail_tab_at(width, dpi, progress, live, rail, (x, y))
-        {
-            if let Some(&tab) = self.pages.tabs.visible().as_slice().get(position) {
-                self.select_tab(tab);
-            }
-            return true;
-        }
         let page = self.page();
         if page == Tab::Weather
             && layout::days_button_at(width, dpi, progress, live, (x, y))
@@ -503,10 +534,19 @@ impl Desktop {
         let view = self.pages.timer_view(&self.timers, now);
         let controls = timer::controls(view.as_ref());
         let beside = view.as_ref().is_some_and(|view| !view.done);
+        let action = match page {
+            Tab::Weather => self.pages.weather.action,
+            Tab::Prayer => self.pages.prayer.action,
+            _ => Action::None,
+        };
+        // A running read leaves its dim chip inert.
         let buttons = match page {
             Tab::Timer => (controls.len(), beside),
-            Tab::Weather if self.pages.weather.set_city => (1, false),
-            Tab::Prayer if self.pages.prayer.set_city => (1, false),
+            Tab::Weather | Tab::Prayer
+                if matches!(action, Action::SetCity | Action::Refresh(false)) =>
+            {
+                (1, false)
+            }
             _ => (0, false),
         };
         let idle = view.as_ref().is_none_or(|view| view.done);
@@ -559,18 +599,15 @@ impl Desktop {
             return true;
         }
         if let Some(button) = layout::page_button_at(width, dpi, progress, live, buttons, (x, y)) {
-            if page != Tab::Timer {
-                let opened = self.open_settings().and_then(|()| {
-                    if let Some(window) = &mut self.settings_window {
-                        window.focus_city()?;
-                    }
-                    Ok(())
-                });
-                if let Err(error) = opened {
-                    eprintln!("Settings: {error}");
-                }
-            } else {
+            if page == Tab::Timer {
                 self.timer_press(controls[button], now);
+            } else if self.surfaces[notch].recovery_press.take() == Some((page, action)) {
+                // Weather and Prayer: only a press and a release on this same enabled chip.
+                if action == Action::Refresh(false) {
+                    self.weather_refresh();
+                } else {
+                    self.open_city_settings();
+                }
             }
             return true;
         }

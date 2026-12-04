@@ -65,6 +65,8 @@ pub struct Io {
     host: u32,
     done: Sender<Outcome>,
     results: Receiver<Outcome>,
+    /// The running job's switch: each job has its own, so a cancelled worker that is still winding down
+    /// is never revived by the next job.
     active: Arc<AtomicBool>,
 }
 impl Io {
@@ -80,18 +82,21 @@ impl Io {
             active: Arc::new(AtomicBool::new(false)),
         }
     }
-    /// Starts the job on its own thread; false if the thread cannot be created.
-    pub fn spawn(&self, job: Job) -> bool {
+    /// Starts the job on one short-lived thread; false if the thread cannot be created. The thread publishes
+    /// each tool's answer as it has it, then a last outcome that ends the run.
+    pub fn spawn(&mut self, job: Job) -> bool {
         let (done, host) = (self.done.clone(), self.host);
-        self.active.store(true, Ordering::Relaxed);
+        self.active = Arc::new(AtomicBool::new(true));
         let active = self.active.clone();
         std::thread::Builder::new()
             .name("roqa-limits".into())
             .spawn(move || {
-                if done.send(run(&job, &active)).is_ok() {
-                    // A window post, so a message box or menu loop does not drop it (`native_window::post_wake`).
-                    let _ = crate::native_window::post_wake(host, WAKE);
-                }
+                run(&job, &active, &mut |outcome| {
+                    if done.send(outcome).is_ok() {
+                        // A window post, so a message box or menu loop does not drop it (`native_window::post_wake`).
+                        let _ = crate::native_window::post_wake(host, WAKE);
+                    }
+                });
             })
             .is_ok()
     }
@@ -108,22 +113,39 @@ impl Drop for Io {
     }
 }
 
-fn run(job: &Job, active: &AtomicBool) -> Outcome {
-    let mut out = Outcome {
+/// Reads each tool in turn and hands every answer to `publish` at once, so a slow one never holds back the
+/// others, then one last outcome ends the run. A tool cut off by a cancel publishes nothing.
+fn run(job: &Job, active: &AtomicBool, publish: &mut dyn FnMut(Outcome)) {
+    let outcome = |got: [Option<(Reading, Stamp)>; 3], partial, cancelled| Outcome {
         id: job.id,
         group: job.group,
-        ..Outcome::default()
+        got,
+        partial,
+        cancelled,
     };
-    if active.load(Ordering::Relaxed) {
-        out.got[0] = claude(job);
+    for index in 0..3 {
+        if !active.load(Ordering::Relaxed) {
+            break;
+        }
+        let read = match index {
+            0 => claude(job),
+            1 => codex(job, active),
+            _ => agy(job, active),
+        };
+        if !active.load(Ordering::Relaxed) {
+            break;
+        }
+        if read.is_some() {
+            let mut got = <[_; 3]>::default();
+            got[index] = read;
+            publish(outcome(got, true, false));
+        }
     }
-    if active.load(Ordering::Relaxed) {
-        out.got[1] = codex(job, active);
-    }
-    if active.load(Ordering::Relaxed) {
-        out.got[2] = agy(job, active);
-    }
-    out
+    publish(outcome(
+        Default::default(),
+        false,
+        !active.load(Ordering::Relaxed),
+    ));
 }
 
 // ---- Files ----
@@ -235,7 +257,23 @@ fn tail(path: &Path) -> Option<String> {
     })
 }
 
+fn codex_log_reading(job: &Job, reading: Reading) -> Reading {
+    reading.and_then(|snap| {
+        if (0..=limits::STALE_SECS).contains(&(job.now - snap.as_of))
+            && job.codex_as_of.is_none_or(|as_of| snap.as_of > as_of)
+        {
+            Ok(snap)
+        } else {
+            Err(NO_CODEX)
+        }
+    })
+}
+
 fn codex(job: &Job, active: &AtomicBool) -> Option<(Reading, Stamp)> {
+    // A fresh reading is not looked for again: no directory scan and no process until it ages out or Refresh.
+    if !job.manual && !job.due[1] {
+        return None;
+    }
     let (mut newest, mut budget) = (None, 4097usize);
     if let Some(home) = home() {
         newest_log(
@@ -251,23 +289,19 @@ fn codex(job: &Job, active: &AtomicBool) -> Option<(Reading, Stamp)> {
     let now = newest
         .as_ref()
         .map_or(Stamp::default(), |(_, stamp)| *stamp);
-    // Codex 0.165 logs empty rate limits, so with permission a due reading asks the app server too.
-    let ask = job.allow_codex && (job.manual || job.due[1]);
-    if !ask && !job.manual && !job.due[1] && now == job.prev[1] {
-        return None;
-    }
     let mut reading = Err(NO_CODEX);
     if let Some((log, _)) = newest {
-        reading = tail(&log).map_or(Err(NO_CODEX), |text| codex_tail(&text));
-        if reading
-            .is_ok_and(|snap| job.now - snap.as_of > limits::STALE_SECS || snap.as_of > job.now)
-        {
-            reading = Err(NO_CODEX);
-        }
+        reading = codex_log_reading(
+            job,
+            tail(&log).map_or(Err(NO_CODEX), |text| codex_tail(&text)),
+        );
     }
     if reading.is_err() && !job.allow_codex {
         reading = Err(limits::OFF_CODEX);
     }
+    // Codex 0.165 logs empty rate limits, so with permission a stale reading asks the app server when the log has
+    // no fresh answer (Refresh asks whatever the log says).
+    let ask = job.allow_codex && (job.manual || reading.is_err());
     if ask
         && active.load(Ordering::Relaxed)
         && let Ok(live) = codex_live(job.now, active)
@@ -660,6 +694,7 @@ mod tests {
             manual: false,
             due: [true; 3],
             allow_codex: false,
+            codex_as_of: None,
             allow_agy: true,
             group: 0,
             prev: [Stamp::default(); 2],
@@ -678,5 +713,57 @@ mod tests {
             .0,
             Err(limits::OFF_AGY)
         );
+    }
+
+    fn job(manual: bool, due: [bool; 3]) -> Job {
+        Job {
+            id: 7,
+            now: 1000,
+            manual,
+            due,
+            allow_codex: true,
+            codex_as_of: None,
+            allow_agy: true,
+            group: 0,
+            prev: [Stamp::default(); 2],
+        }
+    }
+
+    #[test]
+    fn codex_log_fallback_cannot_replace_a_newer_cached_reading() {
+        let mut job = job(true, [true; 3]);
+        job.codex_as_of = Some(950);
+        let log = |as_of| {
+            Ok(Snap {
+                as_of,
+                ..Snap::default()
+            })
+        };
+        assert_eq!(codex_log_reading(&job, log(900)), Err(NO_CODEX));
+        assert_eq!(codex_log_reading(&job, log(950)), Err(NO_CODEX));
+        assert_eq!(codex_log_reading(&job, log(975)), log(975));
+    }
+
+    #[test]
+    fn a_cancelled_job_never_launches_a_tool() {
+        let active = AtomicBool::new(false);
+        assert_eq!(agy(&job(true, [true; 3]), &active).unwrap().0, Err(NO_AGY));
+        assert_eq!(codex_live(1000, &active), Err(NO_CODEX));
+    }
+
+    #[test]
+    fn a_fresh_codex_reading_is_not_scanned_for_or_asked() {
+        let active = AtomicBool::new(true);
+        assert!(codex(&job(false, [true, false, true]), &active).is_none());
+    }
+
+    #[test]
+    fn a_cancelled_run_reads_nothing_and_says_it_was_cancelled() {
+        let active = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        run(&job(true, [true; 3]), &active, &mut |o| seen.push(o));
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].cancelled && !seen[0].partial && seen[0].got.iter().all(Option::is_none));
+        assert_eq!(seen[0].id, 7);
     }
 }

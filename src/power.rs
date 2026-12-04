@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 /// How long a notice keeps the notch open.
-pub const NOTICE: Duration = Duration::from_secs(4);
+const NOTICE: Duration = Duration::from_secs(4);
 
 /// A question ignores clicks for this long after it shows, so a click meant for something under it is not an answer.
 const SETTLE: Duration = Duration::from_millis(500);
