@@ -73,7 +73,7 @@ pub(super) fn draw(
             Ok(())
         };
         let ink = |alpha| with_alpha(p.ink, p.ink_alpha(alpha));
-        fill(plate, footer.plate_radius(), with_alpha(p.ink, 0.075))?;
+        fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
         let middle = (plate.top + plate.bottom) / 2.0;
         let glyph = if scene.extra == Extra::Bell {
             Glyph::Bell
@@ -85,7 +85,7 @@ pub(super) fn draw(
                 context,
                 pixel_square(plate.left + 9.0 * scale, middle - 9.0 * scale, 18.0 * scale),
                 glyph,
-                ink(0.82),
+                ink(STRONG),
             )?;
         }
         let font = Font {
@@ -142,7 +142,7 @@ pub(super) fn draw(
                         top: middle,
                         ..copy
                     },
-                    ink(0.82),
+                    ink(STRONG),
                 )?;
             }
         }
@@ -153,7 +153,7 @@ pub(super) fn draw(
                 _ => false,
             };
         let (back, front) = if neutral {
-            (with_alpha(p.ink, 0.15), ink(1.0))
+            (with_alpha(p.ink, SELECTED), ink(1.0))
         } else {
             (
                 with_alpha(p.accent, 1.0),

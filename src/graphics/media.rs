@@ -68,7 +68,7 @@ pub(super) fn media_page(
         scene.date,
         &font,
         row(82.0 - 6.0 * (1.0 - date), 10.0),
-        with_alpha(p.ink, p.ink_alpha(0.60 * date)),
+        with_alpha(p.ink, p.ink_alpha(SECONDARY * date)),
     )?;
     if !scene.hijri.is_empty() {
         draw_text(
@@ -79,7 +79,7 @@ pub(super) fn media_page(
                 ..font
             },
             row(100.0 - 6.0 * (1.0 - date), 9.0),
-            with_alpha(p.ink, p.ink_alpha(0.45 * date)),
+            with_alpha(p.ink, p.ink_alpha(TERTIARY * date)),
         )?;
     }
     // The shared header: the page's title at the left (the tune disc takes the right).
@@ -137,7 +137,7 @@ pub(super) fn media_page(
         };
         // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
         unsafe {
-            let ink = with_alpha(p.ink, p.ink_alpha(0.10 * wash * date));
+            let ink = with_alpha(p.ink, p.ink_alpha(RAISED * wash * date));
             let brush = context.CreateSolidColorBrush(&ink, None)?;
             context.FillRoundedRectangle(&rounded(wash_rect, 12.0 * scale), &brush);
         }
@@ -152,12 +152,15 @@ pub(super) fn media_page(
             right: body.left + (centre + 56.0) * scale,
             bottom: body.top + (eyes_y + 30.0) * scale,
         },
-        with_alpha(p.ink, p.ink_alpha((0.60 + 0.40 * wash) * date)),
+        with_alpha(
+            p.ink,
+            p.ink_alpha((SECONDARY + (1.0 - SECONDARY) * wash) * date),
+        ),
     )
 }
 
 /// Fill of the cover slot when the track has no album art; art fills the same geometry.
-const COVER_FILL: f32 = 0.20;
+const COVER_FILL: f32 = SELECTED;
 /// Side of the panel cover, the largest drawn album art; the host decodes art for it.
 pub const COVER_DIPS: f32 = 80.0;
 
@@ -213,16 +216,16 @@ struct VolumeBar {
     readout: Option<(String, D2D_RECT_F)>,
 }
 /// The visualizer's bars: secondary, decorative content, white 60 % like the artist.
-const METER_FILL: f32 = 0.60;
+const METER_FILL: f32 = SECONDARY;
 /// The bar's drawn thickness in DIPs, centred in its hit box.
 const VOLUME_THICKNESS: f32 = 4.0;
 /// The thumb's radius at rest, under the pointer and while pressed, in DIPs.
 const THUMB: [f32; 3] = [4.5, 6.0, 7.5];
 /// The bar's track: white 40 % is about 3.7 : 1 on black, the non-text contrast a target needs.
-const VOLUME_TRACK: f32 = 0.40;
+const VOLUME_TRACK: f32 = TERTIARY;
 /// The fill while muted: white 60 % over the track is about 3.2 : 1 against it, and dimmer than the
 /// audible white fill.
-const MUTED_FILL: f32 = 0.60;
+const MUTED_FILL: f32 = SECONDARY;
 
 /// One media control: a line glyph, with a soft accent wash for play/pause. A control
 /// the player does not accept now is drawn at `DISABLED` opacity.
@@ -412,7 +415,7 @@ fn media_plan<'a>(
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
-    let dim = if track.playing { 1.0 } else { 0.60 };
+    let dim = if track.playing { 1.0 } else { SECONDARY };
     // The travelling elapsed label crosses the artist's row until open ~ 0.93: the artist waits for it.
     let artist = motion::smooth((open - 0.93) / 0.07);
     // The title makes way while the mascot's eyes are in its lane.
@@ -444,7 +447,7 @@ fn media_plan<'a>(
             text: scene.time.into(),
             font: media_clock(open, scale),
             rect: row((cover.right, end), at(middle, 19.0), 12.0),
-            alpha: at(1.0, 0.60),
+            alpha: at(1.0, SECONDARY),
         },
         Line {
             text: track.title.as_str().into(),
@@ -469,7 +472,7 @@ fn media_plan<'a>(
                 50.0 + 6.0 * (1.0 - artist),
                 10.0,
             ),
-            alpha: 0.60 * artist,
+            alpha: SECONDARY * artist,
         },
         Line {
             text: scene
@@ -489,7 +492,7 @@ fn media_plan<'a>(
                     at(12.0, height / 2.0 + 1.0),
                 )
             },
-            alpha: at(dim * title_fade, 0.60),
+            alpha: at(dim * title_fade, SECONDARY),
         },
     ];
     let bar = progress_row(&mut lines, scene, body);
@@ -558,7 +561,7 @@ fn progress_row(
             right: body.left + (from + w) * scale,
             bottom: body.top + (y + h + 1.0) * scale,
         },
-        alpha: 0.60 * reveal,
+        alpha: SECONDARY * reveal,
     });
     let radius = thickness / 2.0;
     Some(([rounded(track, radius), rounded(fill, radius)], reveal))
@@ -751,7 +754,7 @@ fn media_text(
                 let crate::theme::Rgba(red, green, blue, _) = p.tile;
                 with_alpha((red, green, blue), p.ink_alpha(chip.alpha))
             } else {
-                with_alpha(p.ink, p.ink_alpha(0.12 * chip.alpha))
+                with_alpha(p.ink, p.ink_alpha(HOVER * chip.alpha))
             };
             // SAFETY: as above.
             unsafe {
@@ -781,7 +784,7 @@ fn media_text(
         let fill = if chip.chosen {
             tint(p.accent_dim(false, 0.35 * chip.alpha))
         } else {
-            with_alpha(p.ink, p.ink_alpha(0.12 * chip.alpha))
+            with_alpha(p.ink, p.ink_alpha(HOVER * chip.alpha))
         };
         // SAFETY: as above.
         unsafe {
@@ -794,7 +797,7 @@ fn media_text(
             right: (chip.rect.right - 6.0).max(chip.rect.left + 6.0),
             ..chip.rect
         };
-        let strength = if chip.chosen { 0.95 } else { 0.65 };
+        let strength = if chip.chosen { 1.0 } else { SECONDARY };
         draw_text(
             context,
             chip.name,
@@ -834,7 +837,7 @@ fn media_text(
                 text,
                 &font,
                 *rect,
-                with_alpha(p.ink, p.ink_alpha(0.90)),
+                with_alpha(p.ink, p.ink_alpha(STRONG)),
             )?;
         }
     }

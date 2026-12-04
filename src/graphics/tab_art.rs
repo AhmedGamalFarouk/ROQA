@@ -130,7 +130,7 @@ fn squashed(cell: D2D_RECT_F, (sx, sy): (f32, f32)) -> D2D_RECT_F {
     }
 }
 
-/// Quiet glyphs at rest; the hovered one lends room to its glyph and name.
+/// In fixed slots, hover changes ink and fill; selection cross-fades glyph and name.
 fn items(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -157,57 +157,48 @@ fn items(
     };
     for (index, &tab) in handle.tabs.iter().enumerate() {
         let cell = rect(layout::rail_item(hang, scene.dpi, handle.layout, index));
-        let expansion = handle.layout.expansion[index].clamp(0.0, 1.0);
-        let active = index == handle.layout.active;
+        let hover = handle.hover[index];
+        let name = handle.name[index];
         capsule(
-            cell,
-            with_alpha(p.ink, p.ink_alpha(0.10 * expansion * reveal)),
+            squashed(
+                cell,
+                (
+                    (30.0 * scale / (cell.right - cell.left)).min(0.75),
+                    22.0 / 24.0,
+                ),
+            ),
+            with_alpha(p.ink, p.ink_alpha(HOVER * hover * reveal)),
         )?;
-        if expansion <= 0.65 {
-            // At rest the tab is its glyph, ink .45, fading as the cell opens into glyph and name.
-            let fade = 1.0 - motion::smooth(expansion / 0.65);
-            let middle = (cell.left + cell.right) / 2.0;
+        if name < 1.0 {
             glyphs::draw(
                 context,
                 pixel_square(
-                    middle - 7.0 * scale,
-                    (cell.top + cell.bottom) / 2.0 - 7.0 * scale,
-                    14.0 * scale,
+                    (cell.left + cell.right) / 2.0 - 8.0 * scale,
+                    (cell.top + cell.bottom) / 2.0 - 8.0 * scale,
+                    16.0 * scale,
                 ),
                 Glyph::tab(tab),
-                with_alpha(p.ink, p.ink_alpha(0.45 * fade * reveal)),
+                with_alpha(
+                    p.ink,
+                    p.ink_alpha((SECONDARY + (1.0 - SECONDARY) * hover) * (1.0 - name) * reveal),
+                ),
             )?;
-            continue;
         }
-        let alpha = motion::smooth((expansion - 0.65) / 0.35) * reveal;
-        let ink = with_alpha(
-            if active { p.rail_selected_ink() } else { p.ink },
-            p.ink_alpha(alpha),
-        );
-        // A horizontal glyph/name pair keeps the expanded capsule only 24 DIP high.
-        glyphs::draw(
-            context,
-            pixel_square(
-                cell.left + 8.0 * scale,
-                cell.top + (cell.bottom - cell.top - 16.0 * scale) / 2.0,
-                16.0 * scale,
-            ),
-            Glyph::tab(tab),
-            ink,
-        )?;
-        draw_text(
-            context,
-            tab.name(),
-            &rail_font(scale),
-            D2D_RECT_F {
-                left: cell.left + 28.0 * scale,
-                right: cell.right - 6.0 * scale,
-                ..cell
-            },
-            with_alpha(p.ink, p.ink_alpha(alpha)),
-        )?;
+        if name > 0.0 {
+            draw_text(
+                context,
+                tab.name(),
+                &rail_font(scale),
+                D2D_RECT_F {
+                    left: cell.left - 8.0 * scale,
+                    right: cell.right + 8.0 * scale,
+                    ..cell
+                },
+                with_alpha(p.rail_selected_ink(), p.ink_alpha(name * reveal)),
+            )?;
+        }
     }
-    // The accent indicator travels through the current moving centres on the existing slide clock.
+    // The accent indicator travels between fixed centres on the existing slide clock.
     let mut indicator = rect(layout::rail_slot(
         hang,
         scene.dpi,
@@ -308,7 +299,7 @@ impl Page<'_> {
     }
     /// A soft tile on the grid's 14 radius.
     fn tile(&self, rect: D2D_RECT_F) -> Result<()> {
-        self.fill(rect, Some(layout::TILE_RADIUS), self.ink(0.07))
+        self.fill(rect, Some(layout::TILE_RADIUS), self.ink(RAISED))
     }
     /// A page button: a filled capsule. The one primary action of a page is a solid accent capsule with dark ink;
     /// the others are a faint ink fill with ink text.
@@ -319,23 +310,37 @@ impl Page<'_> {
             (self.accent(1.0), self.on_accent())
         } else if matches!(label, "Focus" | "Remind" | "Stopwatch") {
             // The modes sit a step quieter than the plain times.
-            (self.ink(0.08), self.ink(0.85))
+            (self.ink(RAISED), self.ink(STRONG))
         } else {
-            (self.ink(0.14), self.ink(0.9))
+            (self.ink(SELECTED), self.ink(STRONG))
         };
         self.fill(rect, None, fill)?;
         self.text(label, &self.font(11.0, SEMI, MIDDLE), rect, ink)
     }
-    /// A page's one-line message, with the "Set city" chip under it when the page needs a place.
-    fn message(&self, text: &str, set_city: bool) -> Result<()> {
+    /// A page's one-line message, with the chip under it its state asks for: "Set city" without a place,
+    /// "Refresh" to retry a read (a dim "Updating..." that ignores the pointer while one runs).
+    fn message(&self, text: &str, action: crate::weather::Action) -> Result<()> {
+        use crate::weather::Action;
         self.text(
             text,
             &self.font(12.0, NORMAL, LEAD),
             self.at(layout::PAD, layout::BODY_Y, 328.0, 18.0),
-            self.ink(0.85),
+            self.ink(STRONG),
         )?;
-        if set_city {
-            self.chip(self.slot(layout::page_button(0, 0, self.dpi)), "Set city")?;
+        let slot = self.slot(layout::page_button(0, 0, self.dpi));
+        match action {
+            Action::None => {}
+            Action::SetCity => self.chip(slot, "Set city")?,
+            Action::Refresh(false) => self.chip(slot, "Refresh")?,
+            Action::Refresh(true) => {
+                self.fill(slot, None, self.ink(RAISED))?;
+                self.text(
+                    "Updating...",
+                    &self.font(11.0, SEMI, MIDDLE),
+                    slot,
+                    self.ink(TERTIARY),
+                )?;
+            }
         }
         Ok(())
     }
@@ -436,7 +441,7 @@ pub(super) fn page(
                 windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
             ),
             g.slot(layout::header_cue(scene.dpi)),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         )?;
     }
     slide(0.25);
@@ -465,7 +470,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         "Water",
         &g.font(11.0, NORMAL, LEAD),
         g.at(wx + 12.0, wy + 8.0, 60.0, 14.0),
-        g.ink(0.6),
+        g.ink(SECONDARY),
     )?;
     g.text(
         &format!("{}/{}", today.drank, today.goal),
@@ -474,7 +479,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.ink(1.0),
     )?;
     let bar = g.at(wx + 12.0, wy + 58.0, 40.0, 5.0);
-    g.fill(bar, None, g.ink(0.14))?;
+    g.fill(bar, None, g.ink(SELECTED))?;
     let share = (f32::from(today.drank) / f32::from(today.goal.max(1))).min(1.0);
     if share > 0.0 {
         let width = ((bar.right - bar.left) * share).max(5.0 * g.scale);
@@ -501,13 +506,13 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         &format!("{}, {}", today.weekday, today.month),
         &g.font(11.5, NORMAL, LEAD),
         g.at(cx + 12.0, cy + 42.0, cw - 20.0, 14.0),
-        g.ink(0.8),
+        g.ink(STRONG),
     )?;
     g.text(
         &today.hijri,
         &g.font(10.0, NORMAL, LEAD),
         g.at(cx + 12.0, cy + 57.0, cw - 20.0, 12.0),
-        g.ink(0.6),
+        g.ink(SECONDARY),
     )?;
     for (row, (label, meter)) in ["CPU", "Memory", "Disk"]
         .iter()
@@ -519,10 +524,10 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
             label,
             &g.font(10.0, NORMAL, LEAD),
             g.at(sx + 12.0, top, 40.0, 14.0),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         )?;
         let bar = g.at(sx + 54.0, top + 5.0, sw - 54.0 - 12.0, 4.0);
-        g.fill(bar, None, g.ink(0.14))?;
+        g.fill(bar, None, g.ink(SELECTED))?;
         if let Some(percent) = meter.filter(|&percent| percent > 0) {
             let width =
                 ((bar.right - bar.left) * f32::from(percent.min(100)) / 100.0).max(4.0 * g.scale);
@@ -577,7 +582,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
                     bottom: hint.top + step + 13.0 * g.scale,
                     ..hint
                 },
-                g.ink(0.6),
+                g.ink(SECONDARY),
             )?;
         }
         return reminder_rows(g, scene);
@@ -586,7 +591,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         &view.panel,
         &g.display(30.0, BOLD, LEAD),
         g.slot(layout::page_value(scene.dpi)),
-        g.ink(if view.paused { 0.55 } else { 1.0 }),
+        g.ink(if view.paused { SECONDARY } else { 1.0 }),
     )?;
     let controls = crate::timer::controls(Some(view));
     for (index, control) in controls.iter().enumerate() {
@@ -598,7 +603,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             &view.laps,
             &g.font(11.0, NORMAL, LEAD),
             g.at(layout::PAD, 92.0, 328.0, 14.0),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         );
     }
     // The word beside the digits (about 16 DIPs a glyph at this size), skipped when the controls need the room.
@@ -610,7 +615,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             if view.paused { "Paused" } else { "left" },
             &g.font(11.0, NORMAL, LEAD),
             g.at(word_left, 54.0, 44.0, 14.0),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         )?;
     }
     timer_bar(g, view)?;
@@ -619,7 +624,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             &format!("Paused at {}", view.panel),
             &g.font(11.0, NORMAL, LEAD),
             g.at(layout::PAD, 92.0, 200.0, 14.0),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         )?;
     }
     Ok(())
@@ -642,20 +647,20 @@ fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
             right: time_end,
             ..row
         };
-        g.text(time, &font, across, g.ink(0.6))?;
+        g.text(time, &font, across, g.ink(SECONDARY))?;
         let across = D2D_RECT_F {
             left: time_end + 4.0 * g.scale,
             right: cancel.left,
             ..row
         };
-        g.text(words, &font, across, g.ink(0.85))?;
+        g.text(words, &font, across, g.ink(STRONG))?;
         let side = 12.0 * g.scale;
         let square = pixel_square(
             cancel.left + (cancel.right - cancel.left - side) / 2.0,
             cancel.top + (cancel.bottom - cancel.top - side) / 2.0,
             side,
         );
-        glyphs::draw(g.context, square, Glyph::Close, g.ink(0.45))?;
+        glyphs::draw(g.context, square, Glyph::Close, g.ink(TERTIARY))?;
     }
     Ok(())
 }
@@ -681,7 +686,7 @@ fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
     let mut left = layout::PAD;
     for index in 0..count {
         let segment = g.at(left, y, unit * weight(index), height);
-        g.fill(segment, None, g.ink(0.16))?;
+        g.fill(segment, None, g.ink(SELECTED))?;
         let share = match index.cmp(&current) {
             std::cmp::Ordering::Less => 1.0,
             std::cmp::Ordering::Equal => elapsed,
@@ -713,24 +718,24 @@ fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if empty {
         let zone = g.slot(layout::shelf_zone(scene.dpi));
         g.tile(zone)?;
-        drop_zone(g.context, zone, g.scale, g.ink(0.22))?;
+        drop_zone(g.context, zone, g.scale, g.ink(SELECTED))?;
         glyphs::draw(
             g.context,
             g.at(layout::PAD + 20.0, 56.0, 20.0, 20.0),
             Glyph::Shelf,
-            g.ink(0.7),
+            g.ink(SECONDARY),
         )?;
         g.text(
             "Drop a file here.",
             &g.font(13.0, SEMI, LEAD),
             g.at(layout::PAD + 56.0, 48.0, 250.0, 20.0),
-            g.ink(0.95),
+            g.ink(STRONG),
         )?;
         g.text(
             "It will wait.",
             &g.font(11.0, NORMAL, LEAD),
             g.at(layout::PAD + 56.0, 70.0, 250.0, 16.0),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         )?;
     }
     shelf_tools(g, scene)?;
@@ -743,13 +748,13 @@ fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
         // Nothing copied yet has nothing to clear.
         if !scene.shelf.is_empty() {
             let slot = g.slot(layout::clear_button(scene.dpi));
-            g.fill(slot, None, g.ink(0.12))?;
-            g.text("Clear", &g.font(10.5, NORMAL, MIDDLE), slot, g.ink(0.85))?;
+            g.fill(slot, None, g.ink(HOVER))?;
+            g.text("Clear", &g.font(10.5, NORMAL, MIDDLE), slot, g.ink(STRONG))?;
         }
     } else {
         // The add button is always there: a quiet disc with a plus.
         let slot = g.slot(layout::shelf_action(scene.dpi, false));
-        g.fill(slot, None, g.ink(0.12))?;
+        g.fill(slot, None, g.ink(HOVER))?;
         let side = 16.0 * g.scale;
         glyphs::draw(
             g.context,
@@ -759,7 +764,7 @@ fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
                 side,
             ),
             Glyph::Add,
-            g.ink(0.85),
+            g.ink(STRONG),
         )?;
     }
     if scene.shelf_undo {
@@ -778,14 +783,14 @@ fn shelf_switch(g: &Page, scene: &NotchScene) -> Result<()> {
             ..files
         },
         None,
-        g.ink(0.07),
+        g.ink(RAISED),
     )?;
     for (index, rect, label) in [(0, files, "Files"), (1, copied, "Copied")] {
         let on = (index == 1) == scene.clips;
         if on {
-            g.fill(rect, None, g.ink(0.20))?;
+            g.fill(rect, None, g.ink(SELECTED))?;
         }
-        let ink = if on { g.ink(0.95) } else { g.ink(0.8) };
+        let ink = if on { g.ink(1.0) } else { g.ink(STRONG) };
         g.text(label, &g.font(10.5, NORMAL, MIDDLE), rect, ink)?;
     }
     Ok(())
@@ -805,20 +810,20 @@ fn copied_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 20.0 * g.scale,
             ),
             Glyph::File,
-            g.ink(0.8),
+            g.ink(STRONG),
         )?;
         let at = |dy: f32, h: f32| g.at(layout::PAD + 48.0, layout::BODY_Y + dy, 270.0, h);
         g.text(
             "Nothing copied yet.",
             &g.font(13.0, SEMI, LEAD),
             at(9.0, 18.0),
-            g.ink(0.95),
+            g.ink(STRONG),
         )?;
         return g.text(
             "Copy some text. It waits here.",
             &g.font(11.0, NORMAL, LEAD),
             at(28.0, 16.0),
-            g.ink(0.6),
+            g.ink(SECONDARY),
         );
     }
     shelf_tools(g, scene)?;
@@ -868,7 +873,7 @@ fn drop_zone(
 fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
     let days = scene.fx.days.clamp(0.0, 1.0);
     let disc = g.slot(layout::days_button(scene.dpi));
-    g.fill(disc, None, g.ink(0.10 * days))?;
+    g.fill(disc, None, g.ink(RAISED * days))?;
     let inset = ((disc.right - disc.left - 16.0 * g.scale) / 2.0).round();
     let square = D2D_RECT_F {
         left: disc.left + inset,
@@ -876,7 +881,7 @@ fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
         right: disc.right - inset,
         bottom: disc.bottom - inset,
     };
-    let (from, to) = (g.ink(0.8), g.accent(1.0));
+    let (from, to) = (g.ink(STRONG), g.accent(1.0));
     let mix = |a: f32, b: f32| a + (b - a) * days;
     let colour = D2D1_COLOR_F {
         r: mix(from.r, to.r),
@@ -892,7 +897,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return Ok(());
     };
     if let Some(message) = view.message {
-        return g.message(message, view.set_city);
+        return g.message(message, view.action);
     }
     glyphs::draw(
         g.context,
@@ -910,13 +915,13 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         view.cond,
         &g.font(12.0, NORMAL, LEAD),
         g.at(layout::PAD, 80.0, 96.0, 16.0),
-        g.ink(0.8),
+        g.ink(STRONG),
     )?;
     g.text(
         &view.range,
         &g.font(11.0, NORMAL, LEAD),
         g.at(110.0, 80.0, 60.0, 16.0),
-        g.ink(0.6),
+        g.ink(SECONDARY),
     )?;
     // The hours (or the days) sit together on one soft tile, so the strip reads as a unit.
     const TILE_W: f32 = 168.0;
@@ -942,13 +947,13 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
             &cell.label,
             &g.font(10.0, NORMAL, MIDDLE),
             g.at(x, 42.0, hour_pitch, 12.0),
-            g.ink(0.6 * hours),
+            g.ink(SECONDARY * hours),
         )?;
         glyphs::draw(
             g.context,
             g.at(x + (hour_pitch - 14.0) / 2.0, 56.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
-            g.ink(0.85 * hours),
+            g.ink(STRONG * hours),
         )?;
         g.text(
             &cell.temp,
@@ -963,7 +968,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
             "Days arrive on next update",
             &g.font(11.0, NORMAL, MIDDLE),
             g.at(tile_x + shift, 58.0, TILE_W, 16.0),
-            g.ink(0.6 * days),
+            g.ink(SECONDARY * days),
         )?;
     }
     for (index, cell) in view.days.iter().take(4).enumerate().filter(|_| days > 0.0) {
@@ -973,13 +978,13 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
             cell.label,
             &g.font(10.0, NORMAL, MIDDLE),
             row(41.0, 11.0),
-            g.ink(0.6 * days),
+            g.ink(SECONDARY * days),
         )?;
         glyphs::draw(
             g.context,
             g.at(x + (pitch(view.days.len()) - 14.0) / 2.0, 53.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
-            g.ink(0.85 * days),
+            g.ink(STRONG * days),
         )?;
         g.text(
             &cell.hi,
@@ -991,10 +996,10 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
             &cell.lo,
             &g.font(10.5, NORMAL, MIDDLE),
             row(81.0, 11.0),
-            g.ink(0.6 * days),
+            g.ink(SECONDARY * days),
         )?;
     }
-    g.footer(scene, &view.footer, 0.45)
+    g.footer(scene, &view.footer, TERTIARY)
 }
 
 /// The footer line's size (DIPs): a step above the old 10, in a 13 DIP row (`layout::footer`).
@@ -1008,7 +1013,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return Ok(());
     };
     if let Some(message) = view.message {
-        return g.message(message, view.set_city);
+        return g.message(message, view.action);
     }
     g.text(
         &view.next,
@@ -1020,7 +1025,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         &view.left,
         &g.display(14.0, SEMI, LEAD),
         g.at(layout::PAD, 54.0, 176.0, 18.0),
-        g.ink(0.85),
+        g.ink(STRONG),
     )?;
     g.text(
         &view.hijri,
@@ -1030,17 +1035,17 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
         ),
         g.slot(layout::header_cue(scene.dpi)),
-        g.ink(0.55),
+        g.ink(SECONDARY),
     )?;
     sun_arc(g, view)?;
     for (index, row) in view.rows.iter().enumerate() {
         let chip = g.slot(layout::prayer_chip(index, scene.dpi));
         let fill = if row.name == view.next {
-            g.ink(0.20)
+            g.ink(SELECTED)
         } else if row.current {
-            g.ink(0.14)
+            g.ink(HOVER)
         } else {
-            g.ink(0.07)
+            g.ink(RAISED)
         };
         g.fill(chip, None, fill)?;
         if row.name == view.next {
@@ -1057,7 +1062,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let alpha = if row.current || row.name == view.next {
             1.0
         } else {
-            0.6
+            SECONDARY
         };
         let (left, top) = (chip.left, chip.top);
         let line = |dy: f32, h: f32| D2D_RECT_F {
@@ -1077,7 +1082,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             &row.time,
             &g.font(11.0, weight, MIDDLE),
             line(13.0, 13.0),
-            g.ink(if row.current { 1.0 } else { 0.85 }),
+            g.ink(if row.current { 1.0 } else { STRONG }),
         )?;
     }
     Ok(())
@@ -1096,7 +1101,7 @@ fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
     unsafe {
         let (passed, ahead) = (
             g.context.CreateSolidColorBrush(&g.accent(0.6), None)?,
-            g.context.CreateSolidColorBrush(&g.ink(0.22), None)?,
+            g.context.CreateSolidColorBrush(&g.ink(SELECTED), None)?,
         );
         // One round-capped stroke per part: separate flat-capped lines notch every bend of the curve.
         let factory = g.context.GetFactory()?;
@@ -1400,7 +1405,7 @@ fn shelf_row(
         let alpha = reveal * if slot.missing { DISABLED } else { 1.0 };
         // SAFETY: a brush and a fill on the frame's own device context.
         unsafe {
-            let brush = context.CreateSolidColorBrush(&ink(0.10 * reveal), None)?;
+            let brush = context.CreateSolidColorBrush(&ink(RAISED * reveal), None)?;
             context.FillRoundedRectangle(&rounded(rect, cell.height as f32 / 2.0), &brush);
         }
         let side = (SHELF_ICON * scale).round();
@@ -1431,14 +1436,14 @@ fn shelf_row(
                 } * scale,
             ..rect
         };
-        draw_text(context, name, &font, line, ink(0.9 * alpha))?;
+        draw_text(context, name, &font, line, ink(STRONG * alpha))?;
         if slot.more {
             glyphs::draw(context, square, Glyph::More, ink(reveal))?;
             continue;
         }
         match slot.thumb {
             Some(pixels) => super::shot::small(context, square, scale, pixels, alpha)?,
-            None => glyphs::draw(context, square, Glyph::File, ink(0.7 * alpha))?,
+            None => glyphs::draw(context, square, Glyph::File, ink(SECONDARY * alpha))?,
         }
         if !scene.shelf_hover {
             continue;
@@ -1455,7 +1460,7 @@ fn shelf_row(
                     16.0 * scale,
                 ),
                 glyph,
-                ink(0.6 * reveal),
+                ink(SECONDARY * reveal),
             )?;
         }
     }
@@ -1484,21 +1489,18 @@ mod tests {
     #[test]
     fn seven_rail_labels_fit_at_enlarged_effective_dpi() {
         for dpi in [96, 144, 192, 240, 288, 336, 432] {
-            let mut rail = layout::Rail {
+            let rail = layout::Rail {
                 count: Tab::ALL.len(),
                 active: 0,
-                expansion: [0.0; 7],
             };
             let window = (layout::NOTCH_WINDOW.0 as f32 * dpi as f32 / 96.0).round() as i32;
             let font = rail_font(dpi as f32 / 96.0);
             for (index, tab) in Tab::ALL.into_iter().enumerate() {
-                rail.expansion.fill(0.0);
-                rail.expansion[index] = 1.0;
                 let bounds = layout::rail_bounds(window, dpi, 1.0, false, rail).unwrap();
                 let cell = layout::rail_item(bounds, dpi, rail, index);
                 let label = super::super::text_width(tab.name(), &font).unwrap();
                 assert!(
-                    label + 34.0 * dpi as f32 / 96.0 <= cell.width as f32,
+                    label <= cell.width as f32 + 16.0 * dpi as f32 / 96.0,
                     "{tab:?} at {dpi}: {label}"
                 );
                 assert!(cell.x + cell.width <= window);

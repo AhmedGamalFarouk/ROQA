@@ -1,7 +1,7 @@
 mod card;
 mod dock_art;
 mod readings;
-use crate::theme::{DISABLED, HOVER, RAISED, SECONDARY, SELECTED, TERTIARY};
+use crate::theme::{ACCENT_WASH, DISABLED, HOVER, RAISED, SECONDARY, SELECTED, STRONG, TERTIARY};
 use crate::{
     audio::{BARS, Level},
     dock,
@@ -636,6 +636,7 @@ impl Canvas {
                 // A mixer row is a capsule slider: the track, and the level filled in the accent.
                 if let Some((percent, muted)) = row.level {
                     let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+                    // off-ladder: a mixer level track needs to read against its Lamp fill
                     draw_track(context, &p, &shape, 0.30)?;
                     let width = (cell.right - cell.left) * f32::from(percent.min(100)) / 100.0;
                     if width >= 1.0 {
@@ -658,7 +659,7 @@ impl Canvas {
                 unsafe {
                     if scene.hover == Some(index) {
                         let brush = context
-                            .CreateSolidColorBrush(&tint(p.accent_dim(false, 0.22)), None)?;
+                            .CreateSolidColorBrush(&tint(p.accent_dim(false, ACCENT_WASH)), None)?;
                         context.FillRoundedRectangle(
                             &rounded(cell, (cell.bottom - cell.top) / 2.0),
                             &brush,
@@ -732,10 +733,16 @@ impl Canvas {
                         &label,
                         &trailing,
                         digits,
-                        tint(p.ink_dim(false, 0.90)),
+                        tint(p.ink_dim(false, STRONG)),
                     )?;
                 }
-                draw_text(context, row.name, &font, text, tint(p.ink_dim(false, 0.90)))?;
+                draw_text(
+                    context,
+                    row.name,
+                    &font,
+                    text,
+                    tint(p.ink_dim(false, STRONG)),
+                )?;
             }
             Ok(())
         })
@@ -1145,7 +1152,7 @@ fn timer_text(
         &view.pill,
         &font,
         rect,
-        with_alpha(p.ink, p.ink_alpha(0.85 * (1.0 - reveal))),
+        with_alpha(p.ink, p.ink_alpha(STRONG * (1.0 - reveal))),
     )
 }
 
@@ -1202,7 +1209,7 @@ fn notice_text(
         bottom: top + slot.height as f32,
     };
     let alpha = reveal * scene.fx.notice;
-    let colour = with_alpha(p.ink, p.ink_alpha(0.85 * alpha));
+    let colour = with_alpha(p.ink, p.ink_alpha(STRONG * alpha));
     let width = rect.right - rect.left;
     let lines = if ask {
         wrapped(text, width, |line| {
@@ -1242,7 +1249,7 @@ fn notice_text(
         // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
         unsafe {
             let back = context
-                .CreateSolidColorBrush(&with_alpha(p.ink, p.ink_alpha(0.18 * alpha)), None)?;
+                .CreateSolidColorBrush(&with_alpha(p.ink, p.ink_alpha(SELECTED * alpha)), None)?;
             context.FillRoundedRectangle(&rounded(track, height / 2.0), &back);
             let front =
                 context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
@@ -1262,7 +1269,7 @@ fn notice_text(
         let (fill, ink) = if primary {
             (with_alpha(p.accent, p.ink_alpha(alpha)), p.ink_on_accent())
         } else {
-            (with_alpha(p.ink, p.ink_alpha(0.18 * alpha)), p.ink)
+            (with_alpha(p.ink, p.ink_alpha(SELECTED * alpha)), p.ink)
         };
         // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
         unsafe {
@@ -1581,6 +1588,7 @@ fn paint_slots(
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
     unsafe {
         // Hairlines between the button groups and the slots.
+        // off-ladder: a hairline between groups, not a fill
         let line = context.CreateSolidColorBrush(&tint(p.track(0.22)), None)?;
         for x in dock::separators(scene.layout, width, scene.dpi)
             .into_iter()
@@ -1630,7 +1638,7 @@ fn draw_button(
     let ink = if (button == dock::Button::Timer && read.timer_paused)
         || (button == dock::Button::Weather && read.weather.is_none())
     {
-        0.60
+        SECONDARY
     } else {
         1.0
     };
@@ -1973,10 +1981,10 @@ fn draw_slot(
             context.FillRoundedRectangle(&rounded(highlight, px(24)), &brush);
         }
         if !slot.mini.is_empty() {
-            let brush = context.CreateSolidColorBrush(&tint(p.track(0.16)), None)?;
+            let brush = context.CreateSolidColorBrush(&tint(p.track(HOVER)), None)?;
             // A squircle (radius = tile radius less the inset) holding a 2x2 grid; empty cells stay as quiet wells.
             context.FillRoundedRectangle(&rounded(frame, size * 0.3), &brush);
-            let well = context.CreateSolidColorBrush(&tint(p.track(0.10)), None)?;
+            let well = context.CreateSolidColorBrush(&tint(p.track(RAISED)), None)?;
             for index in 0..4 {
                 let (column, row, fraction) = dock::mini_cell(index).unwrap();
                 let side = size * fraction;
@@ -2060,7 +2068,7 @@ fn draw_slot(
             let colour = if slot.active {
                 p.accent_dim(false, 1.0)
             } else {
-                p.ink_dim(false, 0.7)
+                p.ink_dim(false, SECONDARY)
             };
             let brush = context.CreateSolidColorBrush(&tint(colour), None)?;
             let dots = if slot.active {

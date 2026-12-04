@@ -23,6 +23,8 @@ pub const ACCENT_WASH: f32 = 0.22;
 /// Secondary and tertiary text; primary is 1.0.
 pub const SECONDARY: f32 = 0.62;
 pub const TERTIARY: f32 = 0.42;
+/// Body text and glyphs a step under primary, so the current item can be 1.0 (off-ladder on purpose).
+pub const STRONG: f32 = 0.85;
 /// Opacity of a control that does not accept input now.
 pub const DISABLED: f32 = 0.30;
 
