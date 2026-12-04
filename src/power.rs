@@ -129,6 +129,8 @@ pub enum Mark {
     Keys,
     Rain,
     Info,
+    /// A plain notice (`show_notice`): like a prayer it shows over a full-screen app.
+    Notice,
 }
 
 /// What the notice row carries besides its text.
@@ -332,7 +334,12 @@ impl Power {
             let known = self.text() == Some(text.as_str()) || self.next.iter().any(|q| q.0 == text);
             if prayer {
                 self.next.insert(0, (text, hold, extra));
-            } else if extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known {
+            } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
+                // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
+                || (matches!(extra, Extra::Water | Extra::Eject(_))
+                    && self.extra() != extra
+                    && !self.waiting(extra))
+            {
                 self.next.push((text, hold, extra));
             }
             return false;
@@ -349,6 +356,27 @@ impl Power {
         self.since = Some(now);
         self.hold = hold;
         true
+    }
+
+    /// Whether a notice with this `extra` waits for the row.
+    pub fn waiting(&self, extra: Extra) -> bool {
+        self.next.iter().any(|queued| queued.2 == extra)
+    }
+
+    /// Drops the waiting notices with this `extra`: what they offer no longer holds (a removed drive, a met goal).
+    pub fn forget(&mut self, extra: Extra) {
+        self.next.retain(|queued| queued.2 != extra);
+    }
+
+    /// Rewords the showing notice in place, keeping its start and end; true when the words changed.
+    pub fn retext(&mut self, text: String) -> bool {
+        match &mut self.notice {
+            Some((shown, _)) if *shown != text => {
+                *shown = text;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The screenshot pill shows on the free row (`Some`, true while hovered or dragged), or not.
@@ -741,5 +769,41 @@ mod tests {
         assert!(!power.clear_plain(), "only a button or its end takes it");
         assert!(!power.announce("Caps Lock on".into(), now, sec(4), Extra::Peek(Mark::Keys)));
         assert!(power.clear());
+    }
+
+    #[test]
+    fn a_water_or_eject_row_the_row_refuses_waits_once_and_a_forgotten_one_goes() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let sec = Duration::from_secs;
+        assert!(power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        // The drive prompt waits behind the water row; a second water or a second prompt for it merges.
+        assert!(!power.announce("Drive E: connected.".into(), now, sec(8), Extra::Eject('E')));
+        assert!(!power.announce("Drive E: connected.".into(), now, sec(8), Extra::Eject('E')));
+        assert!(!power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        assert!(power.waiting(Extra::Eject('E')) && !power.waiting(Extra::Water));
+        assert!(power.clear());
+        assert!(power.promote(now));
+        assert_eq!(power.extra(), Extra::Eject('E'));
+        // Water now waits behind the Eject; a removed drive's prompt is dropped, not shown.
+        assert!(!power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        assert!(!power.announce("Drive F: connected.".into(), now, sec(8), Extra::Eject('F')));
+        power.forget(Extra::Eject('F'));
+        assert!(power.clear() && power.promote(now));
+        assert_eq!(power.extra(), Extra::Water);
+        assert!(
+            power.retext(
+                "Time for water
+Two of eight"
+                    .into()
+            )
+        );
+        assert!(
+            !power.retext(
+                "Time for water
+Two of eight"
+                    .into()
+            )
+        );
+        assert!(power.clear() && !power.promote(now));
     }
 }

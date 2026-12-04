@@ -766,7 +766,11 @@ impl Surface {
             progress,
             track.is_some(),
             shown,
-        );
+        )
+        .map(|mut footer| {
+            footer.hover = self.notice_input.hover;
+            footer
+        });
         let level = audio.level().map_or(0.0, |level| f32::from(level.percent));
         if self.grip.drag {
             self.volume_fill = Tween::rest(level); // the thumb follows the pointer without lag
@@ -1376,6 +1380,8 @@ struct Desktop {
     places: Vec<crate::places::Place>,
     /// The identity of the drive whose arrival alert offers Eject (`drive_identified`).
     arrival: Option<crate::system_os::Volume>,
+    /// The identities of drives whose Eject waits for the notice row, by letter (`promote_notice`).
+    arrival_wait: Vec<crate::system_os::Volume>,
     /// The files a folder stack's popup lists while it is open.
     stack: Vec<std::path::PathBuf>,
     graphics: Graphics,
@@ -1623,6 +1629,7 @@ impl Desktop {
             peek_title: None,
             places: Vec::new(),
             arrival: None,
+            arrival_wait: Vec::new(),
             stack: Vec::new(),
             graphics: Graphics::create()?,
             rebuild: Rebuild::new(Instant::now()),
@@ -2468,7 +2475,11 @@ impl Desktop {
             if surface.leaving && !surface.slide.running(now) {
                 surface.apply_visible(false);
             }
-            if surface.overlay && !surface.live && surface.motion.value(now) <= 0.0 {
+            if surface.overlay
+                && !surface.live
+                && surface.motion.value(now) <= 0.0
+                && self.power.text().is_none()
+            {
                 surface.overlay = false;
                 surface.set_visible(false);
             }

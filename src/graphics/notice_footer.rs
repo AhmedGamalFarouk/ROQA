@@ -183,7 +183,7 @@ pub(super) fn draw(
             align: DWRITE_TEXT_ALIGNMENT_CENTER,
             ..font
         };
-        let quiet = (with_alpha(p.ink, SELECTED), ink(1.0));
+        let quiet = (with_alpha(p.ink, SELECTED), ink(1.0), p.ink);
         let labels = match scene.extra {
             Extra::Snooze => ("Snooze", "Done"),
             Extra::Water => ("Later", "Drank"),
@@ -196,17 +196,32 @@ pub(super) fn draw(
             (
                 with_alpha(p.accent, 1.0),
                 with_alpha(p.ink_on_accent(), 1.0),
+                p.ink_on_accent(),
             )
         };
-        let button = |slot: Option<Bounds>, label, (back, front)| -> Result<()> {
+        let button = |slot: Option<Bounds>, label, (back, front, wash), hovered| -> Result<()> {
             let Some(slot) = slot.map(rect) else {
                 return Ok(());
             };
-            fill(slot, (slot.bottom - slot.top) / 2.0, back)?;
+            let radius = (slot.bottom - slot.top) / 2.0;
+            fill(slot, radius, back)?;
+            if hovered {
+                fill(slot, radius, with_alpha(wash, HOVER))?;
+            }
             draw_text(context, label, &action, slot, front)
         };
-        button(footer.quiet, labels.0, quiet)?;
-        button(footer.button, labels.1, primary)
+        button(
+            footer.quiet,
+            labels.0,
+            quiet,
+            footer.hover == Some(layout::Part::Quiet),
+        )?;
+        button(
+            footer.button,
+            labels.1,
+            primary,
+            footer.hover == Some(layout::Part::Primary),
+        )
     })();
     // SAFETY: balances the layer above and releases the owned geometry once it is no longer in use.
     unsafe {
@@ -252,7 +267,7 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Drive => Glyph::Drive,
         Mark::Keys => Glyph::Keys,
         Mark::Rain => Glyph::Rain,
-        Mark::Info => Glyph::Info,
+        Mark::Info | Mark::Notice => Glyph::Info,
     })
 }
 

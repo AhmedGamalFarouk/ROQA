@@ -28,12 +28,14 @@ impl Desktop {
         let admitted = self
             .power
             .announce_prayer(prayer_tab::notice(event), now, PRAYER_NOTICE);
-        self.reveal_prayer(admitted);
+        if admitted {
+            self.present_notice();
+        }
     }
     /// Expands every notch with `text` for `PRAYER_NOTICE`; on a monitor a full-screen app covers it appears
     /// over the app (topmost, never activated) and hides again once retracted.
     pub(super) fn show_notice(&mut self, text: String, now: Instant) {
-        self.show_notice_with(text, now, power::Extra::Peek(power::Mark::Info));
+        self.show_notice_with(text, now, power::Extra::Peek(power::Mark::Notice));
     }
     /// `show_notice`, with another extra (a mark, or a button) on its row.
     pub(super) fn show_notice_with(&mut self, text: String, now: Instant, extra: power::Extra) {
@@ -41,12 +43,9 @@ impl Desktop {
             self.present_notice();
         }
     }
-    /// Shows the notch for a prayer that took the row, over a full-screen app too; one that waits shows later
-    /// (`refresh_power`).
-    fn reveal_prayer(&mut self, admitted: bool) {
-        if !admitted {
-            return;
-        }
+    /// Shows a hidden notch for a prayer or a plain notice, over a full-screen app too; the overlay stays while the
+    /// row shows (`animate`).
+    fn reveal_over_apps(&mut self) {
         for surface in &mut self.surfaces {
             if surface.kind() == SurfaceKind::Notch && !surface.visible {
                 // Painted before it shows, as when a full-screen app ends.
@@ -65,7 +64,6 @@ impl Desktop {
                 }
             }
         }
-        self.present_notice();
     }
     /// Said once at start when the settings could not be read: this run keeps no change.
     pub(super) fn startup_notice(&mut self) {
@@ -99,13 +97,20 @@ impl Desktop {
         }
         // A removed drive's Eject is stale: its letter may soon name another drive.
         let gone = native_window::removed_read();
+        self.arrival_wait.retain(|volume| {
+            let lost = drive_gone(volume.letter, gone);
+            if lost {
+                self.power.forget(power::Extra::Eject(volume.letter));
+            }
+            !lost
+        });
         if let Some(volume) = self
             .arrival
             .take_if(|volume| drive_gone(volume.letter, gone))
             && self.power.eject() == Some(volume.letter)
             && self.power.clear()
         {
-            if self.power.promote(Instant::now()) {
+            if self.promote_notice(Instant::now()) {
                 self.present_notice();
             } else {
                 if !self.shelf.shots.showing() {
@@ -207,6 +212,13 @@ impl Desktop {
         {
             self.arrival = volume;
             self.present_notice();
+        } else if let Some(volume) = volume
+            && self.power.waiting(extra)
+        {
+            // The prompt waits for the row with the identity it was read with (`promote_notice`).
+            self.arrival_wait
+                .retain(|queued| queued.letter != volume.letter);
+            self.arrival_wait.push(volume);
         }
     }
     /// Reads what coding agents reported since the last time: the latest shows on the pill for the notice's
@@ -416,6 +428,13 @@ Reminder",
         }
     }
     pub(super) fn present_notice(&mut self) {
+        // The same path for a notice that took the row and one promoted from the queue.
+        if matches!(
+            self.power.extra(),
+            power::Extra::Peek(power::Mark::Prayer | power::Mark::Notice)
+        ) {
+            self.reveal_over_apps();
+        }
         if self.power.extra().footer() {
             self.peek_tucked_notches();
         } else {
@@ -552,6 +571,11 @@ Reminder",
     }
     /// The Drank button on a water notice: one more glass, stored, and the new count on the row.
     pub(super) fn drink_from_notice(&mut self) {
+        // The pill may be stale (reminders off, goal met since): no glass is logged for it.
+        if !self.water_live() {
+            self.water_sync();
+            return;
+        }
         self.water_drink();
         self.sync_water();
         let text = format!(
@@ -570,6 +594,7 @@ Reminder",
     /// the progress notice (silent once the goal is met) and the next deadline is computed from the clock.
     #[inline(never)]
     pub(super) fn refresh_water(&mut self) -> u32 {
+        self.water_sync();
         if !self.settings.water {
             self.water_due = None;
             return INFINITE;
@@ -578,20 +603,16 @@ Reminder",
         let cfg = self.settings.water_cfg;
         if self.water_due.is_some_and(|due| now >= due) {
             self.water_due = None;
-            let drank = self.water_today();
-            if drank < cfg[0] as u8 {
+            // A row that is busy keeps the one reminder waiting; it chimes when it shows (`promote_notice`).
+            if self.water_live()
+                && self
+                    .power
+                    .announce(self.water_copy(), now, PRAYER_NOTICE, power::Extra::Water)
+            {
                 if self.settings.reminder_plays() {
                     chime();
                 }
-                self.show_notice_with(
-                    format!(
-                        "Time for water
-{}",
-                        water::text(drank, &cfg)
-                    ),
-                    now,
-                    power::Extra::Water,
-                );
+                self.present_notice();
             }
         }
         // One second past the clock, so a wake a hair before the slot cannot fire it twice.
@@ -610,7 +631,7 @@ Reminder",
         let ended = self.power.over(now);
         // The screenshot pill takes a freed row first; the notice that waited for the row shows after it.
         let shot = self.sync_shots(now);
-        let promoted = self.power.promote(now);
+        let promoted = self.promote_notice(now);
         if ended || shot || promoted {
             if self.power.text().is_none() && !self.shelf.shots.showing() {
                 self.close_retired_notice(retiring);
@@ -627,15 +648,73 @@ Reminder",
             .min()
             .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
+    /// The queued notice shows once the row is free: a water reminder that no longer holds is dropped first, and one
+    /// that shows chimes and is worded for now; an Eject takes the identity it waited with.
+    pub(super) fn promote_notice(&mut self, now: Instant) -> bool {
+        if !self.water_live() {
+            self.power.forget(power::Extra::Water);
+        }
+        let promoted = self.power.promote(now);
+        if promoted {
+            match self.power.extra() {
+                power::Extra::Water => {
+                    let copy = self.water_copy();
+                    self.power.retext(copy);
+                    if self.settings.reminder_plays() {
+                        chime();
+                    }
+                }
+                power::Extra::Eject(letter) => {
+                    if let Some(at) = self.arrival_wait.iter().position(|v| v.letter == letter) {
+                        self.arrival = Some(self.arrival_wait.remove(at));
+                    }
+                }
+                _ => {}
+            }
+        }
+        promoted
+    }
     pub(super) fn close_retired_notice(&mut self, extra: power::Extra) {
         let owners = self.interaction_owners();
         for surface in &mut self.surfaces {
+            // An overlay notch hides in the next frame once the row is gone (`animate`).
+            surface.live |= surface.overlay;
             if !extra.footer()
                 || (!owners.contains(&Some(surface.window.0))
                     && matches!(&surface.role, Role::Notch { linger, .. } if !linger.waiting()))
             {
                 surface.close_alert();
             }
+        }
+    }
+    /// Reminders are on and the day's goal is not met.
+    fn water_live(&self) -> bool {
+        self.settings.water && self.water_today() < self.settings.water_cfg[0] as u8
+    }
+    fn water_copy(&self) -> String {
+        format!(
+            "Time for water\n{}",
+            water::text(self.water_today(), &self.settings.water_cfg)
+        )
+    }
+    /// The water pill follows the settings and the count: reworded when the count moved, retired (with the one that
+    /// waits) once reminders are off or the goal is met.
+    fn water_sync(&mut self) {
+        if self.water_live() {
+            let copy = self.water_copy();
+            if self.power.extra() == power::Extra::Water && self.power.retext(copy) {
+                self.request_notches(Repaint::Full, |_| true);
+            }
+            return;
+        }
+        self.power.forget(power::Extra::Water);
+        if self.power.extra() == power::Extra::Water && self.power.clear() {
+            if self.promote_notice(Instant::now()) {
+                self.present_notice();
+            } else if !self.shelf.shots.showing() {
+                self.close_retired_notice(power::Extra::Water);
+            }
+            self.request_notches(Repaint::Full, |_| true);
         }
     }
     pub(super) fn water_today(&self) -> u8 {

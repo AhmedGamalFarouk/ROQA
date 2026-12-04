@@ -60,6 +60,8 @@ pub(super) struct NoticeInput {
     shown: Option<Shown>,
     stationary: Option<(i32, i32)>,
     hover_dirty: bool,
+    /// The painted button capsule under the pointer; it draws lifted (`graphics::notice_footer`).
+    pub(super) hover: Option<layout::Part>,
 }
 
 impl NoticeInput {
@@ -105,6 +107,7 @@ impl NoticeInput {
         self.press = None;
         self.button = None;
         self.row = None;
+        self.hover = None;
     }
 }
 
@@ -230,6 +233,10 @@ impl Desktop {
         if matches!(message.message, WM_MOUSEMOVE | WM_MOUSELEAVE)
             && (footer.is_some() || self.power.extra().footer())
         {
+            let hover = part.filter(|_| message.message == WM_MOUSEMOVE && current.is_some());
+            if std::mem::replace(&mut surface.notice_input.hover, hover) != hover {
+                surface.request(Repaint::Full);
+            }
             self.power.hover(
                 message.message == WM_MOUSEMOVE
                     && row
@@ -293,7 +300,7 @@ impl Desktop {
                             self.power.clear_plain()
                         }
                     {
-                        if self.power.promote(now) {
+                        if self.promote_notice(now) {
                             self.present_notice();
                         } else {
                             if !self.shelf.shots.showing() {
@@ -395,7 +402,7 @@ impl Desktop {
                     && self.power.settled(now)
                     && self.power.clear_plain()
                 {
-                    if self.power.promote(now) {
+                    if self.promote_notice(now) {
                         self.present_notice();
                     } else if !self.shelf.shots.showing() {
                         self.surfaces.iter_mut().for_each(Surface::close_alert);

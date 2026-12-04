@@ -80,6 +80,8 @@ pub struct NoticeFooter {
     pub button: Option<Bounds>,
     pub quiet: Option<Bounds>,
     pub compact: bool,
+    /// The button under the pointer, which draws lifted.
+    pub hover: Option<Part>,
     body: NotchBody,
     radius: f32,
     dpi: u32,
@@ -174,6 +176,7 @@ impl NoticeFooter {
             button,
             quiet,
             compact,
+            hover: None,
             body,
             radius,
             dpi,
