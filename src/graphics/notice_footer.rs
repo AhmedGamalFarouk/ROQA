@@ -105,6 +105,10 @@ pub(super) fn draw(
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
+        let progress = match scene.extra {
+            Extra::Progress(percent) => Some(percent),
+            _ => None,
+        };
         let (title, subtitle) = split_copy(text, scene.extra == Extra::Bell);
         if copy.right > copy.left {
             if scene.extra == Extra::Bell && subtitle.is_none() && title.chars().count() > WRAP_AT {
@@ -121,7 +125,7 @@ pub(super) fn draw(
                     footer.compact,
                     ink(1.0),
                 )?;
-            } else if let Some(subtitle) = subtitle {
+            } else if subtitle.is_some() || progress.is_some() {
                 let top = plate.top + (plate.bottom - plate.top - 32.0 * scale) / 2.0;
                 let line = |top| D2D_RECT_F {
                     top,
@@ -129,6 +133,29 @@ pub(super) fn draw(
                     ..copy
                 };
                 draw_text(context, title, &font, line(top), ink(1.0))?;
+                if let Some(percent) = progress {
+                    // A quiet track with the accent fill: the one progress fill, in the subtitle's slot.
+                    let mid = top + 24.0 * scale;
+                    let track = D2D_RECT_F {
+                        top: mid - 2.0 * scale,
+                        bottom: mid + 2.0 * scale,
+                        ..copy
+                    };
+                    let fraction = f32::from(percent.min(100)) / 100.0;
+                    let radius = 2.0 * scale;
+                    fill(track, radius, ink(SELECTED))?;
+                    return fill(
+                        D2D_RECT_F {
+                            right: track.left + (track.right - track.left) * fraction,
+                            ..track
+                        },
+                        radius,
+                        with_alpha(p.accent, 1.0),
+                    );
+                }
+                let Some(subtitle) = subtitle else {
+                    return Ok(());
+                };
                 let small = Font {
                     size: 12.0 * scale,
                     weight: DWRITE_FONT_WEIGHT_NORMAL,
@@ -160,6 +187,7 @@ pub(super) fn draw(
         let labels = match scene.extra {
             Extra::Snooze => ("Snooze", "Done"),
             Extra::Water => ("Later", "Drank"),
+            Extra::Eject(_) => ("", "Eject"),
             _ => return Ok(()),
         };
         let primary = if neutral {

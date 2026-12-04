@@ -14,7 +14,7 @@ struct PaintedFooter {
 type NoticePress = (Instant, power::Extra, bool);
 /// A notice by its start and kind: what a press on its row or buttons must still meet on release.
 type Shown = (Instant, power::Extra);
-/// An Eject, Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
+/// A Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
 type ButtonPress = (Instant, power::Extra, usize);
 
 /// A release acts only on the button it was pressed on, on the same shown notice, with the capture kept.
@@ -241,7 +241,9 @@ impl Desktop {
         let action = current
             .filter(|footer| match footer.extra {
                 extra if extra.row() => row,
-                power::Extra::Snooze | power::Extra::Water => part.is_some(),
+                power::Extra::Snooze | power::Extra::Water | power::Extra::Eject(_) => {
+                    part.is_some()
+                }
                 _ => false,
             })
             .and_then(PaintedFooter::identity);
@@ -278,6 +280,10 @@ impl Desktop {
                     } else if extra == power::Extra::Water && part == Some(layout::Part::Primary) {
                         if self.power.settled(now) {
                             self.drink_from_notice();
+                        }
+                    } else if let power::Extra::Eject(letter) = extra {
+                        if self.power.settled(now) {
+                            self.eject_from_notice(letter);
                         }
                     } else if self.power.settled(now)
                         // Done and Later clear a button row like a row dismiss.
@@ -402,14 +408,13 @@ impl Desktop {
         }
         false
     }
-    /// The Eject, Deny or Allow button of the shown notice under `lparam`.
+    /// The Deny or Allow button of the shown notice under `lparam`.
     fn notice_button_at(&self, notch: usize, lparam: LPARAM) -> Option<ButtonPress> {
         let (started, extra) = (self.power.started()?, self.power.extra());
-        let slots = match extra {
-            power::Extra::Eject(_) => 1,
-            power::Extra::Ask(_) => 2,
-            _ => return None,
+        let power::Extra::Ask(_) = extra else {
+            return None;
         };
+        let slots = 2;
         let surface = &self.surfaces[notch];
         let now = Instant::now();
         let progress = surface.motion.value(now);
@@ -422,7 +427,7 @@ impl Desktop {
             })
             .map(|slot| (started, extra, slot))
     }
-    /// Eject, Deny and Allow act only on a press and a release on the same button of the same shown notice, with
+    /// Deny and Allow act only on a press and a release on the same button of the same shown notice, with
     /// the capture kept between; any other press or release on a button is consumed and does nothing.
     fn notice_button_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
@@ -463,28 +468,28 @@ impl Desktop {
             _ => false,
         }
     }
-    /// An Eject, Deny or Allow press that matched its release (`notice_button_input`).
+    /// The Eject button: by the identity read at arrival, never the letter, which may name another drive by now.
+    fn eject_from_notice(&mut self, letter: char) {
+        let volume = self
+            .arrival
+            .clone()
+            .filter(|volume| volume.letter == letter);
+        if volume.is_some_and(crate::system_os::eject_volume_in_background) {
+            self.arrival = None;
+            self.power.clear();
+            self.pill_with(
+                Some(format!("Ejecting {letter}:")),
+                DRIVE_NOTICE,
+                power::Extra::Peek(power::Mark::Drive),
+            );
+        } else {
+            // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
+            self.show_notice("Still ejecting another drive.".into(), Instant::now());
+        }
+    }
+    /// A Deny or Allow press that matched its release (`notice_button_input`).
     fn press_notice_button(&mut self, (_, extra, slot): ButtonPress) {
         match extra {
-            power::Extra::Eject(letter) => {
-                // By the identity read at arrival, never the letter, which may name another drive by now.
-                let volume = self
-                    .arrival
-                    .clone()
-                    .filter(|volume| volume.letter == letter);
-                if volume.is_some_and(crate::system_os::eject_volume_in_background) {
-                    self.arrival = None;
-                    self.power.clear();
-                    self.pill_with(
-                        Some(format!("Ejecting {letter}:")),
-                        DRIVE_NOTICE,
-                        power::Extra::Peek(power::Mark::Drive),
-                    );
-                } else {
-                    // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
-                    self.show_notice("Still ejecting another drive.".into(), Instant::now());
-                }
-            }
             power::Extra::Ask(hook) if self.power.settled(Instant::now()) => {
                 let allow = slot == 1;
                 let text = match (crate::ipc::answer(hook, allow), allow) {

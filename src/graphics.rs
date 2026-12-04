@@ -1182,15 +1182,12 @@ fn notice_text(
     let slot = layout::power_notice(scene.track.is_some(), scene.dpi);
     // Buttons from the right: the first is the alert's one primary action, a solid accent capsule; a second is quiet.
     let labels: &[&str] = match scene.extra {
-        Extra::Eject(_) => &["Eject"],
         // Deny is the primary (accent) button, rightmost; Allow is quiet.
         Extra::Ask(_) => &["Deny", "Allow"],
         _ => &[],
     };
     let button = (!labels.is_empty())
         .then(|| layout::notice_button(scene.track.is_some(), scene.dpi, labels.len() - 1));
-    // A progress row gives the text its left share and the bar the rest.
-    let bar_left = matches!(scene.extra, Extra::Progress(_)).then(|| slot.width as f32 * 0.5);
     let left = body.left + slot.x as f32;
     // The notice rises 5 DIP into place as it fades in.
     let top = body.top + slot.y as f32 + (1.0 - scene.fx.notice) * 5.0 * scale;
@@ -1204,10 +1201,8 @@ fn notice_text(
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
     };
     // The text gives the button its place at the row's right.
-    let right = bar_left.unwrap_or_else(|| {
-        button.map_or(slot.width as f32, |button| {
-            (button.x - slot.x) as f32 - 6.0 * scale
-        })
+    let right = button.map_or(slot.width as f32, |button| {
+        (button.x - slot.x) as f32 - 6.0 * scale
     });
     let rect = D2D_RECT_F {
         left,
@@ -1239,30 +1234,6 @@ fn notice_text(
             draw_text(context, line, &font, row, colour)?;
         }
     }
-    if let (Some(left_edge), Extra::Progress(percent)) = (bar_left, scene.extra) {
-        // A quiet track with the accent fill: the one progress fill.
-        let height = 4.0 * scale;
-        let mid = top + slot.height as f32 / 2.0;
-        let track = D2D_RECT_F {
-            left: left + left_edge + 6.0 * scale,
-            top: mid - height / 2.0,
-            right: left + slot.width as f32,
-            bottom: mid + height / 2.0,
-        };
-        let fill = D2D_RECT_F {
-            right: track.left + (track.right - track.left) * f32::from(percent) / 100.0,
-            ..track
-        };
-        // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
-        unsafe {
-            let back = context
-                .CreateSolidColorBrush(&with_alpha(p.ink, p.ink_alpha(SELECTED * alpha)), None)?;
-            context.FillRoundedRectangle(&rounded(track, height / 2.0), &back);
-            let front =
-                context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
-            context.FillRoundedRectangle(&rounded(fill, height / 2.0), &front);
-        }
-    }
     for (from_right, name) in labels.iter().enumerate() {
         let button = layout::notice_button(scene.track.is_some(), scene.dpi, from_right);
         let cell_top = top + (button.y - slot.y) as f32;
@@ -1284,7 +1255,8 @@ fn notice_text(
             context.FillRoundedRectangle(&rounded(cell, (cell.bottom - cell.top) / 2.0), &fill);
         }
         let label = Font {
-            size: CAPTION * scale,
+            size: 12.0 * scale,
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
             ..font
         };
         draw_text(

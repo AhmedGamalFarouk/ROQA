@@ -158,7 +158,13 @@ impl Extra {
     pub fn footer(self) -> bool {
         matches!(
             self,
-            Self::Bell | Self::Snooze | Self::Water | Self::Snoozed | Self::Peek(_)
+            Self::Bell
+                | Self::Snooze
+                | Self::Water
+                | Self::Snoozed
+                | Self::Peek(_)
+                | Self::Eject(_)
+                | Self::Progress(_)
         )
     }
 
@@ -168,6 +174,7 @@ impl Extra {
             Self::Bell => Mark::Bell,
             Self::Snooze | Self::Snoozed => Mark::Clock,
             Self::Water => Mark::Glass,
+            Self::Eject(_) => Mark::Drive,
             Self::Peek(mark) => mark,
             _ => Mark::None,
         }
@@ -175,7 +182,11 @@ impl Extra {
 
     /// How many buttons the footer row carries: the quiet one and the primary one.
     pub fn buttons(self) -> u8 {
-        u8::from(matches!(self, Self::Snooze | Self::Water)) * 2
+        match self {
+            Self::Snooze | Self::Water => 2,
+            Self::Eject(_) => 1,
+            _ => 0,
+        }
     }
 
     /// A footer row a click on it closes: no button of its own.

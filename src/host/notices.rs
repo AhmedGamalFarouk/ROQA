@@ -277,8 +277,7 @@ impl Desktop {
             hold,
             power::Extra::Progress(percent),
         );
-        self.open_notches();
-        self.request_notches(Repaint::Full, |_| true);
+        self.present_notice();
     }
     /// Reminders: the wait is the soonest one's time, none with nothing set. A due one is taken only when the row can
     /// show it (it chimes unless reminder sounds are off, and shows with a Snooze button); otherwise it stays in the

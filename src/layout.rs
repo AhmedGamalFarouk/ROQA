@@ -822,13 +822,13 @@ fn notice_slot(media: bool, page: u16, ask: bool, below_dash: bool, dpi: u32) ->
     }
 }
 
-/// A button on the notice row, counted from the right (0 is the last): 56 DIPs wide, 22 high and 6 apart, in pixels
-/// from the body's left and top edges, centred in a two-line row. Eject and Deny with Allow use it.
+/// A button on the permission question's row, counted from the right (0 is the last): 64 DIPs wide, 28 high and
+/// 6 apart, in pixels from the body's left and top edges, centred in its two-line row. Deny and Allow use it.
 pub fn notice_button(media: bool, dpi: u32, from_right: usize) -> Bounds {
     let slot = power_notice(media, dpi);
-    let (width, height) = (scaled(56.0, dpi), scaled(22.0, dpi));
+    let (width, height) = (scaled(64.0, dpi), scaled(28.0, dpi));
     Bounds {
-        x: slot.x + slot.width - width - from_right as i32 * scaled(62.0, dpi),
+        x: slot.x + slot.width - width - from_right as i32 * scaled(70.0, dpi),
         y: slot.y + (slot.height - height) / 2,
         width,
         height,
