@@ -1,0 +1,498 @@
+//! The weather feed's host half (`cook/design/widget-redesign.md`): the pass that takes the worker's answer and starts a
+//! passive read, the card's one manual read (`weather_refresh`), and the Weather and Prayer cards' rows as pure functions
+//! of the feed and the page (`weather_card`, `prayer_card`), so their states can be tested without a window.
+
+use super::{
+    dock_widgets::{slot_states, weather_line},
+    *,
+};
+use crate::{
+    dock_menu::WidgetAction,
+    weather::{Action, Icon},
+};
+
+impl Desktop {
+    /// Applies every finished worker answer; true when one was taken.
+    fn take_weather_answers(&mut self, now: Instant) {
+        while let Some((id, outcome)) = self.weather_io.poll() {
+            if self.weather.finish(id, outcome, now) {
+                self.store.place = self.weather.place.clone();
+                self.store.report = self.weather.report.clone();
+                self.pending.mark(now);
+            }
+        }
+    }
+
+    /// Weather (features W1): takes a finished worker's answer, starts a job when `Feed::wants` says so and
+    /// keeps the page text current. It sets no deadline of its own: the minute clock's wake runs it, so a due
+    /// refresh lands within a minute, and a switched-off tab costs nothing but this early return.
+    #[inline(never)]
+    pub(super) fn refresh_weather(&mut self) {
+        let now = Instant::now();
+        self.take_weather_answers(now);
+        self.weather.expire(now);
+        // Only a tile a shown dock really fits is demand; a hidden or non-fitted one asks for nothing.
+        let shown = self.fitted_dock_widgets();
+        let (tile, prayer_tile) = (shown[0], shown[1]);
+        let (on, prayer) = (
+            self.pages.tabs.on(Tab::Weather) || tile,
+            self.pages.tabs.on(Tab::Prayer) || prayer_tile,
+        );
+        if !weather::feed_wanted(on, prayer, self.weather.place.is_some()) {
+            return; // no fetch, no worker, no page
+        }
+        let configured = weather::configured(self.settings.detect, &self.settings.city);
+        let notch_open = self.page() == Tab::Weather && self.surfaces.iter().any(Surface::expanded);
+        let ctx = weather::Ctx {
+            enabled: true,
+            configured,
+            visible: self
+                .surfaces
+                .iter()
+                .any(|s| s.visible && (s.kind() == SurfaceKind::Notch || tile || prayer_tile)),
+            // A dock glance (even one closing) is no reason to ignore idleness: only the notch page is.
+            open: notch_open,
+            tile,
+            wall: timer::wall_now(),
+        };
+        let idle = || weather_os::idle_secs() >= weather_os::IDLE_AFTER_SECS;
+        if self.weather.wants(&ctx, now, idle) {
+            self.start_weather_read(now, None);
+        }
+        // The text is rebuilt when the data or the minute (the age) changed, and only while it shows.
+        let current = |key: &Option<(u32, String)>| {
+            key.as_ref()
+                .is_some_and(|(rev, clock)| *rev == self.weather.rev && *clock == self.clock)
+        };
+        let reads = self.page() == Tab::Weather || tile || self.page() == Tab::Media; // and the Media glance (`tabs::glance`)
+        if reads
+            && weather_page_wanted(self.pages.tabs.on(Tab::Weather), tile)
+            && !current(&self.pages.weather_key)
+        {
+            let fahrenheit = self.settings.units.fahrenheit(&self.region);
+            self.pages.weather = weather::view(
+                &self.weather,
+                configured,
+                fahrenheit,
+                (ctx.wall, weather_os::today(), now),
+                &weather_os::hour_label,
+            );
+            self.pages.weather_key = Some((self.weather.rev, self.clock.clone()));
+            self.request_notches(Repaint::Full, |s| motion::reveal(s.motion.value(now)) > 0.0);
+            self.refresh_widget_popup(Button::Weather);
+        }
+    }
+
+    /// Starts one read: the passive one `wants` asked for, or the card's Refresh (`manual` carries its guard).
+    fn start_weather_read(&mut self, now: Instant, manual: Option<(bool, &str)>) {
+        let job = match manual {
+            Some((detect, city)) => self.weather.refresh_now(now, detect, city),
+            None => Some(
+                self.weather
+                    .start(now, self.settings.detect, &self.settings.city),
+            ),
+        };
+        if let Some(job) = job {
+            let id = job.id;
+            if !self.weather_io.spawn(job) {
+                self.weather.request_failed(id, now);
+            }
+        }
+    }
+
+    /// The Refresh button of a Weather or Prayer card or of a notch message page: one weather read. Nothing runs
+    /// without a configured city or detection, while a read is running or inside the cooldown (`refresh_now`);
+    /// an answer that already arrived is taken first, so none is dropped.
+    pub(super) fn weather_refresh(&mut self) {
+        let now = Instant::now();
+        let (detect, city) = (self.settings.detect, self.settings.city.clone());
+        if !weather::configured(detect, &city) {
+            return;
+        }
+        self.take_weather_answers(now);
+        self.start_weather_read(now, Some((detect, &city)));
+        // The cards and pages say `Updating...` at once.
+        self.pages.weather_key = None;
+        self.pages.prayer_key = None;
+        self.refresh_weather();
+        self.refresh_prayer();
+    }
+}
+
+/// The Prayer page's message while there are no times, and what it offers: a city, or a retry of the location read.
+pub(super) fn prayer_message(
+    configured: bool,
+    last_fail: Option<weather::Fail>,
+    busy: bool,
+) -> (&'static str, Action) {
+    match last_fail {
+        _ if !configured => ("Set a city for prayer times", Action::SetCity),
+        Some(_) if busy => ("Retrying location lookup…", Action::Refresh(true)),
+        Some(weather::Fail::Unlocated) => ("Location not found", Action::SetCity),
+        Some(_) => ("Couldn't load your location", Action::Refresh(false)),
+        None => (prayer_tab::FINDING, Action::Refresh(busy)),
+    }
+}
+
+/// The Weather page text is built for the notch tab or the dock tile: the dock never depends on the notch tab.
+fn weather_page_wanted(tab_on: bool, tile: bool) -> bool {
+    tab_on || tile
+}
+
+fn cell_text(label: String, temp: String, icon: Icon) -> String {
+    let picture = Icon::ALL.iter().position(|&candidate| candidate == icon);
+    format!("{label}\t{temp}\t{}", picture.unwrap_or(0))
+}
+
+/// What a card offers under its text, as its row: the Refresh button, or the Set city one.
+fn action_row(action: Action) -> Option<(Item, String)> {
+    match action {
+        Action::None => None,
+        Action::SetCity => Some((Item::Widget(WidgetAction::SetCity), "Set city".into())),
+        Action::Refresh(busy) => Some((
+            Item::Refresh(busy),
+            if busy { "Updating..." } else { "Refresh" }.into(),
+        )),
+    }
+}
+
+/// The Weather card (W1 to W7): data with an optional status line, hours still ahead and Refresh when needed; or a
+/// message (`Loading...` captioned while the first report loads) with Refresh or Set city.
+pub(super) fn weather_card(
+    feed: &Feed,
+    page: &weather::View,
+    (wall, now): (u64, Instant),
+    local: prayer_tab::Local,
+    fahrenheit: bool,
+    label: &dyn Fn(u8) -> String,
+) -> Vec<(Item, String)> {
+    let mut rows = Vec::new();
+    if let Some(message) = page.message {
+        let caption = if message == weather::LOADING {
+            "Loading..."
+        } else {
+            ""
+        };
+        rows.push((Item::Head, format!("Weather\t{caption}")));
+        rows.push((Item::Note, message.to_owned()));
+        rows.extend(action_row(page.action));
+        return rows;
+    }
+    rows.push((
+        Item::Hero(page.icon),
+        format!("{}\t{}\t{}", page.temp, page.title, page.cond),
+    ));
+    rows.extend(feed.status(wall, now).map(|status| (Item::Note, status)));
+    if let Some(report) = &feed.report {
+        // Rain "soon" is read from the next hour of the forecast: only a report still fresh can say it.
+        let fresh = wall.saturating_sub(report.at) < 3600;
+        let line = weather_line(
+            weather::rain_soon(
+                report,
+                wall,
+                (local.secs / 3600) as u8,
+                (local.secs / 60 % 60) as u8,
+            )
+            .map(|(_, text)| text)
+            .filter(|_| fresh),
+            page.icon,
+            (i32::from(report.tenths) + 5).div_euclid(10),
+        );
+        rows.extend(line.map(|line| (Item::Note, line)));
+        let hours = weather::band(report, wall, local.offset_min, fahrenheit, label)
+            .into_iter()
+            .map(|hour| cell_text(hour.label, hour.temp, hour.icon))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !hours.is_empty() {
+            rows.push((Item::Hours, hours));
+        }
+    }
+    let action = if feed.refresh_shown(wall) {
+        Action::Refresh(feed.fetching())
+    } else {
+        Action::None
+    };
+    rows.extend(action_row(action));
+    rows
+}
+
+/// The Prayer card (P1 to P4): today's times, or a message with Refresh or Set city.
+pub(super) fn prayer_card(prayer: &prayer_tab::View) -> Vec<(Item, String)> {
+    let mut rows = Vec::new();
+    if let Some(message) = prayer.message {
+        let caption = if message == prayer_tab::FINDING {
+            "Loading..."
+        } else {
+            ""
+        };
+        rows.push((Item::Head, format!("Prayer\t{caption}")));
+        rows.push((Item::Note, message.to_owned()));
+        rows.extend(action_row(prayer.action));
+        return rows;
+    }
+    let head = if prayer.secs < 60 {
+        format!("{} is now.", prayer.next)
+    } else {
+        format!("{} {}", prayer.next, prayer.left)
+    };
+    rows.push((Item::Head, format!("{head}\t{}", prayer.hijri)));
+    rows.push((Item::Sun((prayer.sun * 1000.0) as u16), String::new()));
+    let current = prayer.rows.iter().position(|row| row.current).unwrap_or(4);
+    rows.extend(
+        prayer
+            .rows
+            .iter()
+            .take(5)
+            .zip(slot_states(current, prayer.sun))
+            .map(|(row, state)| (Item::Slot(state), format!("{}\t{}", row.name, row.time))),
+    );
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::weather::{Fail, Hour, Outcome, Place, Report};
+    use std::time::Duration;
+
+    const WALL: u64 = 1_000_000;
+    fn place() -> Place {
+        Place {
+            lat: 300_444,
+            lon: 312_357,
+            detected: false,
+            name: "Cairo".into(),
+        }
+    }
+    fn report(age: u64) -> Report {
+        let hour = |hour| Hour {
+            hour,
+            tenths: 250,
+            code: 1,
+            at: 0,
+        };
+        Report {
+            at: WALL - age,
+            tenths: 290,
+            code: 0,
+            hi: 300,
+            lo: 200,
+            hours: vec![hour(15), hour(16), hour(17), hour(18)],
+            days: vec![],
+            night: false,
+        }
+    }
+    fn local() -> prayer_tab::Local {
+        prayer_tab::Local {
+            ymd: (2026, 12, 2),
+            secs: 14 * 3600 + 20 * 60,
+            offset_min: 0,
+        }
+    }
+    fn card(feed: &Feed, configured: bool, now: Instant) -> Vec<(Item, String)> {
+        let label = |hour: u8| format!("{hour}h");
+        let page = weather::view(feed, configured, false, (WALL, 0, now), &label);
+        weather_card(feed, &page, (WALL, now), local(), false, &label)
+    }
+    fn kinds(rows: &[(Item, String)]) -> Vec<&'static str> {
+        rows.iter()
+            .map(|(item, _)| match item {
+                Item::Head => "head",
+                Item::Hero(_) => "hero",
+                Item::Note => "note",
+                Item::Hours => "hours",
+                Item::Refresh(false) => "refresh",
+                Item::Refresh(true) => "busy",
+                Item::Widget(WidgetAction::SetCity) => "city",
+                _ => "other",
+            })
+            .collect()
+    }
+    fn failed(feed: &mut Feed, now: Instant, fail: Fail) {
+        let job = feed.start(now, false, "Cairo");
+        let outcome = Outcome {
+            place: None,
+            result: Err(fail),
+        };
+        feed.finish(job.id, outcome, now);
+    }
+
+    #[test]
+    fn a_fresh_card_is_as_small_as_before_and_offers_nothing() {
+        let now = Instant::now();
+        let feed = Feed::new(Some(place()), Some(report(59 * 60)), false);
+        assert_eq!(kinds(&card(&feed, true, now)), ["hero", "hours"]);
+    }
+
+    #[test]
+    fn a_stale_card_names_its_age_and_offers_refresh_with_the_hours_still_ahead() {
+        let now = Instant::now();
+        // Fetched two hours ago: the first two entries of the band (15h, 16h) have begun.
+        let feed = Feed::new(Some(place()), Some(report(2 * 3600)), false);
+        let rows = card(&feed, true, now);
+        assert_eq!(kinds(&rows), ["hero", "note", "hours", "refresh"]);
+        assert_eq!(rows[1].1, "Updated 2 h ago");
+        assert!(rows[2].1.starts_with("17h") && rows[2].1.lines().count() == 2);
+        // Five hours on every entry has begun: an empty band leaves no block, and the card is shorter.
+        let old = Feed::new(Some(place()), Some(report(5 * 3600)), false);
+        assert_eq!(kinds(&card(&old, true, now)), ["hero", "note", "refresh"]);
+    }
+
+    #[test]
+    fn rain_soon_is_said_only_from_a_fresh_report() {
+        let now = Instant::now();
+        let wet = |age| {
+            let mut data = report(age);
+            data.hours[0].code = 61; // the 15h entry
+            Feed::new(Some(place()), Some(data), false)
+        };
+        let said =
+            |rows: &[(Item, String)]| rows.iter().any(|(_, text)| text.contains("Pack a coat"));
+        assert!(said(&card(&wet(10 * 60), true, now)));
+        assert!(
+            !said(&card(&wet(2 * 3600), true, now)),
+            "an old forecast cannot say it"
+        );
+    }
+
+    #[test]
+    fn updating_and_failed_keep_the_numbers_and_only_the_status_changes() {
+        let now = Instant::now();
+        let mut feed = Feed::new(Some(place()), Some(report(2 * 3600)), false);
+        feed.start(now, false, "Cairo");
+        let rows = card(&feed, true, now);
+        assert_eq!(kinds(&rows), ["hero", "note", "hours", "busy"]);
+        assert_eq!(
+            (rows[1].1.as_str(), rows[3].1.as_str()),
+            ("Updating...", "Updating...")
+        );
+        let mut feed = Feed::new(Some(place()), Some(report(10 * 60)), false);
+        failed(&mut feed, now, Fail::Network);
+        let rows = card(&feed, true, now + Duration::from_secs(23 * 60));
+        assert_eq!(kinds(&rows), ["hero", "note", "hours", "refresh"]);
+        assert_eq!(rows[1].1, "Failed, 23 min ago");
+        assert_eq!(
+            rows[0].1.split('\t').next(),
+            Some("29°"),
+            "the numbers stay"
+        );
+    }
+
+    #[test]
+    fn without_a_report_the_card_loads_fails_or_asks_for_a_city() {
+        let now = Instant::now();
+        let mut feed = Feed::new(None, None, false);
+        let rows = card(&feed, true, now);
+        assert_eq!(kinds(&rows), ["head", "note", "refresh"]);
+        assert_eq!(rows[0].1, "Weather\tLoading...");
+        assert_eq!(rows[1].1, "Loading the weather.");
+        feed.start(now, false, "Cairo");
+        assert_eq!(kinds(&card(&feed, true, now))[2], "busy");
+        let mut feed = Feed::new(None, None, false);
+        failed(&mut feed, now, Fail::Data);
+        let rows = card(&feed, true, now);
+        assert_eq!(kinds(&rows), ["head", "note", "refresh"]);
+        assert_eq!(rows[1].1, "No weather yet. Trying again soon.");
+        assert_eq!(rows[0].1, "Weather\t");
+        let rows = card(&Feed::new(None, None, false), false, now);
+        assert_eq!(kinds(&rows), ["head", "note", "city"]);
+        assert_eq!(rows[1].1, "Set a city for local weather");
+        let mut feed = Feed::new(Some(place()), None, false);
+        failed(&mut feed, now, Fail::Unlocated);
+        let rows = card(&feed, true, now);
+        assert_eq!(kinds(&rows), ["head", "note", "city"]);
+        assert_eq!(rows[1].1, "Location not found");
+    }
+
+    #[test]
+    fn the_prayer_card_follows_its_four_states() {
+        use prayer_tab::View;
+        let message = |message, action| View {
+            message: Some(message),
+            action,
+            ..View::default()
+        };
+        let finding = prayer_card(&message(prayer_tab::FINDING, Action::Refresh(false)));
+        assert_eq!(kinds(&finding), ["head", "note", "refresh"]);
+        assert_eq!(finding[0].1, "Prayer\tLoading...");
+        let busy = prayer_card(&message("Retrying location lookup…", Action::Refresh(true)));
+        assert_eq!(kinds(&busy), ["head", "note", "busy"]);
+        assert_eq!(busy[0].1, "Prayer\t");
+        let failed = prayer_card(&message(
+            "Couldn't load your location",
+            Action::Refresh(false),
+        ));
+        assert_eq!(kinds(&failed), ["head", "note", "refresh"]);
+        let unset = prayer_card(&message("Set a city for prayer times", Action::SetCity));
+        assert_eq!(kinds(&unset), ["head", "note", "city"]);
+        // Times known: the five rows and no button.
+        let times = View {
+            next: "Asr".into(),
+            left: "in 12 min".into(),
+            secs: 720,
+            rows: (0..5)
+                .map(|_| prayer_tab::Row {
+                    name: "Fajr",
+                    time: "5:00".into(),
+                    current: false,
+                })
+                .collect(),
+            ..View::default()
+        };
+        let rows = prayer_card(&times);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].1, "Asr in 12 min\t");
+        assert!(
+            !rows
+                .iter()
+                .any(|(item, _)| matches!(item, Item::Refresh(_)))
+        );
+        let now = View { secs: 30, ..times };
+        assert_eq!(prayer_card(&now)[0].1, "Asr is now.\t");
+    }
+
+    #[test]
+    fn the_prayer_message_picks_set_city_or_refresh_by_state() {
+        let state = |configured, fail, busy| prayer_message(configured, fail, busy).1;
+        let (net, lost) = (Some(Fail::Network), Some(Fail::Unlocated));
+        assert_eq!(state(false, None, false), Action::SetCity);
+        assert_eq!(state(true, None, false), Action::Refresh(false));
+        assert_eq!(
+            state(true, None, true),
+            Action::Refresh(true),
+            "inert while it runs"
+        );
+        assert_eq!(state(true, net, false), Action::Refresh(false));
+        assert_eq!(state(true, net, true), Action::Refresh(true));
+        assert_eq!(state(true, lost, false), Action::SetCity);
+        assert_eq!(
+            prayer_message(true, net, false).0,
+            "Couldn't load your location"
+        );
+    }
+
+    #[test]
+    fn the_dock_tile_builds_the_weather_page_with_the_notch_tab_off() {
+        assert!(weather_page_wanted(false, true));
+        assert!(weather_page_wanted(true, false));
+        assert!(!weather_page_wanted(false, false));
+    }
+
+    #[test]
+    fn every_new_string_is_short_plain_and_free_of_dashes() {
+        let strings = [
+            "Updating...",
+            "Refresh",
+            "Set city",
+            "Loading...",
+            "Failed, 23 min ago",
+            "Updated 2 h ago",
+            "Open-Meteo · failed, 23 min ago",
+        ];
+        for text in strings {
+            assert!(!text.contains(['!', '\u{2014}']), "{text}");
+            assert!(text.split_whitespace().count() <= 7, "{text}");
+        }
+    }
+}
