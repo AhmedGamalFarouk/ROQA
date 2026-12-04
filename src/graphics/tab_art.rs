@@ -225,14 +225,16 @@ fn items(
         handle.layout,
         handle.ind,
     ));
-    if indicator.bottom - indicator.top > 9.0 * scale {
-        // A 14 x 3 dash, 1.5 DIPs above the rail's bottom edge: clear of its rounded corners.
-        let middle = (indicator.left + indicator.right) / 2.0;
-        indicator.bottom = surface.top + (hang.y + hang.height) as f32 - 1.5 * scale;
-        indicator.top = indicator.bottom - 3.0 * scale;
-        indicator.left = middle - 7.0 * scale;
-        indicator.right = middle + 7.0 * scale;
+    // At rest the selected glyph's own ink marks it: a blob over the glyph would hide it.
+    if indicator.bottom - indicator.top <= 9.0 * scale {
+        return Ok(());
     }
+    // A 14 x 3 dash, 1.5 DIPs above the rail's bottom edge: clear of its rounded corners.
+    let middle = (indicator.left + indicator.right) / 2.0;
+    indicator.bottom = surface.top + (hang.y + hang.height) as f32 - 1.5 * scale;
+    indicator.top = indicator.bottom - 3.0 * scale;
+    indicator.left = middle - 7.0 * scale;
+    indicator.right = middle + 7.0 * scale;
     let press = 1.0 - 0.07 * handle.press;
     capsule(
         squashed(indicator, ((1.06 - 0.06 * handle.pop) * press, press)),
