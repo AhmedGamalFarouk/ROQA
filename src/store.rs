@@ -543,6 +543,7 @@ mod tests {
                     hour: 15,
                     tenths: 251,
                     code: 1,
+                    at: 0,
                 }],
                 days: vec![],
                 night: false,

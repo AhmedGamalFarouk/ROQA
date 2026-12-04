@@ -105,21 +105,49 @@ impl Desktop {
         }
     }
 
+    /// Which widget tiles show. Built (with the Timer chip) once per wake or message: `update`, the message loop,
+    /// `settings_changed` and a finished timer clear the cache.
     pub(super) fn visible_dock_widgets(&self) -> [bool; 6] {
-        if !self.settings.dock {
-            return [false; 6];
+        if let Some(shown) = self.shown_widgets.get() {
+            return shown;
         }
-        let mut shown = self.settings.dock_buttons.widgets;
-        let now = Instant::now();
-        // The tile stays while its chip shrinks away.
-        shown[5] &= timer_chip(&self.pages, &self.timers, now).is_some()
-            || self.pages.widget_readings.chip_shown(now);
-        let mut remaining = self.settings.widget_limit;
-        for show in &mut shown {
-            *show &= remaining > 0;
-            remaining -= usize::from(*show);
-        }
+        let shown = if self.settings.dock {
+            let mut shown = self.settings.dock_buttons.widgets;
+            let now = Instant::now();
+            // The tile stays while its chip shrinks away.
+            shown[5] &= timer_chip(&self.pages, &self.timers, now).is_some()
+                || self.pages.widget_readings.chip_shown(now);
+            let mut remaining = self.settings.widget_limit;
+            for show in &mut shown {
+                *show &= remaining > 0;
+                remaining -= usize::from(*show);
+            }
+            shown
+        } else {
+            [false; 6]
+        };
+        self.shown_widgets.set(Some(shown));
         shown
+    }
+
+    /// The tiles a shown dock really has room for (`fit_widgets`, as laid out): the only demand a tile makes of
+    /// Weather and Prayer. One the settings ask for that no shown dock fits, or one on a hidden dock, asks for
+    /// nothing. Pure arithmetic over the docks, so it is read where needed.
+    pub(super) fn fitted_dock_widgets(&self) -> [bool; 6] {
+        let (buttons, style) = (self.dock_buttons(), self.settings.dock_style);
+        let mut fitted = [false; 6];
+        for dock in self
+            .surfaces
+            .iter()
+            .filter(|dock| dock.kind() == SurfaceKind::Dock && dock.visible)
+        {
+            if let Some(monitor) = self.monitors.iter().find(|m| m.device == dock.monitor) {
+                let room = monitor.dock_room(style).width;
+                let fits = buttons.fit_widgets(room, dock.dpi).widgets;
+                fitted.iter_mut().zip(fits).for_each(|(on, fit)| *on |= fit);
+            }
+        }
+        fitted
     }
 
     pub(super) fn refresh_widget_readings(&mut self) -> Result<()> {
@@ -156,11 +184,14 @@ impl Desktop {
         let chip = timer_chip(&self.pages, &self.timers, Instant::now());
         let (prayer, today) = (&self.pages.prayer, prayer_os::local_now().ymd);
         let has_prayer = self.prayer_live() && prayer.message.is_none() && !prayer.rows.is_empty();
-        let weather = (self.pages.weather.message.is_none() && !self.pages.weather.temp.is_empty())
-            .then_some((
-                self.pages.weather.icon,
-                is_night(has_prayer.then_some(prayer.sun), self.pages.weather.night),
-            ));
+        // Last-known data reads on the tile for six hours; the card keeps it with its age after that.
+        let weather = (self.pages.weather.message.is_none()
+            && !self.pages.weather.temp.is_empty()
+            && self.weather.tile_reads(timer::wall_now()))
+        .then_some((
+            self.pages.weather.icon,
+            is_night(has_prayer.then_some(prayer.sun), self.pages.weather.night),
+        ));
         let text = std::array::from_fn(|index| {
             let button = Button::WIDGETS[index];
             if !shown[index] {
@@ -295,13 +326,18 @@ impl Desktop {
             })
     }
 
-    fn widget_popup_is(&self, button: Button) -> bool {
+    pub(super) fn widget_popup_is(&self, button: Button) -> bool {
         self.hover_popup
             .as_ref()
             .is_some_and(|popup| popup.hover_hit == Some(Hit::Button(button)))
     }
 
     pub(super) fn show_widget_popup(&mut self, hwnd: HWND, button: Button) {
+        if button == Button::Timer
+            && timer_chip(&self.pages, &self.timers, Instant::now()).is_none()
+        {
+            return; // a tile that is leaving opens nothing
+        }
         self.pages.month = None;
         if button == Button::System {
             self.pages.system = Default::default();
@@ -353,12 +389,33 @@ impl Desktop {
         }
     }
 
-    fn refresh_widget_popup(&mut self, button: Button) {
+    /// The countdown the Timer card shows (always the soonest, or the paused one when none runs) finished, was
+    /// cancelled or was skipped: the card ends for good and its controls go inert, even when a queued countdown or
+    /// the next Pomodoro phase takes its place. Callers only name an ending of that displayed countdown.
+    pub(super) fn end_timer_card(&mut self) {
+        if self.widget_popup_is(Button::Timer)
+            && let Some(popup) = &mut self.hover_popup
+        {
+            popup.end();
+        }
+    }
+
+    pub(super) fn refresh_widget_popup(&mut self, button: Button) {
         if !self.widget_popup_is(button) {
             return;
         }
         let (items, titles) = self.widget_rows(button);
-        if let Some(popup) = &mut self.hover_popup {
+        let Some(popup) = &mut self.hover_popup else {
+            return;
+        };
+        if popup.ended() {
+            return; // already easing out for good; a later timer opens a card of its own
+        }
+        if items.is_empty() {
+            // Its subject is gone (a timer cancelled or finished): the card eases closed for good, never a bare
+            // row, and the pointer resting on its tile does not bring it back (`refresh_hover_popup`).
+            popup.end();
+        } else {
             let _ = popup.update_rows(items, titles);
         }
     }
@@ -367,69 +424,17 @@ impl Desktop {
         let mut rows = Vec::new();
         match button {
             Button::Weather => {
-                let weather = &self.pages.weather;
-                if let Some(message) = weather.message {
-                    rows.push((Item::Head, "Weather\t".into()));
-                    rows.push((Item::Note, message.to_owned()));
-                } else {
-                    rows.push((
-                        Item::Hero(weather.icon),
-                        format!("{}\t{}\t{}", weather.temp, weather.title, weather.cond),
-                    ));
-                    let local = prayer_os::local_now();
-                    let line = self.weather.report.as_ref().and_then(|report| {
-                        weather_line(
-                            crate::weather::rain_soon(
-                                report,
-                                (local.secs / 3600) as u8,
-                                (local.secs / 60 % 60) as u8,
-                            ),
-                            weather.icon,
-                            (i32::from(report.tenths) + 5).div_euclid(10),
-                        )
-                    });
-                    rows.extend(line.map(|line| (Item::Note, line)));
-                    let hours = weather
-                        .hours
-                        .iter()
-                        .take(4)
-                        .map(|hour| {
-                            let picture = Icon::ALL.iter().position(|&icon| icon == hour.icon);
-                            format!("{}\t{}\t{}", hour.label, hour.temp, picture.unwrap_or(0))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if !hours.is_empty() {
-                        rows.push((Item::Hours, hours));
-                    }
-                }
+                let label: &dyn Fn(u8) -> String = &weather_os::hour_label;
+                rows = super::weather_feed::weather_card(
+                    &self.weather,
+                    &self.pages.weather,
+                    (timer::wall_now(), Instant::now()),
+                    prayer_os::local_now(),
+                    self.settings.units.fahrenheit(&self.region),
+                    label,
+                );
             }
-            Button::Prayer => {
-                let prayer = &self.pages.prayer;
-                if let Some(message) = prayer.message {
-                    rows.push((Item::Head, "Prayer\t".into()));
-                    rows.push((Item::Note, message.to_owned()));
-                } else {
-                    let head = if prayer.secs < 60 {
-                        format!("{} is now.", prayer.next)
-                    } else {
-                        format!("{} {}", prayer.next, prayer.left)
-                    };
-                    rows.push((Item::Head, format!("{head}\t{}", prayer.hijri)));
-                    rows.push((Item::Sun((prayer.sun * 1000.0) as u16), String::new()));
-                    let current = prayer.rows.iter().position(|row| row.current).unwrap_or(4);
-                    rows.extend(
-                        prayer
-                            .rows
-                            .iter()
-                            .take(5)
-                            .zip(slot_states(current, prayer.sun))
-                            .map(|(row, state)| {
-                                (Item::Slot(state), format!("{}\t{}", row.name, row.time))
-                            }),
-                    );
-                }
-            }
+            Button::Prayer => rows = super::weather_feed::prayer_card(&self.pages.prayer),
             Button::Calendar => {
                 let today = prayer_os::local_now().ymd;
                 let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
@@ -493,9 +498,11 @@ impl Desktop {
                 }
             }
             Button::Timer => {
-                if let Some(view) = timer_chip(&self.pages, &self.timers, Instant::now()) {
-                    rows.extend(timer_rows(&view));
-                }
+                rows.extend(
+                    timer_chip(&self.pages, &self.timers, Instant::now())
+                        .iter()
+                        .flat_map(timer_rows),
+                );
             }
             Button::System => {
                 let system = &self.pages.system;
@@ -541,16 +548,13 @@ impl Desktop {
             }
             _ => {}
         }
-        if rows.is_empty() {
-            rows.push((Item::Label, "Not available".into()));
-        }
         rows.into_iter().unzip()
     }
 
     /// The cached Prayer page is rebuilt only while something shows it (`refresh_prayer`), so it is read only then:
     /// otherwise it is frozen at the last look.
     fn prayer_live(&self) -> bool {
-        matches!(self.page(), Tab::Prayer | Tab::Media) || self.visible_dock_widgets()[1]
+        matches!(self.page(), Tab::Prayer | Tab::Media) || self.fitted_dock_widgets()[1]
     }
 
     /// What the widgets tell the mascot: the next prayer is under 15 minutes away (the adhan mood, whatever page
@@ -562,7 +566,7 @@ impl Desktop {
             && prayer.message.is_none()
             && !prayer.next.is_empty()
             && prayer.secs < SOON_SECS;
-        let weather = self.pages.tabs.on(Tab::Weather) || self.visible_dock_widgets()[0];
+        let weather = self.pages.tabs.on(Tab::Weather) || self.fitted_dock_widgets()[0];
         let rain = weather
             && self
                 .weather
@@ -587,6 +591,7 @@ impl Desktop {
     pub(super) fn press_widget(&mut self, action: dock_menu::WidgetAction) {
         use dock_menu::WidgetAction::*;
         let button = match action {
+            SetCity => return self.open_city_settings(),
             WaterAdd | WaterRemove => {
                 if action == WaterAdd {
                     self.water_drink();
@@ -711,7 +716,7 @@ fn water_line(drank: u8, goal: u16) -> &'static str {
 
 /// The Weather card's line, first match: rain coming within the hour (the minutes are known), rain in the picture,
 /// heat at 35 degrees or more, cold at 10 or less; nothing otherwise. `celsius` is whole degrees Celsius.
-fn weather_line(rain_soon: Option<String>, icon: Icon, celsius: i32) -> Option<String> {
+pub(super) fn weather_line(rain_soon: Option<String>, icon: Icon, celsius: i32) -> Option<String> {
     if let Some(soon) = rain_soon {
         return Some(format!("{soon}. Pack a coat."));
     }
@@ -735,7 +740,7 @@ fn system_caption(cpu: Option<u32>) -> &'static str {
 
 /// How each of the five prayer rows reads: 0 passed, 1 next, 2 later. `current` is the latest prayer that began
 /// (before Fajr it is still last night's Isha) and `sun` the day line's place, 0 before Fajr and 1 after Isha.
-fn slot_states(current: usize, sun: f32) -> [u8; 5] {
+pub(super) fn slot_states(current: usize, sun: f32) -> [u8; 5] {
     let next = (current + 1) % 5;
     std::array::from_fn(|index| match index {
         _ if index == next => 1,

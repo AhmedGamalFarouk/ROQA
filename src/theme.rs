@@ -8,8 +8,25 @@ pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
 pub type Rgb = (u8, u8, u8);
 
 /// The one ROQA accent, Lamp, on every dark surface; Light takes the deeper `LAMP_LIGHT` (5:1 on its body).
-pub const LAMP: Rgb = (255, 180, 84);
-pub const LAMP_LIGHT: Rgb = (154, 82, 0);
+const LAMP: Rgb = (255, 180, 84);
+const LAMP_LIGHT: Rgb = (154, 82, 0);
+
+// The tone ladder (cook/design/full-redesign.md): ink laid over the body, so depth is fill, never outline.
+/// Tiles, cards and Settings groups at rest.
+pub const RAISED: f32 = 0.08;
+/// A raised surface with the pointer over it.
+pub const HOVER: f32 = 0.12;
+/// The chosen chip, tab or row.
+pub const SELECTED: f32 = 0.18;
+/// The accent laid over the body behind a selected rail name.
+pub const ACCENT_WASH: f32 = 0.22;
+/// Secondary and tertiary text; primary is 1.0.
+pub const SECONDARY: f32 = 0.62;
+pub const TERTIARY: f32 = 0.42;
+/// Body text and glyphs a step under primary, so the current item can be 1.0 (off-ladder on purpose).
+pub const STRONG: f32 = 0.85;
+/// Opacity of a control that does not accept input now.
+pub const DISABLED: f32 = 0.30;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -99,7 +116,7 @@ impl Theme {
     /// the body over a white or a black backdrop (a Glass body is translucent) keeps Lamp instead, like the text
     /// rule in the tests. Light deepens the accent (`deepen`) so the selected tab and chip read as an accent
     /// wash with dark accent text, not as a disabled grey.
-    pub fn palette_with(self, accent: Rgb) -> Palette {
+    fn palette_with(self, accent: Rgb) -> Palette {
         let palette = self.palette();
         let accent = if self == Self::Light {
             deepen(accent)
@@ -161,8 +178,8 @@ impl Theme {
             Self::Frosted => Palette {
                 high_contrast: None,
                 // Graphite, not navy: the one neutral glass.
-                body: Rgba(19, 21, 25, 0.74),
-                dock_hover: Rgba(19, 21, 25, 0.88),
+                body: Rgba(19, 21, 25, 0.90),
+                dock_hover: Rgba(19, 21, 25, 0.94),
                 ink: (255, 255, 255),
                 accent: LAMP,
                 on_ink: (10, 14, 22),
@@ -175,8 +192,8 @@ impl Theme {
             Self::Liquid => Palette {
                 high_contrast: None,
                 // A saturated blue, apart from Midnight's navy-black, lit by its sheen and rim.
-                body: Rgba(14, 22, 60, 0.76),
-                dock_hover: Rgba(14, 22, 60, 0.88),
+                body: Rgba(14, 22, 60, 0.90),
+                dock_hover: Rgba(14, 22, 60, 0.94),
                 ink: (255, 255, 255),
                 accent: LAMP,
                 on_ink: (10, 14, 22),
@@ -185,8 +202,8 @@ impl Theme {
                 shadow: 0.0,
                 rim: Some((0.95, 0.16)),
                 sheen: Some(Sheen {
-                    top: Rgba(18, 26, 62, 0.78),
-                    bottom: Rgba(12, 18, 44, 0.74),
+                    top: Rgba(18, 26, 62, 0.92),
+                    bottom: Rgba(12, 18, 44, 0.88),
                     spec: 0.2,
                 }),
             },
@@ -299,7 +316,7 @@ impl Palette {
 
     pub fn rail_selected_ink(&self) -> Rgb {
         let Rgba(r, g, b, _) = self.body;
-        let fill = over(self.accent, self.ink_alpha(0.22), (r, g, b));
+        let fill = over(self.accent, self.ink_alpha(ACCENT_WASH), (r, g, b));
         self.contrasting_ink(
             fill,
             if self.high_contrast.is_some() {
@@ -454,7 +471,7 @@ mod tests {
             ]);
         for palette in palettes {
             let Rgba(r, g, b, _) = palette.body;
-            let wash = over(palette.accent, palette.ink_alpha(0.22), (r, g, b));
+            let wash = over(palette.accent, palette.ink_alpha(ACCENT_WASH), (r, g, b));
             assert!(contrast(palette.rail_selected_ink(), wash) >= 4.5);
             assert!(contrast(palette.ink_on_accent(), palette.accent) >= 4.5);
         }
@@ -468,13 +485,15 @@ mod tests {
             // Glass bodies are translucent: judge them over the worse of a white and a black backdrop.
             for backdrop in [(255, 255, 255), (0, 0, 0)] {
                 let body = over((r, g, b), alpha, backdrop);
-                // The faintest text the pages draw is 0.55; the accent glyph and the eyes need 3:1 (4.5:1 as text on Light).
-                let faint = over(palette.ink, palette.ink_alpha(0.55), body);
-                let need = if theme == Theme::Light { 4.5 } else { 3.0 };
-                assert!(
-                    contrast(faint, body) >= need,
-                    "{theme:?} faint ink on {backdrop:?}"
-                );
+                // Secondary text needs 4.5:1, tertiary 3:1; the accent glyph and the eyes need 3:1 (4.5:1 as text on Light).
+                let tiers = [(SECONDARY, 4.5), (TERTIARY, 3.0)];
+                for (tier, need) in tiers {
+                    let faint = over(palette.ink, palette.ink_alpha(tier), body);
+                    assert!(
+                        contrast(faint, body) >= need,
+                        "{theme:?} ink {tier} on {backdrop:?}"
+                    );
+                }
                 if theme != Theme::Frosted && theme != Theme::Liquid {
                     assert!(contrast(palette.accent, body) >= 4.5, "{theme:?} accent");
                 }

@@ -93,8 +93,10 @@ pub enum Glyph {
     Glass,
     /// The dock's System tile: a gauge with its hub.
     Gauge,
+    /// The Limits popup's Refresh row: an open circle arrow.
+    Refresh,
 }
-const ALL: [Glyph; 58] = [
+const ALL: [Glyph; 59] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -153,6 +155,7 @@ const ALL: [Glyph; 58] = [
     Glyph::Calendar,
     Glyph::Glass,
     Glyph::Gauge,
+    Glyph::Refresh,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
@@ -292,6 +295,7 @@ impl Glyph {
             }
             Glyph::Glass => "M6.5 4h11l-1.4 14.6a2 2 0 0 1-2 1.8h-4.2a2 2 0 0 1-2-1.8z",
             Glyph::Gauge => "M4.5 16.5A8 8 0 1 1 19.5 16.5M12 13l3.6-3.6M12 13.5a.6.6 0 1 0 .01 0",
+            Glyph::Refresh => "M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5",
             Glyph::Forward => "M9 6l6 6-6 6",
             Glyph::Shuffle => "M4 7h3l10 10h3M17 14l3 3l-3 3M4 17h3l3-3M14 10l3-3h3M17 4l3 3l-3 3",
             Glyph::Repeat => {
@@ -1030,6 +1034,21 @@ pub struct GdiBatch<'a> {
 
 impl GdiBatch<'_> {
     pub fn title(&self, rect: RECT, text: &str, size: f32, ink: u32) {
+        self.title_rgba(
+            rect,
+            text,
+            size,
+            crate::theme::Rgba(
+                (ink & 0xff) as u8,
+                (ink >> 8 & 0xff) as u8,
+                (ink >> 16 & 0xff) as u8,
+                1.0,
+            ),
+        );
+    }
+
+    /// Text with palette alpha, composited over the existing control.
+    pub fn title_rgba(&self, rect: RECT, text: &str, size: f32, ink: crate::theme::Rgba) {
         let font = Font {
             family: TEXT_FONT,
             size,
@@ -1047,7 +1066,7 @@ impl GdiBatch<'_> {
         };
         // SAFETY: the batch owns the live target and brush for this draw.
         unsafe {
-            self.brush.SetColor(&bgr(ink));
+            self.brush.SetColor(&color(ink));
             self.target.DrawTextLayout(
                 Vector2 {
                     X: rect.left as f32 - self.origin.0,
@@ -1091,6 +1110,108 @@ impl GdiBatch<'_> {
                 self.brush.SetColor(&bgr(line));
                 self.target
                     .DrawRoundedRectangle(&shape(0.5), &self.brush, 1.0, None);
+            }
+        }
+    }
+
+    /// A palette fill without an outline; Direct2D premultiplies its alpha for the DC.
+    pub fn round_rgba(&self, rect: RECT, radius: i32, fill: crate::theme::Rgba) {
+        let shape = self.rounded(rect, radius as f32);
+        // SAFETY: target and brush belong to this live draw batch.
+        unsafe {
+            self.brush.SetColor(&color(fill));
+            self.target.FillRoundedRectangle(&shape, &self.brush);
+        }
+    }
+
+    fn rounded(&self, rect: RECT, radius: f32) -> D2D1_ROUNDED_RECT {
+        rounded(
+            D2D_RECT_F {
+                left: rect.left as f32 - self.origin.0,
+                top: rect.top as f32 - self.origin.1,
+                right: rect.right as f32 - self.origin.0,
+                bottom: rect.bottom as f32 - self.origin.1,
+            },
+            radius,
+        )
+    }
+
+    fn vertical(
+        &self,
+        rect: RECT,
+        top: crate::theme::Rgba,
+        bottom: crate::theme::Rgba,
+    ) -> Result<ID2D1LinearGradientBrush> {
+        use windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2;
+        let shape = self.rounded(rect, 0.0).rect;
+        // SAFETY: the stop collection and brush are owned COM values on the batch target.
+        unsafe {
+            let stops = self.target.CreateGradientStopCollection(
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: color(top),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: color(bottom),
+                    },
+                ],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            self.target.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 {
+                        X: shape.left,
+                        Y: shape.top,
+                    },
+                    endPoint: Vector2 {
+                        X: shape.left,
+                        Y: shape.bottom,
+                    },
+                },
+                None,
+                &stops,
+            )
+        }
+    }
+
+    /// Small glass surface: palette body/sheen and an inner fading rim, without a specular blob.
+    pub fn surface(&self, rect: RECT, radius: i32, rim_width: i32, palette: &Palette) {
+        let shape = self.rounded(rect, radius as f32);
+        if let Some(sheen) = palette.sheen
+            && let Ok(brush) = self.vertical(rect, sheen.top, sheen.bottom)
+        {
+            // SAFETY: the shape and brush are live for this batch.
+            unsafe {
+                self.target.FillRoundedRectangle(&shape, &brush);
+            }
+        } else {
+            self.round_rgba(rect, radius, palette.body);
+        }
+        if let Some((top, bottom)) = palette.rim
+            && let Ok(brush) = self.vertical(
+                rect,
+                crate::theme::Rgba(255, 255, 255, top),
+                crate::theme::Rgba(255, 255, 255, bottom),
+            )
+        {
+            let half = rim_width as f32 / 2.0;
+            let inner = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: shape.rect.left + half,
+                    top: shape.rect.top + half,
+                    right: shape.rect.right - half,
+                    bottom: shape.rect.bottom - half,
+                },
+                radiusX: (shape.radiusX - half).max(0.0),
+                radiusY: (shape.radiusY - half).max(0.0),
+            };
+            // SAFETY: target and local gradient brush are live during this draw.
+            unsafe {
+                self.target
+                    .DrawRoundedRectangle(&inner, &brush, rim_width as f32, None);
             }
         }
     }
@@ -1289,6 +1410,71 @@ mod tests {
                 );
                 assert_eq!(disc[0] >> 24, 0, "the corner outside the disc stays clear");
             }
+        }
+    }
+
+    #[test]
+    fn palette_fills_preserve_alpha_and_source_over_compositing() {
+        use crate::theme::{Rgba, Theme};
+        for theme in Theme::ALL {
+            let palette = theme.palette();
+            let pixels = sample(40, |dc, rect| {
+                batch_gdi(dc, rect, |draw| {
+                    draw.round_rgba(rect, 0, palette.body);
+                    draw.round_rgba(rect, 0, palette.tile);
+                });
+            });
+            let pixel = pixels[20 * 40 + 20];
+            let a = palette.tile.3 + palette.body.3 * (1.0 - palette.tile.3);
+            assert!(
+                ((pixel >> 24) as f32 - a * 255.0).abs() <= 2.0,
+                "{theme:?}: {pixel:08x}"
+            );
+            for (shift, body, tile) in [
+                (16, palette.body.0, palette.tile.0),
+                (8, palette.body.1, palette.tile.1),
+                (0, palette.body.2, palette.tile.2),
+            ] {
+                let expected = f32::from(tile) * palette.tile.3
+                    + f32::from(body) * palette.body.3 * (1.0 - palette.tile.3);
+                assert!(
+                    (((pixel >> shift) & 255) as f32 - expected).abs() <= 2.0,
+                    "{theme:?}: {pixel:08x}"
+                );
+            }
+        }
+        let pixels = sample(40, |dc, rect| {
+            batch_gdi(dc, rect, |draw| {
+                draw.round_rgba(rect, 0, Rgba(255, 255, 255, 0.24))
+            });
+        });
+        assert!(((pixels[20 * 40 + 20] >> 24) as i32 - 61).abs() <= 1);
+    }
+
+    #[test]
+    fn small_glass_surfaces_have_sheen_and_a_fading_inner_rim() {
+        use crate::theme::Theme;
+        for theme in Theme::ALL {
+            let palette = theme.palette();
+            let pixels = sample(100, |dc, rect| {
+                batch_gdi(dc, rect, |draw| draw.surface(rect, 20, 1, &palette));
+            });
+            let top = pixels[5 * 100 + 50];
+            let bottom = pixels[94 * 100 + 50];
+            if theme == Theme::Liquid {
+                assert!(top >> 24 > bottom >> 24, "the sheen fades down");
+                assert!(((top >> 24) as i32 - 235).abs() <= 2);
+                assert!(((bottom >> 24) as i32 - 224).abs() <= 2);
+            } else {
+                let alpha = (palette.body.3 * 255.0).round() as i32;
+                assert!(((top >> 24) as i32 - alpha).abs() <= 1);
+                assert_eq!(top, bottom);
+            }
+            if palette.rim.is_some() {
+                assert!(pixels[50] >> 24 > top >> 24);
+                assert!(pixels[50] >> 24 > pixels[99 * 100 + 50] >> 24);
+            }
+            assert_eq!(pixels[0], 0, "rounded corner remains transparent");
         }
     }
 

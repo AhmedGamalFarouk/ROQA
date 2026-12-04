@@ -232,7 +232,7 @@ pub fn timeline(p: &Params, ymd: Ymd) -> Option<Vec<(i32, Prayer)>> {
 // shortcut: tomorrow's Fajr uses today's UTC offset, so the countdown is an hour off on a DST-change night until
 // the caller asks again after midnight; upgrade by passing tomorrow's offset when the reminder needs it.
 #[cfg(test)] // the page and the reminders read `timeline` directly
-pub fn next_prayer(p: &Params, ymd: Ymd, now_secs: i32) -> Option<Next> {
+fn next_prayer(p: &Params, ymd: Ymd, now_secs: i32) -> Option<Next> {
     let &(at, prayer) = timeline(p, ymd)?.iter().find(|e| e.0 > now_secs)?;
     Some(Next {
         prayer,

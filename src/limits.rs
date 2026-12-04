@@ -8,16 +8,16 @@ use crate::prayer_tab::day_number;
 /// A reading older than this is dimmed and shows its age; the Claude and Codex sources re-read after it.
 pub const STALE_SECS: i64 = 15 * 60;
 /// The `agy` answer is kept this long (a spawn costs a backend call).
-pub const AGY_SECS: i64 = 5 * 60;
+const AGY_SECS: i64 = 5 * 60;
 /// Between two manual refreshes.
-pub const COOLDOWN_SECS: i64 = 30;
-pub const NO_CLAUDE: &str = "Open Claude Code once to begin";
-pub const NO_CODEX: &str = "No Codex limits yet. Click to refresh";
+const COOLDOWN_SECS: i64 = 30;
+const NO_CLAUDE: &str = "Open Claude Code once to begin";
+pub const NO_CODEX: &str = "No Codex limits yet. Try Refresh";
 pub const OFF_CODEX: &str = "Allow Codex in Settings";
 pub const NO_AGY: &str = "Antigravity gave no limits";
 pub const OFF_AGY: &str = "Allow Antigravity in Settings";
-pub const ASK_AGY: &str = "Click to read Antigravity";
-pub const WAITING: &str = "Reading...";
+const ASK_AGY: &str = "Refresh to read Antigravity";
+const WAITING: &str = "Reading...";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -167,7 +167,7 @@ fn unescaped(s: &str, key: &str) -> Option<String> {
 }
 
 /// Zoned ISO timestamps, optionally with fractional seconds, converted to Unix seconds.
-pub fn parse_iso(s: &str) -> Option<i64> {
+fn parse_iso(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     let n = |at: usize, len: usize| s.get(at..at + len)?.parse::<i64>().ok();
     if b.len() < 19
@@ -422,16 +422,25 @@ pub struct Job {
     /// The cache aged out, so read even if the file's stamp is unchanged.
     pub due: [bool; 3],
     pub allow_codex: bool,
+    pub codex_as_of: Option<i64>,
     pub allow_agy: bool,
     pub group: u8,
     pub prev: [Stamp; 2],
 }
-/// What a run found: per tool a reading and the source's stamp; `None` means untouched.
+/// What a run found: per tool a reading and the source's stamp; `None` means untouched. A run publishes each
+/// tool's answer as soon as it has it (`partial`), then one last outcome that ends the run, so a slow
+/// Antigravity never holds back Claude or Codex. A `cancelled` run was cut short: it says nothing about any tool.
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub id: u64,
     pub group: u8,
     pub got: [Option<(Reading, Stamp)>; 3],
+    pub partial: bool,
+    pub cancelled: bool,
+}
+/// Reasons shown as off when no reading is available.
+fn is_off(why: &str) -> bool {
+    why == OFF_CODEX || why == OFF_AGY
 }
 
 #[derive(Default)]
@@ -442,61 +451,131 @@ pub struct Limits {
     seen: (bool, bool, u8),
     last_manual: i64,
     busy: Option<u64>,
+    /// The running job is an explicit Refresh.
+    manual_run: bool,
+    /// A Refresh clicked while a passive read ran; it starts when that read ends (`take_queued`).
+    queued: bool,
+    /// A passive read wanted while the worker is busy (a reopen after a close, new settings); starts when it ends.
+    pending: bool,
+    /// The running job started under other settings: its answers are void (the host also cancels it).
+    stale: Option<u64>,
+    /// Per tool: its last refresh failed and the reading shown is the last good one.
+    pub failed: [bool; 3],
+    /// Per tool: the running job may be asking it (Claude is a file read, never "reading").
+    pub reading_now: [bool; 3],
     next: u64,
     /// Bumped when a row changes, so the page is rebuilt.
     pub rev: u32,
 }
 impl Limits {
-    pub fn configure(&mut self, allow: (bool, bool), group: u8) {
+    /// Takes the permissions and group; true when a running job was started under others, so the host must
+    /// cancel it. That job's answers are void by id (through any off/on) and a fresh read follows its end.
+    pub fn configure(&mut self, allow: (bool, bool), group: u8) -> bool {
         if (allow.0, allow.1, group) == self.seen {
-            return;
+            return false;
+        }
+        if allow.0 != self.seen.0 {
+            self.fetched[1] = 0;
+            self.failed[1] = false;
+            if !allow.0 {
+                self.rows[1] = Some(Err(OFF_CODEX));
+            }
         }
         self.seen = (allow.0, allow.1, group);
         self.fetched[2] = 0;
+        self.failed[2] = false;
         self.rows[2] = Some(Err(if allow.1 { ASK_AGY } else { OFF_AGY }));
         self.rev = self.rev.wrapping_add(1);
-    }
-    pub fn busy(&self) -> bool {
+        self.stale = self.busy;
+        self.pending |= self.busy.is_some();
         self.busy.is_some()
     }
-    /// A job for a tab open (`manual` false) or the Refresh button; `None` while one runs or inside the
-    /// manual cooldown. Without permission the Codex RPC and `agy` are never asked for.
+    /// The Refresh row is working or waiting its turn.
+    pub fn refresh_busy(&self) -> bool {
+        self.manual_run || self.queued
+    }
+    /// What waited for the read that has just ended, once the worker is free: `Some(true)` a Refresh,
+    /// `Some(false)` a passive read.
+    pub fn take_waiting(&mut self) -> Option<bool> {
+        if self.busy.is_some() {
+            return None;
+        }
+        let manual = std::mem::take(&mut self.queued);
+        (manual || std::mem::take(&mut self.pending)).then_some(manual)
+    }
+    /// The popup closed (or a new one opened): its waiting Refresh and passive read go with it, never to another.
+    pub fn drop_queued(&mut self) {
+        self.pending = false;
+        if std::mem::take(&mut self.queued) {
+            self.rev = self.rev.wrapping_add(1);
+        }
+    }
+    /// A job for a tab open (`manual` false) or the Refresh button; `None` inside the manual cooldown or while
+    /// one runs (an explicit Refresh then waits for it). Without permission the Codex RPC and `agy` are never
+    /// asked for.
     pub fn start(&mut self, now: i64, manual: bool, allow: (bool, bool), group: u8) -> Option<Job> {
-        if self.busy.is_some() || (manual && now - self.last_manual < COOLDOWN_SECS) {
+        if manual && now - self.last_manual < COOLDOWN_SECS {
+            return None;
+        }
+        if self.busy.is_some() {
+            if !manual {
+                self.pending = true;
+            } else if !self.manual_run && !self.queued {
+                self.queued = true;
+                self.rev = self.rev.wrapping_add(1);
+            }
             return None;
         }
         self.configure(allow, group);
+        self.pending = false;
         if manual {
             self.last_manual = now;
         }
         self.next += 1;
         self.busy = Some(self.next);
+        self.manual_run = manual;
         let age = |tool: usize| now - self.fetched[tool];
+        // Codex is due by the age of its reading (`as_of`), not of the attempt: a 14 minute old log reading
+        // goes stale a minute later. A failed attempt backs off for `STALE_SECS` so a popup never relaunches it.
+        let codex_as_of = self.rows[1].and_then(Result::ok).map(|snap| snap.as_of);
+        let codex_fresh =
+            codex_as_of.is_some_and(|as_of| (0..=STALE_SECS).contains(&(now - as_of)));
+        let codex_failed = self.failed[1] || codex_as_of.is_none();
+        let due = [
+            self.fetched[0] == 0 || age(0) > STALE_SECS,
+            self.fetched[1] == 0 || (!codex_fresh && (!codex_failed || age(1) > STALE_SECS)),
+            self.fetched[2] == 0 || age(2) > AGY_SECS,
+        ];
+        // Codex asks its app server on Refresh, or when a due read finds no fresh log answer; Antigravity on Refresh only.
+        self.reading_now = [false, allow.0 && (manual || due[1]), allow.1 && manual];
+        self.rev = self.rev.wrapping_add(1);
         Some(Job {
             id: self.next,
             now,
             manual,
-            due: [
-                self.fetched[0] == 0 || age(0) > STALE_SECS,
-                self.fetched[1] == 0 || age(1) > STALE_SECS,
-                self.fetched[2] == 0 || age(2) > AGY_SECS,
-            ],
+            due,
             allow_codex: allow.0,
+            codex_as_of,
             allow_agy: allow.1,
             group,
             prev: self.stamps,
         })
     }
-    /// Takes the pending run's answer. Claude retains last-good data; explicit missing Codex/agy data replaces it.
+    /// Takes the running job's answer: a tool's reading as it arrives, or the last outcome that ends the run.
+    /// A failed read keeps a previous good reading and marks it `failed`. A cancelled run does not change readings.
     pub fn finish(&mut self, outcome: Outcome, now: i64) -> bool {
         if self.busy != Some(outcome.id) {
             return false;
         }
-        self.busy = None;
+        let void = self.stale == Some(outcome.id);
         for (index, got) in outcome.got.into_iter().enumerate() {
             let Some((reading, stamp)) = got else {
                 continue;
             };
+            self.reading_now[index] = false;
+            if void {
+                continue;
+            }
             if index == 2 && (outcome.group != self.seen.2 || (!self.seen.1 && reading.is_ok())) {
                 continue;
             }
@@ -504,9 +583,24 @@ impl Limits {
                 self.stamps[index] = stamp;
             }
             self.fetched[index] = now;
-            if index != 0 || reading.is_ok() || !matches!(self.rows[index], Some(Ok(_))) {
-                self.rows[index] = Some(reading);
+            match reading {
+                Err(why) if why != OFF_AGY && matches!(self.rows[index], Some(Ok(_))) => {
+                    self.failed[index] = true;
+                }
+                reading => {
+                    self.failed[index] = false;
+                    self.rows[index] = Some(reading);
+                }
             }
+        }
+        if !outcome.partial {
+            self.busy = None;
+            self.stale = None;
+            self.reading_now = [false; 3];
+            if outcome.cancelled && self.manual_run {
+                self.last_manual = 0; // the click got no answer: let the next one start
+            }
+            self.manual_run = false;
         }
         self.rev = self.rev.wrapping_add(1);
         true
@@ -523,26 +617,25 @@ pub enum Line {
         pct: u8,
         reset: String,
     },
-    /// The reset time has passed: the window is fresh, whatever the old number was.
-    Reset {
-        reset: String,
-    },
+    /// The reset time has passed: the old number is void and the new reading is not in yet. Never a percentage.
+    Wait,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowView {
     pub name: &'static str,
     pub h5: Line,
     pub wk: Line,
-    /// "as of 4:56 pm", or the age once stale ("23 min ago").
-    pub as_of: String,
-    pub stale: bool,
+    /// The header's only state: "as of 4:56 pm", the age once stale ("23 min ago"), "Reading...",
+    /// "Failed, 23 min ago", "No reading" or "Off".
+    pub caption: String,
     /// Why there is no reading.
     pub why: Option<&'static str>,
 }
 #[derive(Default)]
 pub struct View {
     pub rows: Vec<RowView>,
-    pub refreshing: bool,
+    /// The Refresh row is working or waiting its turn.
+    pub busy: bool,
 }
 
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -563,11 +656,41 @@ pub fn clock(offset_min: i32) -> impl Fn(i64) -> (u8, u8, u8) {
     }
 }
 
+/// The page's facts besides the readings (`Limits::failed`, `reading_now`, `refresh_busy`).
+#[derive(Clone, Copy, Default)]
+pub struct Marks {
+    pub failed: [bool; 3],
+    pub reading: [bool; 3],
+    pub busy: bool,
+}
+impl Limits {
+    pub fn marks(&self) -> Marks {
+        Marks {
+            failed: self.failed,
+            reading: self.reading_now,
+            busy: self.refresh_busy(),
+        }
+    }
+}
+
+/// `23 min ago` from a minute, `2 h ago` from an hour: the one age wording of Limits and the Weather card.
+pub(crate) fn ago(age: u64) -> String {
+    if age >= 3600 {
+        format!("{} h ago", age / 3600)
+    } else {
+        format!("{} min ago", age.max(60) / 60)
+    }
+}
+
+fn age_text(age: i64) -> String {
+    ago(age.max(0) as u64)
+}
+
 pub fn view(
     rows: &[Option<Reading>; 3],
+    marks: Marks,
     now: i64,
     clock: &dyn Fn(i64) -> (u8, u8, u8),
-    refreshing: bool,
 ) -> View {
     let hm = |t| {
         let (_, h, m) = clock(t);
@@ -579,81 +702,89 @@ pub fn view(
     };
     let line = |win: Option<Win>, weekly: bool| match win {
         None => Line::Hidden,
-        Some(w) => {
-            let reset = if weekly { day(w.reset) } else { hm(w.reset) };
-            if w.reset <= now {
-                Line::Reset { reset }
-            } else {
-                Line::Used { pct: w.used, reset }
-            }
-        }
+        Some(w) if w.reset <= now => Line::Wait,
+        Some(w) => Line::Used {
+            pct: w.used,
+            reset: if weekly { day(w.reset) } else { hm(w.reset) },
+        },
     };
     let mut view = View {
-        refreshing,
+        busy: marks.busy,
         ..View::default()
     };
-    for (tool, reading) in Tool::ALL.into_iter().zip(rows) {
-        let name = tool.name();
+    for (index, (tool, reading)) in Tool::ALL.into_iter().zip(rows).enumerate() {
         let (snap, why) = match reading {
             Some(Ok(snap)) => (Some(*snap), None),
             Some(Err(why)) => (None, Some(*why)),
             None => (None, Some(WAITING)),
         };
-        let age = snap.map_or(0, |s| now - s.as_of);
-        let stale = snap.is_some_and(|s| s.as_of > 0 && age > STALE_SECS);
-        let as_of = match snap {
-            Some(s) if s.as_of == 0 => String::new(),
-            Some(_) if stale && age >= 3600 => format!("{} h ago", age / 3600),
-            Some(_) if stale => format!("{} min ago", age / 60),
-            Some(s) => format!("as of {}", hm(s.as_of)),
-            None => String::new(),
+        let why = if snap.is_none() && marks.reading[index] {
+            Some(WAITING)
+        } else {
+            why
         };
-        let row = RowView {
-            name,
+        let age = snap.map_or(0, |s| now - s.as_of);
+        let caption = match (snap, why) {
+            (Some(_), _) if marks.reading[index] => WAITING.to_owned(),
+            (Some(s), _) if marks.failed[index] && s.as_of > 0 => {
+                format!("Failed, {}", age_text(age))
+            }
+            (Some(_), _) if marks.failed[index] => "Failed".to_owned(),
+            (Some(s), _) if s.as_of == 0 => String::new(),
+            (Some(_), _) if age > STALE_SECS => age_text(age),
+            (Some(s), _) => format!("as of {}", hm(s.as_of)),
+            (None, Some(why)) if is_off(why) => "Off".to_owned(),
+            (None, Some(WAITING)) | (None, None) => String::new(),
+            (None, Some(_)) => "No reading".to_owned(),
+        };
+        view.rows.push(RowView {
+            name: tool.name(),
             h5: line(snap.and_then(|s| s.h5), false),
             wk: line(snap.and_then(|s| s.wk), true),
-            as_of,
-            stale,
+            caption,
             why,
-        };
-        view.rows.push(row);
+        });
     }
     view
 }
 
-/// The dock popup's rows, in order: per tool its name (with "as of" or the age) and then a used-percent bar
-/// per window, or one quiet line saying why there is no reading. A bar is `Some(percent)`; text rows are `None`.
-/// While a read runs each name says "refreshing" instead.
-pub fn popup_rows(view: &View) -> Vec<(String, Option<u8>)> {
+/// What a dock popup row is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    /// A tool's name and caption (name, a tab, caption).
+    Head,
+    /// A window's used percent, drawn as a thin bar.
+    Bar(u8),
+    /// A window whose reset has passed: a bare track, no percent.
+    Wait,
+    /// One quiet line (no reading, off).
+    Note,
+    /// The Refresh row; true while a read runs or waits.
+    Refresh(bool),
+}
+
+/// The dock popup's rows, in order: per tool a header, then a bar per window or one quiet line saying why
+/// there is no reading; the Refresh row last.
+pub fn popup_rows(view: &View) -> Vec<(Row, String)> {
     let mut rows = Vec::new();
     for row in &view.rows {
-        let note = if view.refreshing {
-            "refreshing"
-        } else {
-            &row.as_of
-        };
-        rows.push((
-            if note.is_empty() {
-                row.name.to_owned()
-            } else {
-                format!("{}, {note}", row.name)
-            },
-            None,
-        ));
+        rows.push((Row::Head, format!("{}\t{}", row.name, row.caption)));
         if let Some(why) = row.why {
-            rows.push((why.to_owned(), None));
+            rows.push((Row::Note, why.to_owned()));
             continue;
         }
         for (label, line) in [("5h", &row.h5), ("Week", &row.wk)] {
             match line {
                 Line::Used { pct, reset } => {
-                    rows.push((format!("{label}, resets {reset}"), Some(*pct)));
+                    rows.push((Row::Bar(*pct), format!("{label}, resets {reset}")));
                 }
-                Line::Reset { reset } => rows.push((format!("{label}, reset {reset}"), Some(0))),
+                Line::Wait => rows.push((Row::Wait, format!("{label}, awaiting update"))),
                 Line::Hidden => {}
             }
         }
     }
+    let text = if view.busy { WAITING } else { "Refresh" };
+    rows.push((Row::Refresh(view.busy), text.to_owned()));
     rows
 }
 
@@ -768,6 +899,7 @@ mod tests {
                         Stamp::default(),
                     )),
                 ],
+                ..Outcome::default()
             },
             1001,
         );
@@ -777,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn null_codex_limits_replace_a_previous_good_reading() {
+    fn null_codex_limits_keep_the_previous_good_reading_marked_failed() {
         let mut limits = Limits::default();
         let job = limits.start(1000, false, (false, false), 0).unwrap();
         limits.finish(
@@ -785,6 +917,7 @@ mod tests {
                 id: job.id,
                 group: 0,
                 got: [None, Some((Ok(Snap::default()), Stamp::default())), None],
+                ..Outcome::default()
             },
             1000,
         );
@@ -794,10 +927,29 @@ mod tests {
                 id: job.id,
                 group: 0,
                 got: [None, Some((Err(NO_CODEX), Stamp::default())), None],
+                ..Outcome::default()
             },
             2000,
         );
-        assert_eq!(limits.rows[1], Some(Err(NO_CODEX)));
+        assert_eq!(limits.rows[1], Some(Ok(Snap::default())));
+        assert!(limits.failed[1]);
+        // A local miss while permission remains off still keeps the reading.
+        let job = limits.start(3000, false, (false, false), 0).unwrap();
+        limits.finish(
+            Outcome {
+                id: job.id,
+                got: [None, Some((Err(OFF_CODEX), Stamp::default())), None],
+                ..Outcome::default()
+            },
+            3000,
+        );
+        assert_eq!(limits.rows[1], Some(Ok(Snap::default())));
+        assert!(limits.failed[1]);
+        // An explicit revocation clears the kept reading immediately.
+        limits.configure((true, false), 0);
+        limits.configure((false, false), 0);
+        assert_eq!(limits.rows[1], Some(Err(OFF_CODEX)));
+        assert!(!limits.failed[1]);
     }
 
     #[test]
@@ -928,7 +1080,7 @@ mod tests {
     }
 
     #[test]
-    fn a_passed_reset_shows_the_window_reset_and_old_readings_show_their_age() {
+    fn a_passed_reset_awaits_its_update_and_old_readings_show_their_age() {
         let at = clock(0);
         let rows = [
             Some(Ok(Snap {
@@ -943,16 +1095,22 @@ mod tests {
             })),
             Some(Err(OFF_AGY)),
         ];
-        let v = view(&rows, T0, &at, false);
-        assert!(
-            matches!(v.rows[0].h5, Line::Reset { .. }),
-            "never the old 80%"
-        );
+        let v = view(&rows, Marks::default(), T0, &at);
+        assert_eq!(v.rows[0].h5, Line::Wait, "never the old 80%");
         assert!(matches!(v.rows[0].wk, Line::Used { pct: 30, .. }));
-        assert!(!v.rows[0].stale && v.rows[0].as_of.starts_with("as of "));
+        assert!(v.rows[0].caption.starts_with("as of "));
         assert_eq!(v.rows[1].h5, Line::Hidden);
-        assert!(v.rows[1].stale && v.rows[1].as_of == "1 h ago");
+        assert_eq!(v.rows[1].caption, "1 h ago");
         assert_eq!(v.rows[2].why, Some(OFF_AGY));
+        assert_eq!(v.rows[2].caption, "Off");
+
+        let marks = Marks {
+            reading: [true, false, false],
+            ..Marks::default()
+        };
+        let v = view(&[Some(Err(NO_CLAUDE)), None, None], marks, T0, &at);
+        assert!(v.rows[0].caption.is_empty());
+        assert_eq!(v.rows[0].why, Some(WAITING));
     }
 
     #[test]
@@ -969,8 +1127,8 @@ mod tests {
             None,
             None,
         ];
-        let v = view(&rows, now, &clock(120), false);
-        assert_eq!(v.rows[0].as_of, "as of 5:48 pm");
+        let v = view(&rows, Marks::default(), now, &clock(120));
+        assert_eq!(v.rows[0].caption, "as of 5:48 pm");
         assert_eq!(v.rows[2].why, Some(WAITING));
         assert_eq!(
             v.rows[0].h5,
@@ -1016,6 +1174,7 @@ mod tests {
                 Some((Err(NO_CODEX), Stamp::default())),
                 None,
             ],
+            ..Outcome::default()
         };
         assert!(l.finish(outcome, 1000));
         assert!(
@@ -1023,7 +1182,8 @@ mod tests {
                 Outcome {
                     id: job.id,
                     group: 0,
-                    got: Default::default()
+                    got: Default::default(),
+                    ..Outcome::default()
                 },
                 1000
             ),
@@ -1038,6 +1198,7 @@ mod tests {
                 id: job.id,
                 group: 0,
                 got: [None, None, Some((Err(OFF_AGY), Stamp::default()))],
+                ..Outcome::default()
             },
             1100,
         );
@@ -1051,6 +1212,7 @@ mod tests {
                 id: 3,
                 group: 0,
                 got: Default::default(),
+                ..Outcome::default()
             },
             1200,
         );
@@ -1064,6 +1226,7 @@ mod tests {
                 id: 4,
                 group: 0,
                 got: Default::default(),
+                ..Outcome::default()
             },
             1500,
         );
@@ -1076,6 +1239,7 @@ mod tests {
                 id: 5,
                 group: 0,
                 got: Default::default(),
+                ..Outcome::default()
             },
             1501,
         );
@@ -1086,6 +1250,7 @@ mod tests {
                 id: 6,
                 group: 0,
                 got: Default::default(),
+                ..Outcome::default()
             },
             2000,
         );
@@ -1113,6 +1278,7 @@ mod tests {
                 id: job.id,
                 group: 0,
                 got: [Some((Ok(ok), Stamp::default())), None, None],
+                ..Outcome::default()
             },
             10,
         );
@@ -1122,24 +1288,25 @@ mod tests {
                 id: job.id,
                 group: 0,
                 got: [Some((Err(NO_CLAUDE), Stamp::default())), None, None],
+                ..Outcome::default()
             },
             5000,
         );
         assert_eq!(l.rows[0], Some(Ok(ok)));
+        assert!(l.failed[0], "the caption says the refresh failed");
     }
 
     #[test]
-    fn the_popup_lists_each_tool_then_its_windows_as_bars() {
+    fn the_popup_lists_each_tool_then_its_windows_then_refresh() {
         let row = |name, h5, wk, why: Option<&'static str>| RowView {
             name,
             h5,
             wk,
-            as_of: if why.is_none() {
+            caption: if why.is_none() {
                 "as of 4:56 pm".into()
             } else {
-                String::new()
+                "Off".into()
             },
-            stale: false,
             why,
         };
         let view = View {
@@ -1150,30 +1317,297 @@ mod tests {
                         pct: 42,
                         reset: "6:00 pm".into(),
                     },
-                    Line::Reset {
-                        reset: "Sun 8:59 am".into(),
-                    },
+                    Line::Wait,
                     None,
                 ),
                 row("Codex", Line::Hidden, Line::Hidden, Some(OFF_CODEX)),
             ],
-            refreshing: false,
+            busy: false,
         };
         assert_eq!(
             popup_rows(&view),
             [
-                ("Claude, as of 4:56 pm".to_owned(), None),
-                ("5h, resets 6:00 pm".to_owned(), Some(42)),
-                ("Week, reset Sun 8:59 am".to_owned(), Some(0)),
-                ("Codex".to_owned(), None),
-                (OFF_CODEX.to_owned(), None),
+                (Row::Head, "Claude\tas of 4:56 pm".to_owned()),
+                (Row::Bar(42), "5h, resets 6:00 pm".to_owned()),
+                (Row::Wait, "Week, awaiting update".to_owned()),
+                (Row::Head, "Codex\tOff".to_owned()),
+                (Row::Note, OFF_CODEX.to_owned()),
+                (Row::Refresh(false), "Refresh".to_owned()),
             ]
         );
-        let busy = View {
-            refreshing: true,
-            ..view
+        let busy = View { busy: true, ..view };
+        assert_eq!(
+            popup_rows(&busy).last(),
+            Some(&(Row::Refresh(true), "Reading...".to_owned()))
+        );
+    }
+
+    fn ok(as_of: i64) -> Snap {
+        Snap {
+            as_of,
+            h5: win(10, as_of + 9000),
+            wk: None,
+        }
+    }
+    fn answer(limits: &mut Limits, id: u64, partial: bool, got: [Option<Reading>; 3], now: i64) {
+        let got = got.map(|r| r.map(|r| (r, Stamp::default())));
+        limits.finish(
+            Outcome {
+                id,
+                got,
+                partial,
+                ..Outcome::default()
+            },
+            now,
+        );
+    }
+
+    #[test]
+    fn captions_say_reading_failed_off_and_age_per_tool() {
+        let at = clock(0);
+        let rows = [
+            Some(Ok(ok(T0 - 120))),
+            Some(Ok(ok(T0 - 1380))),
+            Some(Ok(ok(T0 - 60))),
+        ];
+        let marks = Marks {
+            failed: [false, true, false],
+            reading: [false, false, true],
+            busy: true,
         };
-        assert_eq!(popup_rows(&busy)[0].0, "Claude, refreshing");
+        let v = view(&rows, marks, T0, &at);
+        assert!(v.rows[0].caption.starts_with("as of "));
+        assert_eq!(v.rows[1].caption, "Failed, 23 min ago");
+        assert_eq!(v.rows[2].caption, "Reading...");
+        // Numbers are untouched in every state.
+        assert!(matches!(v.rows[1].h5, Line::Used { pct: 10, .. }));
+        let none = [Some(Err(NO_CODEX)), None, Some(Err(OFF_AGY))];
+        let v = view(&none, Marks::default(), T0, &at);
+        assert_eq!(v.rows[0].caption, "No reading");
+        assert_eq!(v.rows[1].caption, "");
+        assert_eq!(v.rows[2].caption, "Off");
+    }
+
+    #[test]
+    fn per_tool_reading_follows_who_may_be_asked() {
+        let mut l = Limits::default();
+        l.start(1000, true, (true, true), 0).unwrap();
+        assert_eq!(l.reading_now, [false, true, true]);
+        let mut l = Limits::default();
+        l.start(1000, true, (false, false), 0).unwrap();
+        assert_eq!(l.reading_now, [false; 3], "never what Settings forbid");
+        // A due passive read may ask Codex (the log can have nothing fresh), never Antigravity.
+        let mut l = Limits::default();
+        l.start(1000, false, (true, true), 0).unwrap();
+        assert_eq!(l.reading_now, [false, true, false]);
+    }
+
+    #[test]
+    fn each_tool_is_published_as_it_arrives() {
+        let mut l = Limits::default();
+        let job = l.start(1000, true, (true, true), 0).unwrap();
+        answer(&mut l, job.id, true, [Some(Ok(ok(1000))), None, None], 1000);
+        assert_eq!(l.rows[0], Some(Ok(ok(1000))));
+        assert!(l.busy.is_some() && l.reading_now == [false, true, true]);
+        answer(&mut l, job.id, true, [None, Some(Ok(ok(990))), None], 1001);
+        assert_eq!(
+            l.reading_now,
+            [false, false, true],
+            "only Antigravity still reads"
+        );
+        answer(&mut l, job.id, false, [None, None, Some(Err(NO_AGY))], 1008);
+        assert!(l.busy.is_none() && !l.refresh_busy());
+        assert_eq!(l.reading_now, [false; 3]);
+        assert_eq!(l.rows[2], Some(Err(NO_AGY)));
+    }
+
+    #[test]
+    fn a_cancelled_run_changes_nothing_and_frees_the_refresh() {
+        let mut l = Limits::default();
+        let job = l.start(1000, true, (true, false), 0).unwrap();
+        answer(
+            &mut l,
+            job.id,
+            false,
+            [Some(Ok(ok(900))), Some(Ok(ok(900))), None],
+            1000,
+        );
+        let job = l.start(2000, true, (true, false), 0).unwrap();
+        let rev = l.rev;
+        l.finish(
+            Outcome {
+                id: job.id,
+                cancelled: true,
+                ..Outcome::default()
+            },
+            2001,
+        );
+        assert_ne!(l.rev, rev);
+        assert_eq!(l.failed, [false; 3], "cancelled is not failed");
+        assert_eq!(l.rows[1], Some(Ok(ok(900))));
+        assert!(l.busy.is_none() && !l.refresh_busy());
+        assert!(
+            l.start(2002, true, (true, false), 0).is_some(),
+            "the cancelled click does not cost its cooldown"
+        );
+    }
+
+    #[test]
+    fn a_stale_run_is_ignored() {
+        let mut l = Limits::default();
+        let first = l.start(1000, false, (false, false), 0).unwrap();
+        answer(&mut l, first.id, false, [None, None, None], 1000);
+        let second = l.start(1001, false, (false, false), 0).unwrap();
+        let late = Outcome {
+            id: first.id,
+            got: [Some((Ok(ok(5)), Stamp::default())), None, None],
+            ..Outcome::default()
+        };
+        assert!(!l.finish(late, 1002));
+        assert_eq!(l.rows[0], None);
+        assert!(l.busy.is_some() && second.id != first.id);
+    }
+
+    #[test]
+    fn a_refresh_during_a_passive_read_waits_for_it_once() {
+        let mut l = Limits::default();
+        let passive = l.start(1000, false, (true, true), 0).unwrap();
+        assert!(l.start(1100, true, (true, true), 0).is_none());
+        assert!(l.refresh_busy(), "the row shows it is waiting");
+        assert!(l.start(1101, true, (true, true), 0).is_none());
+        answer(&mut l, passive.id, false, [None, None, None], 1102);
+        assert_eq!(l.take_waiting(), Some(true), "queued once");
+        assert_eq!(l.take_waiting(), None);
+        let manual = l.start(1103, true, (true, true), 0).unwrap();
+        assert!(manual.manual && l.refresh_busy());
+        // Inside the cooldown of a manual read nothing is queued.
+        assert!(l.start(1110, true, (true, true), 0).is_none() && l.take_waiting().is_none());
+    }
+
+    #[test]
+    fn a_closed_popup_drops_a_waiting_refresh_and_read() {
+        let mut l = Limits::default();
+        let job = l.start(1000, false, (false, false), 0).unwrap();
+        l.start(1100, true, (false, false), 0);
+        l.start(1101, false, (false, false), 0);
+        l.drop_queued();
+        assert!(!l.refresh_busy());
+        answer(&mut l, job.id, false, [None, None, None], 1102);
+        assert_eq!(l.take_waiting(), None, "nothing carries over");
+    }
+
+    #[test]
+    fn a_reopen_waits_for_the_old_read_and_never_inherits_a_click() {
+        let mut l = Limits::default();
+        let old = l.start(1000, false, (true, true), 0).unwrap();
+        l.start(1001, true, (true, true), 0); // a Refresh clicked in the popup that now closes
+        l.drop_queued(); // the host drops it when the next popup opens
+        assert!(
+            l.start(1002, false, (true, true), 0).is_none(),
+            "the old worker is still winding down"
+        );
+        assert!(!l.refresh_busy());
+        assert_eq!(l.take_waiting(), None, "not while it runs");
+        l.finish(
+            Outcome {
+                id: old.id,
+                cancelled: true,
+                ..Outcome::default()
+            },
+            1003,
+        );
+        assert_eq!(
+            l.take_waiting(),
+            Some(false),
+            "the reopen's passive read, not a Refresh"
+        );
+        assert_eq!(l.take_waiting(), None);
+        assert!(!l.start(1004, false, (true, true), 0).unwrap().manual);
+    }
+
+    #[test]
+    fn new_settings_void_the_running_job_even_through_off_and_on_and_group_changes() {
+        let mut l = Limits::default();
+        let job = l.start(1000, false, (true, true), 0).unwrap();
+        assert!(!l.configure((true, true), 0), "nothing changed");
+        assert!(
+            l.configure((true, false), 0),
+            "Antigravity off: the host cancels the run"
+        );
+        assert!(l.configure((true, true), 0), "and on again");
+        assert!(
+            l.start(1001, false, (true, true), 0).is_none(),
+            "one worker at a time"
+        );
+        answer(
+            &mut l,
+            job.id,
+            true,
+            [Some(Ok(ok(1000))), Some(Ok(ok(1000))), Some(Ok(ok(1000)))],
+            1002,
+        );
+        assert_eq!(l.rows[..2], [None, None], "the old publications are void");
+        assert_eq!(l.rows[2], Some(Err(ASK_AGY)));
+        assert!(l.busy.is_some() && l.take_waiting().is_none());
+        answer(&mut l, job.id, false, [None, None, None], 1003);
+        assert_eq!(
+            l.take_waiting(),
+            Some(false),
+            "a fresh read under the new settings"
+        );
+        let next = l.start(1004, false, (true, true), 0).unwrap();
+        // A group change voids it too, even when the permissions come back unchanged.
+        assert!(l.configure((true, true), 1));
+        answer(
+            &mut l,
+            next.id,
+            true,
+            [Some(Ok(ok(1004))), None, None],
+            1005,
+        );
+        assert_eq!(l.rows[0], None);
+        answer(&mut l, next.id, false, [None, None, None], 1006);
+        let last = l.start(1007, false, (true, true), 1).unwrap();
+        answer(
+            &mut l,
+            last.id,
+            false,
+            [Some(Ok(ok(1007))), None, None],
+            1007,
+        );
+        assert_eq!(
+            l.rows[0],
+            Some(Ok(ok(1007))),
+            "a job started under the new settings counts"
+        );
+    }
+
+    #[test]
+    fn codex_is_due_by_its_reading_age_and_a_failed_attempt_backs_off() {
+        let mut l = Limits::default();
+        let read = |l: &mut Limits, now: i64, codex: Option<Reading>| {
+            let job = l.start(now, false, (true, true), 0).unwrap();
+            answer(l, job.id, false, [None, codex, None], now);
+            job.due[1]
+        };
+        assert!(
+            read(&mut l, 1000, Some(Ok(ok(160)))),
+            "the first read; the log was 14 minutes old"
+        );
+        assert!(!read(&mut l, 1030, None), "14.5 minutes old is still fresh");
+        assert!(
+            read(&mut l, 1100, Some(Err(NO_CODEX))),
+            "16 minutes old is due though it was fetched 100 s ago"
+        );
+        assert!(l.failed[1] && l.rows[1] == Some(Ok(ok(160))));
+        assert!(!read(&mut l, 1200, None), "a failed attempt backs off");
+        assert!(!read(&mut l, 1100 + STALE_SECS, None));
+        let later = 1100 + STALE_SECS + 1;
+        assert!(
+            read(&mut l, later, Some(Ok(ok(later)))),
+            "the backoff is over"
+        );
+        assert!(!read(&mut l, later + 60, None), "fresh again");
     }
 
     #[test]

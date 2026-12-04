@@ -51,13 +51,7 @@ impl Desktop {
     }
 
     fn say_screen_text(&mut self, text: String) {
-        if self
-            .power
-            .announce(text, Instant::now(), ocr::HOLD, power::Extra::None)
-        {
-            self.open_notches();
-            self.request_notches(Repaint::Full, |_| true);
-        }
+        self.pill_with(Some(text), ocr::HOLD, power::Extra::Peek(power::Mark::Info));
     }
 
     /// The picker's own mouse messages; true when one was.

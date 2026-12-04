@@ -65,7 +65,7 @@ pub fn controls(view: Option<&View>) -> &'static [Ctl] {
 /// Longest countdown; also rejects a corrupt or clock-skewed stored expiry.
 pub const MAX_SECONDS: u64 = 24 * 60 * 60;
 /// How long a completion keeps the notch open before it closes by itself.
-pub const ALERT: Duration = Duration::from_secs(10);
+const ALERT: Duration = Duration::from_secs(10);
 /// Wall-versus-monotonic drift up to this is rounding or wake jitter, not a clock change.
 const CLOCK_SLACK: u64 = 2;
 

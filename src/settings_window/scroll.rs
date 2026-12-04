@@ -79,7 +79,7 @@ impl Bar {
     }
 
     /// The position for a thumb whose top is `top` pixels below the track's top (the drag's inverse of `thumb`).
-    pub fn scroll_for(&self, top: i32) -> i32 {
+    fn scroll_for(&self, top: i32) -> i32 {
         let travel = self.length() - self.thumb().1;
         if travel <= 0 {
             return 0;
@@ -94,7 +94,7 @@ impl Bar {
     }
 
     /// The thumb as drawn: a capsule centred in the track.
-    pub fn thumb_rect(&self) -> RECT {
+    fn thumb_rect(&self) -> RECT {
         let (top, length) = self.thumb();
         let inset = ((self.track.right - self.track.left - self.width) / 2).max(0);
         RECT {
@@ -107,7 +107,7 @@ impl Bar {
 }
 
 /// How far one wheel notch (120 units) scrolls, in pixels: Windows' lines per notch, or a page when it says so.
-pub(super) fn notch_px(lines: u32, scale: f64, view: i32) -> i32 {
+fn notch_px(lines: u32, scale: f64, view: i32) -> i32 {
     if lines == u32::MAX {
         return page_px(view, scale);
     }
@@ -116,7 +116,7 @@ pub(super) fn notch_px(lines: u32, scale: f64, view: i32) -> i32 {
 }
 
 /// A page: the view less two lines (never under one).
-pub(super) fn page_px(view: i32, scale: f64) -> i32 {
+fn page_px(view: i32, scale: f64) -> i32 {
     let line = (LINE as f64 * scale).round() as i32;
     (view - 2 * line).max(line)
 }
@@ -124,13 +124,7 @@ pub(super) fn page_px(view: i32, scale: f64) -> i32 {
 /// Where a wheel turn of `delta` units (positive is up) takes the page from `offset`, carrying `remainder` (in
 /// 120ths of a pixel) so fine touchpad deltas never vanish. A turn the other way drops what was carried, and
 /// clamping at either end drops the leftover, so the first turn back moves at once.
-pub(super) fn wheel_step(
-    offset: i32,
-    delta: i32,
-    notch: i32,
-    max: i32,
-    remainder: i32,
-) -> (i32, i32) {
+fn wheel_step(offset: i32, delta: i32, notch: i32, max: i32, remainder: i32) -> (i32, i32) {
     let moving = -delta;
     let carry = if remainder != 0 && (remainder > 0) != (moving > 0) {
         0

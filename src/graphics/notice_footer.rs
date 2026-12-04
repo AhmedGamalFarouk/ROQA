@@ -73,77 +73,103 @@ pub(super) fn draw(
             Ok(())
         };
         let ink = |alpha| with_alpha(p.ink, p.ink_alpha(alpha));
-        fill(plate, footer.plate_radius(), with_alpha(p.ink, 0.075))?;
-        let middle = (plate.top + plate.bottom) / 2.0;
-        let glyph = if scene.extra == Extra::Bell {
-            Glyph::Bell
-        } else {
-            Glyph::Clock
-        };
-        if scene.extra != Extra::Peek {
+        if !footer.compact {
+            fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
+        }
+        if let Some(glyph) = mark_glyph(scene.extra.mark()) {
+            let disc = rect(footer.disc());
+            fill(
+                disc,
+                (disc.right - disc.left) / 2.0,
+                with_alpha(p.ink, HOVER),
+            )?;
+            let size = 16.0 * scale;
             glyphs::draw(
                 context,
-                pixel_square(plate.left + 9.0 * scale, middle - 9.0 * scale, 18.0 * scale),
+                pixel_square(
+                    (disc.left + disc.right) / 2.0 - size / 2.0,
+                    (disc.top + disc.bottom) / 2.0 - size / 2.0,
+                    size,
+                ),
                 glyph,
-                ink(0.82),
+                ink(STRONG),
             )?;
+        } else {
+            // No disc: the line starts where it would.
+            copy.left = plate.left + 16.0 * scale;
         }
         let font = Font {
             family: TEXT_FONT,
-            size: 12.0 * scale,
-            weight: DWRITE_FONT_WEIGHT_NORMAL,
+            size: 13.0 * scale,
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
-        if scene.extra == Extra::Peek {
-            // No icon slot: the line starts where the icon would, centred in the row.
-            copy.left = plate.left + 16.0 * scale;
-            return if copy.right > copy.left {
-                draw_text(context, text, &font, copy, ink(1.0))
-            } else {
-                Ok(())
-            };
-        }
-        if scene.extra == Extra::Bell {
-            if copy.right <= copy.left {
-                return Ok(());
-            }
-            return bell_text(context, text, font, copy, scale, footer.compact, ink(1.0));
-        }
-        if scene.extra == Extra::Snoozed {
-            return if copy.right > copy.left {
-                draw_text(context, text, &font, copy, ink(1.0))
-            } else {
-                Ok(())
-            };
-        }
-        let button = rect(footer.button);
-        copy.right = body.left + footer.label_right() as f32;
-        let heading = Font {
-            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            ..font
+        let progress = match scene.extra {
+            Extra::Progress(percent) => Some(percent),
+            _ => None,
         };
-        let title = if text.is_empty() {
-            copy
-        } else {
-            D2D_RECT_F {
-                bottom: middle,
-                ..copy
-            }
-        };
+        let (title, subtitle) = split_copy(text, scene.extra == Extra::Bell);
         if copy.right > copy.left {
-            draw_text(context, "Reminder", &heading, title, ink(1.0))?;
-            if !text.is_empty() {
-                draw_text(
+            if scene.extra == Extra::Bell && subtitle.is_none() && title.chars().count() > WRAP_AT {
+                let wrapped = Font {
+                    weight: DWRITE_FONT_WEIGHT_NORMAL,
+                    ..font
+                };
+                bell_text(
                     context,
                     text,
-                    &font,
-                    D2D_RECT_F {
-                        top: middle,
-                        ..copy
-                    },
-                    ink(0.82),
+                    wrapped,
+                    copy,
+                    scale,
+                    footer.compact,
+                    ink(1.0),
                 )?;
+            } else if subtitle.is_some() || progress.is_some() {
+                let top = plate.top + (plate.bottom - plate.top - 32.0 * scale) / 2.0;
+                let line = |top| D2D_RECT_F {
+                    top,
+                    bottom: top + 16.0 * scale,
+                    ..copy
+                };
+                draw_text(context, title, &font, line(top), ink(1.0))?;
+                if let Some(percent) = progress {
+                    // A quiet track with the accent fill: the one progress fill, in the subtitle's slot.
+                    let mid = top + 24.0 * scale;
+                    let track = D2D_RECT_F {
+                        top: mid - 2.0 * scale,
+                        bottom: mid + 2.0 * scale,
+                        ..copy
+                    };
+                    let fraction = f32::from(percent.min(100)) / 100.0;
+                    let radius = 2.0 * scale;
+                    fill(track, radius, ink(SELECTED))?;
+                    return fill(
+                        D2D_RECT_F {
+                            right: track.left + (track.right - track.left) * fraction,
+                            ..track
+                        },
+                        radius,
+                        with_alpha(p.accent, 1.0),
+                    );
+                }
+                let Some(subtitle) = subtitle else {
+                    return Ok(());
+                };
+                let small = Font {
+                    size: 12.0 * scale,
+                    weight: DWRITE_FONT_WEIGHT_NORMAL,
+                    ..font
+                };
+                draw_text(
+                    context,
+                    subtitle,
+                    &small,
+                    line(top + 16.0 * scale),
+                    ink(SECONDARY),
+                )?;
+            } else {
+                draw_text(context, title, &font, copy, ink(1.0))?;
             }
         }
         let neutral = !footer.compact
@@ -152,20 +178,50 @@ pub(super) fn draw(
                 Tab::Timer => scene.timer.is_some_and(|timer| !timer.done),
                 _ => false,
             };
-        let (back, front) = if neutral {
-            (with_alpha(p.ink, 0.15), ink(1.0))
+        let action = Font {
+            size: 12.0 * scale,
+            align: DWRITE_TEXT_ALIGNMENT_CENTER,
+            ..font
+        };
+        let quiet = (with_alpha(p.ink, SELECTED), ink(1.0), p.ink);
+        let labels = match scene.extra {
+            Extra::Snooze => ("Snooze", "Done"),
+            Extra::Water => ("Later", "Drank"),
+            Extra::Eject(_) => ("", "Eject"),
+            _ => return Ok(()),
+        };
+        let primary = if neutral {
+            quiet
         } else {
             (
                 with_alpha(p.accent, 1.0),
                 with_alpha(p.ink_on_accent(), 1.0),
+                p.ink_on_accent(),
             )
         };
-        fill(button, (button.bottom - button.top) / 2.0, back)?;
-        let action = Font {
-            align: DWRITE_TEXT_ALIGNMENT_CENTER,
-            ..heading
+        let button = |slot: Option<Bounds>, label, (back, front, wash), hovered| -> Result<()> {
+            let Some(slot) = slot.map(rect) else {
+                return Ok(());
+            };
+            let radius = (slot.bottom - slot.top) / 2.0;
+            fill(slot, radius, back)?;
+            if hovered {
+                fill(slot, radius, with_alpha(wash, HOVER))?;
+            }
+            draw_text(context, label, &action, slot, front)
         };
-        draw_text(context, "Snooze 10 min", &action, button, front)
+        button(
+            footer.quiet,
+            labels.0,
+            quiet,
+            footer.hover == Some(layout::Part::Quiet),
+        )?;
+        button(
+            footer.button,
+            labels.1,
+            primary,
+            footer.hover == Some(layout::Part::Primary),
+        )
     })();
     // SAFETY: balances the layer above and releases the owned geometry once it is no longer in use.
     unsafe {
@@ -194,4 +250,79 @@ fn bell_text(
     }
     let top = (rect.top + rect.bottom) / 2.0 - step;
     draw_layout(context, &layout, D2D_RECT_F { top, ..rect }, ink)
+}
+
+fn mark_glyph(mark: Mark) -> Option<Glyph> {
+    Some(match mark {
+        Mark::None => return None,
+        Mark::Bell => Glyph::Bell,
+        Mark::Clock => Glyph::Clock,
+        Mark::Glass => Glyph::Glass,
+        Mark::Prayer => Glyph::Prayer,
+        Mark::Timer => Glyph::Timer,
+        Mark::Battery => Glyph::Battery,
+        Mark::Charging => Glyph::Charging,
+        Mark::Speaker => Glyph::Speaker,
+        Mark::Muted => Glyph::Muted,
+        Mark::Drive => Glyph::Drive,
+        Mark::Keys => Glyph::Keys,
+        Mark::Rain => Glyph::Rain,
+        Mark::Info | Mark::Notice => Glyph::Info,
+    })
+}
+
+/// Longer than this with no title and subtitle split, a bell line wraps over two lines instead.
+const WRAP_AT: usize = 30;
+
+/// Splits a notice line into a title and a subtitle (`"Title\nSubtitle"`, a Bell's `"App: text"`, or the first
+/// sentence); a trailing full stop is dropped from both.
+fn split_copy(text: &str, bell: bool) -> (&str, Option<&str>) {
+    let (title, subtitle) = if let Some(at) = text.find('\n') {
+        (&text[..at], Some(&text[at + 1..]))
+    } else if bell
+        && let Some(at) = text
+            .find(": ")
+            .filter(|&at| text[..at].chars().count() <= 24)
+    {
+        (&text[..at], Some(&text[at + 2..]))
+    } else if let Some(at) = text.find(". ") {
+        (&text[..at], Some(&text[at + 2..]))
+    } else {
+        (text, None)
+    };
+    fn trim(line: &str) -> &str {
+        line.strip_suffix('.').unwrap_or(line)
+    }
+    (
+        trim(title),
+        subtitle.map(trim).filter(|line| !line.is_empty()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_copy;
+
+    #[test]
+    fn copy_splits_at_a_newline_a_bell_colon_or_the_first_sentence() {
+        assert_eq!(
+            split_copy("Time for water\nOne of eight", false),
+            ("Time for water", Some("One of eight"))
+        );
+        assert_eq!(
+            split_copy("Mail: Alice, lunch at noon?", true),
+            ("Mail", Some("Alice, lunch at noon?"))
+        );
+        assert_eq!(split_copy("Mail: Alice", false), ("Mail: Alice", None));
+        assert_eq!(
+            split_copy("Couldn't read settings. Changes won't save.", false),
+            ("Couldn't read settings", Some("Changes won't save"))
+        );
+        assert_eq!(
+            split_copy("Snoozed for 10 min.", false),
+            ("Snoozed for 10 min", None)
+        );
+        let long = format!("{}: text", "x".repeat(25));
+        assert_eq!(split_copy(&long, true), (long.as_str(), None));
+    }
 }

@@ -8,7 +8,7 @@ use crate::{
     graphics::{Glyph, batch_gdi},
     layout::Bounds,
     native_window::NativeWindow,
-    theme::{Palette, Rgb},
+    theme::{Palette, Rgba},
     window_model::{WindowKey, WindowModel},
 };
 use windows::{
@@ -37,12 +37,16 @@ struct Layout {
 
 impl Layout {
     fn strip(at: Placement, count: usize) -> Option<Self> {
-        if !(2..=3).contains(&count) {
+        if !(1..=3).contains(&count) {
             return None;
         }
         let px = |dip| dock::px(dip, at.dpi);
-        let width = count as i32 * (px(176) + px(8)) + px(8);
-        let height = px(136) + 2 * px(8);
+        let width = if count == 1 {
+            px(272)
+        } else {
+            count as i32 * (px(176) + px(8)) + px(8)
+        };
+        let height = px(if count == 1 { 196 } else { 152 });
         let above = at.dock.y - px(8);
         if width > at.work.width || above - height < at.work.y || above > at.work.y + at.work.height
         {
@@ -102,12 +106,12 @@ impl Layout {
     fn tile(self, slot: usize) -> Bounds {
         let pad = self.px(8);
         if self.strip {
-            let width = self.px(176);
+            let width = self.px(if self.rows == 1 { 256 } else { 176 });
             return Bounds {
                 x: pad + slot as i32 * (width + pad),
                 y: pad,
                 width,
-                height: self.px(136),
+                height: self.px(if self.rows == 1 { 180 } else { 136 }),
             };
         }
         let rail = if !self.overflow {
@@ -205,11 +209,14 @@ fn inside_circle(bounds: Bounds, point: POINT) -> bool {
     dx * dx + dy * dy <= side * side
 }
 
-fn tint(body: Rgb, ink: Rgb, percent: u16) -> u32 {
-    let mix = |base: u8, top: u8| {
-        ((u16::from(base) * (100 - percent) + u16::from(top) * percent) / 100) as u8
-    };
-    color((mix(body.0, ink.0), mix(body.1, ink.1), mix(body.2, ink.2)))
+fn hover(tile: Rgba, ink: crate::theme::Rgb) -> Rgba {
+    let mix = |base: u8, top: u8| ((u16::from(base) * 88 + u16::from(top) * 12 + 50) / 100) as u8;
+    Rgba(
+        mix(tile.0, ink.0),
+        mix(tile.1, ink.1),
+        mix(tile.2, ink.2),
+        (tile.3 + 0.08).min(1.0),
+    )
 }
 
 fn inset(bounds: Bounds, by: i32) -> Bounds {
@@ -271,6 +278,8 @@ pub(super) struct Panel {
     offset: usize,
     hovered: Option<Hit>,
     pressed: Option<(HWND, Hit)>,
+    /// Why the last activation did not switch (`dock::action_failure`); the host says it, then clears it.
+    pub(super) failure: Option<&'static str>,
     wheel: i32,
 }
 
@@ -295,7 +304,7 @@ impl Panel {
                     let image = Thumbnail::create(window.0, target)?;
                     let tile = layout.tile(slot);
                     let well = Bounds {
-                        height: layout.px(106),
+                        height: layout.px(if layout.rows == 1 { 150 } else { 106 }),
                         ..tile
                     };
                     let bounds = within(inset(well, layout.px(8)), image.size()?)
@@ -343,6 +352,7 @@ impl Panel {
             offset: 0,
             hovered: None,
             pressed: None,
+            failure: None,
             wheel: 0,
         };
         panel.repaint()?;
@@ -500,7 +510,8 @@ impl Panel {
                 if matched {
                     match hit {
                         Some(Hit::Activate(key)) => {
-                            return dock::perform(dock::Action::Activate(key));
+                            self.failure = dock::action_failure(dock::Action::Activate(key));
+                            return self.failure.is_none();
                         }
                         Some(Hit::Close(key)) => dock::close(&[key]),
                         Some(Hit::Scroll(down)) => self.scroll(if down { 1 } else { -1 }),
@@ -522,24 +533,25 @@ impl Panel {
 
     fn repaint(&self) -> Result<()> {
         let layout = self.layout;
-        let body = (
-            self.palette.body.0,
-            self.palette.body.1,
-            self.palette.body.2,
-        );
-        let tile = color((
-            self.palette.tile.0,
-            self.palette.tile.1,
-            self.palette.tile.2,
-        ));
+        let body = self.palette.body;
+        let tile = self.palette.tile;
         let ink = color(self.palette.ink);
-        let hover = tint(body, self.palette.ink, 14);
-        let disabled = tint(body, self.palette.ink, 36);
-        let body = color(body);
+        let hover = hover(tile, self.palette.ink);
+        let disabled = Rgba(
+            self.palette.ink.0,
+            self.palette.ink.1,
+            self.palette.ink.2,
+            0.36,
+        );
         let size = 12.0 * layout.dpi as f32 / 96.0;
         self.window.present(layout.bounds, |dc, panel| {
             batch_gdi(dc, panel, |draw| {
-                draw.round(panel, layout.px(20), body, body);
+                draw.surface(
+                    panel,
+                    layout.px(if layout.strip { 20 } else { 26 }),
+                    layout.px(1),
+                    &self.palette,
+                );
                 for (slot, entry) in self.entries[self.offset..][..layout.rows]
                     .iter()
                     .enumerate()
@@ -553,27 +565,34 @@ impl Panel {
                     } else {
                         tile
                     };
-                    draw.round(
+                    draw.round_rgba(
                         rect(cell),
                         layout.px(if layout.strip { 12 } else { 18 }),
                         fill,
-                        fill,
                     );
                     let mut title = rect(cell);
-                    title.left += layout.px(8);
+                    title.left += layout.px(if layout.strip { 8 } else { 14 });
                     title.right -= layout.px(8);
                     if layout.strip {
-                        title.top += layout.px(106);
+                        title.top += layout.px(if layout.rows == 1 { 150 } else { 106 });
                     } else {
                         let close = layout.close(cell);
                         title.right = close.x - layout.px(4);
                         let active = self.hovered == Some(Hit::Close(entry.key));
                         let (fill, glyph) = if active {
-                            (ink, color(self.palette.on_ink))
+                            (
+                                Rgba(
+                                    self.palette.ink.0,
+                                    self.palette.ink.1,
+                                    self.palette.ink.2,
+                                    1.0,
+                                ),
+                                color(self.palette.on_ink),
+                            )
                         } else {
                             (body, ink)
                         };
-                        draw.round(rect(close), close.width / 2, fill, fill);
+                        draw.round_rgba(rect(close), close.width / 2, fill);
                         draw.glyph(
                             rect(inset(close, (close.width - close.width * 20 / 32) / 2)),
                             Glyph::Close,
@@ -590,10 +609,19 @@ impl Panel {
                         } else {
                             tile
                         };
-                        let glyph = if self.can_scroll(down) { ink } else { disabled };
-                        draw.round(rect(control), control.width / 2, fill, fill);
+                        let glyph = if self.can_scroll(down) {
+                            Rgba(
+                                self.palette.ink.0,
+                                self.palette.ink.1,
+                                self.palette.ink.2,
+                                1.0,
+                            )
+                        } else {
+                            disabled
+                        };
+                        draw.round_rgba(rect(control), control.width / 2, fill);
                         let label = inset(control, layout.px(10));
-                        draw.title(rect(label), if down { "⌄" } else { "⌃" }, size, glyph);
+                        draw.title_rgba(rect(label), if down { "⌄" } else { "⌃" }, size, glyph);
                     }
                 }
             })
@@ -629,6 +657,67 @@ mod tests {
         POINT {
             x: bounds.x + bounds.width / 2,
             y: bounds.y + bounds.height / 2,
+        }
+    }
+
+    #[test]
+    fn hero_keeps_its_geometry_and_falls_back_to_a_capsule_when_short() {
+        for dpi in [96, 144] {
+            let at = placement(dpi);
+            let hero = Layout::strip(at, 1).unwrap();
+            let px = |dip| dock::px(dip, dpi);
+            assert_eq!((hero.bounds.width, hero.bounds.height), (px(272), px(196)));
+            let tile = hero.tile(0);
+            assert_eq!(
+                (tile.x, tile.y, tile.width, tile.height),
+                (px(8), px(8), px(256), px(180))
+            );
+            let well = Bounds {
+                height: px(150),
+                ..tile
+            };
+            let image = within(inset(well, px(8)), (1920, 1080)).unwrap();
+            assert_eq!(
+                (image.width, image.height),
+                if dpi == 96 { (238, 134) } else { (357, 201) }
+            );
+            let close = hero.close(tile);
+            assert_eq!(
+                (close.x + close.width, close.y),
+                (tile.x + tile.width - px(4), tile.y + px(4))
+            );
+            assert_eq!(hero.bounds.y + hero.bounds.height, at.dock.y - px(8));
+            let short = Placement {
+                dock: Bounds {
+                    y: at.work.y + px(100),
+                    ..at.dock
+                },
+                ..at
+            };
+            assert!(Layout::strip(short, 1).is_none());
+            let list = Layout::list(short, 1).unwrap();
+            assert_eq!((list.bounds.width, list.bounds.height), (px(288), px(52)));
+        }
+    }
+
+    #[test]
+    fn hover_uses_each_themes_tile_rgb_and_alpha() {
+        use crate::theme::Theme;
+        let expected = [
+            (Theme::Classic, Rgba(82, 82, 87, 1.0)),
+            (Theme::Light, Rgba(177, 180, 187, 1.0)),
+            (Theme::Midnight, Rgba(63, 73, 105, 1.0)),
+            (Theme::Frosted, Rgba(255, 255, 255, 0.24)),
+            (Theme::Liquid, Rgba(255, 255, 255, 0.24)),
+        ];
+        for (theme, expected) in expected {
+            let palette = theme.palette();
+            let actual = hover(palette.tile, palette.ink);
+            assert_eq!(
+                (actual.0, actual.1, actual.2),
+                (expected.0, expected.1, expected.2)
+            );
+            assert!((actual.3 - expected.3).abs() < 0.00001);
         }
     }
 

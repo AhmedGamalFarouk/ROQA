@@ -379,7 +379,7 @@ fn palette(settings: &Settings) -> Pal {
             tokens.ink.0,
             tokens.ink.1,
             tokens.ink.2,
-            0.08,
+            crate::theme::RAISED,
         )),
         line: tile,
         field: tile,

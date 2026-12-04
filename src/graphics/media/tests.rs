@@ -272,10 +272,10 @@ fn expanded_panel_places_cover_title_artist_and_clock_above_the_reserved_rows() 
     assert_eq!(
         lines(&plan),
         [
-            ("9:50 pm", rect(136.0, 7.0, 384.0, 31.0), 12.0, 0.60),
+            ("9:50 pm", rect(136.0, 7.0, 384.0, 31.0), 12.0, SECONDARY),
             ("Song", rect(148.0, 18.0, title_end, 42.0), 15.0, 1.0),
             // The artist lane ends before the visualizer slot.
-            ("Artist", rect(148.0, 40.0, 344.0, 60.0), 12.0, 0.60),
+            ("Artist", rect(148.0, 40.0, 344.0, 60.0), 12.0, SECONDARY),
         ]
     );
     assert_eq!(plan.lines[0].font.weight, DWRITE_FONT_WEIGHT_NORMAL);
@@ -388,8 +388,8 @@ fn the_panel_draws_elapsed_bar_and_total_between_the_text_and_the_controls() {
     assert_eq!(
         lines(&panel)[3..],
         [
-            ("1:23", rect(148.0, 63.0, 184.0, 79.0), 11.0, 0.60),
-            ("-3:33", rect(348.0, 63.0, 384.0, 79.0), 11.0, 0.60),
+            ("1:23", rect(148.0, 63.0, 184.0, 79.0), CAPTION, SECONDARY),
+            ("-3:33", rect(348.0, 63.0, 384.0, 79.0), CAPTION, SECONDARY),
         ]
     );
     let total = &panel.lines[4].font;
@@ -458,7 +458,7 @@ fn the_travelling_elapsed_label_never_paints_through_a_visible_artist() {
         assert!(
             open.lines
                 .iter()
-                .any(|l| l.text == artist && l.alpha == 0.60)
+                .any(|l| l.text == artist && l.alpha == SECONDARY)
         );
     }
 }

@@ -104,7 +104,7 @@ pub(super) fn date_row(
 ) -> Result<()> {
     let font = Font {
         family: TEXT_FONT,
-        size: 12.0 * scale,
+        size: BODY * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,

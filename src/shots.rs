@@ -14,7 +14,7 @@ use std::{
 /// Shots the pill keeps; a fourth drops the oldest (Windows still has it).
 pub const MAX: usize = 3;
 /// How long the pill holds once it shows, and again after the pointer leaves it.
-pub const HOLD: Duration = Duration::from_secs(8);
+const HOLD: Duration = Duration::from_secs(8);
 /// The thumbnail's pixels: the 64 x 36 DIP slot at up to 300 % scale.
 pub const THUMB: (u32, u32) = (192, 108);
 

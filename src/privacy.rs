@@ -21,7 +21,7 @@ use windows::{
 };
 
 /// The consent store's own values: started and not yet stopped.
-pub fn in_use(start: u64, stop: u64) -> bool {
+fn in_use(start: u64, stop: u64) -> bool {
     start != 0 && stop == 0
 }
 

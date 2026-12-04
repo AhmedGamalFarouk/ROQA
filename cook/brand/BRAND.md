@@ -15,7 +15,7 @@ tile         radius = parent radius - inset   (panel 40, inset 26 -> 14)
 min radius   3    never a sharp corner, never a 1 px hairline box: separate with fill (n3 on n0) not outline
 outline      only the shelf drop zone (dashed, r14)
 ```
-Notch silhouette: concave top flares (as now), bottom radius 40 open, 15 collapsed. Collapsed pill 150 x 30, open panel 420 x 140 (wider only for split states, e.g. 520).
+Notch silhouette: concave top flares (as now), bottom radius 40 open, 15 collapsed. Collapsed pill 150 x 30, open panel 360 x 128 (wider only for split states, e.g. 520).
 Eye capsule: 9.5 x 18 DIP (existing `eyes.rs` BASE), centre gap 25 (existing GAP), ratio 1 : 1.9, radius = w/2.
 
 ## 3. Colour
@@ -38,6 +38,7 @@ n3 #26262A  raised tile               n8 #ECEEF2  Light body
 n4 #3A3A40  tab selected / track (Classic tile 58,58,64)   n9 #FFFFFF  ink on dark
 ink-on-light #14161A
 ```
+Tone ladder (ink laid over the body, the same in every theme; `src/theme.rs`): raised 0.08 (tiles, cards, Settings groups), hover 0.12, selected 0.18, accent wash 0.22. Text ink tiers: primary 1.0, secondary 0.62, tertiary 0.42, disabled 0.30; body text may sit at 0.85 so the current item can be 1.0. Depth is fill, never outline. A value kept off the ladder carries an `off-ladder` comment saying why.
 Accent usage rule (all must hold): eyes at rest; the single primary action per screen (Start); progress fill; selected indicator dot/segment; today marker; sun in the prayer arc. Never gradients, never glow except the prayer sun, never accent text smaller than 12 px on n0/n2 without checking 4.5:1.
 State colours (not accent): error `#FF7A7A`-family is NOT used; errors are copy + n9 ink on n3 tile with the warning glyph.
 
@@ -74,6 +75,7 @@ One style: 20 px grid, stroke 1.75 DIP, `round` caps and joins, corner radius 3 
 ## 7. Typography
 No font files (size ratchet): Segoe UI Variable. Display (time, titles): Segoe UI Variable Display 600. Text: Segoe UI Variable Text 400/500. Numerals tabular everywhere a number can tick. Sentence case. No uppercase labels (replace the "THIS WEEK" / "BATTERY" tile labels).
 Scale (DIP/weight): time 28/600 (timer 30/600), title 15/600, body 12/400, caption 10.5/500, collapsed clock 13/600. Line height 1.25. Letter spacing 0 (display 28+: -0.01 em).
+Heroes that fit fixed tiles: 22, 24, 34 (named in `src/graphics.rs`). No size outside this ladder; 11 and 11.5 are caption 10.5, 14 is label 13.
 Fallback chain: Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI.
 
 ## 8. Voice

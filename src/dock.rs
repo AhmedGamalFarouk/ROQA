@@ -292,7 +292,7 @@ pub enum Button {
     Tray,
     /// Connected wireless-device battery reports. Always present; no stored setting.
     Battery,
-    /// AI plan limits: hover shows them, a click refreshes. Shown by the Limits switch; no button key.
+    /// AI plan limits: hover or a click shows them, the Refresh row reads. Shown by the Limits switch; no button key.
     Limits,
     /// Today's moon phase; hover or a click shows the moon's popup. Shown by "Moon on the dock"; no button key.
     Moon,
@@ -557,9 +557,6 @@ pub fn system_rtl() -> bool {
     read > 0 && layout[0] == 1
 }
 
-/// How long the dock takes to slide up (or down) at its bottom edge.
-pub const SLIDE_TIME: std::time::Duration = std::time::Duration::from_millis(180);
-
 /// Pixels the dock content is pushed below its window at slide `progress` (0 hidden, 1 settled): the
 /// whole `height` at 0 and nothing at 1. Only the window's rows from here down are visible and hit.
 pub fn slide_offset(progress: f32, height: i32) -> i32 {
@@ -810,6 +807,89 @@ pub fn drop_index(
     Some(slot.clamp(0, last as i32) as usize)
 }
 
+/// Whether a drag released at `(x, y)` is inside the app lane: between the lead and tail buttons and within the
+/// bar's height. Outside it the drag cancels (a captured pointer reports places far off the bar).
+pub fn in_lane(
+    buttons: Buttons,
+    (x_px, y_px): (i32, i32),
+    (width_px, height_px): (i32, i32),
+    dpi: u32,
+) -> bool {
+    let x_px = ltr_x(buttons, x_px, width_px);
+    (lead_px(buttons, dpi)..width_px - tail_px(buttons, dpi)).contains(&x_px)
+        && in_bar((x_px, y_px), (width_px, height_px))
+}
+
+/// Whether a window point is inside the bar in both axes (a captured release reports places far off it).
+pub fn in_bar((x_px, y_px): (i32, i32), (width_px, height_px): (i32, i32)) -> bool {
+    (0..width_px).contains(&x_px) && (0..height_px).contains(&y_px)
+}
+
+/// What releasing a dragged item over a slot does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DropKind {
+    /// Moves it to the slot (a running app that is not pinned pins there).
+    Reorder(usize),
+    /// Joins the slot's folder: the only drop that lights the folder cue.
+    Group(usize),
+    /// A group the pin limit refuses: no cue, a notice, no write.
+    Full,
+    /// A middle drop that cannot succeed (no usable pin, already together): no cue, no write.
+    Refused,
+}
+
+/// Classifies a drop of item `from` once, for the hover cue and the release alike, so the cue never promises a
+/// group the release will not make. Only a plain app dropped on another slot's middle groups (a folder reorders).
+pub fn classify_drop(
+    drop: Option<(usize, bool)>,
+    from: usize,
+    items: &[DockItem],
+    pins: &Pins,
+) -> Option<DropKind> {
+    let (slot, middle) = drop?;
+    let (source, target) = (items.get(from)?, items.get(slot)?);
+    if !(middle && slot != from && source.members.is_empty()) {
+        return Some(DropKind::Reorder(slot));
+    }
+    let key = |item: &DockItem| pinned_as(item, pins).unwrap_or_else(|| item.identity.clone());
+    let (source, target) = (key(source), key(target));
+    Some(if pins.can_group(&source, &target) {
+        DropKind::Group(slot)
+    } else if pins.group_full(&source, &target) {
+        DropKind::Full
+    } else {
+        DropKind::Refused
+    })
+}
+
+/// A left press on a dock: its window, what it hit and, on an app slot, which app. A click needs its release on
+/// the same (`matches`).
+#[derive(PartialEq)]
+pub struct Press {
+    window: usize,
+    hit: Option<Hit>,
+    app: Option<Identity>,
+}
+impl Press {
+    pub fn new(window: usize, hit: Option<Hit>, items: &[DockItem]) -> Self {
+        let app = hit.and_then(Hit::slot).and_then(|slot| items.get(slot));
+        Self {
+            window,
+            hit,
+            app: app.map(|item| item.identity.clone()),
+        }
+    }
+    /// The dock window this press went down on.
+    pub fn window(&self) -> usize {
+        self.window
+    }
+    /// Whether a release on `window` over `hit` ends this press as a click: the same dock, button or app (a slot
+    /// that now holds another app is not it).
+    pub fn matches(&self, window: usize, hit: Option<Hit>, items: &[DockItem]) -> bool {
+        *self == Self::new(window, hit, items)
+    }
+}
+
 /// How far item `index` sits from its place, in slots (+1 toward the end), while item `from` is held and the gap
 /// is at `gap` (a slot position that eases between slots): items between the held one and the gap close up
 /// around it and the gap opens at its end.
@@ -847,15 +927,20 @@ pub fn open_action(item: &DockItem) -> Option<Action> {
         .or_else(|| pins::launch_target(&item.identity).map(Action::Launch))
 }
 
-/// Taskbar-like click: focus the group, cycle within an already focused group, minimize a lone focused window.
-/// A pinned item with no windows launches instead.
-pub fn action(item: &DockItem, foreground: Option<WindowKey>) -> Option<Action> {
+/// Taskbar-like click: focus the group (its `recent` window, the one its preview lists first), cycle within an
+/// already focused group, minimize a lone focused window. A pinned item with no windows launches instead.
+pub fn action(
+    item: &DockItem,
+    foreground: Option<WindowKey>,
+    recent: Option<WindowKey>,
+) -> Option<Action> {
     let Some(&first) = item.windows.first() else {
         return pins::launch_target(&item.identity).map(Action::Launch);
     };
     let Some(position) = foreground.and_then(|key| item.windows.iter().position(|w| *w == key))
     else {
-        return Some(Action::Activate(first));
+        let recent = recent.filter(|key| item.windows.contains(key));
+        return Some(Action::Activate(recent.unwrap_or(first)));
     };
     if item.windows.len() == 1 {
         Some(Action::Minimize(first))
@@ -1090,7 +1175,7 @@ pub fn perform(action: Action) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::motion::{SETTLE, Tween};
+    use crate::motion::{PAGE_TIME, SLIDE, Tween};
     use std::time::Instant;
 
     #[test]
@@ -1263,14 +1348,14 @@ mod tests {
         let mut slide = Tween::rest(0.0);
         let start = Instant::now();
         assert_eq!(super::slide_offset(slide.value(start), 64), 64);
-        slide.retarget(1.0, super::SLIDE_TIME, SETTLE);
+        slide.retarget(1.0, PAGE_TIME, SLIDE);
         // Past its end the tween sits exactly on 1 and reports no running frames, so nothing keeps ticking.
-        let end = Instant::now() + super::SLIDE_TIME * 2;
+        let end = Instant::now() + PAGE_TIME * 2;
         assert_eq!(slide.value(end), 1.0);
         assert!(!slide.running(end));
         assert_eq!(super::slide_offset(slide.value(end), 64), 0);
         // Leaving again starts from where it is, so an interruption never jumps.
-        slide.retarget(0.0, super::SLIDE_TIME, SETTLE);
+        slide.retarget(0.0, PAGE_TIME, SLIDE);
         assert!(slide.running(Instant::now()));
     }
 
@@ -1658,13 +1743,13 @@ mod tests {
         let model = WindowModel::default();
         let merged = items_with_pins(&model, &pins, false);
         assert_eq!(
-            action(&merged[0], None),
+            action(&merged[0], None, None),
             Some(Action::Launch(
                 "shell:AppsFolder\\Contoso.Mail_abc!App".into()
             ))
         );
         assert_eq!(
-            action(&merged[1], Some(key(1))),
+            action(&merged[1], Some(key(1)), None),
             Some(Action::Launch("c:\\tools\\edit.exe".into()))
         );
         assert!(!perform(Action::Launch("c:\\tools\\edit.exe".into()))); // S4 wires the launch
@@ -1733,19 +1818,36 @@ mod tests {
             recent: false,
         };
         assert_eq!(
-            action(&item(&[1, 2]), Some(key(8))),
-            Some(Action::Activate(key(1)))
-        );
-        assert_eq!(action(&item(&[1, 2]), None), Some(Action::Activate(key(1))));
-        assert_eq!(
-            action(&item(&[1, 2, 3]), Some(key(3))),
+            action(&item(&[1, 2]), Some(key(8)), None),
             Some(Action::Activate(key(1)))
         );
         assert_eq!(
-            action(&item(&[1]), Some(key(1))),
+            action(&item(&[1, 2]), None, None),
+            Some(Action::Activate(key(1)))
+        );
+        assert_eq!(
+            action(&item(&[1, 2, 3]), Some(key(3)), None),
+            Some(Action::Activate(key(1)))
+        );
+        assert_eq!(
+            action(&item(&[1]), Some(key(1)), None),
             Some(Action::Minimize(key(1)))
         );
-        assert_eq!(action(&item(&[]), None), None);
+        assert_eq!(action(&item(&[]), None, None), None);
+        // A background group comes forward on the window its preview lists first; a stranger is ignored, and a
+        // focused group still cycles.
+        assert_eq!(
+            action(&item(&[1, 2, 3]), None, Some(key(3))),
+            Some(Action::Activate(key(3)))
+        );
+        assert_eq!(
+            action(&item(&[1, 2, 3]), Some(key(8)), Some(key(9))),
+            Some(Action::Activate(key(1)))
+        );
+        assert_eq!(
+            action(&item(&[1, 2, 3]), Some(key(2)), Some(key(3))),
+            Some(Action::Activate(key(3)))
+        );
         // The wheel steps both ways and wraps; it never minimizes a lone window.
         let three = item(&[1, 2, 3]);
         assert_eq!(wheel_target(&three, Some(key(3)), true), Some(key(1)));
@@ -1809,6 +1911,132 @@ mod tests {
             drop_index(N, 12 + 84 * 2, width_px(N, 5, 144), 144, 5, 3),
             Some(2)
         );
+    }
+
+    #[test]
+    fn a_drag_released_off_the_app_lane_has_no_drop() {
+        // 96 dpi, no buttons but the pads: lane x 8..8 + 56 * 5, height 64.
+        let width = width_px(N, 5, 96);
+        let lane = |x, y| in_lane(N, (x, y), (width, 64), 96);
+        assert!(lane(8, 0) && lane(width - 9, 63));
+        // The empty room at either end of the lane is still the lane (it clamps to the first or last pin).
+        assert!(lane(20, 32) && lane(width - 20, 32));
+        // Above, below, left of or right of the bar: no drop.
+        assert!(!lane(100, -1) && !lane(100, 64) && !lane(100, 500));
+        assert!(!lane(7, 32) && !lane(width - 8, 32) && !lane(-300, 32) && !lane(10_000, 32));
+        // Over the lead or tail buttons is not the lane either.
+        let wide = Buttons::of([true; 7]);
+        let width = width_px(wide, 5, 96);
+        assert!(!in_lane(wide, (10, 32), (width, 64), 96));
+        assert!(in_lane(wide, (width / 2, 32), (width, 64), 96));
+        // A mirrored bar flips the columns.
+        let rtl = Buttons { rtl: true, ..wide };
+        assert!(in_lane(rtl, (width / 2, 32), (width, 64), 96));
+        assert!(!in_lane(rtl, (width - 11, 32), (width, 64), 96));
+        assert!(!in_lane(rtl, (10, 32), (width, 64), 96));
+    }
+
+    fn plain_item(id: &str) -> DockItem {
+        DockItem {
+            members: Vec::new(),
+            identity: Identity::Application(id.into()),
+            executable: None,
+            windows: Vec::new(),
+            active: false,
+            badge: Badge::None,
+            recent: false,
+        }
+    }
+
+    #[test]
+    fn only_a_plain_app_dropped_on_another_slots_middle_groups() {
+        let mut folder = plain_item("F");
+        folder.members = vec![plain_item("A"), plain_item("B")];
+        let items = [plain_item("X"), plain_item("Y"), folder];
+        let pins = pins_of(&[
+            Identity::Application("X".into()),
+            Identity::Application("Y".into()),
+            Identity::Application("F".into()),
+        ]);
+        let kind = |drop, from| classify_drop(drop, from, &items, &pins);
+        // Another slot's middle groups a plain app; its edge, its own slot, no drop and a stale index do not.
+        assert_eq!(kind(Some((1, true)), 0), Some(DropKind::Group(1)));
+        assert_eq!(kind(Some((1, false)), 0), Some(DropKind::Reorder(1)));
+        assert_eq!(kind(Some((0, true)), 0), Some(DropKind::Reorder(0)));
+        assert_eq!(kind(None, 0), None);
+        assert_eq!(kind(Some((1, true)), 9), None);
+        assert_eq!(kind(Some((9, true)), 0), None);
+        // A folder only reorders: its drag never lights or commits a group.
+        assert_eq!(kind(Some((1, true)), 2), Some(DropKind::Reorder(1)));
+        // A plain app may still drop on a folder tile (it joins that folder).
+        assert_eq!(kind(Some((2, true)), 0), Some(DropKind::Group(2)));
+    }
+
+    #[test]
+    fn the_folder_cue_and_the_release_share_one_eligibility() {
+        let items = [plain_item("X"), plain_item("Y"), plain_item("Z")];
+        let middle = Some((1, true));
+        // At the pin limit a new target cannot join: refused with the notice, never a cue.
+        let mut full = Pins::default();
+        for n in 0..crate::pins::MAX_PINS - 1 {
+            full.add(Identity::Application(format!("p{n}"))).unwrap();
+        }
+        full.add(Identity::Application("X".into())).unwrap();
+        assert_eq!(
+            classify_drop(middle, 0, &items, &full),
+            Some(DropKind::Full)
+        );
+        // A dock item with no usable pin identity is refused quietly.
+        let mut unusable = plain_item("U");
+        unusable.identity = Identity::Unavailable(5);
+        let pins = pins_of(&[Identity::Application("X".into())]);
+        let with_unusable = [plain_item("X"), unusable, plain_item("Z")];
+        assert_eq!(
+            classify_drop(middle, 0, &with_unusable, &pins),
+            Some(DropKind::Refused)
+        );
+        // Already together: refused quietly.
+        let mut together = pins_of(&[
+            Identity::Application("X".into()),
+            Identity::Application("Y".into()),
+        ]);
+        assert!(together.group(
+            &Identity::Application("X".into()),
+            &Identity::Application("Y".into())
+        ));
+        assert_eq!(
+            classify_drop(middle, 0, &items, &together),
+            Some(DropKind::Refused)
+        );
+    }
+
+    #[test]
+    fn a_release_must_be_inside_the_bar_in_both_axes() {
+        assert!(in_bar((0, 0), (100, 64)) && in_bar((99, 63), (100, 64)));
+        assert!(!in_bar((50, -1), (100, 64)) && !in_bar((50, 64), (100, 64)));
+        assert!(!in_bar((-1, 10), (100, 64)) && !in_bar((100, 10), (100, 64)));
+    }
+
+    #[test]
+    fn a_click_needs_its_release_on_the_same_dock_and_item() {
+        let item = plain_item;
+        let items = [item("A"), item("B")];
+        let slot = |n| Some(Hit::Slot(n));
+        let press = Press::new(7, slot(0), &items);
+        assert!(press.matches(7, slot(0), &items));
+        // Another cell, another dock, no hit at all, or no press-time hit.
+        assert!(!press.matches(7, slot(1), &items));
+        assert!(!press.matches(8, slot(0), &items));
+        assert!(!press.matches(7, None, &items));
+        assert!(!Press::new(7, None, &items).matches(7, slot(0), &items));
+        // The slot now holds another app (an item replaced between press and release).
+        assert!(!press.matches(7, slot(0), &[item("B"), item("A")]));
+        assert!(!press.matches(7, slot(0), &[]));
+        // A button matches itself only.
+        let button = Some(Hit::Button(Button::Start));
+        let press = Press::new(7, button, &items);
+        assert!(press.matches(7, button, &items));
+        assert!(!press.matches(7, Some(Hit::Button(Button::Search)), &items));
     }
 
     #[test]

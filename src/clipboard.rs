@@ -94,7 +94,7 @@ pub fn preview(text: &str) -> String {
 }
 
 /// Bytes a version 15-M code holds in byte mode: the card's largest code.
-pub const QR_MAX_BYTES: usize = 412;
+const QR_MAX_BYTES: usize = 412;
 
 /// Clipboard QR: the clip as module rows (`1` dark, `0` light, one line per row), byte mode, UTF-8 as stored,
 /// error correction M, versions 1 to 15. Err is the notice to show. A clip at `MAX_CHARS` may have been cut

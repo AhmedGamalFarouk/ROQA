@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 /// How long a notice keeps the notch open.
-pub const NOTICE: Duration = Duration::from_secs(4);
+const NOTICE: Duration = Duration::from_secs(4);
 
 /// A question ignores clicks for this long after it shows, so a click meant for something under it is not an answer.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -110,6 +110,29 @@ fn text(state: State, percent: u8) -> String {
     }
 }
 
+/// The glyph on a notice's round icon disc (`graphics/notice_footer.rs` maps it to a drawn glyph).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mark {
+    /// No disc: the line starts at the left.
+    #[default]
+    None,
+    Bell,
+    Clock,
+    Glass,
+    Prayer,
+    Timer,
+    Battery,
+    Charging,
+    Speaker,
+    Muted,
+    Drive,
+    Keys,
+    Rain,
+    Info,
+    /// A plain notice (`show_notice`): like a prayer it shows over a full-screen app.
+    Notice,
+}
+
 /// What the notice row carries besides its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Extra {
@@ -121,31 +144,63 @@ pub enum Extra {
     Progress(u8),
     /// A Snooze button (a due reminder).
     Snooze,
+    /// Later and Drank buttons (a water reminder).
+    Water,
     /// Plain confirmation shown in the same place as the reminder it replaces.
     Snoozed,
     /// Deny and Allow buttons for the permission question of this hook process.
     Ask(u32),
     /// A bell before the text: an app's notification or a script's line. Otherwise a plain notice.
     Bell,
-    /// A short plain line in the compact row, with no icon (Caps Lock, a device, rain); it never opens the panel.
-    Peek,
+    /// A short plain line in the compact row (Caps Lock, a device, rain) with its mark; it never opens the panel.
+    Peek(Mark),
 }
 
 impl Extra {
     pub fn footer(self) -> bool {
-        matches!(self, Self::Bell | Self::Snooze | Self::Snoozed | Self::Peek)
+        matches!(
+            self,
+            Self::Bell
+                | Self::Snooze
+                | Self::Water
+                | Self::Snoozed
+                | Self::Peek(_)
+                | Self::Eject(_)
+                | Self::Progress(_)
+        )
+    }
+
+    /// The glyph on the notice's icon disc.
+    pub fn mark(self) -> Mark {
+        match self {
+            Self::Bell => Mark::Bell,
+            Self::Snooze | Self::Snoozed => Mark::Clock,
+            Self::Water => Mark::Glass,
+            Self::Eject(_) => Mark::Drive,
+            Self::Peek(mark) => mark,
+            _ => Mark::None,
+        }
+    }
+
+    /// How many buttons the footer row carries: the quiet one and the primary one.
+    pub fn buttons(self) -> u8 {
+        match self {
+            Self::Snooze | Self::Water => 2,
+            Self::Eject(_) => 1,
+            _ => 0,
+        }
     }
 
     /// A footer row a click on it closes: no button of its own.
     pub fn row(self) -> bool {
-        matches!(self, Self::Bell | Self::Snoozed | Self::Peek)
+        matches!(self, Self::Bell | Self::Snoozed | Self::Peek(_))
     }
 
     /// No button or bar: the notice may wait in the queue and may be cut short or dismissed.
     fn plain(self) -> bool {
         matches!(
             self,
-            Extra::None | Extra::Bell | Extra::Snoozed | Extra::Peek
+            Extra::None | Extra::Bell | Extra::Snoozed | Extra::Peek(_)
         )
     }
 }
@@ -190,17 +245,22 @@ impl Power {
         if self.battery {
             self.clear();
         }
-        let shown = self.announce(text(state, percent), now, NOTICE, Extra::None);
+        let mark = if state == State::Charging {
+            Mark::Charging
+        } else {
+            Mark::Battery
+        };
+        let shown = self.announce(text(state, percent), now, NOTICE, Extra::Peek(mark));
         self.battery = shown;
         shown
     }
 
-    /// A question, an Eject or a Snooze waits for a click: nothing takes its row, and a click clears it first
+    /// A question, an Eject, a Snooze or a Water waits for a click: nothing takes its row, and a click clears it first
     /// (`clear`).
     fn guarded(&self) -> bool {
         matches!(
             self.extra(),
-            Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze
+            Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze | Extra::Water
         )
     }
 
@@ -228,7 +288,11 @@ impl Power {
             return false;
         }
         // A showing screenshot pill gives way only to a button row; a plain notice waits for it.
-        if self.shot.is_some() && !matches!(extra, Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze)
+        if self.shot.is_some()
+            && !matches!(
+                extra,
+                Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze | Extra::Water
+            )
         {
             return false;
         }
@@ -255,7 +319,7 @@ impl Power {
     /// a button row keeps the row it waits first in line.
     pub fn announce_prayer(&mut self, text: String, now: Instant, hold: Duration) -> bool {
         self.yield_shot();
-        self.offer(text, now, hold, Extra::None, true)
+        self.offer(text, now, hold, Extra::Peek(Mark::Prayer), true)
     }
 
     fn offer(
@@ -270,7 +334,12 @@ impl Power {
             let known = self.text() == Some(text.as_str()) || self.next.iter().any(|q| q.0 == text);
             if prayer {
                 self.next.insert(0, (text, hold, extra));
-            } else if extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known {
+            } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
+                // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
+                || (matches!(extra, Extra::Water | Extra::Eject(_))
+                    && self.extra() != extra
+                    && !self.waiting(extra))
+            {
                 self.next.push((text, hold, extra));
             }
             return false;
@@ -287,6 +356,27 @@ impl Power {
         self.since = Some(now);
         self.hold = hold;
         true
+    }
+
+    /// Whether a notice with this `extra` waits for the row.
+    pub fn waiting(&self, extra: Extra) -> bool {
+        self.next.iter().any(|queued| queued.2 == extra)
+    }
+
+    /// Drops the waiting notices with this `extra`: what they offer no longer holds (a removed drive, a met goal).
+    pub fn forget(&mut self, extra: Extra) {
+        self.next.retain(|queued| queued.2 != extra);
+    }
+
+    /// Rewords the showing notice in place, keeping its start and end; true when the words changed.
+    pub fn retext(&mut self, text: String) -> bool {
+        match &mut self.notice {
+            Some((shown, _)) if *shown != text => {
+                *shown = text;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The screenshot pill shows on the free row (`Some`, true while hovered or dragged), or not.
@@ -492,7 +582,7 @@ mod tests {
         assert!(power.update(raw(1, 9, 59), now));
         assert_eq!(
             (power.text(), power.extra()),
-            (Some("Charging 59%"), Extra::None)
+            (Some("Charging 59%"), Extra::Peek(Mark::Charging))
         );
     }
 
@@ -656,12 +746,64 @@ mod tests {
     fn a_peek_is_a_plain_footer_row_that_queues_and_closes_on_a_click() {
         let (mut power, now) = (Power::default(), Instant::now());
         let sec = Duration::from_secs;
-        assert!(Extra::Peek.footer() && Extra::Peek.row() && Extra::Peek.plain());
+        assert!(
+            Extra::Peek(Mark::None).footer()
+                && Extra::Peek(Mark::None).row()
+                && Extra::Peek(Mark::None).plain()
+        );
         assert!(power.announce("Run it?".into(), now, sec(8), Extra::Ask(1)));
-        assert!(!power.announce("Caps Lock on.".into(), now, sec(4), Extra::Peek));
+        assert!(!power.announce("Caps Lock on.".into(), now, sec(4), Extra::Peek(Mark::Keys)));
         power.clear();
         assert!(power.promote(now));
-        assert_eq!(power.extra(), Extra::Peek);
+        assert_eq!(power.extra(), Extra::Peek(Mark::Keys));
         assert!(power.clear_plain());
+    }
+
+    #[test]
+    fn a_water_notice_waits_for_its_buttons_and_is_no_plain_row() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let sec = Duration::from_secs;
+        assert!(Extra::Water.footer() && !Extra::Water.row() && !Extra::Water.plain());
+        assert_eq!(Extra::Water.buttons(), 2);
+        assert!(power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        assert!(!power.clear_plain(), "only a button or its end takes it");
+        assert!(!power.announce("Caps Lock on".into(), now, sec(4), Extra::Peek(Mark::Keys)));
+        assert!(power.clear());
+    }
+
+    #[test]
+    fn a_water_or_eject_row_the_row_refuses_waits_once_and_a_forgotten_one_goes() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let sec = Duration::from_secs;
+        assert!(power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        // The drive prompt waits behind the water row; a second water or a second prompt for it merges.
+        assert!(!power.announce("Drive E: connected.".into(), now, sec(8), Extra::Eject('E')));
+        assert!(!power.announce("Drive E: connected.".into(), now, sec(8), Extra::Eject('E')));
+        assert!(!power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        assert!(power.waiting(Extra::Eject('E')) && !power.waiting(Extra::Water));
+        assert!(power.clear());
+        assert!(power.promote(now));
+        assert_eq!(power.extra(), Extra::Eject('E'));
+        // Water now waits behind the Eject; a removed drive's prompt is dropped, not shown.
+        assert!(!power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        assert!(!power.announce("Drive F: connected.".into(), now, sec(8), Extra::Eject('F')));
+        power.forget(Extra::Eject('F'));
+        assert!(power.clear() && power.promote(now));
+        assert_eq!(power.extra(), Extra::Water);
+        assert!(
+            power.retext(
+                "Time for water
+Two of eight"
+                    .into()
+            )
+        );
+        assert!(
+            !power.retext(
+                "Time for water
+Two of eight"
+                    .into()
+            )
+        );
+        assert!(power.clear() && !power.promote(now));
     }
 }

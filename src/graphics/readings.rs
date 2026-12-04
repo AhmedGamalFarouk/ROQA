@@ -135,11 +135,19 @@ impl Readings {
     /// A slide, a press or the Timer tile's width is moving: the dock keeps painting frames. The tile counts until
     /// the dock has laid out its end width.
     pub fn running(&self, now: Instant) -> bool {
-        self.slide
+        let moving = self
+            .slide
             .iter()
             .chain(&self.press)
             .chain([&self.hop, &self.chip])
-            .any(|tween| tween.running(now))
-            || self.laid.get() != dock::timer_dips(self.timer_long, self.chip.target())
+            .any(|tween| tween.running(now));
+        let end = dock::timer_dips(self.timer_long, self.chip.target());
+        if !moving && self.laid.get() != end {
+            // One last frame lays the end width out; a dock that never lays out (hidden or off) must not
+            // keep the frame loop alive for good.
+            self.laid.set(end);
+            return true;
+        }
+        moving
     }
 }

@@ -1,6 +1,7 @@
 mod card;
 mod dock_art;
 mod readings;
+use crate::theme::{ACCENT_WASH, DISABLED, HOVER, RAISED, SECONDARY, SELECTED, STRONG, TERTIARY};
 use crate::{
     audio::{BARS, Level},
     dock,
@@ -10,7 +11,7 @@ use crate::{
     layout::{self, Bounds},
     media::{PLAY_PAUSE, Progress, Track},
     motion,
-    power::Extra,
+    power::{Extra, Mark},
     tabs::Tab,
     theme::{Palette, Rgba, Sheen},
     timer,
@@ -295,7 +296,7 @@ pub struct RailScene<'a> {
     pub layout: layout::Rail,
     pub tabs: &'a [Tab],
     /// The sliding indicator's fractional tab position, its arrival pop (0 to 1, overshoots), the fading
-    /// hover wash (tab, strength) and the press squash (0 to 1).
+    /// press squash (0 to 1).
     pub ind: f32,
     pub pop: f32,
     pub press: f32,
@@ -317,17 +318,24 @@ pub struct ShelfSlot<'a> {
 const ICON_LIFT_DIPS: f32 = 5.0;
 const TEXT_FONT: PCWSTR = w!("Segoe UI Variable Text");
 const DISPLAY_FONT: PCWSTR = w!("Segoe UI Variable Display");
+// The type ladder (cook/brand/BRAND.md): no size outside it. Heroes fit fixed tiles.
+const CAPTION: f32 = 10.5;
+const BODY: f32 = 12.0;
+const LABEL: f32 = 13.0;
+const TITLE: f32 = 15.0;
+const HERO_S: f32 = 22.0;
+const HERO_M: f32 = 24.0;
+const TIMER: f32 = 30.0;
+const HERO_L: f32 = 34.0;
 /// The time's digits lead; "pm" and similar designators sit smaller beside them.
 const TIME_DESIGNATOR: f32 = 0.72;
-/// Opacity of a control the player does not accept now.
-const DISABLED: f32 = 0.30;
 
 /// Dock labels share a 190 DIP text cap and 48 DIP budget for row insets and pixel rounding.
 pub fn dock_label_width(label: &str, dpi: u32) -> Result<i32> {
     let scale = dpi as f32 / 96.0;
     let font = Font {
         family: TEXT_FONT,
-        size: 13.0 * scale,
+        size: LABEL * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -552,15 +560,15 @@ impl Canvas {
                     M32: panel.bottom * (1.0 - stretch),
                 });
             }
-            // Every popover shares one radius: the row capsule's (17) plus the list inset (6).
+            // Every popover shares one radius: the row capsule's (18) plus the list inset (6).
             self.panel(
                 context,
                 panel,
-                (scene.panel.height as f32 / 2.0).min(if scene.card { 40.0 } else { 23.0 } * scale),
+                (scene.panel.height as f32 / 2.0).min(if scene.card { 40.0 } else { 24.0 } * scale),
             )?;
             let font = Font {
                 family: TEXT_FONT,
-                size: 13.0 * scale,
+                size: LABEL * scale,
                 weight: DWRITE_FONT_WEIGHT_NORMAL,
                 designator: 1.0,
                 align: DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -618,10 +626,24 @@ impl Canvas {
                     moon::date_row(context, cell, row.name, value, scale, &p)?;
                     continue;
                 }
+                if let Some(item) = row.limit {
+                    let hover = scene.hover == Some(index);
+                    match item {
+                        crate::dock_menu::Item::LimitHead => {
+                            limit_row::head(context, &p, cell, row.name, scale)?;
+                        }
+                        crate::dock_menu::Item::Refresh(busy) => {
+                            limit_row::refresh(context, &p, cell, (row.name, busy, hover), scale)?;
+                        }
+                        _ => limit_row::paint(context, &p, cell, row.name, None, scale)?,
+                    }
+                    continue;
+                }
                 let (left, middle) = (cell.left + 12.0 * scale, (cell.top + cell.bottom) / 2.0);
                 // A mixer row is a capsule slider: the track, and the level filled in the accent.
                 if let Some((percent, muted)) = row.level {
                     let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+                    // off-ladder: a mixer level track needs to read against its Lamp fill
                     draw_track(context, &p, &shape, 0.30)?;
                     let width = (cell.right - cell.left) * f32::from(percent.min(100)) / 100.0;
                     if width >= 1.0 {
@@ -644,7 +666,7 @@ impl Canvas {
                 unsafe {
                     if scene.hover == Some(index) {
                         let brush = context
-                            .CreateSolidColorBrush(&tint(p.accent_dim(false, 0.22)), None)?;
+                            .CreateSolidColorBrush(&tint(p.accent_dim(false, ACCENT_WASH)), None)?;
                         context.FillRoundedRectangle(
                             &rounded(cell, (cell.bottom - cell.top) / 2.0),
                             &brush,
@@ -663,7 +685,7 @@ impl Canvas {
                     }
                 }
                 if let Some(percent) = row.bar {
-                    limit_row::paint(context, &p, cell, row.name, percent, scale)?;
+                    limit_row::paint(context, &p, cell, row.name, Some(percent), scale)?;
                     continue;
                 }
                 // Only a marked row keeps room for its dot; the others start on the inset.
@@ -718,10 +740,16 @@ impl Canvas {
                         &label,
                         &trailing,
                         digits,
-                        tint(p.ink_dim(false, 0.90)),
+                        tint(p.ink_dim(false, STRONG)),
                     )?;
                 }
-                draw_text(context, row.name, &font, text, tint(p.ink_dim(false, 0.90)))?;
+                draw_text(
+                    context,
+                    row.name,
+                    &font,
+                    text,
+                    tint(p.ink_dim(false, STRONG)),
+                )?;
             }
             Ok(())
         })
@@ -1115,7 +1143,7 @@ fn timer_text(
     let top = body.top + slot.y as f32;
     let font = Font {
         family: TEXT_FONT,
-        size: 12.0 * scale,
+        size: BODY * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -1131,7 +1159,7 @@ fn timer_text(
         &view.pill,
         &font,
         rect,
-        with_alpha(p.ink, p.ink_alpha(0.85 * (1.0 - reveal))),
+        with_alpha(p.ink, p.ink_alpha(STRONG * (1.0 - reveal))),
     )
 }
 
@@ -1154,15 +1182,12 @@ fn notice_text(
     let slot = layout::power_notice(scene.track.is_some(), scene.dpi);
     // Buttons from the right: the first is the alert's one primary action, a solid accent capsule; a second is quiet.
     let labels: &[&str] = match scene.extra {
-        Extra::Eject(_) => &["Eject"],
         // Deny is the primary (accent) button, rightmost; Allow is quiet.
         Extra::Ask(_) => &["Deny", "Allow"],
         _ => &[],
     };
     let button = (!labels.is_empty())
         .then(|| layout::notice_button(scene.track.is_some(), scene.dpi, labels.len() - 1));
-    // A progress row gives the text its left share and the bar the rest.
-    let bar_left = matches!(scene.extra, Extra::Progress(_)).then(|| slot.width as f32 * 0.5);
     let left = body.left + slot.x as f32;
     // The notice rises 5 DIP into place as it fades in.
     let top = body.top + slot.y as f32 + (1.0 - scene.fx.notice) * 5.0 * scale;
@@ -1170,16 +1195,14 @@ fn notice_text(
     let ask = layout::notice_ask();
     let font = Font {
         family: TEXT_FONT,
-        size: if ask { 11.0 } else { 12.0 } * scale,
+        size: if ask { CAPTION } else { BODY } * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
     };
     // The text gives the button its place at the row's right.
-    let right = bar_left.unwrap_or_else(|| {
-        button.map_or(slot.width as f32, |button| {
-            (button.x - slot.x) as f32 - 6.0 * scale
-        })
+    let right = button.map_or(slot.width as f32, |button| {
+        (button.x - slot.x) as f32 - 6.0 * scale
     });
     let rect = D2D_RECT_F {
         left,
@@ -1188,7 +1211,7 @@ fn notice_text(
         bottom: top + slot.height as f32,
     };
     let alpha = reveal * scene.fx.notice;
-    let colour = with_alpha(p.ink, p.ink_alpha(0.85 * alpha));
+    let colour = with_alpha(p.ink, p.ink_alpha(STRONG * alpha));
     let width = rect.right - rect.left;
     let lines = if ask {
         wrapped(text, width, |line| {
@@ -1211,30 +1234,6 @@ fn notice_text(
             draw_text(context, line, &font, row, colour)?;
         }
     }
-    if let (Some(left_edge), Extra::Progress(percent)) = (bar_left, scene.extra) {
-        // A quiet track with the accent fill: the one progress fill.
-        let height = 4.0 * scale;
-        let mid = top + slot.height as f32 / 2.0;
-        let track = D2D_RECT_F {
-            left: left + left_edge + 6.0 * scale,
-            top: mid - height / 2.0,
-            right: left + slot.width as f32,
-            bottom: mid + height / 2.0,
-        };
-        let fill = D2D_RECT_F {
-            right: track.left + (track.right - track.left) * f32::from(percent) / 100.0,
-            ..track
-        };
-        // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
-        unsafe {
-            let back = context
-                .CreateSolidColorBrush(&with_alpha(p.ink, p.ink_alpha(0.18 * alpha)), None)?;
-            context.FillRoundedRectangle(&rounded(track, height / 2.0), &back);
-            let front =
-                context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
-            context.FillRoundedRectangle(&rounded(fill, height / 2.0), &front);
-        }
-    }
     for (from_right, name) in labels.iter().enumerate() {
         let button = layout::notice_button(scene.track.is_some(), scene.dpi, from_right);
         let cell_top = top + (button.y - slot.y) as f32;
@@ -1248,7 +1247,7 @@ fn notice_text(
         let (fill, ink) = if primary {
             (with_alpha(p.accent, p.ink_alpha(alpha)), p.ink_on_accent())
         } else {
-            (with_alpha(p.ink, p.ink_alpha(0.18 * alpha)), p.ink)
+            (with_alpha(p.ink, p.ink_alpha(SELECTED * alpha)), p.ink)
         };
         // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
         unsafe {
@@ -1256,7 +1255,8 @@ fn notice_text(
             context.FillRoundedRectangle(&rounded(cell, (cell.bottom - cell.top) / 2.0), &fill);
         }
         let label = Font {
-            size: 11.0 * scale,
+            size: 12.0 * scale,
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
             ..font
         };
         draw_text(
@@ -1567,6 +1567,7 @@ fn paint_slots(
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
     unsafe {
         // Hairlines between the button groups and the slots.
+        // off-ladder: a hairline between groups, not a fill
         let line = context.CreateSolidColorBrush(&tint(p.track(0.22)), None)?;
         for x in dock::separators(scene.layout, width, scene.dpi)
             .into_iter()
@@ -1616,7 +1617,7 @@ fn draw_button(
     let ink = if (button == dock::Button::Timer && read.timer_paused)
         || (button == dock::Button::Weather && read.weather.is_none())
     {
-        0.60
+        SECONDARY
     } else {
         1.0
     };
@@ -1959,10 +1960,10 @@ fn draw_slot(
             context.FillRoundedRectangle(&rounded(highlight, px(24)), &brush);
         }
         if !slot.mini.is_empty() {
-            let brush = context.CreateSolidColorBrush(&tint(p.track(0.16)), None)?;
+            let brush = context.CreateSolidColorBrush(&tint(p.track(HOVER)), None)?;
             // A squircle (radius = tile radius less the inset) holding a 2x2 grid; empty cells stay as quiet wells.
             context.FillRoundedRectangle(&rounded(frame, size * 0.3), &brush);
-            let well = context.CreateSolidColorBrush(&tint(p.track(0.10)), None)?;
+            let well = context.CreateSolidColorBrush(&tint(p.track(RAISED)), None)?;
             for index in 0..4 {
                 let (column, row, fraction) = dock::mini_cell(index).unwrap();
                 let side = size * fraction;
@@ -2046,7 +2047,7 @@ fn draw_slot(
             let colour = if slot.active {
                 p.accent_dim(false, 1.0)
             } else {
-                p.ink_dim(false, 0.7)
+                p.ink_dim(false, SECONDARY)
             };
             let brush = context.CreateSolidColorBrush(&tint(colour), None)?;
             let dots = if slot.active {

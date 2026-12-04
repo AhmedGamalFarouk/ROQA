@@ -176,19 +176,35 @@ impl Pins {
         !self.1.is_empty()
     }
 
+    /// Whether grouping would fail only because both pins together no longer fit (`MAX_PINS`).
+    pub fn group_full(&self, source: &Identity, target: &Identity) -> bool {
+        let (Some(source), Some(target)) = (normalize(source), normalize(target)) else {
+            return false;
+        };
+        source != target
+            && self.0.len()
+                + usize::from(self.position(&source).is_none())
+                + usize::from(self.position(&target).is_none())
+                > MAX_PINS
+    }
+
+    /// Whether `group` would join the two: usable and different pins, room for both, not already together.
+    pub fn can_group(&self, source: &Identity, target: &Identity) -> bool {
+        let (Some(source), Some(target)) = (normalize(source), normalize(target)) else {
+            return false;
+        };
+        source != target
+            && !self.group_full(&source, &target)
+            && !self
+                .folder(&source)
+                .is_some_and(|folder| folder.members.contains(&target))
+    }
+
     pub fn group(&mut self, source: &Identity, target: &Identity) -> bool {
         let (Some(source), Some(target)) = (normalize(source), normalize(target)) else {
             return false;
         };
-        if source == target
-            || self.0.len()
-                + usize::from(self.position(&source).is_none())
-                + usize::from(self.position(&target).is_none())
-                > MAX_PINS
-            || self
-                .folder(&source)
-                .is_some_and(|folder| folder.members.contains(&target))
-        {
+        if !self.can_group(&source, &target) {
             return false;
         }
         let _ = self.add(source.clone());
@@ -384,6 +400,26 @@ mod tests {
         assert!(pins.remove(&app("C")));
         assert!(!pins.has_folders());
         assert_eq!(pins.items().len(), 2);
+    }
+
+    #[test]
+    fn grouping_is_refused_for_a_full_dock_the_same_app_or_a_shared_folder() {
+        let mut pins = Pins::default();
+        assert!(pins.can_group(&app("A"), &app("B")) && !pins.group_full(&app("A"), &app("B")));
+        assert!(!pins.can_group(&app("A"), &app("A")));
+        assert!(pins.group(&app("A"), &app("B")));
+        assert!(!pins.can_group(&app("A"), &app("B")), "already together");
+        // 31 pins incl. A and B: a third new app fits, a fourth pair of new apps does not.
+        for n in 0..MAX_PINS - 3 {
+            pins.add(app(&format!("X{n}"))).unwrap();
+        }
+        assert!(pins.can_group(&app("C"), &app("B")));
+        assert!(pins.group(&app("C"), &app("B")));
+        assert_eq!(pins.items().len(), MAX_PINS);
+        assert!(pins.group_full(&app("D"), &app("E")) && !pins.can_group(&app("D"), &app("E")));
+        assert!(!pins.group(&app("D"), &app("E")));
+        // A pinned app joins a folder at the cap: no new pin is needed.
+        assert!(pins.can_group(&app("X0"), &app("B")) && !pins.group_full(&app("X0"), &app("B")));
     }
 
     #[test]

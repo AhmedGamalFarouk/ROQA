@@ -35,6 +35,7 @@ Dropped from the first pass, on inspection: AI limits (only fetched while their 
 Code: `src/tabs.rs` (`glance` + test), `src/layout.rs` (`glance_at`), `src/host/notch_clicks.rs` (click), `src/host/notices.rs` and `src/host.rs` (build the text on the Media page; pass the line to paint).
 
 ## 2. Rail glyphs (built, `3fc585a`)
+Historical layout below. The [fixed-slot rail](notch-rail.md) supersedes its dimensions and hover behavior.
 - Each inactive tab shows its existing `tab_art` glyph at 14 DIP in a 16 wide slot, ink .45 (Light .55), never accent. Gap 10 and pad 8 unchanged.
 - The active tab keeps its 86 wide labelled capsule and Lamp underline; hover still opens a glyph into its label (pop); press unchanged; one tab still has no rail.
 - Widths (computed from the layout constants): six tabs 232 DIP (now 187), seven 258 (now 204), two 128. All fit inside the 360 panel.

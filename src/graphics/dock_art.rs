@@ -56,7 +56,7 @@ pub(super) fn quick_tile(
         };
     let font = Font {
         family: TEXT_FONT,
-        size: 13.0 * scale,
+        size: LABEL * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -78,7 +78,7 @@ pub(super) fn quick_tile(
         context,
         state,
         &Font {
-            size: 11.0 * scale,
+            size: CAPTION * scale,
             ..font
         },
         D2D_RECT_F {

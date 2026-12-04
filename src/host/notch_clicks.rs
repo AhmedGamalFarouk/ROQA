@@ -1,6 +1,7 @@
 //! Clicks on the notch: its buttons, widgets, month and the pressed controls.
 
 use super::*;
+use crate::weather::Action;
 use windows::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::GetCapture};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -13,7 +14,7 @@ struct PaintedFooter {
 type NoticePress = (Instant, power::Extra, bool);
 /// A notice by its start and kind: what a press on its row or buttons must still meet on release.
 type Shown = (Instant, power::Extra);
-/// An Eject, Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
+/// A Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
 type ButtonPress = (Instant, power::Extra, usize);
 
 /// A release acts only on the button it was pressed on, on the same shown notice, with the capture kept.
@@ -48,6 +49,8 @@ pub(super) struct NoticeInput {
     footer: Option<PaintedFooter>,
     // A press anywhere in the notice is consumed. Only a press on its action carries an identity.
     press: Option<Option<NoticePress>>,
+    // The footer part that press began on (a quiet or primary button), which its release must meet.
+    part: Option<layout::Part>,
     // A press on the Eject, Deny or Allow button of the shown notice; the release must meet the same one.
     button: Option<ButtonPress>,
     // A press on a plain notice row is consumed; it carries an identity only when that row was painted. Its release
@@ -57,6 +60,8 @@ pub(super) struct NoticeInput {
     shown: Option<Shown>,
     stationary: Option<(i32, i32)>,
     hover_dirty: bool,
+    /// The painted button capsule under the pointer; it draws lifted (`graphics::notice_footer`).
+    pub(super) hover: Option<layout::Part>,
 }
 
 impl NoticeInput {
@@ -102,6 +107,7 @@ impl NoticeInput {
         self.press = None;
         self.button = None;
         self.row = None;
+        self.hover = None;
     }
 }
 
@@ -135,35 +141,74 @@ impl Desktop {
         else {
             return false;
         };
+        // Every button-up ends the chip press, whichever early return follows; only `click_control` may act on it.
+        let armed = if message.message == WM_LBUTTONUP {
+            self.surfaces[notch].recovery_press.take()
+        } else {
+            None
+        };
+        // A release that ends a volume drag is the drag's, whatever notice it lands on.
+        let dragging = ends_drag(message.message, self.surfaces[notch].grip.drag);
+        if message.message == WM_LBUTTONUP
+            && self.surfaces[notch].rail_fx.down.is_some()
+            && !dragging
+            && self.rail_input(notch, message)
+        {
+            return true;
+        }
         if self.footer_input(notch, message) {
             return true;
         }
-        // A release that ends a volume drag is the drag's, whatever notice it lands on.
-        let dragging = ends_drag(message.message, self.surfaces[notch].grip.drag);
         if !dragging
             && (self.notice_button_input(notch, message) || self.notice_input(notch, message))
         {
             return true;
         }
+        if !dragging && self.rail_input(notch, message) {
+            return true;
+        }
         self.shot_input(notch, message);
         if message.message == WM_LBUTTONUP {
             self.pages.touch();
-            let surface = &mut self.surfaces[notch];
-            if surface.rail_fx.press.target() > 0.0 {
-                RailFx::go(
-                    &mut surface.rail_fx.press,
-                    0.0,
-                    motion::POP_TIME,
-                    motion::POP,
-                );
-                surface.live = true;
-            }
         }
         if message.message == WM_LBUTTONUP && self.surfaces[notch].grip.drag {
             self.surfaces[notch].end_grip();
             return true;
         }
-        message.message == WM_LBUTTONUP && self.click_control(notch, message.lParam)
+        if message.message == WM_LBUTTONDOWN {
+            self.surfaces[notch].recovery_press = self.recovery_chip_at(notch, message.lParam);
+        }
+        if message.message != WM_LBUTTONUP {
+            return false;
+        }
+        self.surfaces[notch].recovery_press = armed;
+        let clicked = self.click_control(notch, message.lParam);
+        self.surfaces[notch].recovery_press = None;
+        clicked
+    }
+    /// The enabled Refresh or Set city chip of the Weather or Prayer page under `lparam`, with its page and action.
+    /// A click is a press and a release on this same one (`Surface::recovery_press`); a busy chip is not one.
+    fn recovery_chip_at(&self, notch: usize, lparam: LPARAM) -> Option<(Tab, Action)> {
+        let page = self.page();
+        let action = match page {
+            Tab::Weather => self.pages.weather.action,
+            Tab::Prayer => self.pages.prayer.action,
+            _ => return None,
+        };
+        let surface = &self.surfaces[notch];
+        let progress = surface.motion.value(Instant::now());
+        let live = self.pages.track(&self.media).is_some();
+        let on = matches!(action, Action::SetCity | Action::Refresh(false));
+        (on && layout::page_button_at(
+            surface.bounds.width,
+            surface.dpi,
+            progress,
+            live,
+            (1, false),
+            point(lparam),
+        )
+        .is_some())
+        .then_some((page, action))
     }
     fn footer_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
@@ -174,7 +219,12 @@ impl Desktop {
         }
         let footer = input.footer;
         let at = point(message.lParam);
-        let row = footer.is_some_and(|footer| footer.layout.hit(at, false));
+        let row = footer.is_some_and(|footer| footer.layout.hit(at, layout::Part::Row));
+        let part = footer.and_then(|footer| {
+            [layout::Part::Primary, layout::Part::Quiet]
+                .into_iter()
+                .find(|&part| footer.layout.hit(at, part))
+        });
         let current = footer.filter(|footer| {
             footer.started.is_some()
                 && footer.started == self.power.started()
@@ -183,6 +233,10 @@ impl Desktop {
         if matches!(message.message, WM_MOUSEMOVE | WM_MOUSELEAVE)
             && (footer.is_some() || self.power.extra().footer())
         {
+            let hover = part.filter(|_| message.message == WM_MOUSEMOVE && current.is_some());
+            if std::mem::replace(&mut surface.notice_input.hover, hover) != hover {
+                surface.request(Repaint::Full);
+            }
             self.power.hover(
                 message.message == WM_MOUSEMOVE
                     && row
@@ -194,7 +248,9 @@ impl Desktop {
         let action = current
             .filter(|footer| match footer.extra {
                 extra if extra.row() => row,
-                power::Extra::Snooze => footer.layout.hit(at, true),
+                power::Extra::Snooze | power::Extra::Water | power::Extra::Eject(_) => {
+                    part.is_some()
+                }
                 _ => false,
             })
             .and_then(PaintedFooter::identity);
@@ -203,12 +259,14 @@ impl Desktop {
         match message.message {
             WM_LBUTTONDOWN if (row || apron) && !surface.grip.drag => {
                 surface.notice_input.press = Some(action);
+                surface.notice_input.part = part;
                 // SAFETY: captures to the owned notch during the press, including a release outside it.
                 unsafe { SetCapture(surface.window.0) };
                 true
             }
             WM_LBUTTONUP if surface.notice_input.press.is_some() => {
                 let pressed = surface.notice_input.press.take().flatten();
+                let began = surface.notice_input.part.take();
                 // SAFETY: reads the calling thread's capture HWND.
                 let captured = unsafe { GetCapture() } == surface.window.0;
                 if captured {
@@ -216,14 +274,33 @@ impl Desktop {
                     let _ = unsafe { ReleaseCapture() };
                 }
                 let now = Instant::now();
-                if let Some((_, extra, _)) = action.filter(|_| captured && pressed == action) {
+                if let Some((_, extra, _)) =
+                    action.filter(|_| captured && pressed == action && began == part)
+                {
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
                     }
-                    if extra == power::Extra::Snooze {
-                        self.snooze();
-                    } else if self.power.settled(now) && self.power.clear_plain() {
-                        if self.power.promote(now) {
+                    if extra == power::Extra::Snooze && part == Some(layout::Part::Quiet) {
+                        if self.power.settled(now) {
+                            self.snooze();
+                        }
+                    } else if extra == power::Extra::Water && part == Some(layout::Part::Primary) {
+                        if self.power.settled(now) {
+                            self.drink_from_notice();
+                        }
+                    } else if let power::Extra::Eject(letter) = extra {
+                        if self.power.settled(now) {
+                            self.eject_from_notice(letter);
+                        }
+                    } else if self.power.settled(now)
+                        // Done and Later clear a button row like a row dismiss.
+                        && if extra.buttons() > 0 {
+                            self.power.clear()
+                        } else {
+                            self.power.clear_plain()
+                        }
+                    {
+                        if self.promote_notice(now) {
                             self.present_notice();
                         } else {
                             if !self.shelf.shots.showing() {
@@ -265,7 +342,7 @@ impl Desktop {
                     if unsafe { GetWindowRect(hwnd, &mut bounds) }.is_ok() {
                         on = footer
                             .layout
-                            .hit((at.x - bounds.left, at.y - bounds.top), false);
+                            .hit((at.x - bounds.left, at.y - bounds.top), layout::Part::Row);
                         if on {
                             let _ = surface.track_pointer();
                         }
@@ -325,7 +402,7 @@ impl Desktop {
                     && self.power.settled(now)
                     && self.power.clear_plain()
                 {
-                    if self.power.promote(now) {
+                    if self.promote_notice(now) {
                         self.present_notice();
                     } else if !self.shelf.shots.showing() {
                         self.surfaces.iter_mut().for_each(Surface::close_alert);
@@ -338,14 +415,13 @@ impl Desktop {
         }
         false
     }
-    /// The Eject, Deny or Allow button of the shown notice under `lparam`.
+    /// The Deny or Allow button of the shown notice under `lparam`.
     fn notice_button_at(&self, notch: usize, lparam: LPARAM) -> Option<ButtonPress> {
         let (started, extra) = (self.power.started()?, self.power.extra());
-        let slots = match extra {
-            power::Extra::Eject(_) => 1,
-            power::Extra::Ask(_) => 2,
-            _ => return None,
+        let power::Extra::Ask(_) = extra else {
+            return None;
         };
+        let slots = 2;
         let surface = &self.surfaces[notch];
         let now = Instant::now();
         let progress = surface.motion.value(now);
@@ -358,7 +434,7 @@ impl Desktop {
             })
             .map(|slot| (started, extra, slot))
     }
-    /// Eject, Deny and Allow act only on a press and a release on the same button of the same shown notice, with
+    /// Deny and Allow act only on a press and a release on the same button of the same shown notice, with
     /// the capture kept between; any other press or release on a button is consumed and does nothing.
     fn notice_button_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
@@ -399,30 +475,28 @@ impl Desktop {
             _ => false,
         }
     }
-    /// An Eject, Deny or Allow press that matched its release (`notice_button_input`).
+    /// The Eject button: by the identity read at arrival, never the letter, which may name another drive by now.
+    fn eject_from_notice(&mut self, letter: char) {
+        let volume = self
+            .arrival
+            .clone()
+            .filter(|volume| volume.letter == letter);
+        if volume.is_some_and(crate::system_os::eject_volume_in_background) {
+            self.arrival = None;
+            self.power.clear();
+            self.pill_with(
+                Some(format!("Ejecting {letter}:")),
+                DRIVE_NOTICE,
+                power::Extra::Peek(power::Mark::Drive),
+            );
+        } else {
+            // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
+            self.show_notice("Still ejecting another drive.".into(), Instant::now());
+        }
+    }
+    /// A Deny or Allow press that matched its release (`notice_button_input`).
     fn press_notice_button(&mut self, (_, extra, slot): ButtonPress) {
         match extra {
-            power::Extra::Eject(letter) => {
-                // By the identity read at arrival, never the letter, which may name another drive by now.
-                let volume = self
-                    .arrival
-                    .clone()
-                    .filter(|volume| volume.letter == letter);
-                if volume.is_some_and(crate::system_os::eject_volume_in_background) {
-                    self.arrival = None;
-                    self.power.clear();
-                    self.power.announce(
-                        format!("Ejecting {letter}:"),
-                        Instant::now(),
-                        DRIVE_NOTICE,
-                        power::Extra::None,
-                    );
-                    self.request_notches(Repaint::Full, |_| true);
-                } else {
-                    // The row keeps its Eject button so the click can be tried again; the notice waits behind it.
-                    self.show_notice("Still ejecting another drive.".into(), Instant::now());
-                }
-            }
             power::Extra::Ask(hook) if self.power.settled(Instant::now()) => {
                 let allow = slot == 1;
                 let text = match (crate::ipc::answer(hook, allow), allow) {
@@ -431,13 +505,11 @@ impl Desktop {
                     (true, false) => "Denied.",
                 };
                 self.power.clear();
-                self.power.announce(
-                    text.into(),
-                    Instant::now(),
+                self.pill_with(
+                    Some(text.into()),
                     DEVICE_NOTICE,
-                    power::Extra::None,
+                    power::Extra::Peek(power::Mark::Info),
                 );
-                self.request_notches(Repaint::Full, |_| true);
             }
             _ => {}
         }
@@ -476,15 +548,6 @@ impl Desktop {
         let progress = surface.motion.value(now);
         let (width, dpi) = (surface.bounds.width, surface.dpi);
         let live = self.pages.track(&self.media).is_some();
-        // The tab handle first: it hangs below the panel.
-        if let Some(rail) = surface.tab_rail(&self.pages, live, now)
-            && let Some(position) = layout::rail_tab_at(width, dpi, progress, live, rail, (x, y))
-        {
-            if let Some(&tab) = self.pages.tabs.visible().as_slice().get(position) {
-                self.select_tab(tab);
-            }
-            return true;
-        }
         let page = self.page();
         if page == Tab::Weather
             && layout::days_button_at(width, dpi, progress, live, (x, y))
@@ -503,10 +566,19 @@ impl Desktop {
         let view = self.pages.timer_view(&self.timers, now);
         let controls = timer::controls(view.as_ref());
         let beside = view.as_ref().is_some_and(|view| !view.done);
+        let action = match page {
+            Tab::Weather => self.pages.weather.action,
+            Tab::Prayer => self.pages.prayer.action,
+            _ => Action::None,
+        };
+        // A running read leaves its dim chip inert.
         let buttons = match page {
             Tab::Timer => (controls.len(), beside),
-            Tab::Weather if self.pages.weather.set_city => (1, false),
-            Tab::Prayer if self.pages.prayer.set_city => (1, false),
+            Tab::Weather | Tab::Prayer
+                if matches!(action, Action::SetCity | Action::Refresh(false)) =>
+            {
+                (1, false)
+            }
             _ => (0, false),
         };
         let idle = view.as_ref().is_none_or(|view| view.done);
@@ -559,18 +631,15 @@ impl Desktop {
             return true;
         }
         if let Some(button) = layout::page_button_at(width, dpi, progress, live, buttons, (x, y)) {
-            if page != Tab::Timer {
-                let opened = self.open_settings().and_then(|()| {
-                    if let Some(window) = &mut self.settings_window {
-                        window.focus_city()?;
-                    }
-                    Ok(())
-                });
-                if let Err(error) = opened {
-                    eprintln!("Settings: {error}");
-                }
-            } else {
+            if page == Tab::Timer {
                 self.timer_press(controls[button], now);
+            } else if self.surfaces[notch].recovery_press.take() == Some((page, action)) {
+                // Weather and Prayer: only a press and a release on this same enabled chip.
+                if action == Action::Refresh(false) {
+                    self.weather_refresh();
+                } else {
+                    self.open_city_settings();
+                }
             }
             return true;
         }

@@ -51,7 +51,7 @@ pub fn note_store_write() {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
+enum Verdict {
     Pass,
     Fail,
     Inconclusive,
@@ -66,7 +66,7 @@ impl Verdict {
     }
 }
 /// A gate is only judged when it applies and a value was measured; otherwise it is INCONCLUSIVE, never guessed.
-pub fn verdict(measured: Option<u64>, limit: u64, applies: bool) -> Verdict {
+fn verdict(measured: Option<u64>, limit: u64, applies: bool) -> Verdict {
     match measured {
         Some(value) if applies => {
             if value <= limit {

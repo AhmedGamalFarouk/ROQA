@@ -71,7 +71,7 @@ pub struct Level {
 }
 
 /// The most render endpoints the slider's device list shows.
-pub const MAX_DEVICES: usize = 8;
+const MAX_DEVICES: usize = 8;
 /// `PKEY_Device_FriendlyName`, as a constant of our own rather than the whole function-discovery feature.
 const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
@@ -87,7 +87,7 @@ pub struct Device {
 }
 
 /// The most apps the mixer lists.
-pub const MAX_APPS: usize = 6;
+const MAX_APPS: usize = 6;
 
 /// An app with sound playing on the default output. Its session interfaces are held only while a
 /// volume pill or list shows it; `Audio::apps_epoch` says when the rows must be read again.

@@ -353,7 +353,7 @@ impl Snip {
         snip.window.show();
         snip.fade
             .retarget(1.0, motion::HOVER_IN_TIME, motion::SETTLE);
-        snip.slide.retarget(1.0, dock::SLIDE_TIME, motion::SLIDE);
+        snip.slide.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
         Ok(snip)
     }
 

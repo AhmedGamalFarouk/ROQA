@@ -11,7 +11,6 @@ use crate::{
     theme::Palette,
     window_model::{Identity, WindowKey, WindowModel},
 };
-use close_button::CloseButton;
 use std::time::{Duration, Instant};
 use windows::{
     Win32::{
@@ -24,8 +23,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
-                GW_HWNDNEXT, GetCursorPos, GetTopWindow, GetWindow, MSG, WM_LBUTTONUP,
-                WM_MOUSEMOVE, WindowFromPoint,
+                GW_HWNDNEXT, GetCursorPos, GetTopWindow, GetWindow, MSG, WindowFromPoint,
             },
         },
     },
@@ -34,9 +32,6 @@ use windows::{
 
 /// How long the pointer rests on a slot before its preview shows.
 pub const DELAY: Duration = Duration::from_millis(400);
-/// The largest preview, and the gap between it and the dock, in DIPs.
-const MAX_DIPS: (i32, i32) = (240, 150);
-const GAP_DIPS: i32 = 8;
 /// Windows walked in z-order looking for the group's topmost; the rest fall back to the first.
 const MAX_Z: usize = 1024;
 
@@ -116,7 +111,7 @@ impl Intent {
 
 /// The window to preview: the group's foreground window, else its topmost in `z_order` (window handles,
 /// top first: the most recently used), else its first.
-pub fn most_recent(
+fn most_recent(
     group: &[WindowKey],
     foreground: Option<WindowKey>,
     z_order: impl IntoIterator<Item = usize>,
@@ -129,6 +124,33 @@ pub fn most_recent(
                 .find_map(|handle| group.iter().find(|key| key.handle == handle).copied())
         })
         .or_else(|| group.first().copied())
+}
+
+/// The window a group lists first and a click on its background tile brings forward (`most_recent` over the live
+/// z-order), so the click and the preview agree.
+pub fn first_window(group: &[WindowKey]) -> Option<WindowKey> {
+    most_recent(group, dock::foreground_key(), z_order())
+}
+
+/// `first_window` over the windows the preview would list (`valid`), so a window that went away but is still
+/// in the catalog never wins the click. Only a group of several windows with none in front needs the z-order
+/// walk; every other group's click does not read it.
+pub fn background_target(group: &[WindowKey]) -> Option<WindowKey> {
+    let foreground = dock::foreground_key();
+    pick_background(group, dock::valid_target, foreground, z_order)
+}
+
+fn pick_background<I: IntoIterator<Item = usize>>(
+    group: &[WindowKey],
+    valid: impl Fn(WindowKey) -> bool,
+    foreground: Option<WindowKey>,
+    z_order: impl FnOnce() -> I,
+) -> Option<WindowKey> {
+    if group.len() < 2 || foreground.is_some_and(|key| group.contains(&key)) {
+        return None;
+    }
+    let targets: Vec<_> = group.iter().copied().filter(|&key| valid(key)).collect();
+    most_recent(&targets, foreground, z_order())
 }
 
 /// Top-level window handles, topmost first, lazily: the walk stops where the caller stops.
@@ -144,35 +166,6 @@ fn z_order() -> impl Iterator<Item = usize> {
     .take(MAX_Z)
 }
 
-/// Where the preview goes (physical pixels): the source scaled down to fit the maximum box, centred
-/// above `slot_x`, kept inside the work area, with a gap over the dock. `None` with no room above.
-pub fn popup_bounds(
-    source: (i32, i32),
-    slot_x: i32,
-    dock: Bounds,
-    work: Bounds,
-    dpi: u32,
-) -> Option<Bounds> {
-    let (w, h) = source;
-    if w <= 0 || h <= 0 {
-        return None;
-    }
-    let (max_w, max_h) = (dock::px(MAX_DIPS.0, dpi), dock::px(MAX_DIPS.1, dpi));
-    let scale = (f64::from(max_w) / f64::from(w))
-        .min(f64::from(max_h) / f64::from(h))
-        .min(1.0);
-    let width = ((f64::from(w) * scale).round() as i32).clamp(1, work.width.max(1));
-    let height = ((f64::from(h) * scale).round() as i32).max(1);
-    let y = dock.y - dock::px(GAP_DIPS, dpi) - height;
-    let x = (slot_x - width / 2).clamp(work.x, (work.x + work.width - width).max(work.x));
-    (y >= work.y).then_some(Bounds {
-        x,
-        y,
-        width,
-        height,
-    })
-}
-
 #[derive(Clone, Copy)]
 pub struct Placement {
     pub owner: HWND,
@@ -184,12 +177,7 @@ pub struct Placement {
 
 pub struct Popup {
     identity: Identity,
-    view: View,
-}
-
-enum View {
-    Single(Single),
-    Group(group::Panel),
+    view: group::Panel,
 }
 
 impl Popup {
@@ -205,24 +193,12 @@ impl Popup {
             .copied()
             .filter(|&key| dock::valid_target(key))
             .collect();
-        let first = most_recent(&targets, dock::foreground_key(), z_order())
-            .ok_or_else(|| Error::new(E_FAIL, "No window to preview."))?;
+        let first =
+            first_window(&targets).ok_or_else(|| Error::new(E_FAIL, "No window to preview."))?;
         if let Some(index) = targets.iter().position(|&key| key == first) {
             targets[..=index].rotate_right(1);
         }
-        let view = if targets.len() == 1
-            && let Ok(single) = Single::show(first, palette, at)
-        {
-            View::Single(single)
-        } else {
-            View::Group(group::Panel::show(
-                targets,
-                model,
-                item.executable.as_deref(),
-                palette,
-                at,
-            )?)
-        };
+        let view = group::Panel::show(targets, model, item.executable.as_deref(), palette, at)?;
         Ok(Self {
             identity: item.identity.clone(),
             view,
@@ -235,24 +211,20 @@ impl Popup {
         else {
             return false;
         };
-        match &mut self.view {
-            View::Single(single) => item.windows.contains(&single.target),
-            View::Group(panel) => panel.refresh(&item.windows),
-        }
+        self.view.refresh(&item.windows)
     }
 
     pub fn under_pointer(&self) -> bool {
-        match &self.view {
-            View::Single(single) => single.under_pointer(),
-            View::Group(panel) => panel.under_pointer(),
-        }
+        self.view.under_pointer()
+    }
+
+    /// The message of an activation Windows refused since the last call.
+    pub fn take_failure(&mut self) -> Option<&'static str> {
+        self.view.failure.take()
     }
 
     pub fn message(&mut self, message: &MSG) -> bool {
-        match &mut self.view {
-            View::Single(single) => single.message(message),
-            View::Group(panel) => panel.message(message),
-        }
+        self.view.message(message)
     }
 }
 
@@ -278,50 +250,6 @@ fn track_leave(window: HWND) {
             dwHoverTime: 0,
         })
     };
-}
-
-struct Single {
-    target: WindowKey,
-    close: CloseButton,
-    thumbnail: Thumbnail,
-}
-impl Single {
-    fn under_pointer(&self) -> bool {
-        [self.thumbnail.window.0, self.close.hwnd()].contains(&pointed_window())
-    }
-    /// Routes normal close requests separately from thumbnail activation.
-    fn message(&mut self, message: &MSG) -> bool {
-        if self.close.message(message) {
-            dock::close(&[self.target]);
-            return true;
-        }
-        if message.hwnd != self.thumbnail.window.0 {
-            return false;
-        }
-        if message.message == WM_MOUSEMOVE {
-            track_leave(message.hwnd);
-        }
-        if message.message == WM_LBUTTONUP {
-            let _ = dock::perform(dock::Action::Activate(self.target));
-            return true;
-        }
-        false
-    }
-    fn show(target: WindowKey, palette: Palette, at: Placement) -> Result<Self> {
-        let thumbnail = Thumbnail::create(at.owner, target)?;
-        let close = CloseButton::create(thumbnail.window.0, at.dpi, palette)?;
-        let bounds = popup_bounds(thumbnail.size()?, at.slot_x, at.dock, at.work, at.dpi)
-            .ok_or_else(|| Error::new(E_FAIL, "No room for a preview."))?;
-        close.place(bounds, at.work)?;
-        thumbnail.place(bounds)?;
-        thumbnail.window.show();
-        close.show();
-        Ok(Self {
-            target,
-            close,
-            thumbnail,
-        })
-    }
 }
 
 struct Thumbnail {
@@ -528,43 +456,22 @@ mod tests {
     }
 
     #[test]
-    fn the_popup_fits_the_box_stays_on_screen_and_clears_the_dock() {
-        let work = Bounds {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1040,
-        };
-        let dock = Bounds {
-            x: 700,
-            y: 950,
-            width: 400,
-            height: 64,
-        };
-        // 96 dpi, 1920x1080 source: scaled to the 240 x 150 box by height (267 x 150 does not fit: width wins).
-        let at = |source, slot_x| popup_bounds(source, slot_x, dock, work, 96);
-        let wide = at((1920, 1080), 900).unwrap();
-        assert_eq!((wide.width, wide.height), (240, 135));
-        assert_eq!((wide.x, wide.y), (780, 950 - 8 - 135));
-        // Never upscaled; a tall window is limited by height.
+    fn a_background_click_picks_among_the_windows_the_preview_lists() {
+        let group = [key(10), key(20)];
+        let walk = || [20, 10];
+        // Window 20 is above 10 but gone: the valid member wins, as in the preview.
         assert_eq!(
-            at((100, 80), 900).map(|b| (b.width, b.height)),
-            Some((100, 80))
+            pick_background(&group, |k| k.handle != 20, None, walk),
+            Some(key(10))
         );
+        assert_eq!(pick_background(&group, |_| true, None, walk), Some(key(20)));
+        // No lookup (the walk would panic) for an empty group, one window, or a group already in front.
+        let never = || -> [usize; 0] { panic!("z-order read") };
+        assert_eq!(pick_background(&[], |_| true, None, never), None);
+        assert_eq!(pick_background(&[key(10)], |_| true, None, never), None);
         assert_eq!(
-            at((300, 600), 900).map(|b| (b.width, b.height)),
-            Some((75, 150))
+            pick_background(&group, |_| true, Some(key(10)), never),
+            None
         );
-        // Clamped to the work area at both ends.
-        assert_eq!(at((1920, 1080), 5).unwrap().x, 0);
-        assert_eq!(at((1920, 1080), 1915).unwrap().x, 1920 - 240);
-        // 150%: the box and the gap scale.
-        let big = popup_bounds((1920, 1080), 900, dock, work, 144).unwrap();
-        assert_eq!((big.width, big.height), (360, 203));
-        assert_eq!(big.y, 950 - 12 - 203);
-        // No source size, or no room above the dock, means no popup.
-        assert_eq!(at((0, 10), 900), None);
-        let low = Bounds { y: 100, ..dock };
-        assert_eq!(popup_bounds((1920, 1080), 900, low, work, 96), None);
     }
 }

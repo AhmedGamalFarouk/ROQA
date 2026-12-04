@@ -5,7 +5,7 @@ param(
 . "$PSScriptRoot\capture-lib.ps1"
 
 if (-not $OnlyThemes) {
-    foreach ($tab in 'media','weather','prayer','timer','shelf','limits','widgets') {
+    foreach ($tab in $captureTabs) {
         $process = Start-Roqa $tab @() "tab-$tab"
         try {
             Shot "01-$tab-collapsed" 800 0 320 75

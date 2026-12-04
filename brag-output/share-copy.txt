@@ -1,3 +1,0 @@
-Meet ROQA, a little desktop companion for Windows 11. Control your music, start a focus timer, and switch windows from a native Rust notch and dock.
-
-Music: Happy Beats / Business Moves Vol. 12 by Sascha Ende, https://ende.app/en (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). Trimmed and faded for this video. Sound effects: Kenney (CC0).

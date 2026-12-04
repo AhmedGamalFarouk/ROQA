@@ -4,7 +4,7 @@
 //! press elsewhere, losing the foreground, its slot changing or a full-screen app; closed, it costs nothing.
 use crate::{
     dock::{self, DockItem},
-    edge::{ListRow, list_layout, mix_percent, row_rect},
+    edge::{ListRow, ROW_H, list_layout, mix_percent, row_rect},
     graphics::{Canvas, Graphics, ListScene},
     icons::IconPixels,
     layout::Bounds,
@@ -49,6 +49,12 @@ pub enum Item {
     Battery,
     /// An AI limit window: its used percent, drawn as a capsule bar; its text is in `Spec::titles`.
     Limit(u8),
+    /// A tool's name and its one caption ("name", a tab, "caption", in `Spec::titles`) over its limit rows.
+    LimitHead,
+    /// An AI limit window past its reset: a bare track, no percent; its text is in `Spec::titles`.
+    LimitWait,
+    /// The Limits popup's Refresh row, and whether a read is running or waiting (it then ignores the pointer).
+    Refresh(bool),
     /// The moon popup's hero: the lit share in percent and whether the lit limb is on the right; its three
     /// lines are in `Spec::titles`. It stands `MOON_HERO` DIPs taller than a row.
     Moon(u8, bool),
@@ -125,6 +131,8 @@ pub enum WidgetAction {
     MonthToday,
     WaterAdd,
     WaterRemove,
+    /// A card without a place: open Settings on the city field.
+    SetCity,
     TimerPause,
     TimerExtend,
     TimerResume,
@@ -165,7 +173,7 @@ pub enum WindowsLink {
     ScreenText,
 }
 impl WindowsLink {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Settings,
         Self::Apps,
         Self::System,
@@ -196,12 +204,15 @@ impl Item {
             Item::GroupTarget(_) => "New folder",
             Item::Rename => "Rename",
             Item::SaveName => "Save name",
-            Item::Dissolve => "Ungroup apps",
+            Item::Dissolve => "Split folder",
             Item::RemoveMember => "Remove from folder",
             Item::Member(_) | Item::MemberMenu(_) => "App",
             Item::Label
             | Item::Battery
             | Item::Limit(_)
+            | Item::LimitHead
+            | Item::LimitWait
+            | Item::Refresh(_)
             | Item::Moon(..)
             | Item::Qr
             | Item::Pair
@@ -254,9 +265,10 @@ pub fn file_location(identity: &Identity) -> Option<String> {
     .then_some(path)
 }
 
-/// The actions that apply to a dock slot: New instance when the app can be launched, Close window only
-/// while it has windows (a pinned app that is not running has none), and Pin or Unpin.
-pub fn items(item: &DockItem, pins: &Pins) -> Vec<Item> {
+/// The actions that apply to a dock slot, setup first and Close last so a slip never closes a window: New instance
+/// when the app can be launched, Keep on top, Pin or Unpin, Add to folder (only with `groupable`, a folder it can
+/// join), Remove from folder, Hide, then Close window while it has windows (a pinned app that is not running has none).
+pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
     if !item.members.is_empty() {
         return vec![Item::OpenFolder, Item::Rename, Item::Dissolve];
     }
@@ -272,29 +284,31 @@ pub fn items(item: &DockItem, pins: &Pins) -> Vec<Item> {
             list.push(Item::OpenFileLocation);
         }
     }
-    match item.windows.as_slice() {
-        [] => {}
-        [key] => {
-            list.push(Item::Close(*key));
-            list.push(if dock::is_on_top(*key) {
-                Item::OffTop(*key)
-            } else {
-                Item::OnTop(*key)
-            });
-        }
-        _ => list.push(Item::CloseAll),
+    if let [key] = item.windows.as_slice() {
+        list.push(if dock::is_on_top(*key) {
+            Item::OffTop(*key)
+        } else {
+            Item::OnTop(*key)
+        });
     }
-    if let Some(pin) = pin {
-        list.push(Item::Unpin);
-        if pins.folder(&pin).is_some() {
-            list.push(Item::RemoveMember);
-        }
-    } else if launchable {
-        list.push(Item::Pin);
+    match &pin {
+        Some(_) => list.push(Item::Unpin),
+        None if launchable => list.push(Item::Pin),
+        None => {}
+    }
+    if launchable && groupable {
+        list.push(Item::Group);
+    }
+    if pin.as_ref().is_some_and(|pin| pins.folder(pin).is_some()) {
+        list.push(Item::RemoveMember);
+    }
+    if launchable && pin.is_none() {
         list.push(Item::Hide);
     }
-    if launchable {
-        list.push(Item::Group);
+    match item.windows.as_slice() {
+        [] => {}
+        [key] => list.push(Item::Close(*key)),
+        _ => list.push(Item::CloseAll),
     }
     list
 }
@@ -326,7 +340,8 @@ pub fn describes(
                 || shown
                     .iter()
                     .any(|item| matches!(item, Item::GroupTarget(_)))
-                || (now.windows == windows && shown == items(now, pins)))
+                || (now.windows == windows
+                    && shown == items(now, pins, shown.contains(&Item::Group))))
     })
 }
 
@@ -346,7 +361,7 @@ pub fn place(slot_x: i32, dock: Bounds, work: Bounds, size: (i32, i32)) -> Bound
 pub const APP_ITEMS: [Item; 2] = [Item::Settings, Item::Quit];
 
 /// Where an app menu opens below the notch: centred on the pointer column, its top on `bottom`, inside the work area.
-pub fn place_below(x: i32, bottom: i32, work: Bounds, size: (i32, i32)) -> Bounds {
+fn place_below(x: i32, bottom: i32, work: Bounds, size: (i32, i32)) -> Bounds {
     let (width, height) = size;
     Bounds {
         x: (x - width / 2).clamp(work.x, (work.x + work.width - width).max(work.x)),
@@ -474,6 +489,12 @@ pub struct Menu {
     pub hover_popup: bool,
     pub hover_hit: Option<dock::Hit>,
     pub close_at: Option<Instant>,
+    /// The subject is gone for good (a timer that ended): the card eases out, stays out whatever the pointer does and
+    /// takes no press (`end`).
+    ended: bool,
+    /// The recovery action (Refresh, Set city) a press landed on: its release counts only on the same row, still the
+    /// same enabled one (`recovery`).
+    armed: Option<(usize, Item)>,
     reveal: Tween,
     /// The calendar's month slide (see `slide_weeks`).
     weeks: WeekSlide,
@@ -516,9 +537,9 @@ fn point(lparam: windows::Win32::Foundation::LPARAM) -> (i32, i32) {
 }
 
 /// DIPs the moon hero (92 high, then its divider and gap, 6) stands over one row.
-const MOON_HERO: i32 = 98 - 34;
+const MOON_HERO: i32 = 98 - ROW_H;
 /// DIPs the QR card's one row (238 paper tile, 6 gap, 34 caption) stands over one row.
-const QR_HERO: i32 = 278 - 34;
+const QR_HERO: i32 = 278 - ROW_H;
 /// The extra height of a list that opens with the moon hero or the QR card.
 fn hero(items: &[Item], dpi: u32) -> i32 {
     match items.first() {
@@ -528,14 +549,33 @@ fn hero(items: &[Item], dpi: u32) -> i32 {
     }
 }
 
-/// A card never scrolls, so one taller or wider than the work area (a six-week month at 200% on a short screen, any
+/// What a popup over a dock really has: the work area down to the dock's top edge (`place` puts its bottom there), so
+/// a card shrinks to the space above the dock and never overlaps it. A popup below a notch keeps the work area.
+fn room(work: Bounds, dock: Bounds, below: Option<i32>) -> Bounds {
+    match dock.y - work.y {
+        above if below.is_none() && above > 0 => Bounds {
+            height: above.min(work.height),
+            ..work
+        },
+        _ => work,
+    }
+}
+
+/// A card never scrolls, so one taller or wider than its `room` (a six-week month at 200% on a short screen, any
 /// card at 200% on a narrow portrait one) shrinks to fit it. The menu works at this DPI throughout: window, drawing
 /// and hit tests all follow `Menu::dpi`.
 fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
     let mut fit = dpi;
-    while card::is_card(items) && fit > 48 && {
-        let (width, height) = card::layout(fit, items).0;
-        width > work.width || height > work.height
+    let card = card::is_card(items);
+    // Limits and the moon list show every row (the hero list never scrolls); a card has no rows to hide at all.
+    let whole = !card
+        && (matches!(items.last(), Some(Item::Refresh(_)))
+            || matches!(items.first(), Some(Item::Moon(..))));
+    while fit > 48 && (card || whole) && {
+        let ((width, height), _, _) = popup_layout(fit, items.len(), items);
+        width > work.width
+            || height > work.height
+            || (whole && visible_rows(fit, work, items) < items.len())
     } {
         fit -= 1;
     }
@@ -548,7 +588,7 @@ fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
     }
     items
         .len()
-        .min(((work.height - dock::px(48, dpi)) / dock::px(34, dpi)).max(1) as usize)
+        .min(((work.height - dock::px(48, dpi)) / dock::px(ROW_H, dpi)).max(1) as usize)
 }
 
 fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds, usize) {
@@ -575,7 +615,7 @@ fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds
         panel.width = width;
     }
     let extra = hero(items, dpi) + grid.div_ceil(2) as i32 * dock::px(52, dpi)
-        - grid as i32 * dock::px(34, dpi);
+        - grid as i32 * dock::px(ROW_H, dpi);
     size.1 += extra;
     panel.height += extra;
     (size, panel, grid)
@@ -613,8 +653,9 @@ impl Menu {
         Self::create(graphics, palette, spec, true)
     }
     fn create(graphics: &Graphics, palette: Palette, spec: Spec, hover: bool) -> Result<Self> {
-        let dpi = fit_dpi(spec.dpi, spec.work, &spec.items);
-        let visible_rows = visible_rows(dpi, spec.work, &spec.items);
+        let room = room(spec.work, spec.dock_bounds, spec.below);
+        let dpi = fit_dpi(spec.dpi, room, &spec.items);
+        let visible_rows = visible_rows(dpi, room, &spec.items);
         let (mut size, _, _) = popup_layout(dpi, visible_rows, &spec.items);
         if hover && spec.items == [Item::Label] && !spec.app.is_empty() {
             size.0 = crate::graphics::dock_label_width(&spec.app, dpi)? + dock::px(6, dpi);
@@ -656,6 +697,8 @@ impl Menu {
             hover_popup: false,
             hover_hit: None,
             close_at: None,
+            ended: false,
+            armed: None,
             reveal: Tween::rest(1.0),
             weeks: WeekSlide::rest(),
             visible_rows,
@@ -717,10 +760,12 @@ impl Menu {
         self.items = items;
         self.titles = titles;
         self.icons = icons;
-        self.dpi = fit_dpi(self.native_dpi, self.work, &self.items);
-        self.visible_rows = visible_rows(self.dpi, self.work, &self.items);
-        let (size, _, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
+        self.armed = None;
         let (x, dock, below) = self.anchor;
+        let room = room(self.work, dock, below);
+        self.dpi = fit_dpi(self.native_dpi, room, &self.items);
+        self.visible_rows = visible_rows(self.dpi, room, &self.items);
+        let (size, _, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
         let bounds = match below {
             Some(bottom) => place_below(x, bottom, self.work, size),
             None => place(x, dock, self.work, size),
@@ -730,7 +775,12 @@ impl Menu {
             self.window.resize(bounds)?;
             self.canvas.resize(bounds)?;
         }
-        self.offset = 0;
+        self.offset = if matches!(self.items.last(), Some(Item::Refresh(_))) {
+            self.offset
+                .min(self.items.len().saturating_sub(self.visible_rows))
+        } else {
+            0
+        };
         self.selected = None;
         self.drawn = None;
         self.paint()
@@ -761,6 +811,20 @@ impl Menu {
     }
     pub fn closing(&self) -> bool {
         self.reveal.target() == 0.0
+    }
+    /// Its subject is gone (a timer cancelled or finished): the card eases closed and never reopens, and its
+    /// outgoing controls take no press. A later card for something new is another popup.
+    pub fn end(&mut self) {
+        self.ended = true;
+        self.selected = None;
+        self.armed = None;
+        self.close_at = None;
+        if !self.closing() {
+            self.set_open(false);
+        }
+    }
+    pub fn ended(&self) -> bool {
+        self.ended
     }
     pub fn set_open(&mut self, open: bool) {
         let (target, duration, curve) = if open {
@@ -870,6 +934,9 @@ impl Menu {
                 .all(|(old, new)| std::mem::discriminant(old) == std::mem::discriminant(new))
         {
             if !self.held() {
+                self.armed = self
+                    .armed
+                    .filter(|&(row, item)| items.get(row) == Some(&item));
                 self.items = items;
                 self.titles = titles;
                 self.drawn = None;
@@ -922,6 +989,10 @@ impl Menu {
                 },
                 bar: match self.items[index] {
                     Item::Limit(pct) => Some(pct),
+                    _ => None,
+                },
+                limit: match self.items[index] {
+                    item @ (Item::LimitHead | Item::LimitWait | Item::Refresh(_)) => Some(item),
                     _ => None,
                 },
                 moon: match self.items[index] {
@@ -981,6 +1052,9 @@ impl Menu {
             } else {
                 Event::Ignored
             };
+        }
+        if self.ended {
+            return Event::Consumed; // only a picture while it eases out
         }
         let (_, mut panel, grid) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
@@ -1056,6 +1130,9 @@ impl Menu {
                             Item::Label
                                 | Item::Battery
                                 | Item::Limit(_)
+                                | Item::LimitHead
+                                | Item::LimitWait
+                                | Item::Refresh(true)
                                 | Item::Moon(..)
                                 | Item::Qr
                                 | Item::Pair
@@ -1078,9 +1155,24 @@ impl Menu {
                     };
                 }
             }
-            windows::Win32::UI::Controls::WM_MOUSELEAVE => self.selected = None,
+            windows::Win32::UI::Controls::WM_MOUSELEAVE => {
+                self.selected = None;
+                self.armed = None;
+            }
+            native_window::PRESS_LOST | native_window::DEACTIVATED if self.hover_popup => {
+                self.armed = None;
+            }
+            WM_LBUTTONDOWN => {
+                self.armed = at(message)
+                    .map(|row| (row, self.items[row]))
+                    .filter(|&(_, item)| recovery(item));
+            }
             WM_LBUTTONUP => {
+                let armed = self.armed.take();
                 return at(message).map_or(Event::Consumed, |row| {
+                    if recovery(self.items[row]) && armed != Some((row, self.items[row])) {
+                        return Event::Consumed; // released on a recovery action it was not pressed on
+                    }
                     if let Item::QuickTile(action, _, details) = self.items[row] {
                         let rect = popup_row(self.dpi, panel, row - self.offset, grid, extra);
                         let action = if details
@@ -1113,6 +1205,9 @@ impl Menu {
                             self.items[row],
                             Item::Battery
                                 | Item::Limit(_)
+                                | Item::LimitHead
+                                | Item::LimitWait
+                                | Item::Refresh(true)
                                 | Item::Moon(..)
                                 | Item::Qr
                                 | Item::Pair
@@ -1142,12 +1237,21 @@ impl Menu {
                 self.selected = None;
                 self.drawn = None;
             }
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP => {}
+            WM_RBUTTONDOWN | WM_RBUTTONUP => {}
             native_window::DEACTIVATED if !self.hover_popup => return Event::Dismiss,
             _ => return Event::Ignored,
         }
         Event::Consumed
     }
+}
+
+/// Refresh and Set city: the actions that start something outside the card, so one click is a press and a release
+/// on the same enabled button, never a release alone.
+fn recovery(item: Item) -> bool {
+    matches!(
+        item,
+        Item::Refresh(false) | Item::Widget(WidgetAction::SetCity)
+    )
 }
 
 impl Drop for Menu {
@@ -1297,48 +1401,50 @@ mod tests {
     fn actions_follow_what_the_slot_is() {
         let app = exe(r"c:\app.exe");
         let none = Pins::default();
-        // Running (2 windows), unpinned: CloseAll is offered because it has multiple windows.
+        // Running (2 windows), unpinned: setup rows first, Close all windows last.
         let running2 = dock_item(app.clone(), &[1, 2]);
         assert_eq!(
-            items(&running2, &none),
+            items(&running2, &none, true),
             [
                 Item::NewInstance,
                 Item::OpenFileLocation,
-                Item::CloseAll,
                 Item::Pin,
+                Item::Group,
                 Item::Hide,
-                Item::Group
+                Item::CloseAll,
             ]
         );
-        // Running (1 window), unpinned: Close is offered.
+        // Running (1 window), unpinned: Close is still last.
         let running1 = dock_item(app.clone(), &[1]);
         assert_eq!(
-            items(&running1, &none),
+            items(&running1, &none, true),
             [
                 Item::NewInstance,
                 Item::OpenFileLocation,
-                Item::Close(key_of(1)),
                 Item::OnTop(key_of(1)),
                 Item::Pin,
+                Item::Group,
                 Item::Hide,
-                Item::Group
+                Item::Close(key_of(1)),
             ]
         );
-        // Running (2 windows) and pinned: Unpin replaces Pin.
+        // Add to folder is left out when no other app can take it.
+        assert!(!items(&running1, &none, false).contains(&Item::Group));
+        // Running (2 windows) and pinned: Unpin replaces Pin, and there is no Hide.
         assert_eq!(
-            items(&running2, &pinned(&app)),
+            items(&running2, &pinned(&app), true),
             [
                 Item::NewInstance,
                 Item::OpenFileLocation,
-                Item::CloseAll,
                 Item::Unpin,
-                Item::Group
+                Item::Group,
+                Item::CloseAll,
             ]
         );
         // A pinned app that is not running has no window to close.
         let idle = dock_item(app.clone(), &[]);
         assert_eq!(
-            items(&idle, &pinned(&app)),
+            items(&idle, &pinned(&app), true),
             [
                 Item::NewInstance,
                 Item::OpenFileLocation,
@@ -1349,20 +1455,20 @@ mod tests {
         // A packaged app launches through its AUMID; one with no usable identity can only close.
         let packaged = dock_item(Identity::Application("Contoso.Mail!App".into()), &[3]);
         assert_eq!(
-            items(&packaged, &none),
+            items(&packaged, &none, true),
             [
                 Item::NewInstance,
-                Item::Close(key_of(3)),
                 Item::OnTop(key_of(3)),
                 Item::Pin,
+                Item::Group,
                 Item::Hide,
-                Item::Group
+                Item::Close(key_of(3)),
             ]
         );
         let unknown = dock_item(Identity::Unavailable(9), &[9]);
         assert_eq!(
-            items(&unknown, &none),
-            [Item::Close(key_of(9)), Item::OnTop(key_of(9))]
+            items(&unknown, &none, true),
+            [Item::OnTop(key_of(9)), Item::Close(key_of(9))]
         );
     }
 
@@ -1380,7 +1486,7 @@ mod tests {
         let mut pins = Pins::default();
         pins.group(&first, &exe(r"c:\second.exe"));
         let member = dock_item(first, &[1]);
-        assert!(!items(&member, &pins).contains(&Item::OpenFileLocation));
+        assert!(!items(&member, &pins, true).contains(&Item::OpenFileLocation));
     }
 
     #[test]
@@ -1393,10 +1499,10 @@ mod tests {
         let mut folder = member.clone();
         folder.members = vec![member.clone(), dock_item(second, &[])];
         assert_eq!(
-            items(&folder, &pins),
+            items(&folder, &pins, true),
             [Item::OpenFolder, Item::Rename, Item::Dissolve]
         );
-        let shown = items(&member, &pins);
+        let shown = items(&member, &pins, true);
         assert!(shown.contains(&Item::RemoveMember));
         assert!(describes(
             &first,
@@ -1443,6 +1549,126 @@ mod tests {
         assert!(fit < 192 && card::layout(fit, &items).0.1 <= 600);
         assert_eq!(fit_dpi(192, work(2000), &items), 192);
         assert_eq!(fit_dpi(192, work(10), &[Item::Label]), 192); // a plain list scrolls instead
+    }
+
+    #[test]
+    fn every_widget_card_and_the_moon_list_fit_a_short_or_a_narrow_work_area_at_each_scale() {
+        use crate::weather::Icon;
+        let weather = vec![
+            Item::Hero(Icon::Clear),
+            Item::Note,
+            Item::Note,
+            Item::Hours,
+            Item::Refresh(false),
+        ];
+        let calendar = [vec![Item::Month(false)], vec![Item::CalendarWeek(None); 7]].concat();
+        let prayer = [vec![Item::Head, Item::Sun(500)], vec![Item::Slot(1); 5]].concat();
+        let water = vec![
+            Item::Head,
+            Item::Pips(3, 8),
+            Item::Note,
+            Item::Widget(WidgetAction::WaterAdd),
+            Item::Widget(WidgetAction::WaterRemove),
+        ];
+        let system = [
+            vec![Item::Head],
+            vec![Item::Meter(Some(5)); 3],
+            vec![Item::Pair],
+        ]
+        .concat();
+        let timer = vec![
+            Item::Head,
+            Item::Ring(500, false),
+            Item::Widget(WidgetAction::TimerPause),
+            Item::Widget(WidgetAction::TimerExtend),
+        ];
+        let no_city = vec![Item::Head, Item::Note, Item::Widget(WidgetAction::SetCity)];
+        let moon = [vec![Item::Moon(40, true)], vec![Item::Pair; 5]].concat();
+        let works = [(1280, 600), (600, 1600), (600, 600)].map(|(width, height)| Bounds {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        });
+        for items in [
+            weather, calendar, prayer, water, system, timer, no_city, moon,
+        ] {
+            for dpi in [96, 120, 144, 192] {
+                for work in works {
+                    let fit = fit_dpi(dpi, work, &items);
+                    let rows = visible_rows(fit, work, &items);
+                    let ((width, height), _, _) = popup_layout(fit, rows, &items);
+                    assert!(
+                        width <= work.width && height <= work.height && rows == items.len(),
+                        "{:?} at {dpi} in {}x{}",
+                        items[0],
+                        work.width,
+                        work.height
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_fits_the_space_above_its_dock_not_the_whole_work_area() {
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 600,
+        };
+        let items = [vec![Item::Month(false)], vec![Item::CalendarWeek(None); 7]].concat();
+        for dpi in [96, 120, 144, 192] {
+            // A dock 64 DIP tall on the bottom edge, and a taller one with room only for half the screen.
+            for dock_top in [600 - dock::px(64, dpi), 300] {
+                let dock = Bounds {
+                    y: dock_top,
+                    height: 600 - dock_top,
+                    ..work
+                };
+                let above = room(work, dock, None);
+                assert_eq!(above.height, dock_top);
+                let fit = fit_dpi(dpi, above, &items);
+                let (size, _, _) = popup_layout(fit, items.len(), &items);
+                assert!(size.1 <= dock_top, "{dpi} dpi, dock at {dock_top}");
+                let bounds = place(640, dock, work, size);
+                assert!(bounds.y >= work.y && bounds.y + bounds.height <= dock_top);
+            }
+        }
+        // Below a notch, or with no room above, the whole work area stays the limit.
+        assert_eq!(room(work, work, None).height, 600);
+        assert_eq!(room(work, Bounds { y: 300, ..work }, Some(40)).height, 600);
+    }
+
+    #[test]
+    fn only_refresh_and_set_city_need_a_press_and_a_release_on_the_same_button() {
+        assert!(recovery(Item::Refresh(false)) && recovery(Item::Widget(WidgetAction::SetCity)));
+        assert!(
+            !recovery(Item::Refresh(true)),
+            "a busy Refresh is not a button"
+        );
+        assert!(!recovery(Item::Widget(WidgetAction::WaterAdd)) && !recovery(Item::Note));
+    }
+
+    #[test]
+    fn limits_keeps_refresh_visible_on_a_short_high_dpi_screen() {
+        let mut items = vec![Item::Limit(50); 9];
+        items.push(Item::Refresh(false));
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 600,
+        };
+        assert!(visible_rows(192, work, &items) < items.len());
+        let fit = fit_dpi(192, work, &items);
+        assert_eq!(visible_rows(fit, work, &items), items.len());
+        let roomy = Bounds {
+            height: 2000,
+            ..work
+        };
+        assert_eq!(fit_dpi(192, roomy, &items), 192);
     }
 
     #[test]
@@ -1590,7 +1816,7 @@ mod tests {
     fn the_menu_ends_when_its_slot_no_longer_matches() {
         let app = exe(r"c:\app.exe");
         let pins = Pins::default();
-        let shown = items(&dock_item(app.clone(), &[1]), &pins);
+        let shown = items(&dock_item(app.clone(), &[1]), &pins, true);
         let same = dock_item(app.clone(), &[1]);
         let expanded = dock_item(app.clone(), &[1, 7]);
         let replaced = dock_item(app.clone(), &[7]);
@@ -1628,11 +1854,11 @@ mod tests {
         let app = exe(r"c:\app.exe");
         let pins = Pins::default();
         let original = dock_item(app.clone(), &[1, 2]);
-        let shown = items(&original, &pins);
+        let shown = items(&original, &pins, true);
         let expanded = dock_item(app.clone(), &[1, 2, 3]);
         let replaced = dock_item(app.clone(), &[1, 3]);
         for changed in [&expanded, &replaced] {
-            assert_eq!(shown, items(changed, &pins));
+            assert_eq!(shown, items(changed, &pins, true));
             assert!(!describes(
                 &app,
                 &shown,

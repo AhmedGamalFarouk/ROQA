@@ -3,12 +3,12 @@ use crate::{
     dock::{self, Buttons},
     motion,
 };
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
 #[cfg(test)]
 mod days_tests;
 mod notice_footer;
-pub use notice_footer::{NoticeFooter, notice_glance_at, set_notice_footer};
+pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer};
 
 /// Notch outline in DIPs: body size, bottom corner radius and the concave "ear" fillets that
 /// blend the top corners into the screen edge.
@@ -43,8 +43,8 @@ const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
 
 /// The one grid every tab page sits on, in DIPs from the body's left and top edges. Pages differ in content, never
 /// in padding: a 16 side margin, a header row (title left, one context action at the right), the
-/// content from `BODY_Y` on, an 8 gutter between elements, 24 high chips and 14 radius tiles (the panel's 28
-/// radius less a 14 inset). The footer line sits on the bottom row.
+/// content from `BODY_Y` on, an 8 gutter between elements, 24 high chips and 14 radius tiles inside the panel's 40
+/// radius. The footer line sits on the bottom row.
 pub const PAD: f32 = 16.0;
 pub const HEAD_Y: f32 = 10.0;
 const HEAD_H: f32 = 18.0;
@@ -822,13 +822,13 @@ fn notice_slot(media: bool, page: u16, ask: bool, below_dash: bool, dpi: u32) ->
     }
 }
 
-/// A button on the notice row, counted from the right (0 is the last): 56 DIPs wide, 22 high and 6 apart, in pixels
-/// from the body's left and top edges, centred in a two-line row. Eject and Deny with Allow use it.
+/// A button on the permission question's row, counted from the right (0 is the last): 64 DIPs wide, 28 high and
+/// 6 apart, in pixels from the body's left and top edges, centred in its two-line row. Deny and Allow use it.
 pub fn notice_button(media: bool, dpi: u32, from_right: usize) -> Bounds {
     let slot = power_notice(media, dpi);
-    let (width, height) = (scaled(56.0, dpi), scaled(22.0, dpi));
+    let (width, height) = (scaled(64.0, dpi), scaled(28.0, dpi));
     Bounds {
-        x: slot.x + slot.width - width - from_right as i32 * scaled(62.0, dpi),
+        x: slot.x + slot.width - width - from_right as i32 * scaled(70.0, dpi),
         y: slot.y + (slot.height - height) / 2,
         width,
         height,
@@ -1101,7 +1101,7 @@ const RAIL_HEIGHT: f32 = 24.0;
 
 fn rail_width(rail: Rail, index: usize) -> f32 {
     // A resting tab is its 14 DIP glyph in a 16 wide slot (`cook/design/lumabar-redesign.md`).
-    let rest = if index == rail.active { 18.0 } else { 16.0 };
+    let rest = 16.0;
     rest + (86.0 - rest) * rail.expansion[index].clamp(0.0, 1.08)
 }
 
@@ -2428,9 +2428,9 @@ mod tests {
     #[test]
     fn the_glyph_rail_reserves_only_its_resting_width() {
         let (six_w, six_h) = rail_size(rail(6, 0));
-        assert_eq!((six_w, six_h), (164.0, 15.0));
+        assert_eq!((six_w, six_h), (162.0, 15.0));
         let (seven_w, seven_h) = rail_size(rail(7, 0));
-        assert_eq!((seven_w, seven_h), (190.0, 15.0));
+        assert_eq!((seven_w, seven_h), (188.0, 15.0));
         assert!(seven_w < NOTCH_WINDOW.0 as f32);
         assert!(rail_size(rail(3, 0)).0 < rail_size(rail(5, 0)).0);
     }

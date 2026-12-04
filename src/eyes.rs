@@ -295,10 +295,10 @@ const WAKE: [Step; 11] = [
 
 /// No pointer on the notch for this long and the eyes doze once (the lids slide, then they fade); the next
 /// pointer move wakes them with a wave. The deadline joins `due`, so no timer runs for it.
-pub const DOZE_AFTER: Duration = Duration::from_secs(20);
+const DOZE_AFTER: Duration = Duration::from_secs(20);
 
 /// The gap before the next idle show: `MIN_GAP` plus up to `SPREAD_MS` more.
-pub const MIN_GAP: Duration = Duration::from_secs(40);
+const MIN_GAP: Duration = Duration::from_secs(40);
 const SPREAD_MS: u32 = 60_000;
 
 /// What the pill draws now: the mood's shape (or a smile), the pose, the opacity and the look offset.
