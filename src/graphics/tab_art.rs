@@ -130,7 +130,7 @@ fn squashed(cell: D2D_RECT_F, (sx, sy): (f32, f32)) -> D2D_RECT_F {
     }
 }
 
-/// Quiet glyphs at rest; the hovered and the selected one lend room to their glyph and name.
+/// Quiet glyphs at rest, the selected one in selected ink; only the hovered one opens into glyph and name.
 fn items(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -168,6 +168,11 @@ fn items(
         if expansion <= 0.65 {
             // At rest the tab is its glyph, fading as the cell opens into glyph and name.
             let fade = 1.0 - motion::smooth(expansion / 0.65);
+            let (rest_ink, strength) = if active {
+                (p.rail_selected_ink(), 1.0)
+            } else {
+                (p.ink, TERTIARY)
+            };
             let middle = (cell.left + cell.right) / 2.0;
             glyphs::draw(
                 context,
@@ -177,7 +182,7 @@ fn items(
                     14.0 * scale,
                 ),
                 Glyph::tab(tab),
-                with_alpha(p.ink, p.ink_alpha(TERTIARY * fade * reveal)),
+                with_alpha(rest_ink, p.ink_alpha(strength * fade * reveal)),
             )?;
             continue;
         }

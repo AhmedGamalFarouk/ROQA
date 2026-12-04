@@ -35,13 +35,13 @@ impl RailFx {
             .chain(self.expansion.iter())
             .any(|tween| tween.running(now))
     }
-    /// Opens the hovered tab and the selected one; the others settle, including interrupted transitions.
+    /// Opens only the hovered tab (the selected one stays a glyph, in selected ink); the others settle, including interrupted transitions.
     pub(super) fn aim(&mut self, hover: Option<usize>) {
         for (index, tween) in self.expansion.iter_mut().enumerate() {
             let hovered = hover == Some(index);
             Self::go(
                 tween,
-                f32::from(hovered || index == self.active),
+                f32::from(hovered),
                 if hovered {
                     motion::POP_TIME
                 } else {
@@ -53,8 +53,7 @@ impl RailFx {
     }
     /// A hidden notch gets no frames: everything is at rest at once.
     pub(super) fn settle(&mut self) {
-        let active = self.active;
-        self.expansion = std::array::from_fn(|index| Tween::rest(f32::from(index == active)));
+        self.expansion = std::array::from_fn(|_| Tween::rest(0.0));
         self.press = Tween::rest(0.0);
         self.down = None;
     }
@@ -149,27 +148,27 @@ mod tests {
     }
 
     #[test]
-    fn the_hovered_and_the_selected_tab_aim_open_and_the_rest_rest() {
+    fn only_the_hovered_tab_aims_open() {
         let mut fx = RailFx::new();
         fx.active = 3;
         for hover in [None, Some(0), Some(3), Some(6)] {
             fx.aim(hover);
             for index in 0..7 {
-                let open = index == 3 || hover == Some(index);
+                let open = hover == Some(index);
                 assert_eq!(fx.expansion[index].target(), f32::from(open), "{hover:?}");
             }
         }
     }
 
     #[test]
-    fn a_hidden_rail_rests_with_the_selected_tab_open_and_no_press() {
+    fn a_hidden_rail_rests_closed_with_no_press() {
         let mut fx = RailFx::new();
         (fx.active, fx.down) = (5, Some(1));
         fx.aim(Some(1));
         fx.settle();
         assert_eq!(fx.down, None);
         for index in 0..7 {
-            assert_eq!(fx.expansion[index].target(), f32::from(index == 5));
+            assert_eq!(fx.expansion[index].target(), 0.0);
         }
     }
 }
