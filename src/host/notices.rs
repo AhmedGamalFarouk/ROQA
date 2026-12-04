@@ -551,6 +551,22 @@ Reminder",
         }
         sound_wait.min(wait.saturating_mul(1000))
     }
+    /// The Drank button on a water notice: one more glass, stored, and the new count on the row.
+    pub(super) fn drink_from_notice(&mut self) {
+        self.water_drink();
+        self.sync_water();
+        let text = format!(
+            "One more glass
+{}",
+            water::text(self.water_today(), &self.settings.water_cfg)
+        );
+        self.power.clear();
+        self.pill_with(
+            Some(text),
+            DEVICE_NOTICE,
+            power::Extra::Peek(power::Mark::Glass),
+        );
+    }
     /// Water reminders (F5): one deadline to the next slot, none while the switch is off. A due slot shows
     /// the progress notice (silent once the goal is met) and the next deadline is computed from the clock.
     #[inline(never)]
@@ -568,9 +584,14 @@ Reminder",
                 if self.settings.reminder_plays() {
                     chime();
                 }
-                self.show_notice(
-                    format!("Time for a glass of water. {}", water::text(drank, &cfg)),
+                self.show_notice_with(
+                    format!(
+                        "Time for water
+{}",
+                        water::text(drank, &cfg)
+                    ),
                     now,
+                    power::Extra::Water,
                 );
             }
         }

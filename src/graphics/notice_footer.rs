@@ -157,17 +157,19 @@ pub(super) fn draw(
             ..font
         };
         let quiet = (with_alpha(p.ink, SELECTED), ink(1.0));
-        let (label, primary) = match scene.extra {
-            Extra::Snooze => (
-                "Done",
-                (
-                    with_alpha(p.accent, 1.0),
-                    with_alpha(p.ink_on_accent(), 1.0),
-                ),
-            ),
+        let labels = match scene.extra {
+            Extra::Snooze => ("Snooze", "Done"),
+            Extra::Water => ("Later", "Drank"),
             _ => return Ok(()),
         };
-        let primary = if neutral { quiet } else { primary };
+        let primary = if neutral {
+            quiet
+        } else {
+            (
+                with_alpha(p.accent, 1.0),
+                with_alpha(p.ink_on_accent(), 1.0),
+            )
+        };
         let button = |slot: Option<Bounds>, label, (back, front)| -> Result<()> {
             let Some(slot) = slot.map(rect) else {
                 return Ok(());
@@ -175,8 +177,8 @@ pub(super) fn draw(
             fill(slot, (slot.bottom - slot.top) / 2.0, back)?;
             draw_text(context, label, &action, slot, front)
         };
-        button(footer.quiet, "Snooze", quiet)?;
-        button(footer.button, label, primary)
+        button(footer.quiet, labels.0, quiet)?;
+        button(footer.button, labels.1, primary)
     })();
     // SAFETY: balances the layer above and releases the owned geometry once it is no longer in use.
     unsafe {

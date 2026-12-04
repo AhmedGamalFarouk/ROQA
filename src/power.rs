@@ -112,7 +112,6 @@ fn text(state: State, percent: u8) -> String {
 
 /// The glyph on a notice's round icon disc (`graphics/notice_footer.rs` maps it to a drawn glyph).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[expect(dead_code, reason = "Glass is first used by the water notice")]
 pub enum Mark {
     /// No disc: the line starts at the left.
     #[default]
@@ -143,6 +142,8 @@ pub enum Extra {
     Progress(u8),
     /// A Snooze button (a due reminder).
     Snooze,
+    /// Later and Drank buttons (a water reminder).
+    Water,
     /// Plain confirmation shown in the same place as the reminder it replaces.
     Snoozed,
     /// Deny and Allow buttons for the permission question of this hook process.
@@ -157,7 +158,7 @@ impl Extra {
     pub fn footer(self) -> bool {
         matches!(
             self,
-            Self::Bell | Self::Snooze | Self::Snoozed | Self::Peek(_)
+            Self::Bell | Self::Snooze | Self::Water | Self::Snoozed | Self::Peek(_)
         )
     }
 
@@ -166,6 +167,7 @@ impl Extra {
         match self {
             Self::Bell => Mark::Bell,
             Self::Snooze | Self::Snoozed => Mark::Clock,
+            Self::Water => Mark::Glass,
             Self::Peek(mark) => mark,
             _ => Mark::None,
         }
@@ -173,7 +175,7 @@ impl Extra {
 
     /// How many buttons the footer row carries: the quiet one and the primary one.
     pub fn buttons(self) -> u8 {
-        u8::from(matches!(self, Self::Snooze)) * 2
+        u8::from(matches!(self, Self::Snooze | Self::Water)) * 2
     }
 
     /// A footer row a click on it closes: no button of its own.
@@ -240,12 +242,12 @@ impl Power {
         shown
     }
 
-    /// A question, an Eject or a Snooze waits for a click: nothing takes its row, and a click clears it first
+    /// A question, an Eject, a Snooze or a Water waits for a click: nothing takes its row, and a click clears it first
     /// (`clear`).
     fn guarded(&self) -> bool {
         matches!(
             self.extra(),
-            Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze
+            Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze | Extra::Water
         )
     }
 
@@ -273,7 +275,11 @@ impl Power {
             return false;
         }
         // A showing screenshot pill gives way only to a button row; a plain notice waits for it.
-        if self.shot.is_some() && !matches!(extra, Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze)
+        if self.shot.is_some()
+            && !matches!(
+                extra,
+                Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze | Extra::Water
+            )
         {
             return false;
         }
@@ -712,5 +718,17 @@ mod tests {
         assert!(power.promote(now));
         assert_eq!(power.extra(), Extra::Peek(Mark::Keys));
         assert!(power.clear_plain());
+    }
+
+    #[test]
+    fn a_water_notice_waits_for_its_buttons_and_is_no_plain_row() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let sec = Duration::from_secs;
+        assert!(Extra::Water.footer() && !Extra::Water.row() && !Extra::Water.plain());
+        assert_eq!(Extra::Water.buttons(), 2);
+        assert!(power.announce("Time for water".into(), now, sec(8), Extra::Water));
+        assert!(!power.clear_plain(), "only a button or its end takes it");
+        assert!(!power.announce("Caps Lock on".into(), now, sec(4), Extra::Peek(Mark::Keys)));
+        assert!(power.clear());
     }
 }

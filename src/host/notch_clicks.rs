@@ -241,7 +241,7 @@ impl Desktop {
         let action = current
             .filter(|footer| match footer.extra {
                 extra if extra.row() => row,
-                power::Extra::Snooze => part.is_some(),
+                power::Extra::Snooze | power::Extra::Water => part.is_some(),
                 _ => false,
             })
             .and_then(PaintedFooter::identity);
@@ -275,9 +275,13 @@ impl Desktop {
                         if self.power.settled(now) {
                             self.snooze();
                         }
+                    } else if extra == power::Extra::Water && part == Some(layout::Part::Primary) {
+                        if self.power.settled(now) {
+                            self.drink_from_notice();
+                        }
                     } else if self.power.settled(now)
-                        // Done on a reminder clears it like a row dismiss.
-                        && if extra == power::Extra::Snooze {
+                        // Done and Later clear a button row like a row dismiss.
+                        && if extra.buttons() > 0 {
                             self.power.clear()
                         } else {
                             self.power.clear_plain()
