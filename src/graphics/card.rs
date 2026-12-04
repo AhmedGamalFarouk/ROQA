@@ -711,6 +711,10 @@ mod tests {
         }));
         assert!(reads.chip_shown(Instant::now()));
         assert!(reads.running(later), "the dock still has to lay out 0");
+        assert!(
+            !reads.running(later),
+            "but never asks twice for a dock that does not lay out"
+        );
         assert_eq!(reads.chip_dips(later), 0);
         assert!(!reads.running(later) && !reads.chip_shown(later));
     }
