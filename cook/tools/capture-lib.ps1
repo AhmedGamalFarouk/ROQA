@@ -106,9 +106,11 @@ function Settings-RectHandle {
     }
     throw 'Settings not found'
 }
+$captureTabs = @('media','weather','prayer','timer','shelf','widgets')
 function Select-Tab($tab) {
-    $index = ([array]@('media','weather','prayer','timer','shelf','limits','widgets')).IndexOf($tab)
-    $pos = if ($index -eq 0) { 908 } else { 931 + 17 * ($index - 1) }
+    $index = [array]::IndexOf($captureTabs, $tab)
+    if ($index -lt 0) { throw ('Unknown notch tab: ' + $tab) }
+    $pos = [int]($screen.Bounds.Width / 2) + 40 * $index - 20 * ($captureTabs.Count - 1)
     [Mouse07]::Click($pos, 135)
     Wait-Ms 350
     [Mouse07]::Move(960, 40)

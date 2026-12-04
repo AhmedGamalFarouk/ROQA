@@ -1,0 +1,80 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Limits rework mock</title>
+<style>
+:root{--bg:#5F636B}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;color:#fff;padding:24px;font-size:13px;width:max-content}
+.sheet{display:none}.sheet.on{display:block}
+.cap{font:500 10.5px "Segoe UI Variable Text";color:#ECEEF2;margin-top:10px;max-width:250px}
+.title{font:600 15px "Segoe UI Variable Display";color:#fff;margin-bottom:14px}
+.row{display:flex;gap:22px;align-items:flex-start}
+.pop{width:250px;padding:6px;border-radius:23px;box-shadow:0 8px 24px rgba(0,0,0,.35);background:var(--body);color:var(--ink)}
+.r{height:34px;border-radius:17px;position:relative}
+.head{display:flex;align-items:center;justify-content:space-between;padding:0 12px;height:34px}
+.head b{font-weight:500}.head i{font-style:normal;font-size:12px;opacity:var(--sec);font-variant-numeric:tabular-nums}
+.lim .t{position:absolute;left:12px;right:12px;top:4px;height:18px;display:flex;justify-content:space-between;align-items:center}
+.lim .pct{font-weight:500;font-variant-numeric:tabular-nums;width:40px;text-align:right}
+.lim .lab{white-space:nowrap;opacity:var(--sec)}
+.trk{position:absolute;left:12px;right:12px;top:23px;height:4px;border-radius:2px;background:var(--trk)}
+.trk.none{background:var(--trk2)}
+.fill{position:absolute;left:0;top:0;height:4px;border-radius:2px;background:var(--acc)}
+.note{padding:0 12px;display:flex;align-items:center;height:34px;opacity:var(--sec)}
+.btn{margin:0;border-radius:17px;background:var(--btn);display:flex;align-items:center;gap:8px;padding:0 12px;font-weight:500}
+.btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.btn.off{opacity:.45}
+.hov{background:color-mix(in srgb,var(--acc) 22%,transparent)}
+.classic{--body:#000;--ink:#fff;--acc:#FFB454;--sec:.70;--trk:rgba(255,255,255,.18);--trk2:rgba(255,255,255,.10);--btn:rgba(255,255,255,.08)}
+.midnight{--body:#0B1020;--ink:#E8EEFF;--acc:#FFB454;--sec:.70;--trk:rgba(232,238,255,.18);--trk2:rgba(232,238,255,.10);--btn:rgba(232,238,255,.08)}
+.light{--body:#ECEEF2;--ink:#14161A;--acc:#9A5200;--sec:.81;--trk:rgba(20,22,26,.36);--trk2:rgba(20,22,26,.20);--btn:rgba(20,22,26,.07)}
+.stage{padding:28px 24px;border-radius:24px;background:#6B6E75}
+.step{width:250px;font:500 11px "Segoe UI Variable Text";color:#14161A;background:#ECEEF2;border-radius:10px;padding:8px 10px;line-height:1.45}
+.step b{display:block;font-size:12px;margin-bottom:2px}
+.dock{display:inline-flex;height:48px;padding:0 10px;border-radius:24px;background:#000;align-items:center;gap:6px;margin-bottom:10px;align-self:flex-start}
+.cell{width:36px;height:36px;border-radius:18px;display:flex;align-items:center;justify-content:center}
+.cell svg{width:26px;height:26px;fill:none;stroke:#DCE1E8;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.cell.on{background:rgba(255,180,84,.18)}
+.col{display:flex;flex-direction:column;gap:10px}
+</style></head><body>
+<div class="sheet" id="states"><div class="title">Limits popup, key states (Classic, 2x)</div><div class="stage"><div class="row" id="s"></div></div></div>
+<div class="sheet" id="themes"><div class="title">Awaiting, failed and Refresh across themes (2x)</div><div class="stage"><div class="row" id="t"></div></div></div>
+<div class="sheet" id="flow"><div class="title">Hover, click and Refresh: who may start a read (2x)</div><div class="stage"><div class="row" id="f"></div></div></div>
+<script>
+const view=(location.search.match(/v=(\w+)/)||[,'states'])[1];
+document.getElementById(view).classList.add('on');
+const TRACK=214;
+const fw=p=>p<=0?0:Math.min(TRACK,Math.max(4,Math.round(TRACK*p/100)));
+const H=(n,c)=>`<div class="r head"><b>${n}</b><i>${c}</i></div>`;
+const L=(l,p,hov)=>`<div class="r lim${hov?' hov':''}"><div class="t"><span class="lab">${l}</span><span class="pct">${p}%</span></div><div class="trk"><div class="fill" style="width:${fw(p)}px"></div></div></div>`;
+const A=(l)=>`<div class="r lim"><div class="t"><span class="lab">${l}</span></div><div class="trk none"></div></div>`;
+const N=t=>`<div class="r note">${t}</div>`;
+const ICON='<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5"/></svg>';
+const R=(state)=>`<div class="r btn${state==='hov'?' hov':''}${state==='off'?' off':''}">${ICON}${state==='off'?'Reading...':'Refresh'}</div>`;
+const P=(th,rows,cap)=>`<div class="col"><div class="pop ${th}">${rows.join('')}</div><div class="cap">${cap}</div></div>`;
+
+const FRESH=[H('Claude','as of 1:09 pm'),L('5h, resets 1:30 pm',12),L('Week, resets Sun 9:00 am',31),H('Codex','as of 1:04 pm'),L('5h, resets 1:42 pm',2),L('Week, resets Fri 12:12 am',34)];
+const MIX=[H('Claude','as of 1:09 pm'),L('5h, resets 1:30 pm',12),L('Week, resets Sun 9:00 am',31),
+ H('Codex','as of 1:04 pm'),A('5h, awaiting update'),L('Week, resets Fri 12:12 am',34),
+ H('Antigravity','Failed, 23 min ago'),L('5h, resets 2:00 pm',58),L('Week, resets Sat 9:00 am',9)];
+if(view==='states'){
+ document.getElementById('s').innerHTML=
+  P('classic',[...FRESH,R()],'1. Fresh. Rows as today (thin bars). Refresh row always last.')+
+  P('classic',[...MIX,R('hov')],'2. Codex 5h window passed: Awaiting update, no 0%. Antigravity refresh failed: last numbers stay at full strength, caption says Failed, 23 min ago. Refresh hovered.')+
+  P('classic',[H('Claude','as of 1:09 pm'),L('5h, resets 1:30 pm',12),L('Week, resets Sun 9:00 am',31),H('Codex','Reading...'),L('5h, resets 1:42 pm',2),L('Week, resets Fri 12:12 am',34),H('Antigravity','Reading...'),L('5h, resets 2:00 pm',58),L('Week, resets Sat 9:00 am',9),R('off')],'3. Manual Refresh running. Only Codex and Antigravity say Reading (Claude is a file, instant). Numbers never blank. Button inert.')+
+  P('classic',[H('Claude','as of 1:09 pm'),L('5h, resets 1:30 pm',12),L('Week, resets Sun 9:00 am',31),H('Codex','No reading'),N('No Codex limits yet. Try Refresh'),H('Antigravity','Off'),N('Allow Antigravity in Settings'),R()],'4. No reading yet or permission off: one quiet line. Refresh still there (it never launches what Settings forbids).');
+}
+if(view==='themes'){
+ document.getElementById('t').innerHTML=[['classic','Classic'],['midnight','Midnight'],['light','Light']].map(([t,n])=>P(t,[...MIX,R(t==='midnight'?'hov':'')],n+(t==='midnight'?', Refresh hovered':''))).join('');
+}
+if(view==='flow'){
+ const dock=(on)=>`<div class="dock">${['<path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13zM15.4 15.4L20.5 20.5"/>','<path d="M4.64 18.25A8.5 8.5 0 1 1 19.36 18.25M12 14l3.2-3.2"/>','<path d="M4 7h2M12 7h8M4 17h8M18 17h2M9 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM15 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6z"/>'].map((p,i)=>`<div class="cell${i===1&&on?' on':''}"><svg viewBox="0 0 24 24">${p}</svg></div>`).join('')}</div>`;
+ const S=(b,t)=>`<div class="step"><b>${b}</b>${t}</div>`;
+ const col=(d,pop,b,t)=>`<div class="col">${pop}${d}${S(b,t)}</div>`;
+ const none='<div style="height:150px"></div>';
+ const gl=`<div class="pop classic">${FRESH.slice(0,3).join('')}${R()}</div>`;
+ document.getElementById('f').innerHTML=
+  col(dock(false),none,'A. Rest','No popup, no worker, no process.')+
+  col(dock(true),gl,'B. Hover: glance','Shows last-known rows. Reads files only (Claude cache, Codex log). Never starts codex or agy. Closes 180 ms after the pointer leaves dock button and popup.')+
+  col(dock(true),gl,'C. Click the dock button','Opens at once (skips the hover wait); a second click closes it. Same file-only read as B. Click never refreshes.')+
+  col(dock(true),`<div class="pop classic">${[H('Claude','as of 1:09 pm'),L('5h, resets 1:30 pm',12),L('Week, resets Sun 9:00 am',31),H('Codex','Reading...'),L('5h, resets 1:42 pm',2),R('off')].join('')}</div>`,'D. Click Refresh row','The only start of codex or agy, and only those Settings allow. Popup stays; leaving it cancels the read and keeps old numbers, no Failed mark.');
+}
+</script></body></html>

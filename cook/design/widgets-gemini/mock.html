@@ -1,0 +1,1086 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ROQA Widgets Redesign — Gemini</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #5E6066;
+    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: #fff;
+    padding: 28px;
+    width: max-content;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "tnum" 1;
+  }
+  .sheet { display: none; }
+  .sheet.on { display: block; }
+  h1 {
+    font: 600 18px/1.25 "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    letter-spacing: -0.01em;
+    margin-bottom: 4px;
+    color: #fff;
+  }
+  .lead {
+    font: 400 12px/1.35 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: rgba(255,255,255,0.82);
+    margin-bottom: 20px;
+    max-width: 960px;
+  }
+  .sec {
+    font: 600 12px/1.25 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: rgba(255,255,255,0.88);
+    margin: 18px 0 10px;
+  }
+  .cap {
+    font: 400 11px/1.35 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: rgba(255,255,255,0.8);
+    margin-top: 7px;
+  }
+  .cap b { color: #fff; font-weight: 600; }
+  .row { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .grid-2x2 { display: grid; grid-template-columns: repeat(2, max-content); gap: 22px 28px; align-items: start; }
+  .col { display: flex; flex-direction: column; }
+
+  /* Theme tokens (BRAND.md §9) */
+  .classic {
+    --body: #000000;
+    --card: #000000;
+    --tile-rest: rgba(255,255,255,0.07);
+    --tile: rgba(255,255,255,0.12);
+    --tile-hi: rgba(255,255,255,0.18);
+    --track: rgba(255,255,255,0.16);
+    --ink: #FFFFFF;
+    --inkrgb: 255,255,255;
+    --acc: #FFB454;
+    --accrgb: 255,180,84;
+    --onacc: #14161A;
+    --rim: rgba(255,255,255,0.08);
+    --sh: 0 12px 30px rgba(0,0,0,0.45);
+  }
+  .midnight {
+    --body: #0B1020;
+    --card: #0B1020;
+    --tile-rest: rgba(232,238,255,0.08);
+    --tile: rgba(232,238,255,0.13);
+    --tile-hi: rgba(232,238,255,0.20);
+    --track: rgba(232,238,255,0.16);
+    --ink: #E8EEFF;
+    --inkrgb: 232,238,255;
+    --acc: #FFB454;
+    --accrgb: 255,180,84;
+    --onacc: #14161A;
+    --rim: rgba(232,238,255,0.10);
+    --sh: 0 12px 30px rgba(4,8,18,0.52);
+  }
+  .light {
+    --body: #ECEEF2;
+    --card: #ECEEF2;
+    --tile-rest: rgba(20,22,26,0.055);
+    --tile: rgba(20,22,26,0.10);
+    --tile-hi: rgba(20,22,26,0.16);
+    --track: rgba(20,22,26,0.15);
+    --ink: #14161A;
+    --inkrgb: 20,22,26;
+    --acc: #9A5200;
+    --accrgb: 154,82,0;
+    --onacc: #FFFFFF;
+    --rim: rgba(20,22,26,0.10);
+    --sh: 0 10px 26px rgba(15,20,30,0.22);
+  }
+  .frosted {
+    --body: rgba(16,20,32,0.78);
+    --card: rgba(18,22,34,0.82);
+    --tile-rest: rgba(255,255,255,0.09);
+    --tile: rgba(255,255,255,0.15);
+    --tile-hi: rgba(255,255,255,0.22);
+    --track: rgba(255,255,255,0.18);
+    --ink: #FFFFFF;
+    --inkrgb: 255,255,255;
+    --acc: #FFB454;
+    --accrgb: 255,180,84;
+    --onacc: #14161A;
+    --rim: rgba(255,255,255,0.24);
+    --sh: 0 12px 30px rgba(8,10,18,0.42);
+  }
+  .liquid {
+    --body: linear-gradient(180deg, rgba(26,35,60,0.82), rgba(14,20,38,0.80));
+    --card: linear-gradient(180deg, rgba(26,35,60,0.84), rgba(14,20,38,0.82));
+    --tile-rest: rgba(255,255,255,0.10);
+    --tile: rgba(255,255,255,0.16);
+    --tile-hi: rgba(255,255,255,0.24);
+    --track: rgba(255,255,255,0.18);
+    --ink: #FFFFFF;
+    --inkrgb: 255,255,255;
+    --acc: #FFB454;
+    --accrgb: 255,180,84;
+    --onacc: #14161A;
+    --rim: rgba(255,255,255,0.34);
+    --sh: 0 12px 30px rgba(8,10,18,0.45);
+  }
+
+  /* Icons */
+  svg.ico {
+    width: 20px; height: 20px;
+    fill: none; stroke: currentColor;
+    stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+    flex-shrink: 0;
+  }
+  svg.ico.s14 { width: 14px; height: 14px; stroke-width: 1.8; }
+  svg.ico.s16 { width: 16px; height: 16px; stroke-width: 1.75; }
+  svg.ico.s24 { width: 24px; height: 24px; stroke-width: 1.75; }
+  svg.ico.s28 { width: 28px; height: 28px; stroke-width: 1.65; }
+
+  /* Dock bar */
+  .dock {
+    height: 64px;
+    border-radius: 32px;
+    background: var(--body);
+    color: var(--ink);
+    box-shadow: var(--sh), inset 0 0 0 1px var(--rim);
+    display: inline-flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 4px;
+    position: relative;
+  }
+  .dock.liquid::before, .pop.liquid::before {
+    content: "";
+    position: absolute;
+    inset: 1px 16px auto 16px;
+    height: 12px;
+    border-radius: 99px;
+    background: radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.16), transparent 70%);
+    pointer-events: none;
+  }
+  .sep {
+    width: 1px; height: 24px; border-radius: 1px;
+    background: rgba(var(--inkrgb), 0.14);
+    margin: 0 4px;
+  }
+  .app-slots { display: flex; gap: 10px; padding: 0 4px; }
+  .app-dot {
+    width: 38px; height: 38px; border-radius: 12px;
+    background: var(--tile);
+    position: relative;
+  }
+  .app-dot.run::after {
+    content: ""; position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%);
+    width: 12px; height: 3px; border-radius: 2px; background: var(--acc);
+  }
+  .btn-44 {
+    width: 40px; height: 36px; border-radius: 18px;
+    display: flex; align-items: center; justify-content: center;
+    color: rgba(var(--inkrgb), 0.88);
+  }
+  .desk-pill {
+    width: 5px; height: 26px; border-radius: 3px;
+    background: rgba(var(--inkrgb), 0.34);
+    margin: 0 4px 0 6px;
+  }
+
+  /* Old dock widget tile (flat) */
+  .w-old {
+    height: 36px; border-radius: 18px;
+    padding: 0 9px;
+    display: inline-flex; align-items: center; gap: 6px;
+    font: 400 13px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: rgba(var(--inkrgb), 0.92);
+  }
+  .w-old.prayer { width: 108px; overflow: hidden; white-space: nowrap; }
+  .w-old.hov { background: rgba(var(--accrgb), 0.18); }
+
+  /* New dock widget capsule */
+  .w-new {
+    height: 36px; border-radius: 18px;
+    background: var(--tile-rest);
+    padding: 0 10px 0 9px;
+    display: inline-flex; align-items: center; gap: 6px;
+    font: 600 12.5px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: var(--ink);
+    position: relative;
+    transition: background 0.2s, transform 0.2s;
+  }
+  .w-new.sys { width: 40px; padding: 0; justify-content: center; }
+  .w-new.hov {
+    background: rgba(var(--accrgb), 0.22);
+    transform: translateY(-1px);
+  }
+  .w-new.paused { color: rgba(var(--inkrgb), 0.56); }
+  .w-new .mini-bar {
+    position: absolute;
+    left: 34px; right: 10px; bottom: 4px;
+    height: 2.5px; border-radius: 2px;
+    background: var(--track);
+    overflow: hidden;
+  }
+  .w-new .mini-bar > i {
+    display: block; height: 100%; border-radius: 2px;
+    background: var(--acc);
+  }
+  .w-new.paused .mini-bar > i { background: rgba(var(--inkrgb), 0.40); }
+  .w-new.has-bar { padding-bottom: 4px; }
+  .w-new .goal-dot {
+    width: 5px; height: 5px; border-radius: 3px;
+    background: var(--acc); margin-left: 1px;
+  }
+
+  /* Old generic dock_menu list popup */
+  .pop-old {
+    width: 220px;
+    border-radius: 23px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: var(--sh), inset 0 0 0 1px var(--rim);
+    padding: 6px;
+    display: flex; flex-direction: column;
+  }
+  .pop-old-row {
+    height: 34px; border-radius: 17px;
+    padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    font: 400 13px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: rgba(var(--inkrgb), 0.90);
+  }
+  .pop-old-row.muted { color: rgba(var(--inkrgb), 0.58); }
+  .pop-old-bar {
+    height: 34px; padding: 4px 12px; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .pop-old-bar .top { display: flex; justify-content: space-between; font-size: 13px; }
+  .pop-old-bar .trk { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+  .pop-old-bar .trk i { display: block; height: 100%; background: var(--acc); border-radius: 2px; }
+  .cal-old-row {
+    height: 28px; display: grid; grid-template-columns: repeat(7, 1fr); align-items: center; text-align: center;
+    font-size: 12px; color: rgba(var(--inkrgb), 0.88);
+  }
+  .cal-old-row .tod { color: var(--acc); font-weight: 600; }
+
+  /* New bespoke widget popups */
+  .pop {
+    border-radius: 24px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: var(--sh), inset 0 0 0 1px var(--rim);
+    padding: 12px;
+    position: relative;
+    overflow: hidden;
+  }
+  .p-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .p-title { font: 600 14px/1.2 "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  .p-sub { font: 400 11px/1.2 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: rgba(var(--inkrgb), 0.58); }
+  .p-copy { font: 400 11px/1.3 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: rgba(var(--inkrgb), 0.64); }
+
+  /* Weather popup */
+  .pop-weather { width: 276px; }
+  .w-hero { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .w-temp-row { display: flex; align-items: center; gap: 8px; }
+  .w-big { font: 600 28px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -0.02em; }
+  .w-right { text-align: right; }
+  .w-strip {
+    background: var(--tile-rest);
+    border-radius: 14px;
+    padding: 8px 4px;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    text-align: center;
+    margin-bottom: 8px;
+  }
+  .w-strip.c3 { grid-template-columns: repeat(3, 1fr); }
+  .w-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .w-cell .hr { font-size: 10.5px; color: rgba(var(--inkrgb), 0.58); }
+  .w-cell .deg { font: 600 12.5px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+
+  /* Prayer popup */
+  .pop-prayer { width: 252px; }
+  .p-arc { margin: 2px 0 8px; display: block; width: 100%; height: 22px; }
+  .pr-list { display: flex; flex-direction: column; gap: 3px; }
+  .pr-row {
+    height: 28px; border-radius: 14px;
+    padding: 0 11px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px;
+  }
+  .pr-row.past { color: rgba(var(--inkrgb), 0.45); }
+  .pr-row.cur { background: var(--tile-rest); color: rgba(var(--inkrgb), 0.92); }
+  .pr-row.next { background: var(--tile); font-weight: 600; color: var(--ink); }
+  .pr-row .r-time { display: flex; align-items: center; gap: 7px; font-weight: 500; }
+  .dot-lamp { width: 6px; height: 6px; border-radius: 3px; background: var(--acc); }
+
+  /* Calendar popup */
+  .pop-cal { width: 252px; }
+  .cal-nav { display: flex; align-items: center; gap: 4px; }
+  .disc-24 {
+    width: 24px; height: 24px; border-radius: 12px;
+    background: var(--tile-rest);
+    display: inline-flex; align-items: center; justify-content: center;
+    color: rgba(var(--inkrgb), 0.86);
+  }
+  .pill-today {
+    height: 22px; padding: 0 9px; border-radius: 11px;
+    background: var(--tile); font: 600 10.5px/22px "Segoe UI Variable Text", sans-serif;
+    color: var(--ink);
+  }
+  .cal-grid {
+    display: grid; grid-template-columns: repeat(7, 1fr);
+    row-gap: 2px; text-align: center; align-items: center;
+  }
+  .cal-wd { font: 500 10.5px/20px "Segoe UI Variable Text", sans-serif; color: rgba(var(--inkrgb), 0.48); }
+  .cal-d {
+    height: 26px; width: 26px; margin: 0 auto; border-radius: 13px;
+    display: flex; align-items: center; justify-content: center;
+    font: 500 12px/1 "Segoe UI Variable Text", sans-serif;
+    color: rgba(var(--inkrgb), 0.90);
+  }
+  .cal-d.out { color: rgba(var(--inkrgb), 0.25); font-weight: 400; }
+  .cal-d.today { background: var(--acc); color: var(--onacc); font-weight: 600; }
+
+  /* Water popup */
+  .pop-water { width: 248px; }
+  .pips {
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px;
+    margin: 4px 0 9px;
+  }
+  .pip {
+    height: 20px; border-radius: 7px;
+    background: var(--track);
+  }
+  .pip.on { background: var(--acc); }
+  .btn-row { display: flex; gap: 6px; margin-top: 10px; }
+  .btn-pri {
+    flex: 1; height: 32px; border-radius: 16px;
+    background: var(--acc); color: var(--onacc);
+    font: 600 12px/32px "Segoe UI Variable Text", sans-serif;
+    text-align: center;
+  }
+  .btn-sec {
+    height: 32px; padding: 0 14px; border-radius: 16px;
+    background: var(--tile); color: var(--ink);
+    font: 600 12px/32px "Segoe UI Variable Text", sans-serif;
+    text-align: center;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .btn-sec.sq { width: 32px; padding: 0; }
+
+  /* System popup */
+  .pop-sys { width: 256px; }
+  .sys-row { margin-bottom: 9px; }
+  .sys-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .sys-top .lbl { color: rgba(var(--inkrgb), 0.78); }
+  .sys-top .val { font-weight: 600; color: var(--ink); }
+  .bar-5 { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .bar-5 > i { display: block; height: 100%; border-radius: 3px; background: var(--acc); }
+  .net-pill {
+    height: 26px; border-radius: 13px; background: var(--tile-rest);
+    padding: 0 10px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; margin-top: 4px;
+  }
+
+  /* Timer popup */
+  .pop-timer { width: 248px; }
+  .t-hero { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 8px; }
+  .t-big { font: 600 28px/1 "Segoe UI Variable Display", sans-serif; letter-spacing: -0.02em; }
+  .t-big.paused { color: rgba(var(--inkrgb), 0.55); }
+  .seg-bar { display: flex; gap: 3px; height: 6px; }
+  .seg { height: 100%; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .seg > i { display: block; height: 100%; border-radius: 3px; background: var(--acc); }
+  .seg.paused > i { background: rgba(var(--accrgb), 0.50); }
+
+  /* Moon & Limits harmony */
+  .pop-side { width: 232px; }
+  .moon-hero { display: flex; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(var(--inkrgb), 0.08); margin-bottom: 8px; }
+  .moon-disc {
+    width: 52px; height: 52px; border-radius: 26px; background: var(--tile);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .pair-row { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 2px; }
+  .pair-row .v { color: rgba(var(--inkrgb), 0.58); }
+
+  /* Notch shell */
+  .notch-wrap { display: flex; flex-direction: column; align-items: center; }
+  .notch {
+    width: 360px; height: 128px;
+    background: var(--card); color: var(--ink);
+    border-radius: 0 0 40px 40px;
+    box-shadow: var(--sh);
+    position: relative;
+    padding: 10px 16px 12px;
+  }
+  .notch::before, .notch::after {
+    content: ""; position: absolute; top: 0; width: 14px; height: 14px;
+  }
+  .notch::before { left: -14px; background: radial-gradient(circle at 0 14px, transparent 14px, #000 14.5px); }
+  .notch::after { right: -14px; background: radial-gradient(circle at 14px 14px, transparent 14px, #000 14.5px); }
+  .n-head {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 20px; margin-bottom: 8px; position: relative;
+  }
+  .n-title { font: 600 13px/1 "Segoe UI Variable Text", sans-serif; }
+  .n-eyes {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 9px; align-items: center;
+  }
+  .eye {
+    width: 5.2px; height: 10px; border-radius: 3px;
+    background: var(--acc);
+  }
+  .eye.rain { height: 6px; margin-top: 2px; border-radius: 2px 2px 3px 3px; }
+  .eye.adhan { height: 7px; margin-top: 1px; }
+  .eye.wave-r { transform: translateY(-2.5px) rotate(22deg); }
+  .rail {
+    height: 30px; padding: 0 10px;
+    background: #000; border-radius: 0 0 16px 16px;
+    display: inline-flex; align-items: center; gap: 10px;
+    position: relative;
+  }
+  .rail-pill {
+    height: 22px; padding: 0 9px; border-radius: 11px;
+    background: rgba(255,255,255,0.12);
+    display: inline-flex; align-items: center; gap: 5px;
+    font: 600 10.5px/1 "Segoe UI Variable Text", sans-serif;
+    position: relative;
+  }
+  .rail-dash {
+    position: absolute; bottom: -2px; left: 50%; transform: translateX(-50%);
+    width: 14px; height: 3px; border-radius: 2px; background: var(--acc);
+  }
+
+  /* Collapsed pill */
+  .pill-col {
+    width: 150px; height: 30px; border-radius: 0 0 15px 15px;
+    background: #000; color: #fff;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px;
+    font: 600 13px/1 "Segoe UI Variable Display", sans-serif;
+    position: relative;
+  }
+  .ring {
+    width: 10px; height: 10px; border-radius: 5px;
+    border: 2px solid rgba(255,180,84,0.68);
+  }
+
+  /* Glance pill in idle Media */
+  .glance-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 9px; border-radius: 11px;
+    background: rgba(255,255,255,0.09);
+    font: 500 11px/1 "Segoe UI Variable Text", sans-serif;
+    color: rgba(255,255,255,0.86);
+    margin-top: 8px;
+  }
+
+  /* Optional 3-tile Today notch card */
+  .today-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    height: 76px;
+  }
+  .today-tile {
+    background: var(--tile-rest); border-radius: 14px;
+    padding: 9px 10px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .today-tile .t-top { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: rgba(var(--inkrgb),0.65); }
+  .today-tile .t-val { font: 600 15px/1.1 "Segoe UI Variable Display", sans-serif; }
+  .today-tile .t-sub { font-size: 10.5px; color: rgba(var(--inkrgb),0.55); }
+  .plus-1 {
+    height: 18px; padding: 0 7px; border-radius: 9px;
+    background: var(--acc); color: var(--onacc);
+    font: 600 10.5px/18px "Segoe UI Variable Text", sans-serif;
+  }
+
+  /* Blueprint / motion sheet */
+  .bp-card {
+    background: #1B1D22; border-radius: 16px; padding: 16px;
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+  .spec-table { border-collapse: collapse; font-size: 11.5px; width: 100%; }
+  .spec-table th, .spec-table td {
+    text-align: left; padding: 6px 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .spec-table th { color: rgba(255,255,255,0.58); font-weight: 600; }
+  .curve-box { width: 140px; }
+</style>
+</head>
+<body>
+
+<!-- SVG sprite definitions (20px optical grid, 1.75px round stroke) -->
+<svg style="display:none">
+  <symbol id="i-win" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="#0078D4" stroke="none"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15.2 15.2L20 20"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/></symbol>
+  <symbol id="i-pcloud" viewBox="0 0 24 24"><path d="M5.6 11.6A3.4 3.4 0 1 1 11.3 9.2M9.5 20.5h8a3.2 3.2 0 0 0 .5-6.36A4.7 4.7 0 0 0 9.8 13.3 3.6 3.6 0 0 0 9.5 20.5z"/></symbol>
+  <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 14.5h9.5a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 8.4 7.9 3.3 3.3 0 0 0 7 14.5zM8.5 17.5l-1 2.8M12.5 17.5l-1 2.8M16.5 17.5l-1 2.8"/></symbol>
+  <symbol id="i-drizzle" viewBox="0 0 24 24"><path d="M7 14.5h9.5a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 8.4 7.9 3.3 3.3 0 0 0 7 14.5zM9.5 17.5l-.6 1.8M14.5 17.5l-.6 1.8"/></symbol>
+  <symbol id="i-prayer" viewBox="0 0 24 24"><path d="M4 17h16M7 17a5 5 0 0 1 10 0M12 7v2M6.2 10.2l1.4 1.4M17.8 10.2l-1.4 1.4"/></symbol>
+  <symbol id="i-widgets-old" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="16" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 2.8v3.6M16 2.8v3.6"/></symbol>
+  <symbol id="i-water" viewBox="0 0 24 24"><path d="M12 3.2C9.2 7 6 10.6 6 14.2a6 6 0 0 0 12 0C18 10.6 14.8 7 12 3.2z"/><path d="M9.6 14.5a2.6 2.6 0 0 0 2.4 2.4"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 14h16M15.5 16.5h1"/></symbol>
+  <symbol id="i-sys" viewBox="0 0 24 24"><path d="M4.5 16.5A8 8 0 1 1 19.5 16.5"/><path d="M12 13l3.6-3.6"/><circle cx="12" cy="13.5" r="1.2"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V9.5M9.5 3.5h5M17.2 8.2l1.2-1.2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h6M14 7h6M4 17h10M18 17h2M12 4v6M16 14v6"/></symbol>
+  <symbol id="i-bat" viewBox="0 0 24 24"><rect x="3" y="7" width="16" height="10" rx="2.5"/><path d="M21 10.5v3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6.5L9 12l5.5 5.5"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9.5 6.5L15 12l-5.5 5.5"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M10 8.8l5.5 3.2-5.5 3.2z"/></symbol>
+  <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M12 4v10M8.5 10.5L12 14l3.5-3.5M5 16v2.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V16"/></symbol>
+</svg>
+
+<!-- ==================== SHEET 1: DOCK WIDGETS ==================== -->
+<div class="sheet" id="dock">
+  <h1>Dock widgets — before, after, states and five themes</h1>
+  <p class="lead">Tactile companion capsules with true condition/calendar/water/system glyphs, unclipped Prayer readouts, subtle Lamp progress cues on Water &amp; Timer, and zero idle timers.</p>
+
+  <div class="sec">1. Today vs Redesign (Classic)</div>
+  <div class="col" style="gap:12px">
+    <div>
+      <div class="dock classic">
+        <div class="btn-44"><svg class="ico"><use href="#i-win"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-search"/></svg></div>
+        <div class="sep"></div>
+        <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div><div class="app-dot"></div></div>
+        <div class="sep"></div>
+        <div class="w-old"><svg class="ico"><use href="#i-pcloud"/></svg>29°</div>
+        <div class="w-old prayer"><svg class="ico"><use href="#i-prayer"/></svg>Fajr in 9 h 4 min</div>
+        <div class="w-old"><svg class="ico"><use href="#i-widgets-old"/></svg>Tue 1</div>
+        <div class="w-old"><svg class="ico"><use href="#i-drizzle"/></svg>3 of 8</div>
+        <div class="btn-44"><svg class="ico"><use href="#i-drive"/></svg></div>
+        <div class="w-old"><svg class="ico"><use href="#i-timer"/></svg>18:04</div>
+        <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-bat"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-chev"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-cog"/></svg></div>
+        <div class="desk-pill"></div>
+      </div>
+      <div class="cap"><b>Today:</b> flat ungrouped text, static partly-cloudy icon, clipped Prayer string, grid icon on Calendar, raincloud on Water, drive icon on System.</div>
+    </div>
+
+    <div>
+      <div class="dock classic">
+        <div class="btn-44"><svg class="ico"><use href="#i-win"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-search"/></svg></div>
+        <div class="sep"></div>
+        <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div><div class="app-dot"></div></div>
+        <div class="sep"></div>
+        <div class="w-new"><svg class="ico"><use href="#i-sun"/></svg>29°</div>
+        <div class="w-new"><svg class="ico"><use href="#i-prayer"/></svg>Asr 12m</div>
+        <div class="w-new"><svg class="ico"><use href="#i-cal"/></svg>Tue 1</div>
+        <div class="w-new has-bar"><svg class="ico"><use href="#i-water"/></svg>3/8<span class="mini-bar"><i style="width:38%"></i></span></div>
+        <div class="w-new sys"><svg class="ico"><use href="#i-sys"/></svg></div>
+        <div class="w-new has-bar"><svg class="ico"><use href="#i-timer"/></svg>18:04<span class="mini-bar"><i style="width:28%"></i></span></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-bat"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-chev"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-cog"/></svg></div>
+        <div class="desk-pill"></div>
+      </div>
+      <div class="cap"><b>Redesign (rest):</b> 36 DIP soft capsules (ink 0.07), dynamic Weather glyph, compact Prayer (Asr 12m or Fajr 5:01), Calendar glyph, Water droplet + Lamp progress pill, System gauge, Timer progress pill.</div>
+    </div>
+
+    <div>
+      <div class="dock classic">
+        <div class="btn-44"><svg class="ico"><use href="#i-win"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-search"/></svg></div>
+        <div class="sep"></div>
+        <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div></div>
+        <div class="sep"></div>
+        <div class="w-new hov"><svg class="ico"><use href="#i-rain"/></svg>19°</div>
+        <div class="w-new"><svg class="ico"><use href="#i-prayer"/></svg>Fajr 5:01</div>
+        <div class="w-new"><svg class="ico"><use href="#i-cal"/></svg>Tue 1</div>
+        <div class="w-new has-bar"><svg class="ico"><use href="#i-water"/></svg>8/8<span class="goal-dot"></span><span class="mini-bar"><i style="width:100%"></i></span></div>
+        <div class="w-new has-bar paused"><svg class="ico"><use href="#i-timer"/></svg>12:34<span class="mini-bar"><i style="width:50%"></i></span></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+        <div class="btn-44"><svg class="ico"><use href="#i-cog"/></svg></div>
+        <div class="desk-pill"></div>
+      </div>
+      <div class="cap"><b>States:</b> Weather hovered (22% Lamp + 1 DIP pop lift, rain icon), Prayer &gt;1h (Fajr 5:01 fits cleanly), Water goal complete (8/8 + Lamp dot), Timer paused (0.56 ink + frozen track).</div>
+    </div>
+  </div>
+
+  <div class="sec">2. Five themes (Midnight, Light, Frosted tint, Liquid glass)</div>
+  <div class="col" style="gap:10px">
+    <div class="dock midnight">
+      <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div></div><div class="sep"></div>
+      <div class="w-new"><svg class="ico"><use href="#i-sun"/></svg>29°</div>
+      <div class="w-new hov"><svg class="ico"><use href="#i-prayer"/></svg>Asr 12m</div>
+      <div class="w-new"><svg class="ico"><use href="#i-cal"/></svg>Tue 1</div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-water"/></svg>3/8<span class="mini-bar"><i style="width:38%"></i></span></div>
+      <div class="w-new sys"><svg class="ico"><use href="#i-sys"/></svg></div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-timer"/></svg>18:04<span class="mini-bar"><i style="width:28%"></i></span></div>
+      <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+    </div>
+    <div class="dock light">
+      <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div></div><div class="sep"></div>
+      <div class="w-new"><svg class="ico"><use href="#i-sun"/></svg>29°</div>
+      <div class="w-new hov"><svg class="ico"><use href="#i-prayer"/></svg>Asr 12m</div>
+      <div class="w-new"><svg class="ico"><use href="#i-cal"/></svg>Tue 1</div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-water"/></svg>3/8<span class="mini-bar"><i style="width:38%"></i></span></div>
+      <div class="w-new sys"><svg class="ico"><use href="#i-sys"/></svg></div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-timer"/></svg>18:04<span class="mini-bar"><i style="width:28%"></i></span></div>
+      <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+    </div>
+    <div class="dock frosted">
+      <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div></div><div class="sep"></div>
+      <div class="w-new"><svg class="ico"><use href="#i-sun"/></svg>29°</div>
+      <div class="w-new hov"><svg class="ico"><use href="#i-prayer"/></svg>Asr 12m</div>
+      <div class="w-new"><svg class="ico"><use href="#i-cal"/></svg>Tue 1</div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-water"/></svg>3/8<span class="mini-bar"><i style="width:38%"></i></span></div>
+      <div class="w-new sys"><svg class="ico"><use href="#i-sys"/></svg></div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-timer"/></svg>18:04<span class="mini-bar"><i style="width:28%"></i></span></div>
+      <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+    </div>
+    <div class="dock liquid">
+      <div class="app-slots"><div class="app-dot run"></div><div class="app-dot"></div></div><div class="sep"></div>
+      <div class="w-new"><svg class="ico"><use href="#i-sun"/></svg>29°</div>
+      <div class="w-new hov"><svg class="ico"><use href="#i-prayer"/></svg>Asr 12m</div>
+      <div class="w-new"><svg class="ico"><use href="#i-cal"/></svg>Tue 1</div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-water"/></svg>3/8<span class="mini-bar"><i style="width:38%"></i></span></div>
+      <div class="w-new sys"><svg class="ico"><use href="#i-sys"/></svg></div>
+      <div class="w-new has-bar"><svg class="ico"><use href="#i-timer"/></svg>18:04<span class="mini-bar"><i style="width:28%"></i></span></div>
+      <div class="btn-44"><svg class="ico"><use href="#i-sliders"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SHEET 2: POPUPS BEFORE / AFTER ==================== -->
+<div class="sheet" id="popups">
+  <h1>Dock widget popups — current generic lists vs companion cards</h1>
+  <p class="lead">Replacing the plain 220 DIP dock_menu text lists with bespoke capsule cards (r=24, r=14 inner tiles, single Lamp primary action) while keeping dock_menu ownership and placement.</p>
+
+  <div class="sec">Today (plain dock_menu list rows in src/host/dock_widgets.rs)</div>
+  <div class="row classic">
+    <div class="pop-old">
+      <div class="pop-old-row"><span>29°  Clear</span></div>
+      <div class="pop-old-row muted"><span>7 pm</span><span>29°</span></div>
+      <div class="pop-old-row muted"><span>8 pm</span><span>29°</span></div>
+      <div class="pop-old-row muted"><span>9 pm</span><span>28°</span></div>
+    </div>
+    <div class="pop-old">
+      <div class="pop-old-row muted"><span>Fajr</span><span>5:01</span></div>
+      <div class="pop-old-row muted"><span>Dhuhr</span><span>11:44</span></div>
+      <div class="pop-old-row muted"><span>Asr</span><span>2:35</span></div>
+      <div class="pop-old-row muted"><span>Maghrib</span><span>4:54</span></div>
+      <div class="pop-old-row muted"><span>Isha</span><span>6:16</span></div>
+    </div>
+    <div class="pop-old">
+      <div class="pop-old-row"><span>December 2026</span></div>
+      <div class="cal-old-row" style="opacity:.5"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span></div>
+      <div class="cal-old-row"><span></span><span class="tod">1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
+      <div class="cal-old-row"><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span></div>
+      <div class="pop-old-row" style="height:28px"><span>Previous month</span></div>
+      <div class="pop-old-row" style="height:28px"><span>Next month</span></div>
+    </div>
+    <div class="pop-old">
+      <div class="pop-old-bar"><div class="top"><span style="opacity:.7">3 of 8 glasses (750 ml)</span><b>37%</b></div><div class="trk"><i style="width:37%"></i></div></div>
+      <div class="pop-old-row"><span>Add a glass</span></div>
+      <div class="pop-old-row"><span>Remove one</span></div>
+    </div>
+    <div class="pop-old">
+      <div class="pop-old-row muted"><span>Processor</span><span>14%</span></div>
+      <div class="pop-old-row muted"><span>Memory</span><span>38% · 6.2 of 16 GB</span></div>
+      <div class="pop-old-row muted"><span>Disk</span><span>45% · 212 of 476 GB</span></div>
+      <div class="pop-old-row muted"><span>Network</span><span>2.4 MB/s / 0.4 MB/s</span></div>
+    </div>
+    <div class="pop-old">
+      <div class="pop-old-bar"><div class="top"><span style="opacity:.7">18:04</span><b>28%</b></div><div class="trk"><i style="width:28%"></i></div></div>
+      <div class="pop-old-row"><span>Pause</span></div>
+      <div class="pop-old-row"><span>Add 5 min</span></div>
+    </div>
+  </div>
+
+  <div class="sec">Redesign (bespoke companion cards, Classic)</div>
+  <div class="row classic">
+    <!-- Weather -->
+    <div class="pop pop-weather">
+      <div class="w-hero">
+        <div class="w-temp-row"><svg class="ico s28"><use href="#i-sun"/></svg><div class="w-big">29°</div></div>
+        <div class="w-right"><div class="p-title">Cairo</div><div class="p-sub">Clear · 31° / 19°</div></div>
+      </div>
+      <div class="w-strip c3">
+        <div class="w-cell"><span class="hr">7 pm</span><svg class="ico s14"><use href="#i-sun"/></svg><span class="deg">29°</span></div>
+        <div class="w-cell"><span class="hr">8 pm</span><svg class="ico s14"><use href="#i-pcloud"/></svg><span class="deg">29°</span></div>
+        <div class="w-cell"><span class="hr">9 pm</span><svg class="ico s14"><use href="#i-pcloud"/></svg><span class="deg">28°</span></div>
+      </div>
+      <div class="p-sub">Open-Meteo · updated 2 h ago</div>
+    </div>
+
+    <!-- Prayer -->
+    <div class="pop pop-prayer">
+      <div class="p-head" style="margin-bottom:4px">
+        <div class="p-title">Asr in 12 min</div>
+        <div class="p-sub">21 Jumada II</div>
+      </div>
+      <svg class="p-arc" viewBox="0 0 228 22">
+        <path d="M8 18 Q 114 -4 220 18" fill="none" stroke="rgba(255,255,255,0.20)" stroke-width="2" stroke-linecap="round"/>
+        <path d="M8 18 Q 62 7 114 7" fill="none" stroke="rgba(255,180,84,0.75)" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="8" cy="18" r="2.5" fill="#FFB454"/><circle cx="58" cy="9.5" r="2.5" fill="#FFB454"/>
+        <circle cx="114" cy="7" r="7" fill="rgba(255,180,84,0.22)"/><circle cx="114" cy="7" r="3.5" fill="#FFB454"/>
+        <circle cx="170" cy="9.5" r="2.5" fill="rgba(255,255,255,0.25)"/><circle cx="220" cy="18" r="2.5" fill="rgba(255,255,255,0.25)"/>
+      </svg>
+      <div class="pr-list">
+        <div class="pr-row past"><span>Fajr</span><span>5:01</span></div>
+        <div class="pr-row cur"><span>Dhuhr</span><span>11:44</span></div>
+        <div class="pr-row next"><span>Asr</span><span class="r-time">2:35 <i class="dot-lamp"></i></span></div>
+        <div class="pr-row"><span>Maghrib</span><span>4:54</span></div>
+        <div class="pr-row"><span>Isha</span><span>6:16</span></div>
+      </div>
+    </div>
+
+    <!-- Calendar -->
+    <div class="pop pop-cal">
+      <div class="p-head">
+        <div class="p-title">December 2026</div>
+        <div class="cal-nav">
+          <div class="disc-24"><svg class="ico s14"><use href="#i-back"/></svg></div>
+          <div class="disc-24"><svg class="ico s14"><use href="#i-fwd"/></svg></div>
+        </div>
+      </div>
+      <div class="cal-grid">
+        <div class="cal-wd">Mo</div><div class="cal-wd">Tu</div><div class="cal-wd">We</div><div class="cal-wd">Th</div><div class="cal-wd">Fr</div><div class="cal-wd">Sa</div><div class="cal-wd">Su</div>
+        <div class="cal-d out">30</div><div class="cal-d today">1</div><div class="cal-d">2</div><div class="cal-d">3</div><div class="cal-d">4</div><div class="cal-d">5</div><div class="cal-d">6</div>
+        <div class="cal-d">7</div><div class="cal-d">8</div><div class="cal-d">9</div><div class="cal-d">10</div><div class="cal-d">11</div><div class="cal-d">12</div><div class="cal-d">13</div>
+        <div class="cal-d">14</div><div class="cal-d">15</div><div class="cal-d">16</div><div class="cal-d">17</div><div class="cal-d">18</div><div class="cal-d">19</div><div class="cal-d">20</div>
+        <div class="cal-d">21</div><div class="cal-d">22</div><div class="cal-d">23</div><div class="cal-d">24</div><div class="cal-d">25</div><div class="cal-d">26</div><div class="cal-d">27</div>
+        <div class="cal-d">28</div><div class="cal-d">29</div><div class="cal-d">30</div><div class="cal-d">31</div><div class="cal-d out">1</div><div class="cal-d out">2</div><div class="cal-d out">3</div>
+      </div>
+    </div>
+
+    <!-- Water -->
+    <div class="pop pop-water">
+      <div class="p-head">
+        <div class="p-title">3 of 8 glasses</div>
+        <div class="p-sub">750 ml</div>
+      </div>
+      <div class="pips">
+        <div class="pip on"></div><div class="pip on"></div><div class="pip on"></div>
+        <div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div>
+      </div>
+      <div class="p-copy">Off to a calm start.</div>
+      <div class="btn-row">
+        <div class="btn-pri">Add a glass</div>
+        <div class="btn-sec sq"><svg class="ico s14"><use href="#i-minus"/></svg></div>
+      </div>
+    </div>
+
+    <!-- System -->
+    <div class="pop pop-sys">
+      <div class="p-head">
+        <div class="p-title">System</div>
+        <div class="p-sub">Live while open</div>
+      </div>
+      <div class="sys-row"><div class="sys-top"><span class="lbl">Processor</span><span class="val">14%</span></div><div class="bar-5"><i style="width:14%"></i></div></div>
+      <div class="sys-row"><div class="sys-top"><span class="lbl">Memory</span><span class="val">6.2 of 16 GB</span></div><div class="bar-5"><i style="width:38%"></i></div></div>
+      <div class="sys-row"><div class="sys-top"><span class="lbl">Disk C:</span><span class="val">212 of 476 GB</span></div><div class="bar-5"><i style="width:45%"></i></div></div>
+      <div class="net-pill"><span style="opacity:.65">Network</span><span style="font-weight:600">↓ 2.4 MB/s  ↑ 0.4 MB/s</span></div>
+    </div>
+
+    <!-- Timer -->
+    <div class="pop pop-timer">
+      <div class="p-head" style="margin-bottom:4px">
+        <div class="p-sub">Focus · 1 of 4</div>
+        <div class="p-sub">+1 other</div>
+      </div>
+      <div class="t-hero"><div class="t-big">18:04</div><div class="p-sub">left</div></div>
+      <div class="seg-bar">
+        <div class="seg" style="flex:4"><i style="width:30%"></i></div>
+        <div class="seg" style="flex:2"></div>
+        <div class="seg" style="flex:4"></div>
+        <div class="seg" style="flex:2"></div>
+        <div class="seg" style="flex:4"></div>
+        <div class="seg" style="flex:2"></div>
+        <div class="seg" style="flex:4"></div>
+        <div class="seg" style="flex:3"></div>
+      </div>
+      <div class="btn-row">
+        <div class="btn-pri">Pause</div>
+        <div class="btn-sec">+5 min</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SHEET 3: STATES & FIVE THEMES ==================== -->
+<div class="sheet" id="states">
+  <h1>Widget popup states and five-theme harmony</h1>
+  <p class="lead">Every state stays calm and readable: Water goal completion, Calendar month browsing (Today jump), Timer paused, Weather rain warning, and Light/Midnight/Glass palettes.</p>
+
+  <div class="sec">1. Key states (Classic)</div>
+  <div class="row classic">
+    <div class="pop pop-water">
+      <div class="p-head"><div class="p-title">0 of 8 glasses</div><div class="p-sub">Goal 2,000 ml</div></div>
+      <div class="pips"><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div></div>
+      <div class="p-copy">Start with a fresh glass.</div>
+      <div class="btn-row"><div class="btn-pri">Add a glass</div></div>
+    </div>
+
+    <div class="pop pop-water">
+      <div class="p-head"><div class="p-title">8 of 8 glasses</div><div class="p-sub">2,000 ml</div></div>
+      <div class="pips"><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div></div>
+      <div class="p-copy">Goal reached. Nice work today.</div>
+      <div class="btn-row"><div class="btn-sec" style="flex:1">Add another</div><div class="btn-sec sq"><svg class="ico s14"><use href="#i-minus"/></svg></div></div>
+    </div>
+
+    <div class="pop pop-timer">
+      <div class="p-head" style="margin-bottom:4px"><div class="p-sub">Focus · 1 of 4</div><div class="p-sub">Paused</div></div>
+      <div class="t-hero"><div class="t-big paused">12:34</div><div class="p-sub">left</div></div>
+      <div class="seg-bar">
+        <div class="seg paused" style="flex:4"><i style="width:50%"></i></div>
+        <div class="seg" style="flex:2"></div><div class="seg" style="flex:4"></div><div class="seg" style="flex:2"></div>
+        <div class="seg" style="flex:4"></div><div class="seg" style="flex:2"></div><div class="seg" style="flex:4"></div><div class="seg" style="flex:3"></div>
+      </div>
+      <div class="btn-row"><div class="btn-pri">Resume</div><div class="btn-sec">Cancel</div></div>
+    </div>
+
+    <div class="pop pop-cal">
+      <div class="p-head">
+        <div class="p-title">January 2027</div>
+        <div class="cal-nav">
+          <div class="disc-24"><svg class="ico s14"><use href="#i-back"/></svg></div>
+          <div class="pill-today">Today</div>
+          <div class="disc-24"><svg class="ico s14"><use href="#i-fwd"/></svg></div>
+        </div>
+      </div>
+      <div class="cal-grid">
+        <div class="cal-wd">Mo</div><div class="cal-wd">Tu</div><div class="cal-wd">We</div><div class="cal-wd">Th</div><div class="cal-wd">Fr</div><div class="cal-wd">Sa</div><div class="cal-wd">Su</div>
+        <div class="cal-d out">28</div><div class="cal-d out">29</div><div class="cal-d out">30</div><div class="cal-d out">31</div><div class="cal-d">1</div><div class="cal-d">2</div><div class="cal-d">3</div>
+        <div class="cal-d">4</div><div class="cal-d">5</div><div class="cal-d">6</div><div class="cal-d">7</div><div class="cal-d">8</div><div class="cal-d">9</div><div class="cal-d">10</div>
+      </div>
+    </div>
+
+    <div class="pop pop-weather">
+      <div class="w-hero">
+        <div class="w-temp-row"><svg class="ico s28"><use href="#i-rain"/></svg><div class="w-big">19°</div></div>
+        <div class="w-right"><div class="p-title">Cairo</div><div class="p-sub">Rain · 22° / 14°</div></div>
+      </div>
+      <div class="w-strip">
+        <div class="w-cell"><span class="hr">Now</span><svg class="ico s14"><use href="#i-pcloud"/></svg><span class="deg">19°</span></div>
+        <div class="w-cell"><span class="hr">8 pm</span><svg class="ico s14"><use href="#i-rain"/></svg><span class="deg">18°</span></div>
+        <div class="w-cell"><span class="hr">9 pm</span><svg class="ico s14"><use href="#i-rain"/></svg><span class="deg">17°</span></div>
+        <div class="w-cell"><span class="hr">10 pm</span><svg class="ico s14"><use href="#i-drizzle"/></svg><span class="deg">16°</span></div>
+      </div>
+      <div class="p-copy">Rain in 40 min. Pack a coat.</div>
+    </div>
+  </div>
+
+  <div class="sec">2. Five themes (Light `#9A5200`, Midnight, Frosted tint, Liquid glass)</div>
+  <div class="row">
+    <div class="pop pop-water light">
+      <div class="p-head"><div class="p-title">3 of 8 glasses</div><div class="p-sub">Light #9A5200</div></div>
+      <div class="pips"><div class="pip on"></div><div class="pip on"></div><div class="pip on"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div><div class="pip"></div></div>
+      <div class="p-copy">Off to a calm start.</div>
+      <div class="btn-row"><div class="btn-pri">Add a glass</div><div class="btn-sec sq"><svg class="ico s14"><use href="#i-minus"/></svg></div></div>
+    </div>
+    <div class="pop pop-cal midnight">
+      <div class="p-head"><div class="p-title">December 2026</div><div class="cal-nav"><div class="disc-24"><svg class="ico s14"><use href="#i-back"/></svg></div><div class="disc-24"><svg class="ico s14"><use href="#i-fwd"/></svg></div></div></div>
+      <div class="cal-grid">
+        <div class="cal-wd">Mo</div><div class="cal-wd">Tu</div><div class="cal-wd">We</div><div class="cal-wd">Th</div><div class="cal-wd">Fr</div><div class="cal-wd">Sa</div><div class="cal-wd">Su</div>
+        <div class="cal-d out">30</div><div class="cal-d today">1</div><div class="cal-d">2</div><div class="cal-d">3</div><div class="cal-d">4</div><div class="cal-d">5</div><div class="cal-d">6</div>
+      </div>
+    </div>
+    <div class="pop pop-sys frosted">
+      <div class="p-head"><div class="p-title">System</div><div class="p-sub">Frosted tint</div></div>
+      <div class="sys-row"><div class="sys-top"><span class="lbl">Processor</span><span class="val">14%</span></div><div class="bar-5"><i style="width:14%"></i></div></div>
+      <div class="sys-row"><div class="sys-top"><span class="lbl">Memory</span><span class="val">6.2 of 16 GB</span></div><div class="bar-5"><i style="width:38%"></i></div></div>
+      <div class="net-pill"><span style="opacity:.65">Network</span><span style="font-weight:600">↓ 2.4 MB/s</span></div>
+    </div>
+    <div class="pop pop-timer liquid">
+      <div class="p-head" style="margin-bottom:4px"><div class="p-sub">Liquid glass</div><div class="p-sub">Timer</div></div>
+      <div class="t-hero"><div class="t-big">18:04</div><div class="p-sub">left</div></div>
+      <div class="seg-bar"><div class="seg" style="flex:1"><i style="width:40%"></i></div></div>
+      <div class="btn-row"><div class="btn-pri">Pause</div><div class="btn-sec">+5 min</div></div>
+    </div>
+    <div class="pop pop-side classic" style="width:210px">
+      <div class="moon-hero">
+        <div class="moon-disc"><svg viewBox="0 0 24 24" width="32" height="32"><path d="M12 4a8 8 0 1 0 0 16 6 8 0 0 1 0-16z" fill="#fff"/></svg></div>
+        <div><div class="p-title">Waning</div><div class="p-sub">78% lit</div><div class="p-sub">21 Jumada II</div></div>
+      </div>
+      <div class="pair-row"><span>Full moon</span><span class="v">14 Dec</span></div>
+      <div class="pair-row"><span>New moon</span><span class="v">30 Dec</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SHEET 4: NOTCH WIDGETS & CHARACTER ==================== -->
+<div class="sheet" id="notch">
+  <h1>Notch widget pages, companion character and optional Today card</h1>
+  <p class="lead">Eyes stay hidden on the resting pill until idle/mood triggers; header eyes react to Weather (Rain droopy), Prayer (Adhan calm), Timer (Finish wave), and idle Media Glance gains Water.</p>
+
+  <div class="grid-2x2 classic">
+    <!-- Weather Notch -->
+    <div class="notch-wrap">
+      <div class="notch">
+        <div class="n-head">
+          <div class="n-title">Cairo</div>
+          <div class="n-eyes"><div class="eye rain"></div><div class="eye rain"></div></div>
+          <div class="disc-24"><svg class="ico s14"><use href="#i-cal"/></svg></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px"><svg class="ico s28"><use href="#i-rain"/></svg><span style="font:600 32px/1 'Segoe UI Variable Display'">19°</span></div>
+            <div class="p-sub" style="margin-top:4px">Rain &nbsp; H 22°  L 14°</div>
+          </div>
+          <div class="w-strip c3" style="width:168px;margin:0;padding:7px 2px">
+            <div class="w-cell"><span class="hr">7 pm</span><svg class="ico s14"><use href="#i-rain"/></svg><span class="deg">18°</span></div>
+            <div class="w-cell"><span class="hr">8 pm</span><svg class="ico s14"><use href="#i-rain"/></svg><span class="deg">17°</span></div>
+            <div class="w-cell"><span class="hr">9 pm</span><svg class="ico s14"><use href="#i-drizzle"/></svg><span class="deg">16°</span></div>
+          </div>
+        </div>
+        <div class="p-sub" style="margin-top:6px;color:rgba(255,255,255,0.75)">Rain in 40 min. Pack a coat.</div>
+      </div>
+      <div class="rail">
+        <svg class="ico s14" style="opacity:.45"><use href="#i-play"/></svg>
+        <div class="rail-pill"><svg class="ico s14" style="color:var(--acc)"><use href="#i-rain"/></svg>Weather<span class="rail-dash"></span></div>
+        <svg class="ico s14" style="opacity:.45"><use href="#i-prayer"/></svg>
+        <svg class="ico s14" style="opacity:.45"><use href="#i-timer"/></svg>
+        <svg class="ico s14" style="opacity:.45"><use href="#i-shelf"/></svg>
+      </div>
+      <div class="cap"><b>Notch Weather:</b> Rain mood eyes (dy +2, droopy lid), dynamic rain footer.</div>
+    </div>
+
+    <!-- Prayer Notch -->
+    <div class="notch-wrap">
+      <div class="notch">
+        <div class="n-head">
+          <div class="n-title">Prayer</div>
+          <div class="n-eyes"><div class="eye adhan"></div><div class="eye adhan"></div></div>
+          <div class="p-sub">21 Jumada II 1448</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div><div style="font:600 22px/1.1 'Segoe UI Variable Display'">Asr</div><div style="font:600 13px/1.2 'Segoe UI Variable Text';opacity:.85">in 12 min</div></div>
+          <svg width="136" height="28" viewBox="0 0 136 28">
+            <path d="M6 24 Q 68 -2 130 24" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="2" stroke-linecap="round"/>
+            <path d="M6 24 Q 37 11 68 11" fill="none" stroke="rgba(255,180,84,0.75)" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="68" cy="11" r="7" fill="rgba(255,180,84,0.22)"/><circle cx="68" cy="11" r="3.5" fill="#FFB454"/>
+          </svg>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px">
+          <div class="today-tile" style="padding:3px 0;text-align:center;border-radius:14px;background:rgba(255,255,255,0.06)"><span style="font-size:9px;opacity:.6">Fajr</span><span style="font-size:10.5px">5:01</span></div>
+          <div class="today-tile" style="padding:3px 0;text-align:center;border-radius:14px;background:rgba(255,255,255,0.12)"><span style="font-size:9px">Dhuhr</span><span style="font-size:10.5px;font-weight:600">11:44</span></div>
+          <div class="today-tile" style="padding:3px 0;text-align:center;border-radius:14px;background:rgba(255,255,255,0.20);position:relative"><span style="font-size:9px;font-weight:600">Asr</span><span style="font-size:10.5px">2:35</span><span class="rail-dash" style="bottom:-4px"></span></div>
+          <div class="today-tile" style="padding:3px 0;text-align:center;border-radius:14px;background:rgba(255,255,255,0.06)"><span style="font-size:9px;opacity:.6">Maghrib</span><span style="font-size:10.5px">4:54</span></div>
+          <div class="today-tile" style="padding:3px 0;text-align:center;border-radius:14px;background:rgba(255,255,255,0.06)"><span style="font-size:9px;opacity:.6">Isha</span><span style="font-size:10.5px">6:16</span></div>
+        </div>
+      </div>
+      <div class="rail">
+        <svg class="ico s14" style="opacity:.45"><use href="#i-play"/></svg>
+        <svg class="ico s14" style="opacity:.45"><use href="#i-pcloud"/></svg>
+        <div class="rail-pill"><svg class="ico s14" style="color:var(--acc)"><use href="#i-prayer"/></svg>Prayer<span class="rail-dash"></span></div>
+        <svg class="ico s14" style="opacity:.45"><use href="#i-timer"/></svg>
+        <svg class="ico s14" style="opacity:.45"><use href="#i-shelf"/></svg>
+      </div>
+      <div class="cap"><b>Notch Prayer:</b> Adhan calm eyes (&lt;= 15 min), 14×3 Lamp dash under next prayer.</div>
+    </div>
+
+    <!-- Idle Media + Glance pill -->
+    <div class="notch-wrap">
+      <div class="notch">
+        <div class="n-head"><div class="n-title">Media</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px">
+          <div style="text-align:center;flex:1">
+            <div style="font:600 28px/1 'Segoe UI Variable Display'">7:58 <span style="font-size:18px;opacity:.75">pm</span></div>
+            <div class="p-sub" style="margin-top:4px">Tuesday, 1 December</div>
+            <div class="p-sub" style="opacity:.7">21 Jumada II 1448</div>
+          </div>
+          <div style="width:140px;display:flex;flex-direction:column;align-items:center">
+            <div style="display:flex;gap:14px"><div class="eye" style="width:9.5px;height:18px;border-radius:5px"></div><div class="eye wave-r" style="width:9.5px;height:18px;border-radius:5px"></div></div>
+            <div class="glance-pill"><svg class="ico s14" style="color:var(--acc)"><use href="#i-water"/></svg>3 of 8 glasses</div>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:14px;align-items:center">
+        <div class="pill-col"><span class="ring"></span><span>7:58 <small style="opacity:.7">pm</small></span><span style="font-size:11px;opacity:.8">12m</span></div>
+        <div class="cap" style="margin:0"><b>Timer pill:</b> breathing Lamp ring</div>
+      </div>
+      <div class="cap"><b>Notch Glance + Wave:</b> tabs::glance adds Water; clickable capsule pill under eyes.</div>
+    </div>
+
+    <!-- Optional Option 2: Today 3-tile notch card -->
+    <div class="notch-wrap">
+      <div class="notch">
+        <div class="n-head">
+          <div class="n-title">Today</div>
+          <div class="n-eyes"><div class="eye"></div><div class="eye"></div></div>
+          <div class="p-sub">Dec 1</div>
+        </div>
+        <div class="today-grid">
+          <div class="today-tile">
+            <div class="t-top"><span>Water</span><span class="plus-1">+1</span></div>
+            <div class="t-val">3 of 8</div>
+            <div class="bar-5"><i style="width:38%"></i></div>
+          </div>
+          <div class="today-tile">
+            <div class="t-top"><span>Calendar</span><svg class="ico s14"><use href="#i-cal"/></svg></div>
+            <div class="t-val">Tue 1</div>
+            <div class="t-sub">21 Jumada II</div>
+          </div>
+          <div class="today-tile">
+            <div class="t-top"><span>System</span><svg class="ico s14"><use href="#i-sys"/></svg></div>
+            <div class="t-val">14%</div>
+            <div class="t-sub">Mem 38%</div>
+          </div>
+        </div>
+      </div>
+      <div class="cap"><b>Option 2 (if Tab::Widgets returns):</b> 3-tile Today card inside existing 360×128 notch (replaces 420 wide page).</div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SHEET 5: GEOMETRY & MOTION ==================== -->
+<div class="sheet" id="motion">
+  <h1>Geometry, curves and zero-idle performance contract</h1>
+  <p class="lead">Strict adherence to BRAND.md: capsule grammar (r = h/2, inner r = outer - inset), three motion curves only (settle, pop, slide), and event-driven wakes.</p>
+
+  <div class="row">
+    <div class="bp-card" style="width:450px">
+      <div class="sec" style="margin-top:0">Dock widget widths &amp; glyphs (DIPs at 96 DPI)</div>
+      <table class="spec-table">
+        <tr><th>Tile</th><th>Cell</th><th>Glyph (20 DIP)</th><th>Dock reading</th></tr>
+        <tr><td>Weather</td><td>72</td><td>Glyph::weather(icon)</td><td>29° (dynamic icon)</td></tr>
+        <tr><td>Prayer</td><td>104</td><td>Glyph::Prayer</td><td>Asr 12m (&lt;1h) / Fajr 5:01</td></tr>
+        <tr><td>Calendar</td><td>88</td><td>Glyph::Calendar</td><td>Tue 1</td></tr>
+        <tr><td>Water</td><td>72</td><td>Glyph::Water (new)</td><td>3/8 + 2.5 DIP Lamp bar</td></tr>
+        <tr><td>System</td><td>44</td><td>Glyph::System (new)</td><td>Glyph only (0 idle poll)</td></tr>
+        <tr><td>Timer</td><td>88</td><td>Glyph::Timer</td><td>18:04 + 2.5 DIP Lamp bar</td></tr>
+      </table>
+    </div>
+
+    <div class="bp-card" style="width:470px">
+      <div class="sec" style="margin-top:0">Three motion curves only (src/motion.rs)</div>
+      <div class="row" style="gap:16px;margin-bottom:12px">
+        <div class="col" style="width:130px">
+          <svg width="130" height="58" viewBox="0 0 130 58" style="background:rgba(255,255,255,0.04);border-radius:8px">
+            <path d="M10 48 C 30 12, 46 10, 120 10" fill="none" stroke="#FFB454" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+          <div class="cap"><b>settle</b> · 260 ms<br>Hover, fade, bar value</div>
+        </div>
+        <div class="col" style="width:130px">
+          <svg width="130" height="58" viewBox="0 0 130 58" style="background:rgba(255,255,255,0.04);border-radius:8px">
+            <path d="M10 48 C 38 2, 58 6, 120 12" fill="none" stroke="#FFB454" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+          <div class="cap"><b>pop</b> · 360 ms<br>Hover lift, Water pip, Wave</div>
+        </div>
+        <div class="col" style="width:130px">
+          <svg width="130" height="58" viewBox="0 0 130 58" style="background:rgba(255,255,255,0.04);border-radius:8px">
+            <path d="M10 48 C 46 48, 30 10, 120 10" fill="none" stroke="#FFB454" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+          <div class="cap"><b>slide</b> · 240 ms<br>Calendar month, Weather days</div>
+        </div>
+      </div>
+      <div class="p-sub">Reduced motion (--fast): duration × 0.6, overshoot clamped to 1.0, timer breath = steady 0.60. Frames run only while active.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const view = (location.hash.slice(1) || new URLSearchParams(location.search).get("v") || "dock");
+  const el = document.getElementById(view);
+  if (el) el.classList.add("on");
+</script>
+</body>
+</html>

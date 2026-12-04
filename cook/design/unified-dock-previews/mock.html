@@ -1,0 +1,175 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Unified dock previews</title>
+<!-- Render: chrome --headless --force-device-scale-factor=2 --screenshot=themes.png --window-size=1264,1760 "mock.html#themes"
+     and --screenshot=geometry.png --window-size=1264,560 "mock.html#geometry". Units are DIP (1 CSS px = 1 DIP). -->
+<style>
+  html, body { margin: 0; background: #2b2c30; }
+  body { font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; color: #c9cbd0; }
+  h1 { font: 600 15px 'Segoe UI Variable Display', 'Segoe UI'; color: #f2f3f5; margin: 0 0 4px; }
+  p { font-size: 12px; margin: 0; color: #9a9aa3; }
+  header { padding: 20px 24px 12px; }
+  .row { display: flex; gap: 16px; padding: 0 24px 16px; align-items: flex-start; }
+  .label { width: 72px; font-size: 12px; color: #c9cbd0; padding-top: 12px; }
+  .colhead { display: flex; gap: 16px; padding: 0 24px 6px 112px; font-size: 12px; color: #9a9aa3; }
+  svg text { font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; }
+</style>
+<body>
+<div id="root"></div>
+<script>
+const T = {
+  Classic:  { body: ['#000000', 1], tile: ['#3A3A40', 1], hover: ['#525257', 1], ink: '#FFFFFF', onInk: '#000000', disc: '#000000', dock: '#000000' },
+  Light:    { body: ['#ECEEF2', 1], tile: ['#C6CAD1', 1], hover: ['#B1B4BB', 1], ink: '#14161A', onInk: '#FFFFFF', disc: '#ECEEF2', dock: '#ECEEF2' },
+  Midnight: { body: ['#0B1020', 1], tile: ['#283254', 1], hover: ['#3F4969', 1], ink: '#E8EEFF', onInk: '#0B1020', disc: '#0B1020', dock: '#0B1020' },
+  Frosted:  { body: ['rgb(19,21,25)', .74], tile: ['#FFFFFF', .16], hover: ['#FFFFFF', .24], ink: '#FFFFFF', onInk: '#0A0E16', disc: 'rgb(19,21,25)', dock: 'rgba(19,21,25,.74)', rim: [.70, .14] },
+  'Liquid glass': { body: ['rgb(14,22,60)', .76], sheen: [['rgb(18,26,62)', .78], ['rgb(12,18,44)', .74]], tile: ['#FFFFFF', .16], hover: ['#FFFFFF', .24], ink: '#FFFFFF', onInk: '#0A0E16', disc: 'rgb(14,22,60)', dock: 'rgba(14,22,60,.76)', rim: [.95, .16] },
+};
+const NAMES = ['Downloads', 'Documents', 'Pictures', 'Projects', 'Desktop', 'Music', 'Videos', 'This PC'];
+let uid = 0;
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// One schematic Explorer window drawn inside a w x h rect (stands in for the live DWM thumbnail).
+function shot(x, y, w, h, n, light) {
+  const bg = light ? '#F3F4F6' : '#202124', side = light ? '#E6E8EC' : '#2A2B2F', bar = light ? '#D9DDE3' : '#34363B', line = light ? '#B9BEC6' : '#5A5D64';
+  const s = w / 240;
+  let o = `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${3*s}" fill="${bg}"/>`
+    + `<rect x="${x}" y="${y}" width="${w}" height="${18*s}" rx="${3*s}" fill="${bar}"/>`
+    + `<rect x="${x+6*s}" y="${y+24*s}" width="${48*s}" height="${h-30*s}" rx="${3*s}" fill="${side}"/>`;
+  for (let i = 0; i < Math.floor((h - 34 * s) / (11 * s)); i++) {
+    const len = [120, 96, 140, 84, 110, 132, 90][(i + n) % 7] * s;
+    o += `<rect x="${x+62*s}" y="${y+(28+i*11)*s}" width="${7*s}" height="${6*s}" rx="${1.5*s}" fill="${['#E8B04B','#5B9BD5','#7FB77E'][(i+n)%3]}"/>`
+      + `<rect x="${x+74*s}" y="${y+(29.5+i*11)*s}" width="${Math.min(len, w-80*s)}" height="${3*s}" rx="${1.5*s}" fill="${line}"/>`;
+  }
+  return o + '</g>';
+}
+const fill = ([c, a]) => `fill="${c}" fill-opacity="${a}"`;
+function closeGlyph(cx, cy, r, disc, ink) {
+  const d = r * 0.3125; // 20/32 glyph box, cross arms at its centre
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${disc}"/>`
+    + `<path d="M${cx-d} ${cy-d}L${cx+d} ${cy+d}M${cx+d} ${cy-d}L${cx-d} ${cy+d}" stroke="${ink}" stroke-width="1.75" stroke-linecap="round"/>`;
+}
+function chevron(cx, cy, up, ink, op) {
+  const k = up ? -1 : 1;
+  return `<path d="M${cx-5} ${cy-2.5*k}L${cx} ${cy+2.5*k}L${cx+5} ${cy-2.5*k}" fill="none" stroke="${ink}" stroke-opacity="${op}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+// Panel surface: body (or Liquid sheen gradient) and the glass rim.
+function surface(t, x, y, w, h, r) {
+  const id = 'g' + (uid++);
+  let defs = '', o = '';
+  if (t.sheen) {
+    defs += `<linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${t.sheen[0][0]}" stop-opacity="${t.sheen[0][1]}"/><stop offset="1" stop-color="${t.sheen[1][0]}" stop-opacity="${t.sheen[1][1]}"/></linearGradient>`;
+    o += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="url(#${id}s)"/>`;
+  } else o += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" ${fill(t.body)}/>`;
+  if (t.rim) {
+    defs += `<linearGradient id="${id}r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${t.rim[0]}"/><stop offset="1" stop-color="#fff" stop-opacity="${t.rim[1]}"/></linearGradient>`;
+    o += `<rect x="${x+.5}" y="${y+.5}" width="${w-1}" height="${h-1}" rx="${r-.5}" fill="none" stroke="url(#${id}r)"/>`;
+  }
+  return `<defs>${defs}</defs>` + o;
+}
+function title(x, y, w, text, ink) {
+  return `<text x="${x}" y="${y}" font-size="12" fill="${ink}">${esc(clip(text, w))}</text>`;
+}
+function clip(text, w) { // rough 6.4 DIP/char at 12 DIP Segoe UI
+  const max = Math.floor(w / 6.4);
+  return text.length <= max ? text : text.slice(0, max - 1) + '…';
+}
+
+// Thumbnail-tile panel: hero (1 window) or strip (2-3). Returns {w,h,svg} with panel at (0,0).
+function tiles(t, n, light, hoverSlot) {
+  const hero = n === 1, tw = hero ? 256 : 176, th = hero ? 180 : 136, well = hero ? 150 : 106;
+  const w = n * (tw + 8) + 8, h = th + 16;
+  let o = surface(t, 0, 0, w, h, 20);
+  for (let i = 0; i < n; i++) {
+    const x = 8 + i * (tw + 8), y = 8;
+    o += `<rect x="${x}" y="${y}" width="${tw}" height="${th}" rx="12" ${fill(i === hoverSlot ? t.hover : t.tile)}/>`;
+    const iw = tw - 16, ih = well - 16, sw = Math.min(iw, ih * 16 / 9), sh = sw * 9 / 16; // 16:9 source, contained
+    o += shot(x + 8 + (iw - sw) / 2, y + 8 + (ih - sh) / 2, sw, sh, i, light);
+    o += closeGlyph(x + tw - 4 - 16, y + 4 + 16, 16, t.disc, t.ink);
+    o += title(x + 8, y + well + 19, tw - 16, NAMES[i], t.ink);
+  }
+  return { w, h, svg: o };
+}
+// Compact list: 4+ windows, rows 36, rail 32 when overflowing (6 rows max).
+function list(t, n, hoverRow) {
+  const rows = Math.min(n, 6), overflow = rows < n, rail = overflow ? 32 : 0;
+  const w = 288, h = rows * 36 + 16, rw = w - 16 - rail;
+  let o = surface(t, 0, 0, w, h, 26);
+  for (let i = 0; i < rows; i++) {
+    const y = 8 + i * 36;
+    o += `<rect x="8" y="${y}" width="${rw}" height="36" rx="18" ${fill(i === hoverRow ? t.hover : t.tile)}/>`;
+    o += title(8 + 14, y + 22, rw - 14 - 36, NAMES[i], t.ink);
+    o += closeGlyph(8 + rw - 2 - 16, y + 18, 16, t.body[0], t.ink).replace(`fill="${t.body[0]}"`, `${fill(t.body)}`);
+  }
+  if (overflow) {
+    const cx = w - 8 - 16;
+    o += `<circle cx="${cx}" cy="${8+16}" r="16" ${fill(t.tile)}/>` + chevron(cx, 24, true, t.ink, .36);
+    o += `<circle cx="${cx}" cy="${h-8-16}" r="16" ${fill(t.tile)}/>` + chevron(cx, h - 24, false, t.ink, 1);
+  }
+  return { w, h, svg: o };
+}
+// Desktop backdrop with a dock; the panel sits 8 DIP above the dock, centred on the hovered slot.
+function scene(t, light, panel, cw) {
+  const dockH = 52, ch = 236 + 8 + dockH + 16 + 12, py = ch - 16 - dockH - 8 - panel.h;
+  const id = 'b' + (uid++), sx = cw / 2;
+  const bg = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5E7C86"/><stop offset=".55" stop-color="#A9937A"/><stop offset="1" stop-color="#3F4A5C"/></linearGradient></defs>`
+    + `<rect width="${cw}" height="${ch}" rx="12" fill="url(#${id})"/>`
+    + `<rect x="${cw*.08}" y="20" width="${cw*.5}" height="160" rx="10" fill="#E9E4DA" opacity=".85"/>`
+    + `<rect x="${cw*.55}" y="60" width="${cw*.38}" height="190" rx="10" fill="#22303A" opacity=".9"/>`
+    + `<rect x="${cw*.12}" y="40" width="${cw*.3}" height="8" rx="4" fill="#7E8A96"/>`;
+  const dw = 236, dx = sx - dw / 2, dy = ch - 16 - dockH;
+  let dock = `<rect x="${dx}" y="${dy}" width="${dw}" height="${dockH}" rx="26" fill="${t.dock}"/>`;
+  if (t.rim) dock += `<rect x="${dx+.5}" y="${dy+.5}" width="${dw-1}" height="${dockH-1}" rx="25.5" fill="none" stroke="#fff" stroke-opacity="${(t.rim[0]+t.rim[1])/2}"/>`;
+  [-80, -40, 0, 40, 80].forEach((o, i) => {
+    const c = i === 2;
+    dock += `<rect x="${sx+o-17}" y="${dy+9}" width="34" height="34" rx="12" fill="${['#5B9BD5','#7FB77E','#E8B04B','#D98C6A','#8C96A6'][i]}" opacity="${c ? 1 : .8}"/>`;
+    if (c) dock += `<rect x="${sx+o-8}" y="${dy+46}" width="16" height="3" rx="1.5" fill="${t.ink}" opacity=".85"/>`;
+  });
+  return `<svg width="${cw}" height="${ch}" viewBox="0 0 ${cw} ${ch}">${bg}${dock}<g transform="translate(${(cw-panel.w)/2} ${py})">${panel.svg}</g></svg>`;
+}
+
+function themes() {
+  let h = `<header><h1>Unified dock previews · five themes</h1><p>One framed panel for every opened app. Hover shown on the second tile or row. File Explorer windows, 16:9 sources. DIP, 1:1.</p></header>`
+    + `<div class="colhead"><span style="width:320px">1 window · hero tile</span><span style="width:592px">3 windows · strip</span><span>8 windows · list, 6 rows + rail</span></div>`;
+  for (const [name, t] of Object.entries(T)) {
+    const light = name === 'Light';
+    h += `<div class="row"><div class="label">${name}</div>`
+      + scene(t, light, tiles(t, 1, light, -1), 320)
+      + scene(t, light, tiles(t, 3, light, 1), 592)
+      + scene(t, light, list(t, 8, 1), 320) + '</div>';
+  }
+  return h;
+}
+
+// Geometry sheet: Classic at 1:1 with DIP callouts.
+function dim(x1, y1, x2, y2, label, side) {
+  const v = x1 === x2, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  const tick = v ? `M${x1-4} ${y1}h8M${x2-4} ${y2}h8` : `M${x1} ${y1-4}v8M${x2} ${y2-4}v8`;
+  const tx = v ? x1 + (side || 6) : mx, ty = v ? my + 4 : y1 + (side || -6);
+  return `<path d="M${x1} ${y1}L${x2} ${y2}${tick}" stroke="#FFB454" stroke-width="1"/>`
+    + `<text x="${tx}" y="${ty}" font-size="11" fill="#FFB454" text-anchor="${v ? (side < 0 ? 'end' : 'start') : 'middle'}">${label}</text>`;
+}
+function geometry() {
+  const t = T.Classic;
+  const a = tiles(t, 1, false, -1), b = tiles(t, 2, false, -1), c = list(t, 4, -1), d = list(t, 1, -1);
+  let s = `<svg width="1216" height="470" viewBox="0 0 1216 470" style="overflow:visible"><rect width="1216" height="470" rx="12" fill="#37383d"/>`;
+  const put = (p, x, y) => `<g transform="translate(${x} ${y})">${p.svg}</g>`;
+  s += put(a, 40, 60) + dim(40, 40, 312, 40, '272') + dim(20, 60, 20, 256, '196', -6)
+    + dim(48, 60, 48, 68, '', 0) + `<text x="58" y="30" font-size="11" fill="#c9cbd0">Hero, 1 window</text>`
+    + dim(330, 68, 330, 218, 'well 150', 6) + dim(330, 218, 330, 248, 'title 30', 6)
+    + dim(56, 76, 296, 76, 'image ≤ 240 × 134', 14)
+    + `<text x="40" y="290" font-size="11" fill="#9a9aa3">tile 256 × 180, r12 · panel r20 · pad 8</text>`
+    + `<text x="40" y="306" font-size="11" fill="#9a9aa3">close 32, inset 4 from the well's top right</text>`;
+  s += put(b, 440, 60) + dim(440, 40, 816, 40, '376 (3 tiles: 560)') + dim(836, 60, 836, 212, '152', 6)
+    + `<text x="440" y="30" font-size="11" fill="#c9cbd0">Strip, 2 to 3 windows</text>`
+    + `<text x="440" y="236" font-size="11" fill="#9a9aa3">tile 176 × 136, r12 · well 106 · title 30 · image ≤ 160 × 90</text>`;
+  s += put(c, 900, 60) + dim(900, 40, 1188, 40, '288') + dim(1200, 68, 1200, 104, '36', 6)
+    + `<text x="900" y="30" font-size="11" fill="#c9cbd0">List, 4+ windows</text>`
+    + `<text x="900" y="232" font-size="11" fill="#9a9aa3">rows r18 · panel r26 · title inset 14</text>`
+    + `<text x="900" y="248" font-size="11" fill="#9a9aa3">overflow rail 32 at right</text>`;
+  s += put(d, 440, 300) + dim(440, 290, 728, 290, '288 × 52, r26: a capsule')
+    + `<text x="440" y="378" font-size="11" fill="#9a9aa3">1 window whose thumbnail fails: list, 1 row</text>`;
+  return `<header><h1>Unified dock previews · geometry</h1><p>Classic, DIP 1:1. Panel 8 above the dock, centred on the slot, clamped to the work area.</p></header><div style="padding:0 24px 24px">${s}</svg></div>`;
+}
+document.getElementById('root').innerHTML = location.hash === '#geometry' ? geometry() : themes();
+</script>
+</body>
