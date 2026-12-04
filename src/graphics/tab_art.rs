@@ -130,7 +130,7 @@ fn squashed(cell: D2D_RECT_F, (sx, sy): (f32, f32)) -> D2D_RECT_F {
     }
 }
 
-/// In fixed slots, hover changes ink and fill; selection cross-fades glyph and name.
+/// Quiet glyphs at rest; the hovered and the selected one lend room to their glyph and name.
 fn items(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -157,57 +157,63 @@ fn items(
     };
     for (index, &tab) in handle.tabs.iter().enumerate() {
         let cell = rect(layout::rail_item(hang, scene.dpi, handle.layout, index));
-        let hover = handle.hover[index];
-        let name = handle.name[index];
+        let expansion = handle.layout.expansion[index].clamp(0.0, 1.0);
+        let active = index == handle.layout.active;
         capsule(
-            squashed(
-                cell,
-                (
-                    (30.0 * scale / (cell.right - cell.left)).min(0.75),
-                    22.0 / 24.0,
-                ),
-            ),
-            with_alpha(p.ink, p.ink_alpha(HOVER * hover * reveal)),
+            cell,
+            with_alpha(p.ink, p.ink_alpha(HOVER * expansion * reveal)),
         )?;
-        // High contrast fills the hover capsule solid ink, so ink on it vanishes: flip to the body colour there.
-        let flipped = p.high_contrast.is_some() && hover >= 0.5;
-        if name < 1.0 {
+        // High contrast fills the open cell solid ink, so ink on it vanishes: flip to the body colour there.
+        let flipped = p.high_contrast.is_some() && expansion >= 0.5;
+        if expansion <= 0.65 {
+            // At rest the tab is its glyph, fading as the cell opens into glyph and name.
+            let fade = 1.0 - motion::smooth(expansion / 0.65);
+            let middle = (cell.left + cell.right) / 2.0;
             glyphs::draw(
                 context,
                 pixel_square(
-                    (cell.left + cell.right) / 2.0 - 8.0 * scale,
-                    (cell.top + cell.bottom) / 2.0 - 8.0 * scale,
-                    16.0 * scale,
+                    middle - 7.0 * scale,
+                    (cell.top + cell.bottom) / 2.0 - 7.0 * scale,
+                    14.0 * scale,
                 ),
                 Glyph::tab(tab),
-                with_alpha(
-                    if flipped { p.on_ink } else { p.ink },
-                    p.ink_alpha((SECONDARY + (1.0 - SECONDARY) * hover) * (1.0 - name) * reveal),
-                ),
+                with_alpha(p.ink, p.ink_alpha(TERTIARY * fade * reveal)),
             )?;
+            continue;
         }
-        if name > 0.0 {
-            draw_text(
-                context,
-                tab.name(),
-                &rail_font(scale),
-                D2D_RECT_F {
-                    left: cell.left - 8.0 * scale,
-                    right: cell.right + 8.0 * scale,
-                    ..cell
-                },
-                with_alpha(
-                    match (p.high_contrast.is_some(), flipped) {
-                        (false, _) => p.rail_selected_ink(),
-                        (true, true) => p.on_ink,
-                        (true, false) => p.ink,
-                    },
-                    p.ink_alpha(name * reveal),
-                ),
-            )?;
-        }
+        let alpha = motion::smooth((expansion - 0.65) / 0.35) * reveal;
+        let ink = with_alpha(
+            match (p.high_contrast.is_some(), flipped, active) {
+                (false, _, true) => p.rail_selected_ink(),
+                (true, true, _) => p.on_ink,
+                _ => p.ink,
+            },
+            p.ink_alpha(alpha),
+        );
+        // A horizontal glyph/name pair keeps the expanded capsule only 24 DIP high.
+        glyphs::draw(
+            context,
+            pixel_square(
+                cell.left + 8.0 * scale,
+                cell.top + (cell.bottom - cell.top - 16.0 * scale) / 2.0,
+                16.0 * scale,
+            ),
+            Glyph::tab(tab),
+            ink,
+        )?;
+        draw_text(
+            context,
+            tab.name(),
+            &rail_font(scale),
+            D2D_RECT_F {
+                left: cell.left + 28.0 * scale,
+                right: cell.right - 6.0 * scale,
+                ..cell
+            },
+            ink,
+        )?;
     }
-    // The accent indicator travels between fixed centres on the existing slide clock.
+    // The accent indicator travels through the current moving centres on the existing slide clock.
     let mut indicator = rect(layout::rail_slot(
         hang,
         scene.dpi,
@@ -1503,18 +1509,21 @@ mod tests {
     #[test]
     fn seven_rail_labels_fit_at_enlarged_effective_dpi() {
         for dpi in [96, 144, 192, 240, 288, 336, 432] {
-            let rail = layout::Rail {
+            let mut rail = layout::Rail {
                 count: Tab::ALL.len(),
                 active: 0,
+                expansion: [0.0; 7],
             };
             let window = (layout::NOTCH_WINDOW.0 as f32 * dpi as f32 / 96.0).round() as i32;
             let font = rail_font(dpi as f32 / 96.0);
             for (index, tab) in Tab::ALL.into_iter().enumerate() {
+                rail.expansion.fill(0.0);
+                rail.expansion[index] = 1.0;
                 let bounds = layout::rail_bounds(window, dpi, 1.0, false, rail).unwrap();
                 let cell = layout::rail_item(bounds, dpi, rail, index);
                 let label = super::super::text_width(tab.name(), &font).unwrap();
                 assert!(
-                    label <= cell.width as f32 + 16.0 * dpi as f32 / 96.0,
+                    label + 34.0 * dpi as f32 / 96.0 <= cell.width as f32,
                     "{tab:?} at {dpi}: {label}"
                 );
                 assert!(cell.x + cell.width <= window);

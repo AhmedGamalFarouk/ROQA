@@ -1,16 +1,14 @@
-//! The notch tab rail's motion state. The slots never move (`layout::rail_item`): hover only fades a soft fill and the
-//! glyph's ink, and only the current tab shows its name. Spec: `cook/design/notch-rail.md`.
+//! The notch tab rail's motion state: the hovered and the selected tab open into glyph and name, the rest rest as
+//! glyphs. Spec: `cook/design/notch-rail.md`.
 use super::*;
 
-/// Hover fills, name cross-fades and the sliding indicator share the existing frame clock. Reduced motion lands instantly.
+/// Dot expansion and the sliding indicator share the existing frame clock. Reduced motion lands instantly.
 #[derive(Clone, Copy)]
 pub(super) struct RailFx {
     pub(super) ind: Tween,
     pub(super) pop: Tween,
-    /// Per-slot hover strength (fill and glyph ink); it never changes a slot's size or place.
-    pub(super) hover: [Tween; 7],
-    /// Per-slot name strength: 1 only for the current tab, so the name and the glyph cross-fade.
-    pub(super) name: [Tween; 7],
+    /// Per-tab opening: 1 for the hovered and the selected tab (glyph and name), 0 for a resting glyph.
+    pub(super) expansion: [Tween; 7],
     pub(super) press: Tween,
     /// The wash behind the Media page's glance line while the pointer is on it (`tabs::glance`).
     pub(super) line: Tween,
@@ -24,8 +22,7 @@ impl RailFx {
         Self {
             ind: Tween::rest(0.0),
             pop: Tween::rest(1.0),
-            hover: [Tween::rest(0.0); 7],
-            name: std::array::from_fn(|index| Tween::rest(f32::from(index == 0))),
+            expansion: std::array::from_fn(|index| Tween::rest(f32::from(index == 0))),
             press: Tween::rest(0.0),
             line: Tween::rest(0.0),
             active: 0,
@@ -35,32 +32,29 @@ impl RailFx {
     pub(super) fn running(&self, now: Instant) -> bool {
         [self.ind, self.pop, self.press, self.line]
             .iter()
-            .chain(self.hover.iter())
-            .chain(self.name.iter())
+            .chain(self.expansion.iter())
             .any(|tween| tween.running(now))
     }
-    /// Fades the hovered slot's fill in and the others out, and the current tab's name in and the others' out;
-    /// interrupted transitions turn around from where they are.
+    /// Opens the hovered tab and the selected one; the others settle, including interrupted transitions.
     pub(super) fn aim(&mut self, hover: Option<usize>) {
-        for (index, tween) in self.hover.iter_mut().enumerate() {
-            let on = hover == Some(index);
-            let time = if on {
-                motion::HOVER_IN_TIME
-            } else {
-                motion::HOVER_OUT_TIME
-            };
-            Self::go(tween, f32::from(on), time, motion::SETTLE);
-        }
-        for (index, tween) in self.name.iter_mut().enumerate() {
-            let on = index == self.active;
-            Self::go(tween, f32::from(on), motion::HOVER_IN_TIME, motion::SETTLE);
+        for (index, tween) in self.expansion.iter_mut().enumerate() {
+            let hovered = hover == Some(index);
+            Self::go(
+                tween,
+                f32::from(hovered || index == self.active),
+                if hovered {
+                    motion::POP_TIME
+                } else {
+                    motion::HOVER_IN_TIME
+                },
+                if hovered { motion::POP } else { motion::SETTLE },
+            );
         }
     }
     /// A hidden notch gets no frames: everything is at rest at once.
     pub(super) fn settle(&mut self) {
         let active = self.active;
-        self.hover = [Tween::rest(0.0); 7];
-        self.name = std::array::from_fn(|index| Tween::rest(f32::from(index == active)));
+        self.expansion = std::array::from_fn(|index| Tween::rest(f32::from(index == active)));
         self.press = Tween::rest(0.0);
         self.down = None;
     }
@@ -91,11 +85,12 @@ impl Desktop {
             _ => return false,
         }
         let media = self.pages.track(&self.media).is_some();
-        let slot = self.pages.rail(media).and_then(|rail| {
+        let now = Instant::now();
+        let slot = surface.tab_rail(&self.pages, media, now).and_then(|rail| {
             layout::rail_tab_at(
                 surface.bounds.width,
                 surface.dpi,
-                surface.motion.value(Instant::now()),
+                surface.motion.value(now),
                 media,
                 rail,
                 point(message.lParam),
@@ -154,28 +149,27 @@ mod tests {
     }
 
     #[test]
-    fn only_the_current_tab_aims_at_its_name_whatever_is_hovered() {
+    fn the_hovered_and_the_selected_tab_aim_open_and_the_rest_rest() {
         let mut fx = RailFx::new();
         fx.active = 3;
         for hover in [None, Some(0), Some(3), Some(6)] {
             fx.aim(hover);
             for index in 0..7 {
-                assert_eq!(fx.name[index].target(), f32::from(index == 3), "{hover:?}");
-                assert_eq!(fx.hover[index].target(), f32::from(hover == Some(index)));
+                let open = index == 3 || hover == Some(index);
+                assert_eq!(fx.expansion[index].target(), f32::from(open), "{hover:?}");
             }
         }
     }
 
     #[test]
-    fn a_hidden_rail_rests_with_the_current_name_and_no_press() {
+    fn a_hidden_rail_rests_with_the_selected_tab_open_and_no_press() {
         let mut fx = RailFx::new();
         (fx.active, fx.down) = (5, Some(1));
         fx.aim(Some(1));
         fx.settle();
         assert_eq!(fx.down, None);
         for index in 0..7 {
-            assert_eq!(fx.hover[index].target(), 0.0);
-            assert_eq!(fx.name[index].target(), f32::from(index == 5));
+            assert_eq!(fx.expansion[index].target(), f32::from(index == 5));
         }
     }
 }

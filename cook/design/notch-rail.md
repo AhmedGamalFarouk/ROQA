@@ -1,6 +1,8 @@
+> **Superseded 2026-12-04 (owner):** the fixed-slot rail below was rolled back. The rail is main's again: quiet glyphs at rest, the hovered and the selected tab open into glyph and name (`layout::rail_width`, `RailFx::expansion`). Press-and-release on the same tab still selects. Keep this file as history only.
+
 # Notch tab rail: hover moves nothing (design spec, 2026-12-03)
 
-Design only; no `src/` change until the owner approves. Authority: AGENTS.md, `cook/brand/BRAND.md`, `notch-character.md` (owner decision 6: name only the current tab).
+Authority: AGENTS.md, `cook/brand/BRAND.md`, `notch-character.md` (owner decision 6: name only the current tab).
 Mock: `notch-rail/mock.html` (`#compare`, `#counts`, `#dpi`, `#themes`). Stills at real size: `notch-rail/compare.png`, `counts.png`, `themes.png`, `dpi-100.png`, `dpi-125.png`, `dpi-150.png`.
 
 **Owner decision:** approve fixed 40 DIP slots, where hover shows no name and the current tab shows its name instead of its glyph.
@@ -25,8 +27,7 @@ Mock: `notch-rail/mock.html` (`#compare`, `#counts`, `#dpi`, `#themes`). Stills 
 | hover fill | capsule 30 x 22 centred in the slot, radius 11 (tile rule: handle 16 minus inset 5). It stays clear of the end corners |
 | dash | Lamp 14 x 3, radius 1.5, 1.5 above the handle's bottom edge, centred on the current slot (unchanged) |
 
-Only the dash and the cross-fade depend on time. `rail_height` no longer reads hover.
-Narrow work areas: the rail uses the body's existing scaling and is never wider than the body's flat bottom.
+Hover and selection animate ink, fill and the dash, not the slots. During the notch's own opening or closing, the rail fits the body's current flat bottom. Narrow work areas use the notch's existing scaling.
 
 ## States
 | state | slot shows | ink | fill |
@@ -50,10 +51,7 @@ Press and release must land on the same slot to select; press on one slot and re
 - DPI: slots are 40/50/60 px at 100/125/150% (`dpi-*.png`). Place slot i at `handle.x + scaled(i * 40)` so rounding never adds up. The 14 x 3 dash snaps to pixels as today.
 - Themes (`themes.png`): Classic, Light (`#9A5200` dash, ink `#14161A`) and Liquid glass (handle filled opaque, as `tab_art::rail` already does for rim themes). The fill alpha is the same in every theme.
 
-## Build notes (after approval)
-- `src/layout.rs`: `rail_width` becomes a constant 40, `RAIL_PAD_X` 0, `RAIL_GAP` 0, and `rail_height` is fixed at 24. `rail_item`, `rail_slot` and `rail_tab_at` drop hover. `Rail.expansion` leaves layout. Remove the slot hit gaps (`half_gap`).
-- `src/graphics/tab_art.rs` `items`: draw the hover fill at alpha `.10 * hover`, the glyph at `.55 + .45 * hover`, and the name only for the current slot, cross-fading on its own tween.
-- `src/host.rs` `RailFx`: `expansion` becomes hover-only (the current tab is no longer held at 1.0). The name cross-fade reuses one tween per slot. No new clock.
-- Tests: replace the hover-width assertions with "hovering any slot moves no slot by a pixel", "press on A, release on B selects nothing", and a 2 and 7 tab bounds check at 96/120/144 DPI.
-- In the same commit, update `cook/design/lumabar-redesign.md`, which says hover opens a name.
-- `cook/tools/capture-lib.ps1` `Select-Tab` clicks old pixel positions; with fixed 40 DIP slots it can click by index (tool owner).
+## Implementation
+- `src/layout.rs` owns the fixed geometry and the hit targets. `src/graphics/tab_art.rs` paints the hover fill and name cross-fade. `src/host/rail.rs` handles motion on the existing clock and matches a press to its release.
+- Tests cover two and seven tabs at multiple scales, label widths with the native font, and release on another slot or outside the rail.
+- The 96 DPI capture fixture clicks fixed slot centers by index.

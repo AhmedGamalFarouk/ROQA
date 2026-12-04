@@ -295,8 +295,6 @@ pub struct NotchScene<'a> {
 pub struct RailScene<'a> {
     pub layout: layout::Rail,
     pub tabs: &'a [Tab],
-    pub hover: [f32; 7],
-    pub name: [f32; 7],
     /// The sliding indicator's fractional tab position, its arrival pop (0 to 1, overshoots), the fading
     /// press squash (0 to 1).
     pub ind: f32,

@@ -1084,22 +1084,43 @@ pub fn media_seek_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32)
         .map(|offset| f64::from(offset) / f64::from(bar.width))
 }
 
-/// A centred row of equal tab slots below the panel.
+/// A centred row of dots below the panel, with space borrowed only during hover.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rail {
     pub count: usize,
     pub active: usize,
+    /// Per-tab hover expansion, sampled on the host frame clock.
+    pub expansion: [f32; 7],
 }
 
 pub const RAIL_EARS: f32 = 3.0;
+const RAIL_PAD_X: f32 = 8.0;
 const RAIL_PAD_Y: f32 = 4.0;
+const RAIL_GAP: f32 = 10.0;
 const RAIL_HEIGHT: f32 = 24.0;
-const RAIL_WIDTH: f32 = 40.0;
 
+fn rail_width(rail: Rail, index: usize) -> f32 {
+    // A resting tab is its 14 DIP glyph in a 16 wide slot (`cook/design/lumabar-redesign.md`).
+    let rest = if index == rail.active { 18.0 } else { 16.0 };
+    rest + (86.0 - rest) * rail.expansion[index].clamp(0.0, 1.08)
+}
+
+fn rail_height(rail: Rail) -> f32 {
+    7.0 + (RAIL_HEIGHT - 7.0)
+        * rail.expansion[..rail.count]
+            .iter()
+            .copied()
+            .fold(0.0, f32::max)
+            .clamp(0.0, 1.0)
+}
+
+/// Only the hovered dot borrows room for a name; neighbours move with its width.
 fn rail_size(rail: Rail) -> (f32, f32) {
     (
-        rail.count as f32 * RAIL_WIDTH,
-        2.0 * RAIL_PAD_Y + RAIL_HEIGHT,
+        2.0 * RAIL_PAD_X
+            + (0..rail.count).map(|i| rail_width(rail, i)).sum::<f32>()
+            + rail.count.saturating_sub(1) as f32 * RAIL_GAP,
+        2.0 * RAIL_PAD_Y + rail_height(rail),
     )
 }
 
@@ -1125,13 +1146,11 @@ pub fn rail_bounds(
     if reveal <= 0.0 || rail.count < 2 {
         return None;
     }
-    let shape = notch_shape(progress, media);
-    let body = notch_body(window_width, dpi, shape);
+    let body = notch_body(window_width, dpi, notch_shape(progress, media));
     let (width, height) = rail_size(rail);
-    let flat = (body.width as f32 - 2.0 * notch_radius(body, shape, dpi)).floor() as i32;
-    let width = scaled(width, dpi).min(flat);
+    let width = scaled(width, dpi);
     let height = (scaled(height, dpi) as f32 * reveal).round() as i32;
-    (height > 0 && width >= rail.count as i32).then_some(Bounds {
+    (height > 0).then_some(Bounds {
         x: (window_width - width).div_euclid(2),
         y: body.height,
         width,
@@ -1141,17 +1160,20 @@ pub fn rail_bounds(
 
 /// Handle item `index` in window pixels; they sit left to right inside the handle.
 pub fn rail_item(handle: Bounds, dpi: u32, rail: Rail, index: usize) -> Bounds {
-    let edge = |slot| (handle.width as f32 * slot as f32 / rail.count as f32).round() as i32;
-    let left = edge(index);
+    let x = RAIL_PAD_X
+        + (0..index)
+            .map(|i| rail_width(rail, i) + RAIL_GAP)
+            .sum::<f32>();
+    let height = 7.0 + (RAIL_HEIGHT - 7.0) * rail.expansion[index].clamp(0.0, 1.0);
     Bounds {
-        x: handle.x + left,
-        y: handle.y + scaled(RAIL_PAD_Y, dpi),
-        width: edge(index + 1) - left,
-        height: scaled(RAIL_HEIGHT, dpi),
+        x: handle.x + scaled(x, dpi),
+        y: handle.y + scaled(RAIL_PAD_Y + (rail_height(rail) - height) / 2.0, dpi),
+        width: scaled(rail_width(rail, index), dpi),
+        height: scaled(height, dpi),
     }
 }
 
-/// Interpolate the sliding indicator through the fixed slot centres.
+/// Interpolate the existing sliding indicator through the moving dot centres.
 pub fn rail_slot(handle: Bounds, dpi: u32, rail: Rail, position: f32) -> Bounds {
     let position = position.clamp(0.0, rail.count.saturating_sub(1) as f32);
     let index = position.floor() as usize;
@@ -1168,7 +1190,8 @@ pub fn rail_slot(handle: Bounds, dpi: u32, rail: Rail, position: f32) -> Bounds 
     }
 }
 
-/// The tab position under a window point. The full height of each slot is clickable.
+/// The tab position under a window point. The gap beside an item belongs to it, so a click between two
+/// cells still lands; a point outside the item row hits none.
 pub fn rail_tab_at(
     window_width: i32,
     dpi: u32,
@@ -1182,9 +1205,10 @@ pub fn rail_tab_at(
     if !(hang.y..hang.y + hang.height).contains(&y) {
         return None;
     }
+    let half_gap = scaled(RAIL_GAP, dpi) / 2;
     (0..rail.count).find(|&index| {
         let item = rail_item(hang, dpi, rail, index);
-        (item.x..item.x + item.width).contains(&x)
+        (item.x - half_gap..item.x + item.width + half_gap).contains(&x)
     })
 }
 
@@ -1720,6 +1744,7 @@ mod tests {
                 + rail_size(Rail {
                     count: 6,
                     active: 0,
+                    expansion: [0.0; 7]
                 })
                 .1
                 <= NOTCH_WINDOW.1 as f32
@@ -2052,6 +2077,7 @@ mod tests {
         let rail = Rail {
             count: 6,
             active: 0,
+            expansion: [0.0; 7],
         };
         assert!(tallest + rail_size(rail).1 <= NOTCH_WINDOW.1 as f32);
         for dpi in [96, 144, 192, 240] {
@@ -2224,6 +2250,7 @@ mod tests {
                 + rail_size(Rail {
                     count: 6,
                     active: 0,
+                    expansion: [0.0; 7]
                 })
                 .1
                 <= NOTCH_WINDOW.1 as f32
@@ -2371,7 +2398,11 @@ mod tests {
     }
 
     fn rail(count: usize, active: usize) -> Rail {
-        Rail { count, active }
+        Rail {
+            count,
+            active,
+            expansion: [0.0; 7],
+        }
     }
 
     #[test]
@@ -2395,11 +2426,11 @@ mod tests {
     }
 
     #[test]
-    fn the_rail_reserves_exactly_one_fixed_slot_per_tab() {
+    fn the_glyph_rail_reserves_only_its_resting_width() {
         let (six_w, six_h) = rail_size(rail(6, 0));
-        assert_eq!((six_w, six_h), (240.0, 32.0));
+        assert_eq!((six_w, six_h), (164.0, 15.0));
         let (seven_w, seven_h) = rail_size(rail(7, 0));
-        assert_eq!((seven_w, seven_h), (280.0, 32.0));
+        assert_eq!((seven_w, seven_h), (190.0, 15.0));
         assert!(seven_w < NOTCH_WINDOW.0 as f32);
         assert!(rail_size(rail(3, 0)).0 < rail_size(rail(5, 0)).0);
     }
@@ -2527,48 +2558,55 @@ mod tests {
     }
 
     #[test]
-    fn rail_slots_stay_put_on_selection_and_fit_the_notch() {
-        for dpi in [96, 120, 133, 144, 192, 240, 432] {
+    fn hover_expansion_moves_neighbours_and_keeps_every_hit_target_in_order() {
+        for dpi in [96, 120, 144, 192, 240, 432] {
             let width = scaled(NOTCH_WINDOW.0 as f32, dpi);
-            for count in [2, 7] {
-                for media in [false, true] {
-                    for progress in [0.8, 1.0, 1.07] {
-                        let shape = notch_shape(progress, media);
-                        let body = notch_body(width, dpi, shape);
-                        let flat = body.width as f32 - 2.0 * notch_radius(body, shape, dpi);
-                        let rest =
-                            rail_bounds(width, dpi, progress, media, rail(count, 0)).unwrap();
-                        assert!(rest.width as f32 <= flat);
-                        if progress == 1.0 && dpi % 24 == 0 {
-                            assert_eq!(rest.width, scaled(count as f32 * 40.0, dpi));
+            for selected in 0..7 {
+                for hovered in 0..7 {
+                    let resting = rail(7, selected);
+                    let rest = rail_bounds(width, dpi, 1.0, false, resting).unwrap();
+                    for amount in [0.0, 0.35, 1.0, 1.08] {
+                        let mut r = resting;
+                        r.expansion[hovered] = amount;
+                        let bounds = rail_bounds(width, dpi, 1.0, false, r).unwrap();
+                        assert!(bounds.width >= rest.width);
+                        assert!(bounds.width <= scaled(266.0, dpi));
+                        assert!((bounds.x + bounds.width / 2).abs_diff(width / 2) <= 1);
+                        let mut right = bounds.x;
+                        for index in 0..r.count {
+                            let cell = rail_item(bounds, dpi, r, index);
+                            assert!(
+                                cell.x >= right && cell.x + cell.width <= bounds.x + bounds.width
+                            );
+                            assert!(
+                                cell.y >= bounds.y
+                                    && cell.y + cell.height <= bounds.y + bounds.height
+                            );
+                            right = cell.x + cell.width;
+                            let centre = (cell.x + cell.width / 2, cell.y + cell.height / 2);
+                            assert_eq!(rail_tab_at(width, dpi, 1.0, false, r, centre), Some(index));
                         }
-                        for selected in 0..count {
-                            let rail = rail(count, selected);
-                            let bounds = rail_bounds(width, dpi, progress, media, rail).unwrap();
-                            assert_eq!(bounds, rest);
-                            let mut right = bounds.x;
-                            for index in 0..count {
-                                let cell = rail_item(bounds, dpi, rail, index);
-                                assert_eq!(cell.x, right);
-                                right = cell.x + cell.width;
-                                for x in [cell.x, right - 1] {
-                                    assert_eq!(
-                                        rail_tab_at(
-                                            width,
-                                            dpi,
-                                            progress,
-                                            media,
-                                            rail,
-                                            (x, bounds.y)
-                                        ),
-                                        Some(index)
-                                    );
-                                }
-                            }
-                            assert_eq!(right, bounds.x + bounds.width);
+                        // Growing a dot keeps its original centre inside its own target.
+                        let original = rail_item(rest, dpi, resting, hovered);
+                        assert_eq!(
+                            rail_tab_at(
+                                width,
+                                dpi,
+                                1.0,
+                                false,
+                                r,
+                                (
+                                    original.x + original.width / 2,
+                                    original.y + original.height / 2
+                                )
+                            ),
+                            Some(hovered)
+                        );
+                        if amount == 1.0 {
+                            let cell = rail_item(bounds, dpi, r, hovered);
                             assert_eq!(
-                                rail_tab_at(width, dpi, progress, media, rail, (right, bounds.y)),
-                                None
+                                (cell.width, cell.height),
+                                (scaled(86.0, dpi), scaled(24.0, dpi))
                             );
                         }
                     }

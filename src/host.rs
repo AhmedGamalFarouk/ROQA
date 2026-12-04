@@ -327,6 +327,7 @@ impl Pages {
         visible.handle().then_some(layout::Rail {
             count: visible.as_slice().len(),
             active,
+            expansion: [0.0; 7],
         })
     }
     fn touch(&mut self) {
@@ -597,7 +598,7 @@ impl Surface {
             self.live = true;
         }
     }
-    /// The pointer is on a rail slot (or left it): only the wash changes.
+    /// The pointer is on a rail dot (or left it): that dot opens.
     fn set_tab_hover(&mut self, tab: Option<usize>) {
         if tab == self.tab_hover {
             return;
@@ -617,6 +618,12 @@ impl Surface {
             RailFx::go(&mut self.rail_fx.line, to, time, motion::SETTLE);
             self.live = true;
         }
+    }
+    fn tab_rail(&self, pages: &Pages, media: bool, now: Instant) -> Option<layout::Rail> {
+        pages.rail(media).map(|mut rail| {
+            rail.expansion = self.rail_fx.expansion.map(|tween| tween.value(now));
+            rail
+        })
     }
     fn leave(&mut self) {
         self.recovery_press = None;
@@ -778,7 +785,7 @@ impl Surface {
             _ => [0.0; audio::BARS],
         };
         self.bars = layout::meter_heights(peaks, self.dpi);
-        let rail = pages.rail(track.is_some());
+        let rail = self.tab_rail(pages, track.is_some(), now);
         let Role::Notch { shadow, area, .. } = &mut self.role else {
             return Ok(());
         };
@@ -886,8 +893,6 @@ impl Surface {
             rail: rail.map(|layout| RailScene {
                 layout,
                 tabs: visible.as_slice(),
-                hover: self.rail_fx.hover.map(|tween| tween.value(now)),
-                name: self.rail_fx.name.map(|tween| tween.value(now)),
                 ind: self.rail_fx.ind.value(now),
                 pop: self.rail_fx.pop.value(now),
                 press: self.rail_fx.press.value(now),
@@ -3635,7 +3640,7 @@ impl Desktop {
                     let progress = surface.motion.value(now);
                     let width = surface.bounds.width;
                     let media = self.pages.track(&self.media).is_some();
-                    let rail = self.pages.rail(media);
+                    let rail = surface.tab_rail(&self.pages, media, now);
                     let over = layout::notch_hit(width, surface.dpi, progress, media, rail, x, y);
                     // While a menu is open the notch does not open under it.
                     let was = matches!(surface.role, Role::Notch { engaged: true, .. });
