@@ -1463,8 +1463,8 @@ mod tests {
             let bottom = pixels[94 * 100 + 50];
             if theme == Theme::Liquid {
                 assert!(top >> 24 > bottom >> 24, "the sheen fades down");
-                assert!(((top >> 24) as i32 - 199).abs() <= 2);
-                assert!(((bottom >> 24) as i32 - 189).abs() <= 2);
+                assert!(((top >> 24) as i32 - 235).abs() <= 2);
+                assert!(((bottom >> 24) as i32 - 224).abs() <= 2);
             } else {
                 let alpha = (palette.body.3 * 255.0).round() as i32;
                 assert!(((top >> 24) as i32 - alpha).abs() <= 1);

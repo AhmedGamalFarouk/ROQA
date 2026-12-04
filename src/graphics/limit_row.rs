@@ -134,7 +134,7 @@ pub(super) fn head(
     )
 }
 
-/// The Refresh row in `cell`: a faint capsule, the refresh glyph and the text (ink only); the accent capsule
+/// The Refresh row in `cell`: a faint capsule, the refresh glyph and the text (ink only); a neutral wash
 /// under the pointer. While a read runs it is dimmer and ignores the pointer.
 pub(super) fn refresh(
     context: &ID2D1DeviceContext,
@@ -150,9 +150,8 @@ pub(super) fn refresh(
         let rest = context.CreateSolidColorBrush(&ink(RAISED), None)?;
         context.FillRoundedRectangle(&shape, &rest);
         if hover && !busy {
-            let lamp =
-                context.CreateSolidColorBrush(&tint(p.accent_dim(false, ACCENT_WASH)), None)?;
-            context.FillRoundedRectangle(&shape, &lamp);
+            let wash = context.CreateSolidColorBrush(&tint(p.ink_dim(false, HOVER)), None)?;
+            context.FillRoundedRectangle(&shape, &wash);
         }
     }
     let middle = (cell.top + cell.bottom) / 2.0;

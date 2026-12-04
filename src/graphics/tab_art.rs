@@ -169,6 +169,8 @@ fn items(
             ),
             with_alpha(p.ink, p.ink_alpha(HOVER * hover * reveal)),
         )?;
+        // High contrast fills the hover capsule solid ink, so ink on it vanishes: flip to the body colour there.
+        let flipped = p.high_contrast.is_some() && hover >= 0.5;
         if name < 1.0 {
             glyphs::draw(
                 context,
@@ -179,7 +181,7 @@ fn items(
                 ),
                 Glyph::tab(tab),
                 with_alpha(
-                    p.ink,
+                    if flipped { p.on_ink } else { p.ink },
                     p.ink_alpha((SECONDARY + (1.0 - SECONDARY) * hover) * (1.0 - name) * reveal),
                 ),
             )?;
@@ -194,7 +196,14 @@ fn items(
                     right: cell.right + 8.0 * scale,
                     ..cell
                 },
-                with_alpha(p.rail_selected_ink(), p.ink_alpha(name * reveal)),
+                with_alpha(
+                    match (p.high_contrast.is_some(), flipped) {
+                        (false, _) => p.rail_selected_ink(),
+                        (true, true) => p.on_ink,
+                        (true, false) => p.ink,
+                    },
+                    p.ink_alpha(name * reveal),
+                ),
             )?;
         }
     }
@@ -1007,8 +1016,8 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     g.footer(scene, &view.footer, TERTIARY)
 }
 
-/// The footer line's size (DIPs): a step above the old 10, in a 13 DIP row (`layout::footer`).
-const FOOTER_SIZE: f32 = 11.0;
+/// The footer line's size (DIPs): the CAPTION step of the type ladder, in a 13 DIP row (`layout::footer`).
+const FOOTER_SIZE: f32 = CAPTION;
 
 /// The Prayer page: the next prayer's name and the countdown as the hero at the left with the Hijri date under
 /// them, the sun arc across its five stops at the right, and the five times as capsule chips along the bottom

@@ -178,8 +178,8 @@ impl Theme {
             Self::Frosted => Palette {
                 high_contrast: None,
                 // Graphite, not navy: the one neutral glass.
-                body: Rgba(19, 21, 25, 0.74),
-                dock_hover: Rgba(19, 21, 25, 0.88),
+                body: Rgba(19, 21, 25, 0.90),
+                dock_hover: Rgba(19, 21, 25, 0.94),
                 ink: (255, 255, 255),
                 accent: LAMP,
                 on_ink: (10, 14, 22),
@@ -192,8 +192,8 @@ impl Theme {
             Self::Liquid => Palette {
                 high_contrast: None,
                 // A saturated blue, apart from Midnight's navy-black, lit by its sheen and rim.
-                body: Rgba(14, 22, 60, 0.76),
-                dock_hover: Rgba(14, 22, 60, 0.88),
+                body: Rgba(14, 22, 60, 0.90),
+                dock_hover: Rgba(14, 22, 60, 0.94),
                 ink: (255, 255, 255),
                 accent: LAMP,
                 on_ink: (10, 14, 22),
@@ -202,8 +202,8 @@ impl Theme {
                 shadow: 0.0,
                 rim: Some((0.95, 0.16)),
                 sheen: Some(Sheen {
-                    top: Rgba(18, 26, 62, 0.78),
-                    bottom: Rgba(12, 18, 44, 0.74),
+                    top: Rgba(18, 26, 62, 0.92),
+                    bottom: Rgba(12, 18, 44, 0.88),
                     spec: 0.2,
                 }),
             },
@@ -486,13 +486,7 @@ mod tests {
             for backdrop in [(255, 255, 255), (0, 0, 0)] {
                 let body = over((r, g, b), alpha, backdrop);
                 // Secondary text needs 4.5:1, tertiary 3:1; the accent glyph and the eyes need 3:1 (4.5:1 as text on Light).
-                let glass = theme == Theme::Frosted || theme == Theme::Liquid;
-                // Glass over a white backdrop is the worst case: secondary keeps 3:1 there, tertiary 2:1 (as before).
-                let tiers = if glass {
-                    [(SECONDARY, 3.0), (TERTIARY, 2.0)]
-                } else {
-                    [(SECONDARY, 4.5), (TERTIARY, 3.0)]
-                };
+                let tiers = [(SECONDARY, 4.5), (TERTIARY, 3.0)];
                 for (tier, need) in tiers {
                     let faint = over(palette.ink, palette.ink_alpha(tier), body);
                     assert!(
