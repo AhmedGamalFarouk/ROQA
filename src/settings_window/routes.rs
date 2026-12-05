@@ -134,7 +134,12 @@ pub(super) const PAGES: &[Page] = &[
                         "Hide from screen sharing",
                         "Recordings and shared screens skip ROQA",
                     ),
-                    r(FSHIDE, C, "Hide in full screen", "Over a full-screen app"),
+                    r(
+                        FSHIDE,
+                        Kind::Combo(120),
+                        "In full screen",
+                        "Over a full-screen app",
+                    ),
                     r(RSOUNDS, C, "Reminder sounds", "Timer and prayer sounds"),
                     r(
                         CLICK_THRU,

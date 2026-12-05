@@ -424,6 +424,11 @@ enum Role {
         /// When an open notch the pointer left closes (`LINGER_TIME`); re-entry cancels it.
         linger: interactions::Linger,
         area: Vec<Bounds>,
+        /// Slim strip over a full-screen app: `strip` while it applies, `slim` 1 as the strip and 0 as the pill,
+        /// and since when the pointer rested on it or left it (`Desktop::refresh_close` turns that into a deadline).
+        strip: bool,
+        slim: Tween,
+        slim_since: Option<Instant>,
     },
     /// Hovered cell and per-cell hover progress.
     Dock {
@@ -477,6 +482,9 @@ impl Surface {
                 intent: None,
                 linger: Default::default(),
                 area: Vec::new(),
+                strip: false,
+                slim: Tween::rest(0.0),
+                slim_since: None,
             },
         };
         let canvas = Canvas::create(graphics, window.0, bounds, palette)?;
@@ -697,6 +705,8 @@ impl Surface {
         };
         layout::set_page_height(layout::reminders_height(reminders.len()));
         let progress = self.motion.value(now);
+        let slim = self.slim(now);
+        layout::set_slim(slim);
         let notice = power.text();
         let extra = power.extra();
         // The screenshot pill holds the row while no notice shows; its row eases in and out like one.
@@ -938,6 +948,8 @@ impl Surface {
                 notice: self.notice_fx.value(now),
                 days: pages.days_fx.value(now),
             },
+            // An alert opening over the strip shows its panel whole.
+            slim: slim * (1.0 - progress.clamp(0.0, 1.0)),
         };
         shadow.paint(&scene, self.window.0)?;
         let glance =
@@ -960,6 +972,9 @@ impl Surface {
             engaged,
             intent,
             linger,
+            strip,
+            slim,
+            slim_since,
             ..
         } = &mut self.role
         else {
@@ -970,6 +985,15 @@ impl Surface {
         }
         *engaged = over;
         linger.clear();
+        if *strip {
+            // The strip waits for the reveal delay before it grows (a sweep along the edge does nothing), and
+            // shrinks back the hide delay after the pointer leaves the pill.
+            let slimmed = slim.target() > 0.0;
+            *slim_since = (over == slimmed).then(Instant::now);
+            if slimmed {
+                return;
+            }
+        }
         if !over {
             if intent.take().is_none() && self.motion.target() >= 1.0 {
                 // Open: a slip past the edge gets a short grace (`Desktop::refresh_close`), no frames meanwhile.
@@ -992,6 +1016,13 @@ impl Surface {
                 .retarget(NOTCH_SWELL, motion::INTENT_TIME, motion::SETTLE);
         }
         self.live = true;
+    }
+    /// The notch's full-screen strip progress now (0 the pill, 1 the strip); 0 for a dock.
+    fn slim(&self, now: Instant) -> f32 {
+        match &self.role {
+            Role::Notch { slim, .. } => slim.value(now),
+            Role::Dock { .. } => 0.0,
+        }
     }
     /// Highlights the hovered slot (or none) and the bar fill while the pointer is inside.
     fn hover_dock(&mut self, slot: Option<usize>, inside: bool) {
@@ -2491,7 +2522,7 @@ impl Desktop {
                     || surface.rail_fx.running(now)
                     || surface.slide.running(now)
                     || match &surface.role {
-                        Role::Notch { intent, .. } => intent.is_some(),
+                        Role::Notch { intent, slim, .. } => intent.is_some() || slim.running(now),
                         Role::Dock { slots, .. } => {
                             slots.iter().any(|tween| tween.running(now))
                                 || self.pages.widget_readings.running(now)
@@ -3700,6 +3731,7 @@ impl Desktop {
                     let width = surface.bounds.width;
                     let media = self.pages.track(&self.media).is_some();
                     let rail = surface.tab_rail(&self.pages, media, now);
+                    layout::set_slim(surface.slim(now));
                     let over = layout::notch_hit(width, surface.dpi, progress, media, rail, x, y);
                     // While a menu is open the notch does not open under it.
                     let was = matches!(surface.role, Role::Notch { engaged: true, .. });
@@ -3890,12 +3922,27 @@ impl Desktop {
         let owners = self.interaction_owners();
         for surface in &mut self.surfaces {
             let held = owners.contains(&Some(surface.window.0));
+            let full = self
+                .fullscreen
+                .iter()
+                .any(|(_, device)| device == &surface.monitor);
+            // Slim strip: the notch stays over the full-screen app as the strip (the dock still hides).
+            let stripped = full && self.settings.fullscreen_strip;
+            if let Role::Notch {
+                strip,
+                slim,
+                slim_since,
+                ..
+            } = &mut surface.role
+                && *strip != stripped
+            {
+                (*strip, *slim_since) = (stripped, None);
+                *slim = Tween::rest(if stripped { 1.0 } else { 0.0 });
+            }
             let visible = !self.hidden
-                && !self
-                    .fullscreen
-                    .iter()
-                    .any(|(_, device)| device == &surface.monitor)
                 && match surface.kind() {
+                    SurfaceKind::Notch if stripped => self.notch_away.is_none(),
+                    _ if full => false,
                     SurfaceKind::Dock => {
                         (self.tuck.shown(&surface.monitor) || held) && !self.dock_away
                     }

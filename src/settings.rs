@@ -86,6 +86,8 @@ pub struct Settings {
     pub limits_group: u8,
     /// Hide the dock and notch over a full-screen app (the F3 prayer alert still shows).
     pub hide_fullscreen: bool,
+    /// With `hide_fullscreen`: the notch stays as a slim strip over a full-screen app instead of hiding.
+    pub fullscreen_strip: bool,
     /// The dock slides away while a window covers it and returns when the pointer rests at the screen edge.
     pub dock_hide: bool,
     /// The notch slides away while a window covers it and returns when the pointer rests at the top edge.
@@ -176,6 +178,7 @@ impl Default for Settings {
             limits_agy: false,
             limits_group: 0,
             hide_fullscreen: true,
+            fullscreen_strip: false,
             dock_hide: false,
             notch_hide: false,
             reveal_delay: 0,
@@ -352,6 +355,7 @@ impl Settings {
             "dockleft" => flag(value).map(|v| self.dock_left = v).is_some(),
             "dockmag" => flag(value).map(|v| self.dock_magnify = v).is_some(),
             "fshide" => flag(value).map(|v| self.hide_fullscreen = v).is_some(),
+            "fsstrip" => flag(value).map(|v| self.fullscreen_strip = v).is_some(),
             "autostart" => flag(value).map(|v| self.autostart = v).is_some(),
             "hidecapture" => flag(value).map(|v| self.hide_capture = v).is_some(),
             "capspill" => flag(value).map(|v| self.caps_pill = v).is_some(),
@@ -586,6 +590,7 @@ openwait={}
         ));
         out.push_str(&format!(
             "fshide={}
+fsstrip={}
 rsounds={}
 ppause={}
 dockmoon={}
@@ -598,6 +603,7 @@ wcfg={},{},{},{},{}
 pcfg={},{},{},{}
 ",
             u8::from(self.hide_fullscreen),
+            u8::from(self.fullscreen_strip),
             u8::from(self.reminder_sounds),
             u8::from(self.prayer_pause),
             u8::from(self.dock_moon),
@@ -913,6 +919,7 @@ mod tests {
         assert_eq!((delays.reveal_delay, delays.hide_delay), (2, 2));
         assert_eq!(d.open_wait, 1, "Short is today's hover wait");
         assert!(d.dock_magnify, "magnify starts on");
+        assert!(!d.fullscreen_strip, "Hide stays the full-screen default");
         let mut wait = Settings::default();
         assert!(wait.set("openwait", "9"));
         assert_eq!(wait.clamped().open_wait, 3);
@@ -1260,6 +1267,7 @@ mod tests {
             limits_agy: true,
             limits_group: 1,
             hide_fullscreen: false,
+            fullscreen_strip: true,
             dock_hide: true,
             notch_hide: true,
             reveal_delay: 2,

@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 #[cfg(test)]
 mod days_tests;
 mod notice_footer;
+mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer};
+pub use strip::set_slim;
 
 /// Notch outline in DIPs: body size, bottom corner radius and the concave "ear" fillets that
 /// blend the top corners into the screen edge.
@@ -186,12 +188,13 @@ pub fn notch_shape_with_notice(progress: f32, media: bool, compact: bool) -> Not
     } else {
         from
     };
-    NotchShape {
+    let shape = NotchShape {
         width: lerp(from.width, to.width, progress),
         height: lerp(from.height, to.height, progress),
         radius: lerp(from.radius, to.radius, settled),
         ears: lerp(from.ears, to.ears, settled),
-    }
+    };
+    strip::slim(shape, settled)
 }
 
 /// The notch body in window pixels. Whole pixels keep edges crisp, and drawing, hover and the

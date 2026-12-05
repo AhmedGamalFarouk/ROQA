@@ -291,6 +291,8 @@ pub struct NotchScene<'a> {
     /// The page a switch is leaving, drawn fading out beside the new one while `fx.page` runs.
     pub leaving: Option<Tab>,
     pub fx: Fx,
+    /// The full-screen strip, 0 (the pill) to 1 (the slim capsule): the pill's content fades out with it.
+    pub slim: f32,
 }
 
 /// The tab handle: its geometry, the cell under the pointer and the shown tabs in order.
@@ -526,12 +528,18 @@ impl Canvas {
             let art = cached(&mut self.art.borrow_mut(), scene.art, |pixels| {
                 upload(context, pixels)
             });
-            let drawn = art
-                .and_then(|art| notch_text(context, scene, &body, scale, art.as_ref(), status, &p))
-                .and_then(|()| shot::chip(context, scene, &body, scale, &p, &self.shots));
+            let drawn = art.and_then(|art| {
+                tab_art::faded(context, 1.0 - scene.slim, || {
+                    notch_text(context, scene, &body, scale, art.as_ref(), status, &p)?;
+                    shot::chip(context, scene, &body, scale, &p, &self.shots)
+                })
+            });
             // SAFETY: balances the PushAxisAlignedClip above on the same live context.
             unsafe { context.PopAxisAlignedClip() };
             drawn?;
+            if scene.slim > 0.0 {
+                tab_art::strip_mark(context, scene, &body, scale, &p)?;
+            }
             notice_footer::draw(context, scene, &body, &outline, &p)?;
             // The handle hangs below the body, so it is drawn outside the body's clip.
             match &scene.rail {

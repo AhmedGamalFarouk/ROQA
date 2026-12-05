@@ -305,8 +305,11 @@ impl Desktop {
                 }
             }
         }
-        if old.hide_fullscreen != self.settings.hide_fullscreen {
+        if old.hide_fullscreen != self.settings.hide_fullscreen
+            || old.fullscreen_strip != self.settings.fullscreen_strip
+        {
             self.fullscreen_generation = None; // the next pass hides or shows again
+            self.apply_visibility()?;
         }
         if old.autostart != self.settings.autostart
             && !crate::system_os::set_autostart(self.settings.autostart)

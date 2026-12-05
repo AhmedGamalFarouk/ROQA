@@ -320,13 +320,42 @@ impl Desktop {
                 .for_each(Surface::close_alert);
         }
         let mut next = self.peek;
+        let reveal = dock_tuck::REVEAL[usize::from(self.settings.reveal_delay)];
+        let leave = dock_tuck::LEAVE[usize::from(self.settings.hide_delay)];
         for surface in &mut self.surfaces {
+            let closed = surface.motion.target() <= 0.0;
             let Role::Notch {
-                linger, engaged, ..
+                linger,
+                engaged,
+                slim,
+                slim_since,
+                ..
             } = &mut surface.role
             else {
                 continue;
             };
+            // The full-screen strip: rested on, it grows into the pill and the usual hover intent starts; left
+            // (and the panel closed), it shrinks back.
+            match slim_since.map(|since| strip_step(since, *engaged, closed, now, (reveal, leave)))
+            {
+                Some(StripStep::Wait(due)) => {
+                    next = Some(next.map_or(due, |soonest: Instant| soonest.min(due)));
+                }
+                Some(StripStep::Grow) => {
+                    *slim_since = None;
+                    slim.retarget(0.0, motion::POP_TIME, motion::POP);
+                    *engaged = false;
+                    surface.set_notch_hover(true);
+                    surface.live = true;
+                    continue;
+                }
+                Some(StripStep::Shrink) => {
+                    *slim_since = None;
+                    slim.retarget(1.0, motion::SETTLE_TIME, motion::SETTLE);
+                    surface.live = true;
+                }
+                Some(StripStep::Hold) | None => {}
+            }
             let held = owners.contains(&Some(surface.window.0));
             match linger.refresh(now, held, !*engaged && surface.motion.target() > 0.0) {
                 Some(due) if now >= due => {
@@ -341,6 +370,34 @@ impl Desktop {
             }
         }
         next.map_or(INFINITE, |due| milliseconds_until(due, now))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum StripStep {
+    Wait(Instant),
+    /// The pointer rested on the strip for the reveal delay: it grows into the pill.
+    Grow,
+    /// The pointer left the pill the hide delay ago and the panel is closed: it shrinks back to the strip.
+    Shrink,
+    /// Due, but the panel is still open: shrink once it closes.
+    Hold,
+}
+/// The full-screen strip's step at `now`, `since` the pointer rested on it (`engaged`) or left it; `delays` are
+/// the reveal and hide delays.
+pub(super) fn strip_step(
+    since: Instant,
+    engaged: bool,
+    closed: bool,
+    now: Instant,
+    (reveal, leave): (Duration, Duration),
+) -> StripStep {
+    let due = since + if engaged { reveal } else { leave };
+    match (now >= due, engaged) {
+        (false, _) => StripStep::Wait(due),
+        (true, true) => StripStep::Grow,
+        (true, false) if closed => StripStep::Shrink,
+        (true, false) => StripStep::Hold,
     }
 }
 
@@ -373,6 +430,33 @@ impl Linger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_strip_grows_only_after_the_reveal_delay_and_shrinks_once_closed() {
+        let (now, ms) = (Instant::now(), Duration::from_millis);
+        let delays = (ms(90), ms(400));
+        // A sweep shorter than the reveal delay only waits (and its leave clears the wait).
+        assert_eq!(
+            strip_step(now, true, true, now + ms(50), delays),
+            StripStep::Wait(now + ms(90))
+        );
+        assert_eq!(
+            strip_step(now, true, true, now + ms(90), delays),
+            StripStep::Grow
+        );
+        assert_eq!(
+            strip_step(now, false, true, now + ms(100), delays),
+            StripStep::Wait(now + ms(400))
+        );
+        assert_eq!(
+            strip_step(now, false, false, now + ms(400), delays),
+            StripStep::Hold
+        );
+        assert_eq!(
+            strip_step(now, false, true, now + ms(400), delays),
+            StripStep::Shrink
+        );
+    }
     #[test]
     fn notch_menu_suspends_leave_and_resumes_only_after_its_owner_releases() {
         let now = Instant::now();

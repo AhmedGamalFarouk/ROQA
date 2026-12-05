@@ -523,7 +523,6 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         PRAYER => &mut s.prayer_remind,
         LIMCODEX => &mut s.limits_codex,
         LIMAGY => &mut s.limits_agy,
-        FSHIDE => &mut s.hide_fullscreen,
         AUTOSTART => &mut s.autostart,
         HIDE_CAPTURE => &mut s.hide_capture,
         CAPS_PILL => &mut s.caps_pill,
@@ -550,6 +549,14 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
     })
 }
 /// The row of `all` that `now` is (the first row when it is not listed).
+/// The "In full screen" row (Show, Slim strip, Hide) of the two stored switches.
+fn fullscreen_row(s: &Settings) -> usize {
+    match (s.hide_fullscreen, s.fullscreen_strip) {
+        (false, _) => 0,
+        (true, true) => 1,
+        (true, false) => 2,
+    }
+}
 fn row_of<T: PartialEq>(all: &[T], now: &T) -> usize {
     all.iter().position(|x| x == now).unwrap_or(0)
 }
@@ -602,6 +609,7 @@ fn fill_combo(h: HWND, id: usize) {
         NSIZE => &["Auto", "115%", "130%", "150%"],
         NOPEN => &["Hover", "Click"],
         NWAIT => &["None", "Short", "Medium", "Long"],
+        FSHIDE => &["Show", "Slim strip", "Hide"],
         ANIM => &["Normal", "Fast"],
         REVEAL | HIDE => &["Short", "Medium", "Long"],
         CLICK_KEY => {
@@ -1422,6 +1430,7 @@ Other hooks stay. A copy of the file is kept.",
                         NSIZE => row_of(&NOTCH_SIZES, &settings.notch_size),
                         NOPEN => usize::from(settings.open_click),
                         NWAIT => usize::from(settings.open_wait),
+                        FSHIDE => fullscreen_row(settings),
                         ANIM => usize::from(settings.anim_fast),
                         REVEAL => usize::from(settings.reveal_delay),
                         HIDE => usize::from(settings.hide_delay),
@@ -1550,6 +1559,11 @@ Other hooks stay. A copy of the file is kept.",
                         NSIZE => pick(&NOTCH_SIZES, &mut next.notch_size, row),
                         NOPEN => next.open_click = row.map_or(next.open_click, |r| r == 1),
                         NWAIT => next.open_wait = row.map_or(next.open_wait, |r| r as u8),
+                        FSHIDE => {
+                            if let Some(row) = row {
+                                (next.hide_fullscreen, next.fullscreen_strip) = (row > 0, row == 1);
+                            }
+                        }
                         ANIM => next.anim_fast = row.map_or(next.anim_fast, |r| r == 1),
                         REVEAL => next.reveal_delay = row.map_or(next.reveal_delay, |r| r as u8),
                         HIDE => next.hide_delay = row.map_or(next.hide_delay, |r| r as u8),

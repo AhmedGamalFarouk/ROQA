@@ -33,13 +33,13 @@ const STRIP: i32 = 2;
 pub const DELAYS: usize = 3;
 /// The pointer resting on the strip reveals the dock after this (short: it should feel instant, yet a pointer
 /// sweeping along the edge does not flash it).
-const REVEAL: [Duration; DELAYS] = [
+pub const REVEAL: [Duration; DELAYS] = [
     Duration::from_millis(90),
     Duration::from_millis(300),
     Duration::from_millis(600),
 ];
 /// After the pointer leaves a revealed dock it slides away this much later.
-const LEAVE: [Duration; DELAYS] = [
+pub const LEAVE: [Duration; DELAYS] = [
     Duration::from_millis(400),
     Duration::from_millis(1000),
     Duration::from_millis(2500),

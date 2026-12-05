@@ -1494,6 +1494,55 @@ fn shelf_row(
     Ok(())
 }
 
+/// The full-screen strip's one mark, at `scene.slim`: a running timer's remaining share as an accent fill
+/// inset 2 DIP, otherwise a faint centred ink dash so the strip can be found.
+pub(super) fn strip_mark(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    body: &D2D_RECT_F,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let centre = (
+        (body.left + body.right) / 2.0,
+        (body.top + body.bottom) / 2.0,
+    );
+    let timer = scene
+        .timer
+        .filter(|t| !t.done && !t.watch && t.total > 0)
+        .map(|t| t.left as f32 / t.total as f32);
+    let (mark, fill) = match timer {
+        Some(share) => {
+            let inset = 2.0 * scale;
+            let left = body.left + inset;
+            let rect = D2D_RECT_F {
+                left,
+                top: body.top + inset,
+                right: left + (body.right - body.left - 2.0 * inset) * share.clamp(0.0, 1.0),
+                bottom: body.bottom - inset,
+            };
+            (rect, tint((p.accent, scene.slim)))
+        }
+        None => {
+            let (half_w, half_h) = (10.0 * scale, 1.0 * scale);
+            let rect = D2D_RECT_F {
+                left: centre.0 - half_w,
+                top: centre.1 - half_h,
+                right: centre.0 + half_w,
+                bottom: centre.1 + half_h,
+            };
+            (rect, tint((p.ink, DISABLED * scene.slim)))
+        }
+    };
+    let radius = (mark.bottom - mark.top) / 2.0;
+    // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
+    unsafe {
+        let brush = context.CreateSolidColorBrush(&fill, None)?;
+        context.FillRoundedRectangle(&rounded(mark, radius), &brush);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
