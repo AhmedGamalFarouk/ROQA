@@ -415,6 +415,29 @@ Reminder",
             power::Mark::None,
         );
     }
+    /// The privacy watch saw the mic go in use or out of it. Going in use starts the stopwatch as a call timer
+    /// (unless the user's own is on) and, on a muted mic, says so once; going out stops the call timer.
+    pub(super) fn mic_use(&mut self, was: bool, is: bool) {
+        let now = Instant::now();
+        match crate::mic::edge(was, is) {
+            Some(true) => {
+                if self.pages.stopwatch.view(now).is_none() {
+                    self.pages.stopwatch.start(now);
+                    self.pages.call = true;
+                }
+                if self.mic.muted() {
+                    self.pill(
+                        Some(crate::mic::MUTED_IN_USE.into()),
+                        DEVICE_NOTICE,
+                        power::Mark::None,
+                    );
+                }
+            }
+            Some(false) if std::mem::take(&mut self.pages.call) => self.pages.stopwatch.reset(),
+            _ => return,
+        }
+        self.request_notches(Repaint::Full, |_| true);
+    }
     pub(super) fn pill(&mut self, text: Option<String>, hold: Duration, mark: power::Mark) {
         self.pill_with(text, hold, power::Extra::Peek(mark));
     }

@@ -5,6 +5,7 @@
 use super::*;
 use crate::{shot_os, shots::Shot};
 use std::rc::Rc;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
 /// A press on the chip (or on a kept shot on the Shelf) that becomes a drag once the pointer moves.
 pub(super) struct ShotPress {
@@ -12,6 +13,13 @@ pub(super) struct ShotPress {
     y: i32,
     /// The kept shot under the press; `None` is the pill's newest.
     kept: Option<Rc<Shot>>,
+    /// Shelf files under the press (with Shift, every file on the shown row); a drag takes them out.
+    files: Vec<String>,
+}
+
+/// A press becomes a drag once the pointer has gone the dock's drag distance along either axis.
+fn past_threshold(from: (i32, i32), to: (i32, i32), dpi: u32) -> bool {
+    dock::drag_started(from.0, to.0, dpi) || dock::drag_started(from.1, to.1, dpi)
 }
 
 impl Desktop {
@@ -62,12 +70,17 @@ impl Desktop {
                         .for_each(|s| s.live = true);
                 }
                 let dpi = self.surfaces[notch].dpi;
-                let moved = self.shot_press.as_ref().is_some_and(|press| {
-                    dock::drag_started(press.x, x, dpi) || dock::drag_started(press.y, y, dpi)
-                });
+                let moved = self
+                    .shot_press
+                    .as_ref()
+                    .is_some_and(|press| past_threshold((press.x, press.y), (x, y), dpi));
                 if message.wParam.0 & MK_LBUTTON == 0 {
                     self.shot_press = None;
                 } else if moved && let Some(press) = self.shot_press.take() {
+                    if !press.files.is_empty() {
+                        self.drag_files(notch, &press.files);
+                        return;
+                    }
                     let shot = press
                         .kept
                         .or_else(|| self.shelf.shots.list().first().cloned());
@@ -77,13 +90,21 @@ impl Desktop {
                 }
             }
             WM_LBUTTONDOWN => {
-                let kept = self
+                let entry = self
                     .shelf_slot_at(notch, message.lParam)
                     .and_then(|slot| self.shelf.shelf.absolute(slot))
-                    .and_then(|index| self.shelf.shelf.entries().get(index))
+                    .and_then(|index| self.shelf.shelf.entries().get(index));
+                let kept = entry
                     .and_then(|entry| entry.shot.as_ref())
                     .map(|kept| Rc::clone(&kept.0));
-                self.shot_press = (on_chip || kept.is_some()).then_some(ShotPress { x, y, kept });
+                // SAFETY: reads this thread's keyboard state as of the message being handled.
+                let row = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+                let files = entry
+                    .filter(|_| kept.is_none())
+                    .map(|entry| self.shelf.shelf.drag_paths(&entry.path, row))
+                    .unwrap_or_default();
+                self.shot_press = (on_chip || kept.is_some() || !files.is_empty())
+                    .then_some(ShotPress { x, y, kept, files });
             }
             WM_LBUTTONUP => self.shot_press = None,
             WM_MOUSELEAVE => {
@@ -150,6 +171,14 @@ impl Desktop {
         }
         self.request_notches(Repaint::Full, |_| true);
     }
+    /// Drags shelf files out in the system's drag loop; the Shelf keeps them.
+    fn drag_files(&mut self, notch: usize, files: &[String]) {
+        if let Err(error) = shot_os::drag_files(self.surfaces[notch].window.0, files) {
+            eprintln!("Shelf drag: {error}");
+            self.show_notice("Couldn't drag that.".into(), Instant::now());
+        }
+        self.request_notches(Repaint::Full, |_| true);
+    }
 }
 
 /// What the chip draws this frame: the newest shot and the one under it, while the pill holds the row.
@@ -169,4 +198,23 @@ pub(super) fn scene(
             hover: shots.hover.value(now),
             dragging: shots.dragging,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::past_threshold;
+
+    #[test]
+    fn a_press_drags_only_past_the_threshold_on_either_axis() {
+        assert!(
+            !past_threshold((10, 10), (15, 5), 96),
+            "a jitter is still a click"
+        );
+        assert!(past_threshold((10, 10), (16, 10), 96));
+        assert!(past_threshold((10, 10), (10, 4), 96));
+        assert!(
+            !past_threshold((10, 10), (20, 10), 192),
+            "the distance scales with dpi"
+        );
+    }
 }

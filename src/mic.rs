@@ -192,6 +192,14 @@ pub fn toggle_text(muted: Option<bool>) -> &'static str {
     }
 }
 
+/// The pill an app starting on a muted mic shows.
+pub const MUTED_IN_USE: &str = "Mic is muted";
+
+/// The mic went in use (`Some(true)`) or out of it (`Some(false)`) between two reads of the privacy watch.
+pub fn edge(was: bool, is: bool) -> Option<bool> {
+    (was != is).then_some(is)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +231,14 @@ mod tests {
         }
         assert_eq!(toggle_text(Some(true)), "Mic muted");
         assert_eq!(toggle_text(None), "No microphone found");
+    }
+
+    #[test]
+    fn a_muted_start_fires_once_per_start_and_a_stop_fires_once() {
+        // Watch reads: idle, in use (three repeat signals), stopped, in use again.
+        let reads = [false, true, true, true, false, true];
+        let edges: Vec<_> = reads.windows(2).filter_map(|w| edge(w[0], w[1])).collect();
+        assert_eq!(edges, [true, false, true]);
+        assert!(MUTED_IN_USE.split(' ').count() <= 7);
     }
 }

@@ -358,3 +358,44 @@ pub fn drag(hwnd: HWND, shot: &Shot, dpi: u32) -> Result<bool> {
         Ok(effect != DROPEFFECT_NONE)
     }
 }
+
+/// `CF_HDROP`.
+const HDROP: u16 = 15;
+
+/// Drags shelf files out as a plain file list: the target copies them (no move, so the Shelf's paths stay good).
+pub fn drag_files(hwnd: HWND, paths: &[String]) -> Result<bool> {
+    // SAFETY: a shell object on this OLE-initialised STA thread; the list is copied into it.
+    unsafe {
+        let data: IDataObject = SHCreateDataObject(None, None, None)?;
+        put(&data, HDROP, -1, &drop_files(paths))?;
+        let effect = SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)?;
+        Ok(effect != DROPEFFECT_NONE)
+    }
+}
+
+/// A `DROPFILES` header (list offset 20, no point, wide names) and the paths, each ending in 0, then a last 0.
+fn drop_files(paths: &[String]) -> Vec<u8> {
+    let mut bytes = 20u32.to_le_bytes().to_vec();
+    bytes.extend([0; 12]);
+    bytes.extend(1u32.to_le_bytes());
+    let units = paths.iter().flat_map(|path| path.encode_utf16().chain([0]));
+    bytes.extend(units.chain([0]).flat_map(u16::to_le_bytes));
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_list_is_a_wide_dropfiles_with_a_double_terminator() {
+        let bytes = drop_files(&[r"C:\a.txt".into(), r"D:\b".into()]);
+        assert_eq!(bytes[..4], 20u32.to_le_bytes());
+        assert_eq!(bytes[16..20], 1u32.to_le_bytes());
+        let units: Vec<u16> = bytes[20..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "C:\\a.txt\0D:\\b\0\0");
+    }
+}

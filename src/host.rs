@@ -217,6 +217,8 @@ struct Pages {
     held: Option<(u64, u64)>,
     /// The Timer page's stopwatch: shown when no countdown is.
     stopwatch: Stopwatch,
+    /// The stopwatch was started by the mic going in use (a call timer) and stops when it goes out of use.
+    call: bool,
     /// Reminders waiting: the idle Timer page lists them.
     reminders: remind::Reminders,
 }
@@ -256,6 +258,7 @@ impl Pages {
             pomo: pomo::Pomo::default(),
             held: None,
             stopwatch: Stopwatch::default(),
+            call: false,
             reminders: remind::Reminders::default(),
         };
         pages.set_privacy(settings.privacy, Instant::now());
@@ -306,6 +309,9 @@ impl Pages {
     /// Starts or stops the registry watch with the setting and reads the devices once; true when the dots changed.
     fn set_privacy(&mut self, on: bool, now: Instant) -> bool {
         self.watch = on.then(privacy::Watch::new).flatten();
+        if self.watch.is_none() && std::mem::take(&mut self.call) {
+            self.stopwatch.reset();
+        }
         let used = self.watch.as_ref().map(privacy::Watch::read);
         self.dots.set(used.unwrap_or_default(), now)
     }
@@ -2258,9 +2264,11 @@ impl Desktop {
             return;
         };
         watch.arm();
-        if self.pages.dots.set(watch.read(), Instant::now()) {
+        let (was, used) = (self.pages.dots.used().mic, watch.read());
+        if self.pages.dots.set(used, Instant::now()) {
             self.request_notches(Repaint::Full, |_| true);
         }
+        self.mic_use(was, used.mic);
     }
     /// A new song while every notch is closed opens them for `PEEK_TIME`; the first song after start does not.
     fn peek_song(&mut self) {
@@ -2588,6 +2596,8 @@ impl Desktop {
             .timer_view(&self.timers, now)
             .is_some_and(|view| view.watch);
         if watching || control == Ctl::Watch {
+            // The user's hand on it makes the stopwatch theirs: a call's end leaves it alone.
+            self.pages.call = false;
             match control {
                 Ctl::Watch | Ctl::Resume => self.pages.stopwatch.start(now),
                 Ctl::Pause => self.pages.stopwatch.pause(now),

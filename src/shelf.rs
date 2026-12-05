@@ -176,6 +176,15 @@ impl Shelf {
         let start = self.page_start();
         &self.entries[start..(start + VISIBLE - 1).min(self.entries.len())]
     }
+    /// What a drag from the file at `pressed` takes out: that file, or with `row` every file shown beside it.
+    /// Shots (they drag their own way) and files last found missing stay behind.
+    pub fn drag_paths(&self, pressed: &str, row: bool) -> Vec<String> {
+        self.visible()
+            .iter()
+            .filter(|e| (row || e.path == pressed) && e.shot.is_none() && e.check != Check::Missing)
+            .map(|e| e.path.clone())
+            .collect()
+    }
     pub fn overflow(&self) -> bool {
         self.entries.len() > VISIBLE - 1
     }
@@ -529,5 +538,19 @@ mod tests {
         );
         assert!(shelf.set_cap(0), "0 clamps to 1");
         assert_eq!(shelf.entries().len(), 1);
+    }
+
+    #[test]
+    fn a_drag_takes_the_pressed_file_or_with_row_every_shown_file_but_missing_ones() {
+        let mut shelf = Shelf::default();
+        shelf.add_all(&[r"C:\a.txt", r"C:\b.txt"]);
+        assert_eq!(shelf.drag_paths(r"C:\b.txt", false), [r"C:\b.txt"]);
+        assert_eq!(
+            shelf.drag_paths(r"C:\b.txt", true),
+            [r"C:\a.txt", r"C:\b.txt"]
+        );
+        assert!(shelf.set_missing(0, true));
+        assert_eq!(shelf.drag_paths(r"C:\a.txt", false), Vec::<String>::new());
+        assert_eq!(shelf.drag_paths(r"C:\a.txt", true), [r"C:\b.txt"]);
     }
 }

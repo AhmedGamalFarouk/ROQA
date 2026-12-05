@@ -100,6 +100,10 @@ impl Dots {
         self.next = (self.level != goal).then_some(now + STEP);
         true
     }
+    /// What was last set in use.
+    pub fn used(&self) -> Use {
+        self.target
+    }
     pub fn due(&self) -> Option<Instant> {
         self.next
     }
