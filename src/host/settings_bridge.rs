@@ -298,6 +298,13 @@ impl Desktop {
                 }
             }
         }
+        if !self.settings.dock_magnify {
+            for surface in &mut self.surfaces {
+                if let Role::Dock { pointer, .. } = &mut surface.role {
+                    *pointer = None;
+                }
+            }
+        }
         if old.hide_fullscreen != self.settings.hide_fullscreen {
             self.fullscreen_generation = None; // the next pass hides or shows again
         }

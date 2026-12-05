@@ -617,6 +617,15 @@ pub fn width_px(buttons: Buttons, slots: usize, dpi: u32) -> i32 {
     lead_px(buttons, dpi) + px(SLOT_DIPS, dpi) * slots.max(1) as i32 + tail_px(buttons, dpi)
 }
 
+/// The largest extra size of a magnified icon: 1.25x right under the pointer.
+pub const MAGNIFY: f32 = 0.25;
+
+/// Magnify weight (0 to 1) of a cell whose centre is `d` slots from the pointer, at `amp` (the dock's inside
+/// tween): a cosine bell that reaches 0 at 2.5 slots. The icon scales by `1 + MAGNIFY * weight`.
+pub fn magnify(d: f32, amp: f32) -> f32 {
+    amp * (1.0 + (std::f32::consts::PI * (d.abs() / 2.5).min(1.0)).cos()) / 2.0
+}
+
 /// Window-pixel span `(left, width)` of a slot or button in a dock `width_px` wide.
 pub fn span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
     let (left, cell) = ltr_span(buttons, width_px, dpi, hit);
@@ -2426,5 +2435,23 @@ mod tests {
             span(centred, snug, 96, Hit::Slot(0)).0,
             span(b, snug, 96, Hit::Slot(0)).0
         );
+    }
+
+    #[test]
+    fn magnify_is_a_bell_two_and_a_half_slots_wide() {
+        let scale = |d: f32| 1.0 + MAGNIFY * magnify(d, 1.0);
+        assert!((scale(0.0) - 1.25).abs() < 1e-6);
+        assert!((scale(1.0) - 1.16).abs() < 0.01 && (scale(-1.0) - scale(1.0)).abs() < 1e-6);
+        assert!((scale(2.0) - 1.02).abs() < 0.01);
+        assert_eq!((scale(2.5), scale(4.0)), (1.0, 1.0));
+        // Continuous and falling with distance, so the wave glides between icons.
+        let steps: Vec<f32> = (0..=250).map(|i| scale(i as f32 / 100.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 0.01));
+        // The inside tween scales it: at rest outside nothing grows.
+        assert_eq!(magnify(0.0, 0.0), 0.0);
+        assert!((magnify(0.0, 0.5) - 0.5).abs() < 1e-6);
+        // Neighbours never touch: two adjacent magnified icons fit the slot pitch.
+        let pair = (scale(0.5) + scale(-0.5)) / 2.0 * ICON_DIPS as f32;
+        assert!(pair < SLOT_DIPS as f32);
     }
 }

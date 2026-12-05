@@ -212,6 +212,7 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[
                     r(DOCKSTYLE, Kind::Combo(170), "Dock style", ""),
                     r(DOCK_LEFT, C, "Icons at the start", "For a full-width dock"),
+                    r(DOCK_MAG, C, "Magnify icons under the pointer", ""),
                     r(
                         DOCK_BADGES,
                         C,
@@ -759,6 +760,7 @@ mod tests {
                     vec![
                         DOCKSTYLE,
                         DOCK_LEFT,
+                        DOCK_MAG,
                         DOCK_BADGES,
                         DOCK_HIDE,
                         DESKTOP,
@@ -854,8 +856,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 133 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 133);
+        // The map covers all 134 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 134);
     }
 
     #[test]

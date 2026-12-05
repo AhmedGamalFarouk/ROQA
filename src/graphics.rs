@@ -210,6 +210,8 @@ pub struct DockScene<'a> {
     pub attached: bool,
     /// Pixels the whole dock is pushed down while it slides in or out (`dock::slide_offset`).
     pub slide: i32,
+    /// Magnify: each cell's `hover` is its weight under the pointer and icons grow up to `dock::MAGNIFY`.
+    pub magnify: bool,
 }
 
 /// Transitions in flight, each 0 to 1 and 1 at rest: the page slide and fade (`dir` is +1 when it comes from the
@@ -1545,7 +1547,8 @@ fn paint_slots(
             if slot.held == held {
                 let mut at = cell(dock::Hit::Slot(index));
                 (at.left, at.right) = (at.left + slot.dx, at.right + slot.dx);
-                draw_slot(context, &at, slot, scene.dpi, px, p)?;
+                let grow = if scene.magnify { dock::MAGNIFY } else { 0.1 };
+                draw_slot(context, &at, slot, grow, scene.dpi, px, p)?;
             }
         }
     }
@@ -1557,7 +1560,32 @@ fn paint_slots(
             // SAFETY: live draw context; balanced by the Pop below on the same context.
             unsafe { context.PushAxisAlignedClip(&at, D2D1_ANTIALIAS_MODE_ALIASED) };
         }
+        // Magnify grows and lifts a button like an icon (a wide widget or the Show desktop edge stays put).
+        let wide = at.right - at.left > px(dock::SLOT_DIPS) || button == dock::Button::Desktop;
+        let mut before = Matrix3x2::identity();
+        let grown = scene.magnify && hover > 0.0 && !wide;
+        if grown {
+            let centre = Vector2 {
+                X: (at.left + at.right) / 2.0,
+                Y: (at.top + at.bottom) / 2.0,
+            };
+            let scale = 1.0 + dock::MAGNIFY * hover;
+            let lift = ICON_LIFT_DIPS * scene.dpi as f32 / 96.0 * hover;
+            // SAFETY: live draw context; the transform is restored after this button.
+            unsafe {
+                context.GetTransform(&mut before);
+                context.SetTransform(
+                    &(Matrix3x2::scale_around(scale, scale, centre)
+                        * Matrix3x2::translation(0.0, -lift)
+                        * before),
+                );
+            }
+        }
         let drawn = draw_button(context, &at, button, hover, scene, px, p);
+        if grown {
+            // SAFETY: restores the transform saved above on the same context.
+            unsafe { context.SetTransform(&before) };
+        }
         if clip {
             // SAFETY: balances the PushAxisAlignedClip above.
             unsafe { context.PopAxisAlignedClip() };
@@ -1905,10 +1933,10 @@ fn attached_outline(
     }
 }
 
-/// The hovered icon's side and lift in device pixels: it grows by up to 10 % and rises `ICON_LIFT_DIPS`. Both
+/// The hovered icon's side and lift in device pixels: it grows by up to `grow` and rises `ICON_LIFT_DIPS`. Both
 /// move smoothly while the hover animates (whole pixels would show the 5 px of travel in a handful of steps
 /// bunched in the middle of the curve) and snap to whole pixels at rest, which keeps shell icon bitmaps crisp.
-fn icon_metrics(hover: f32, icon: f32, dpi: u32) -> (f32, f32) {
+fn icon_metrics(hover: f32, icon: f32, dpi: u32, grow: f32) -> (f32, f32) {
     let settle = |value: f32| {
         if hover == 0.0 || hover == 1.0 {
             value.round()
@@ -1917,7 +1945,7 @@ fn icon_metrics(hover: f32, icon: f32, dpi: u32) -> (f32, f32) {
         }
     };
     (
-        settle(icon * (1.0 + 0.1 * hover)),
+        settle(icon * (1.0 + grow * hover)),
         settle(ICON_LIFT_DIPS * dpi as f32 / 96.0 * hover),
     )
 }
@@ -1926,11 +1954,12 @@ fn draw_slot(
     context: &ID2D1DeviceContext,
     cell: &D2D_RECT_F,
     slot: &DockSlot,
+    grow: f32,
     dpi: u32,
     px: &dyn Fn(i32) -> f32,
     p: &Palette,
 ) -> Result<()> {
-    let (size, lift) = icon_metrics(slot.hover, px(dock::ICON_DIPS), dpi);
+    let (size, lift) = icon_metrics(slot.hover, px(dock::ICON_DIPS), dpi, grow);
     let center_x = (cell.left + cell.right) / 2.0;
     let center_y = (cell.top + cell.bottom) / 2.0 - lift;
     let mut frame = D2D_RECT_F {
@@ -2383,10 +2412,10 @@ mod tests {
     fn the_hovered_icon_moves_smoothly_and_rests_on_whole_pixels() {
         use super::icon_metrics;
         // 125 %: icon 50 px, lift 6.25 px at full hover.
-        assert_eq!(icon_metrics(0.0, 50.0, 120), (50.0, 0.0));
-        assert_eq!(icon_metrics(1.0, 50.0, 120), (55.0, 6.0));
+        assert_eq!(icon_metrics(0.0, 50.0, 120, 0.1), (50.0, 0.0));
+        assert_eq!(icon_metrics(1.0, 50.0, 120, 0.1), (55.0, 6.0));
         let steps: Vec<(f32, f32)> = (1..100)
-            .map(|i| icon_metrics(i as f32 / 100.0, 50.0, 120))
+            .map(|i| icon_metrics(i as f32 / 100.0, 50.0, 120, 0.1))
             .collect();
         // Mid-animation values are not rounded, and each hundredth of the travel moves them a little.
         assert!(
@@ -2396,6 +2425,28 @@ mod tests {
         );
         assert!(steps.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1));
         // The overshoot goes past rest and the next frame comes back to it.
-        assert!(icon_metrics(1.02, 50.0, 120).1 > 6.25);
+        assert!(icon_metrics(1.02, 50.0, 120, 0.1).1 > 6.25);
+    }
+
+    #[test]
+    fn the_largest_magnified_icon_stays_inside_its_cell() {
+        use super::icon_metrics;
+        use crate::dock::{self, Buttons, Hit};
+        for dpi in [96, 144, 192] {
+            let px = |dips| dock::px(dips, dpi) as f32;
+            let (size, lift) = icon_metrics(1.0, px(dock::ICON_DIPS), dpi, dock::MAGNIFY);
+            let (_, cell) = dock::span(
+                Buttons::default(),
+                dock::width_px(Buttons::default(), 3, dpi),
+                dpi,
+                Hit::Slot(1),
+            );
+            assert!(size <= cell as f32, "{dpi}: {size} wider than {cell}");
+            let height = px(dock::HEIGHT_DIPS);
+            assert!(
+                height / 2.0 - size / 2.0 - lift >= 0.0,
+                "{dpi}: pokes out the top"
+            );
+        }
     }
 }

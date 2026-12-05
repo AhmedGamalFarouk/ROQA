@@ -96,6 +96,8 @@ pub struct Settings {
     pub hide_delay: u8,
     /// Keep the dock's icons at the start of a full-width bar instead of the middle.
     pub dock_left: bool,
+    /// Icons near the pointer grow (up to 1.25x); off, only the hovered icon grows a little.
+    pub dock_magnify: bool,
     /// Open the notch on a click instead of hovering over it.
     pub open_click: bool,
     /// How long the pointer rests before the notch opens: a row of `motion::open_wait` (1 is today's).
@@ -179,6 +181,7 @@ impl Default for Settings {
             reveal_delay: 0,
             hide_delay: 0,
             dock_left: false,
+            dock_magnify: true,
             open_click: false,
             open_wait: 1,
             notch_size: 0,
@@ -347,6 +350,7 @@ impl Settings {
             "hidedelay" => value.parse().map(|v| self.hide_delay = v).is_ok(),
             "openwait" => value.parse().map(|v| self.open_wait = v).is_ok(),
             "dockleft" => flag(value).map(|v| self.dock_left = v).is_some(),
+            "dockmag" => flag(value).map(|v| self.dock_magnify = v).is_some(),
             "fshide" => flag(value).map(|v| self.hide_fullscreen = v).is_some(),
             "autostart" => flag(value).map(|v| self.autostart = v).is_some(),
             "hidecapture" => flag(value).map(|v| self.hide_capture = v).is_some(),
@@ -566,10 +570,12 @@ limgroup={}
             "dockauto={}
 notchauto={}
 dockleft={}
+dockmag={}
 ",
             u8::from(self.dock_hide),
             u8::from(self.notch_hide),
-            u8::from(self.dock_left)
+            u8::from(self.dock_left),
+            u8::from(self.dock_magnify)
         ));
         out.push_str(&format!(
             "revealdelay={}
@@ -906,6 +912,7 @@ mod tests {
         let delays = delays.clamped();
         assert_eq!((delays.reveal_delay, delays.hide_delay), (2, 2));
         assert_eq!(d.open_wait, 1, "Short is today's hover wait");
+        assert!(d.dock_magnify, "magnify starts on");
         let mut wait = Settings::default();
         assert!(wait.set("openwait", "9"));
         assert_eq!(wait.clamped().open_wait, 3);
@@ -1258,6 +1265,7 @@ mod tests {
             reveal_delay: 2,
             hide_delay: 1,
             dock_left: true,
+            dock_magnify: false,
             open_click: true,
             open_wait: 3,
             notch_size: 130,

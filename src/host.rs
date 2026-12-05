@@ -429,6 +429,8 @@ enum Role {
     Dock {
         hover: Option<usize>,
         slots: Vec<Tween>,
+        /// Magnify on: the pointer's last x in the dock (kept on leave, so the wave eases out where it was).
+        pointer: Option<f32>,
     },
 }
 impl Surface {
@@ -465,6 +467,7 @@ impl Surface {
             None => Role::Dock {
                 hover: None,
                 slots: vec![Tween::rest(0.0); dock::cell_count(dock_buttons, slots)],
+                pointer: None,
             },
             // The first paint, which always precedes showing the window, applies the input region
             // of the plain or media pill.
@@ -1038,14 +1041,33 @@ impl Surface {
                 slots.iter_mut().for_each(|tween| tween.restart(now));
             }
         }
-        let Role::Dock { slots: tweens, .. } = &self.role else {
+        let Role::Dock {
+            slots: tweens,
+            pointer,
+            ..
+        } = &self.role
+        else {
             return Ok(());
         };
         let count = items.len();
-        let hover = |hit| {
-            dock::cell_index(self.dock_buttons, count, hit)
+        // Magnify (off while dragging, so the gap math is untouched): each cell's weight under the pointer.
+        let magnify = pointer.filter(|_| drag.is_none()).map(|x| {
+            let (amp, slot) = (
+                self.motion.value(now),
+                dock::px(dock::SLOT_DIPS, self.dpi) as f32,
+            );
+            move |left: i32, cell: i32| {
+                dock::magnify((x - (left as f32 + cell as f32 / 2.0)) / slot, amp)
+            }
+        });
+        let hover = |hit| match magnify {
+            Some(weight) => {
+                let (left, cell) = dock::span(self.dock_buttons, self.bounds.width, self.dpi, hit);
+                weight(left, cell)
+            }
+            None => dock::cell_index(self.dock_buttons, count, hit)
                 .and_then(|cell| tweens.get(cell))
-                .map_or(0.0, |t| t.value(now))
+                .map_or(0.0, |t| t.value(now)),
         };
         let slots: Vec<DockSlot> = items
             .iter()
@@ -1130,6 +1152,7 @@ impl Surface {
             dpi: self.dpi,
             attached: self.dock_style == DockStyle::Attached,
             slide,
+            magnify: magnify.is_some(),
         })
     }
     /// The slot or button under the pointer; none off the bar (a captured release reports places far off it).
@@ -3651,6 +3674,13 @@ impl Desktop {
                             surface.live = true;
                         }
                     }
+                }
+                if let Role::Dock { pointer, .. } = &mut surface.role
+                    && self.settings.dock_magnify
+                {
+                    // One frame per move: the wave follows the pointer with no clock running.
+                    *pointer = Some(point(message.lParam).0 as f32);
+                    surface.live = true;
                 }
                 if let Role::Dock { hover, .. } = surface.role {
                     // While dragging, only the folder target lights up.
