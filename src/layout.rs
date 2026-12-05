@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 #[cfg(test)]
 mod days_tests;
 mod notice_footer;
+mod room;
+pub use room::{LYRIC_BAND, lyric_room, set_lyric};
 mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer};
 pub use strip::set_slim;
@@ -57,7 +59,7 @@ pub const TILE_RADIUS: f32 = 14.0;
 /// The notch HWND never moves or resizes: the media panel and ears plus room for the open
 /// overshoot and the soft shadow, keeping the plain panel's 40 DIP of side and 44 DIP of bottom
 /// shadow room. The height fits a tall page, its notice footer and the rail at open overshoot.
-pub const NOTCH_WINDOW: (i32, i32) = (440, 256);
+pub const NOTCH_WINDOW: (i32, i32) = (440, 288); // 256 + `LYRIC_BAND`: lyrics, a footer and the rail
 /// Pointer slop around the drawn body that still counts as hovering it.
 const NOTCH_HOVER_SLOP: f32 = 4.0;
 
@@ -177,7 +179,7 @@ pub fn notch_shape_with_notice(progress: f32, media: bool, compact: bool) -> Not
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let settled = progress.clamp(0.0, 1.0);
     let (from, to) = if media {
-        (MEDIA_NOTCH, tall(MEDIA_EXPANDED, false))
+        room::media_shapes()
     } else {
         (NOTCH, tall(NOTCH_EXPANDED, true))
     };
@@ -816,6 +818,8 @@ fn notice_slot(media: bool, page: u16, ask: bool, below_dash: bool, dpi: u32) ->
         let mut slot = scaled_bounds(POWER_NOTICE[usize::from(media)], dpi);
         if below_dash && !media {
             slot.y += scaled(DASH_ROOM, dpi);
+        } else if media {
+            slot.y += scaled(lyric_room(), dpi);
         }
         slot
     };
@@ -1528,7 +1532,7 @@ mod tests {
                 x: 1480,
                 y: 0,
                 width: 880,
-                height: 512
+                height: 576
             }
         );
     }
@@ -1543,9 +1547,9 @@ mod tests {
         };
         // (dpi, window, media pill, media panel) in physical pixels.
         for (dpi, window, pill, panel) in [
-            (96, (440, 256), (262, 30), (360, 128)),
-            (144, (660, 384), (393, 45), (540, 192)),
-            (192, (880, 512), (524, 60), (720, 256)),
+            (96, (440, 288), (262, 30), (360, 128)),
+            (144, (660, 432), (393, 45), (540, 192)),
+            (192, (880, 576), (524, 60), (720, 256)),
         ] {
             let bounds = placement(work, dpi, SurfaceKind::Notch, 0);
             assert_eq!((bounds.width, bounds.height), window);

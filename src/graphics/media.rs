@@ -2,6 +2,7 @@
 //! volume bar and meter bars) and the Direct2D drawing of it. Moved whole out of `graphics.rs`.
 
 use super::*;
+use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
 /// The Media page, and the pill every page starts from: the media track or the plain clock, date and status.
 pub(super) fn media_page(
@@ -194,6 +195,9 @@ struct MediaPlan<'a> {
     volume: Option<VolumeBar>,
     /// The collapsed pill's level bars and their opacity.
     pill_meter: Option<([D2D1_ROUNDED_RECT; BARS], f32)>,
+    /// The panel's lyric lines, drawn clipped to their band (`lyrics.rs`).
+    band: Vec<Line<'a>>,
+    band_clip: D2D_RECT_F,
 }
 
 /// A black circle carrying the play-state glyph at the art's bottom-right corner, faded by `alpha`.
@@ -425,6 +429,9 @@ fn media_plan<'a>(
     let pill_text = leading + 24.0 * scale;
     // The pill's lane is gone by 40 % open and the title only starts there, so the two never overlap.
     let fade = title_fade * (1.0 - open / 0.4).max(0.0);
+    // With lyrics the pill's lane carries the line (or the title in a gap) in place of the bars and elapsed time.
+    let lyric = scene.lyric;
+    let band = lyric.map_or(0.0, |l| l.band);
     let pill_meter = (fade > 0.0).then(|| {
         // The live level, read back from the panel meter's heights (flat when paused or silent).
         let (slot, bar) = layout::meter(scene.dpi);
@@ -441,7 +448,7 @@ fn media_plan<'a>(
             };
             rounded(rect, scale)
         });
-        (bars, METER_FILL * fade * dim)
+        (bars, METER_FILL * fade * dim * (1.0 - band))
     });
     let mut lines = vec![
         Line {
@@ -493,9 +500,41 @@ fn media_plan<'a>(
                     at(12.0, height / 2.0 + 1.0),
                 )
             },
-            alpha: at(dim * title_fade, SECONDARY),
+            alpha: at(dim * title_fade * (1.0 - band), SECONDARY),
         },
     ];
+    let lane = (leading, title.1.max(pill_text));
+    let mut band_lines = Vec::new();
+    if let Some(lyric) = lyric {
+        lines.push(Line {
+            text: track.title.as_str().into(),
+            font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
+            rect: row(lane, middle, 12.0),
+            alpha: SECONDARY * lyric.gap() * band * fade,
+        });
+        let panel = motion::reveal(scene.progress);
+        for (text, rise, alpha) in lyric.lines() {
+            lines.push(Line {
+                text: text.into(),
+                font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
+                rect: row(lane, middle + rise, 12.0),
+                alpha: alpha * band * fade,
+            });
+            band_lines.push(Line {
+                text: text.into(),
+                font: Font {
+                    align: DWRITE_TEXT_ALIGNMENT_CENTER,
+                    ..font(LABEL, DWRITE_FONT_WEIGHT_MEDIUM)
+                },
+                rect: row(
+                    (body.left + 32.0 * scale, body.left + 328.0 * scale),
+                    layout::NOTCH_EXPANDED.height + 16.0 + rise,
+                    10.0,
+                ),
+                alpha: alpha * band * panel,
+            });
+        }
+    }
     let bar = progress_row(&mut lines, scene, body);
     let mut chips = media_chips(scene, track, body);
     chips.extend(mode_chips(scene, track, body));
@@ -516,6 +555,15 @@ fn media_plan<'a>(
         players,
         volume: volume_bar(scene, body),
         pill_meter,
+        band: band_lines
+            .into_iter()
+            .filter(|line| line.alpha > 0.0 && !line.text.is_empty())
+            .collect(),
+        band_clip: D2D_RECT_F {
+            top: body.top + layout::NOTCH_EXPANDED.height * scale,
+            bottom: body.top + (layout::NOTCH_EXPANDED.height + layout::LYRIC_BAND) * scale,
+            ..*body
+        },
     }
 }
 
@@ -743,6 +791,17 @@ fn media_text(
             line.rect,
             with_alpha(p.ink, p.ink_alpha(line.alpha)),
         )?;
+    }
+    if !plan.band.is_empty() {
+        // SAFETY: live draw context between BeginDraw/EndDraw; popped below on every path.
+        unsafe { context.PushAxisAlignedClip(&plan.band_clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        let drawn = plan.band.iter().try_for_each(|line| {
+            let color = with_alpha(p.ink, p.ink_alpha(line.alpha));
+            draw_text(context, &line.text, &line.font, line.rect, color)
+        });
+        // SAFETY: balances the push above.
+        unsafe { context.PopAxisAlignedClip() };
+        drawn?;
     }
     for chip in &plan.chips {
         let color = tint(p.ink_dim(chip.disabled, chip.alpha));

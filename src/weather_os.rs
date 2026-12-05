@@ -106,7 +106,7 @@ fn run(job: Job) -> Outcome {
             result: Err(Fail::Unlocated),
         };
     };
-    let result = get(FORECAST_HOST, &forecast_path(&place))
+    let result = get(FORECAST_HOST, &forecast_path(&place), MAX_BODY)
         .and_then(|body| parse_forecast(&body, crate::timer::wall_now()).ok_or(Fail::Data));
     Outcome {
         place: Some(place),
@@ -116,7 +116,7 @@ fn run(job: Job) -> Outcome {
 
 fn geocode(city: &str) -> Result<Place, Fail> {
     let path = geocode_path(city).ok_or(Fail::Unlocated)?;
-    parse_place(&get(GEOCODE_HOST, &path)?).ok_or(Fail::Unlocated)
+    parse_place(&get(GEOCODE_HOST, &path, MAX_BODY)?).ok_or(Fail::Unlocated)
 }
 
 /// A WinHTTP handle, closed on drop.
@@ -133,14 +133,16 @@ impl Drop for Handle {
     }
 }
 
-/// `https://host/path` through the OS stack: the system proxy and certificate checks apply.
-fn get(host: &str, path: &str) -> Result<String, Fail> {
+/// `https://host/path` through the OS stack: the system proxy and certificate checks apply. A body over
+/// `cap` bytes is refused. The lyrics fetch (`lyrics.rs`) uses it too.
+pub fn get(host: &str, path: &str, cap: usize) -> Result<String, Fail> {
     let (host, path) = (wide(host), wide(path));
+    let agent = wide(concat!("ROQA ", env!("CARGO_PKG_VERSION")));
     // SAFETY: every handle is owned by a `Handle` that outlives its children (declared in order, dropped in
     // reverse); the wide strings and the buffers below outlive the calls using them.
     unsafe {
         let session = Handle::open(WinHttpOpen(
-            w!("ROQA"),
+            PCWSTR(agent.as_ptr()),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),
@@ -187,7 +189,7 @@ fn get(host: &str, path: &str) -> Result<String, Fail> {
                 break;
             }
             body.extend_from_slice(&chunk[..got as usize]);
-            if body.len() > MAX_BODY {
+            if body.len() > cap {
                 return Err(Fail::Data);
             }
         }

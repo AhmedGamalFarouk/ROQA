@@ -42,7 +42,7 @@ pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
 fn plate_top(page: Tab, track: bool, height: u16) -> u16 {
     let base = (NOTCH_EXPANDED.height as u16).max(height);
     if page == Tab::Media && track && height == 0 {
-        return base + 4;
+        return base + 4 + super::lyric_room().round() as u16;
     }
     let last_target = match page {
         Tab::Prayer => 118,

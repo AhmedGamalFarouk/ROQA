@@ -152,6 +152,8 @@ const DOWNLOADS: usize = 243;
 const NWAIT: usize = 244;
 /// Dock "Magnify icons under the pointer".
 const DOCK_MAG: usize = 245;
+/// Notch "Synced lyrics" (`lyrics.rs`).
+const LYRICS: usize = 246;
 /// The six shortcut switches (`hotkeys::KEYS` order).
 const HOTKEY: usize = 222;
 /// The hidden-apps list and its "Show in dock" button.
@@ -519,6 +521,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         PRIVACY => &mut s.privacy,
         CLIP => &mut s.clipboard,
         NOTIFS => &mut s.notifications,
+        LYRICS => &mut s.lyrics,
         DETECT => &mut s.detect,
         PRAYER => &mut s.prayer_remind,
         LIMCODEX => &mut s.limits_codex,

@@ -293,6 +293,8 @@ pub struct NotchScene<'a> {
     pub fx: Fx,
     /// The full-screen strip, 0 (the pill) to 1 (the slim capsule): the pill's content fades out with it.
     pub slim: f32,
+    /// The synced lyric line (`lyrics.rs`); none while the track has none or the switch is off.
+    pub lyric: Option<crate::lyrics::Scene<'a>>,
 }
 
 /// The tab handle: its geometry, the cell under the pointer and the shown tabs in order.

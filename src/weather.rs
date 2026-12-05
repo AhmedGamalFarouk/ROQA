@@ -203,7 +203,7 @@ pub struct Report {
 // ---- the scanner --------------------------------------------------------------------------------------
 
 /// What follows `"key":` (spaces skipped), from the first such key in `json`.
-fn value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let mut rest = json;
     while let Some(at) = rest.find(key) {
         let after = &rest[at + key.len()..];
@@ -221,7 +221,7 @@ fn value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// The `{...}` or `[...]` that starts `text`, brackets balanced and strings skipped.
-fn group(text: &str) -> Option<&str> {
+pub(crate) fn group(text: &str) -> Option<&str> {
     if !matches!(text.as_bytes().first()?, b'{' | b'[') {
         return None;
     }
@@ -252,7 +252,7 @@ fn group(text: &str) -> Option<&str> {
 }
 
 /// The number that starts `text` (`null`, a string or junk is `None`).
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     let end = text.find([',', ']', '}']).unwrap_or(text.len());
     text[..end]
         .trim()
@@ -277,6 +277,10 @@ fn list<'a>(json: &'a str, key: &str) -> impl Iterator<Item = &'a str> {
 }
 /// The string that starts `text`, unescaped (`\uXXXX` outside the surrogate range only).
 fn string(text: &str) -> Option<String> {
+    string_with(text, ' ')
+}
+/// `string` with a newline escape kept as `newline` (synced lyrics need their line breaks).
+pub(crate) fn string_with(text: &str, newline: char) -> Option<String> {
     let mut chars = text.strip_prefix('"')?.chars();
     let mut out = String::new();
     loop {
@@ -291,7 +295,8 @@ fn string(text: &str) -> Option<String> {
                             .and_then(char::from_u32)?,
                     );
                 }
-                'n' | 'r' | 't' => out.push(' '),
+                'n' => out.push(newline),
+                'r' | 't' => out.push(' '),
                 other => out.push(other),
             },
             other => out.push(other),
@@ -443,7 +448,13 @@ pub fn geocode_path(city: &str) -> Option<String> {
         return None;
     }
     let mut path = String::from("/v1/search?count=1&format=json&name=");
-    for byte in city.bytes() {
+    encode(&mut path, city);
+    Some(path)
+}
+
+/// Appends `text` percent-encoded as a query value (UTF-8, unreserved bytes kept).
+pub(crate) fn encode(path: &mut String, text: &str) {
+    for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 path.push(byte as char)
@@ -453,7 +464,6 @@ pub fn geocode_path(city: &str) -> Option<String> {
             }
         }
     }
-    Some(path)
 }
 
 // ---- the store lines ----------------------------------------------------------------------------------

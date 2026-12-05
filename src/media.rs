@@ -68,6 +68,8 @@ pub const NEXT: usize = 2;
 pub struct Track {
     pub title: String,
     pub artist: String,
+    /// The album, read only for the lyrics lookup (`lyrics::Query`).
+    pub album: String,
     pub playing: bool,
     /// One expiry after leaving Playing; repeated pause/stop reports do not extend it.
     pub paused_until: Option<Instant>,
@@ -278,6 +280,7 @@ pub enum Change {
         generation: u64,
         title: String,
         artist: String,
+        album: String,
     },
 }
 
@@ -340,11 +343,12 @@ impl State {
                 generation,
                 title,
                 artist,
+                album,
             } => {
                 if generation == self.generation
                     && let View::Track(track) = &mut self.view
                 {
-                    (track.title, track.artist) = (title, artist);
+                    (track.title, track.artist, track.album) = (title, artist, album);
                 }
             }
         }
@@ -1022,6 +1026,7 @@ impl Media {
                 .and_then(|properties| Ok((properties.Title()?, properties.Artist()?, properties)))
             {
                 Ok((title, artist, properties)) => {
+                    let album = bounded(properties.AlbumTitle().unwrap_or_default());
                     let (title, artist) = (bounded(title), bounded(artist));
                     // A track without title or artist is never shown, so it needs no art; with no
                     // notch (`cover` 0) nothing draws it yet.
@@ -1043,6 +1048,7 @@ impl Media {
                         generation,
                         title,
                         artist,
+                        album,
                     });
                 }
                 Err(error) => eprintln!("Media: properties: {error}"),
@@ -1341,6 +1347,7 @@ mod tests {
             generation,
             title: title.into(),
             artist: "Artist".into(),
+            album: String::new(),
         }
     }
 

@@ -39,6 +39,7 @@ mod keys;
 mod layout;
 mod limits;
 mod limits_os;
+mod lyrics;
 mod media;
 mod mic;
 mod motion;
