@@ -92,13 +92,15 @@ Empty todo      No tasks. A quiet day.
 Limits error    Allow ROQA to run agy in Settings.   (keep factual)
 ```
 
-## 9. Five themes, one system
+## 9. Seven themes, one system
 Constant across themes: shape grammar, curves, mascot parameters, icon style, type scale, accent hue, copy.
 Changing per theme: surface and ink only.
 | theme | body | tile | ink | accent used for eyes/strokes | extra |
 |---|---|---|---|---|---|
 | Classic | `#000000` | `#3A3A40` | `#FFFFFF` | `#FFB454` | notch shadow 0.9 |
 | Midnight | `#0B1020` | `#283254` | `#E8EEFF` | `#FFB454` | shadow 0.9 |
+| Ember | `#17110D` | `#3B2C22` | `#F6EBDD` | `#FFB454` | shadow 0.9 |
+| Moss | `#0E1712` | `#2A3D32` | `#E4F1E8` | `#FFB454` | shadow 0.9 |
 | Light | `#ECEEF2` | `#C6CAD1` | `#14161A` | `#9A5200` | shadow 0.55, ink on accent `#FFFFFF` |
 | Frosted tint | rgba(16,20,32,.74) | rgba(255,255,255,.16) | `#FFFFFF` | `#FFB454` | rim alpha .70/.14, baked, never live blur |
 | Liquid glass | rgba(16,24,42,.76) with sheen (top rgba(24,32,56,.78) bottom rgba(14,20,38,.74), spec .16) | rgba(255,255,255,.16) | `#FFFFFF` | `#FFB454` | rim .95/.16 |

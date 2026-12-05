@@ -65,7 +65,7 @@ One folder: work on `main` in this checkout, no worktrees. Branches and PRs only
 - Type: Segoe UI Variable, sentence case, tabular numerals, no uppercase labels.
 - Voice: warm, brief, 7 words or fewer, no exclamation marks, no em dashes, no emoji.
 - Never: purple gradients, glow orbs, decorative particles, shockwave rings.
-- Five themes (Classic, Light, Midnight, Frosted tint, Liquid glass) change surface and ink only.
+- Seven themes (Classic, Light, Midnight, Ember, Moss, Frosted tint, Liquid glass) change surface and ink only.
 - Reference app: Nusa (`cook/refs/R*.png`). Take ideas, never copy.
 
 ## Where state lives

@@ -48,7 +48,7 @@
 
 ### Personalization & Shortcuts
 - **Settings Search:** Press `Ctrl+F` in Settings to search and jump directly to any control without changing its value.
-- **Five Themes:** *Classic (black)*, *Light*, *Midnight*, *Frosted tint*, and *Liquid glass* (baked sheen and rim without live blur), paired with the warm Lamp accent (`#FFB454`, or `#9A5200` on Light) or optional **Match Windows accent colour**.
+- **Seven Themes:** *Classic (black)*, *Light*, *Midnight*, *Ember*, *Moss*, *Frosted tint*, and *Liquid glass* (baked sheen and rim without live blur), paired with the warm Lamp accent (`#FFB454`, or `#9A5200` on Light) or optional **Match Windows accent colour**.
 - **Opt-In Global Shortcuts (`Ctrl+Alt`):** `Ctrl+Alt+N` (toggle notch), `Ctrl+Alt+1..9` (dock apps), `Ctrl+Alt+D` (hide/show dock), `Ctrl+Alt+B` (hidden icons), `Ctrl+Alt+M` (mute microphone), and `Ctrl+Alt+T` (copy text from screen).
 - **Click-through key:** Hold Alt (or Ctrl or Shift, your choice in Settings > General) and the dock and notch fade and let clicks fall through to the window behind them. It reads only that one modifier through Windows raw input, with no hook and no timer, and only while something shows.
 - **Copy text from screen:** From the dock's quick links or `Ctrl+Alt+T`, the monitor under the pointer freezes and dims; drag over text and Windows' offline OCR (`Windows.Media.Ocr`) puts it on the clipboard. The picture and the text stay in memory and are never written to disk.

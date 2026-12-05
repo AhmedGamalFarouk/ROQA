@@ -707,6 +707,8 @@ mod tests {
             (Theme::Classic, Rgba(82, 82, 87, 1.0)),
             (Theme::Light, Rgba(177, 180, 187, 1.0)),
             (Theme::Midnight, Rgba(63, 73, 105, 1.0)),
+            (Theme::Ember, Rgba(81, 67, 56, 1.0)),
+            (Theme::Moss, Rgba(64, 83, 72, 1.0)),
             (Theme::Frosted, Rgba(255, 255, 255, 0.24)),
             (Theme::Liquid, Rgba(255, 255, 255, 0.24)),
         ];

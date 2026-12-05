@@ -70,16 +70,22 @@ pub enum Theme {
     Classic,
     Light,
     Midnight,
+    /// Warm espresso: brown, not black or navy.
+    Ember,
+    /// Deep forest night: the one green neutral.
+    Moss,
     Frosted,
     /// Baked liquid glass: gradient, specular blob and a lit rim, no live blur.
     Liquid,
 }
 
 impl Theme {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Classic,
         Self::Light,
         Self::Midnight,
+        Self::Ember,
+        Self::Moss,
         Self::Frosted,
         Self::Liquid,
     ];
@@ -90,6 +96,8 @@ impl Theme {
             Self::Classic => "classic",
             Self::Light => "light",
             Self::Midnight => "midnight",
+            Self::Ember => "ember",
+            Self::Moss => "moss",
             Self::Frosted => "frosted-tint",
             Self::Liquid => "liquid-glass",
         }
@@ -107,6 +115,8 @@ impl Theme {
             Self::Classic => "Classic (black)",
             Self::Light => "Light",
             Self::Midnight => "Midnight",
+            Self::Ember => "Ember",
+            Self::Moss => "Moss",
             Self::Frosted => "Frosted tint",
             Self::Liquid => "Liquid glass",
         }
@@ -171,6 +181,32 @@ impl Theme {
                 on_ink: (11, 16, 32),
                 glyph: (190, 205, 255),
                 tile: Rgba(40, 50, 84, 1.0),
+                shadow: 0.9,
+                rim: None,
+                sheen: None,
+            },
+            Self::Ember => Palette {
+                high_contrast: None,
+                body: Rgba(23, 17, 13, 1.0),
+                dock_hover: Rgba(36, 26, 20, 1.0),
+                ink: (246, 235, 221),
+                accent: LAMP,
+                on_ink: (23, 17, 13),
+                glyph: (230, 214, 194),
+                tile: Rgba(59, 44, 34, 1.0),
+                shadow: 0.9,
+                rim: None,
+                sheen: None,
+            },
+            Self::Moss => Palette {
+                high_contrast: None,
+                body: Rgba(14, 23, 18, 1.0),
+                dock_hover: Rgba(24, 38, 30, 1.0),
+                ink: (228, 241, 232),
+                accent: LAMP,
+                on_ink: (14, 23, 18),
+                glyph: (194, 220, 203),
+                tile: Rgba(42, 61, 50, 1.0),
                 shadow: 0.9,
                 rim: None,
                 sheen: None,
@@ -449,13 +485,7 @@ mod tests {
 
     #[test]
     fn selected_tab_and_current_date_read_on_their_actual_fills() {
-        let themes = [
-            Theme::Classic,
-            Theme::Light,
-            Theme::Midnight,
-            Theme::Frosted,
-            Theme::Liquid,
-        ];
+        let themes = Theme::ALL;
         let palettes = themes
             .into_iter()
             .flat_map(|theme| {
