@@ -148,6 +148,8 @@ const CLICK_THRU: usize = 241;
 const CLICK_KEY: usize = 242;
 /// "Say when downloads finish" in the notch card.
 const DOWNLOADS: usize = 243;
+/// Notch "Hover wait" (None, Short, Medium, Long).
+const NWAIT: usize = 244;
 /// The six shortcut switches (`hotkeys::KEYS` order).
 const HOTKEY: usize = 222;
 /// The hidden-apps list and its "Show in dock" button.
@@ -596,6 +598,7 @@ fn fill_combo(h: HWND, id: usize) {
         }
         NSIZE => &["Auto", "115%", "130%", "150%"],
         NOPEN => &["Hover", "Click"],
+        NWAIT => &["None", "Short", "Medium", "Long"],
         ANIM => &["Normal", "Fast"],
         REVEAL | HIDE => &["Short", "Medium", "Long"],
         CLICK_KEY => {
@@ -1415,6 +1418,7 @@ Other hooks stay. A copy of the file is kept.",
                         DISKD => disk_row(settings.widgets.disk_drive),
                         NSIZE => row_of(&NOTCH_SIZES, &settings.notch_size),
                         NOPEN => usize::from(settings.open_click),
+                        NWAIT => usize::from(settings.open_wait),
                         ANIM => usize::from(settings.anim_fast),
                         REVEAL => usize::from(settings.reveal_delay),
                         HIDE => usize::from(settings.hide_delay),
@@ -1442,6 +1446,8 @@ Other hooks stay. A copy of the file is kept.",
         }
         // SAFETY: our own live child control.
         let _ = unsafe { EnableWindow(self.h(CLICK_KEY), settings.click_through) };
+        // SAFETY: our own live child control.
+        let _ = unsafe { EnableWindow(self.h(NWAIT), !settings.open_click) };
     }
 
     /// The sound list row for a stored setting: silent is 0; the default is its file's row (or silent without one).
@@ -1540,6 +1546,7 @@ Other hooks stay. A copy of the file is kept.",
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
                         NSIZE => pick(&NOTCH_SIZES, &mut next.notch_size, row),
                         NOPEN => next.open_click = row.map_or(next.open_click, |r| r == 1),
+                        NWAIT => next.open_wait = row.map_or(next.open_wait, |r| r as u8),
                         ANIM => next.anim_fast = row.map_or(next.anim_fast, |r| r == 1),
                         REVEAL => next.reveal_delay = row.map_or(next.reveal_delay, |r| r as u8),
                         HIDE => next.hide_delay = row.map_or(next.hide_delay, |r| r as u8),

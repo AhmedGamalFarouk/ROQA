@@ -1,5 +1,5 @@
 use std::{
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed},
     time::{Duration, Instant},
 };
 
@@ -7,11 +7,24 @@ use std::{
 /// writer, read on the UI thread).
 static FAST: AtomicBool = AtomicBool::new(false);
 static CLICK: AtomicBool = AtomicBool::new(false);
+static WAIT: AtomicU8 = AtomicU8::new(1);
+/// The Settings "Hover wait" rows (None, Short, Medium, Long): how long the pointer rests before the notch opens.
+const OPEN_WAIT: [Duration; 4] = [
+    Duration::ZERO,
+    INTENT_TIME,
+    Duration::from_millis(600),
+    Duration::from_millis(1000),
+];
 /// Fast animations take this share of the normal time.
 const FAST_SCALE: f32 = 0.6;
-pub fn configure(fast: bool, click: bool) {
+pub fn configure(fast: bool, click: bool, wait: u8) {
     FAST.store(fast, Relaxed);
     CLICK.store(click, Relaxed);
+    WAIT.store(wait, Relaxed);
+}
+/// The hover wait before the notch opens, before pacing (`time`).
+pub fn open_wait() -> Duration {
+    OPEN_WAIT[usize::from(WAIT.load(Relaxed)).min(OPEN_WAIT.len() - 1)]
 }
 /// True when the notch opens on a click instead of after hovering.
 pub fn click_to_open() -> bool {

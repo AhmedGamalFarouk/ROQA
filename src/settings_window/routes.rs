@@ -320,6 +320,12 @@ pub(super) const PAGES: &[Page] = &[
                         "By hovering or by a click",
                     ),
                     r(
+                        NWAIT,
+                        Kind::Combo(120),
+                        "Hover wait",
+                        "How long before it opens",
+                    ),
+                    r(
                         NOTCH_HIDE,
                         C,
                         "Hide behind windows",
@@ -768,8 +774,8 @@ mod tests {
                 "Notch",
                 cat(&[
                     vec![
-                        NSIZE, NOPEN, NOTCH_HIDE, EYES, PRIVACY, NOTIFS, CAPS_PILL, DOWNLOADS,
-                        CLIP, SHELF,
+                        NSIZE, NOPEN, NWAIT, NOTCH_HIDE, EYES, PRIVACY, NOTIFS, CAPS_PILL,
+                        DOWNLOADS, CLIP, SHELF,
                     ],
                     range(TAB, 5),
                     vec![TAB + 6],
@@ -848,8 +854,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 132 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 132);
+        // The map covers all 133 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 133);
     }
 
     #[test]

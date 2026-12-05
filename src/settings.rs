@@ -98,6 +98,8 @@ pub struct Settings {
     pub dock_left: bool,
     /// Open the notch on a click instead of hovering over it.
     pub open_click: bool,
+    /// How long the pointer rests before the notch opens: a row of `motion::open_wait` (1 is today's).
+    pub open_wait: u8,
     /// Closed pill size, one of `NOTCH_SIZES` percent.
     pub notch_size: u16,
     /// Quicker animations.
@@ -178,6 +180,7 @@ impl Default for Settings {
             hide_delay: 0,
             dock_left: false,
             open_click: false,
+            open_wait: 1,
             notch_size: 0,
             anim_fast: false,
             reminder_sounds: true,
@@ -242,6 +245,7 @@ impl Settings {
         self.limits_group = self.limits_group.min(1);
         self.reveal_delay = self.reveal_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
         self.hide_delay = self.hide_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
+        self.open_wait = self.open_wait.min(3);
         if !NOTCH_SIZES.contains(&self.notch_size) {
             self.notch_size = 0;
         }
@@ -290,7 +294,7 @@ impl Settings {
 
     /// Pushes the settings that live outside the host's own state: animation pace, click-to-open, pill size.
     pub fn apply_globals(&self) {
-        crate::motion::configure(self.anim_fast, self.open_click);
+        crate::motion::configure(self.anim_fast, self.open_click, self.open_wait);
         crate::layout::set_pill_percent(self.notch_size);
         crate::power::set_low_at(self.widgets.low_at);
         crate::native_window::hide_from_capture(self.hide_capture);
@@ -341,6 +345,7 @@ impl Settings {
             "notchauto" => flag(value).map(|v| self.notch_hide = v).is_some(),
             "revealdelay" => value.parse().map(|v| self.reveal_delay = v).is_ok(),
             "hidedelay" => value.parse().map(|v| self.hide_delay = v).is_ok(),
+            "openwait" => value.parse().map(|v| self.open_wait = v).is_ok(),
             "dockleft" => flag(value).map(|v| self.dock_left = v).is_some(),
             "fshide" => flag(value).map(|v| self.hide_fullscreen = v).is_some(),
             "autostart" => flag(value).map(|v| self.autostart = v).is_some(),
@@ -569,8 +574,9 @@ dockleft={}
         out.push_str(&format!(
             "revealdelay={}
 hidedelay={}
+openwait={}
 ",
-            self.reveal_delay, self.hide_delay
+            self.reveal_delay, self.hide_delay, self.open_wait
         ));
         out.push_str(&format!(
             "fshide={}
@@ -899,6 +905,10 @@ mod tests {
         assert!(delays.set("revealdelay", "2") && delays.set("hidedelay", "9"));
         let delays = delays.clamped();
         assert_eq!((delays.reveal_delay, delays.hide_delay), (2, 2));
+        assert_eq!(d.open_wait, 1, "Short is today's hover wait");
+        let mut wait = Settings::default();
+        assert!(wait.set("openwait", "9"));
+        assert_eq!(wait.clamped().open_wait, 3);
         assert!(!d.prayer_pause && d.notch_size == 0 && d.prayer_shift == [0; 5]);
         assert!(
             !d.water && d.water_cfg == water::DEFAULT,
@@ -1249,6 +1259,7 @@ mod tests {
             hide_delay: 1,
             dock_left: true,
             open_click: true,
+            open_wait: 3,
             notch_size: 130,
             anim_fast: true,
             reminder_sounds: false,

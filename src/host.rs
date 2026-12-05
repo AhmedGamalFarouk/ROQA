@@ -944,7 +944,7 @@ impl Surface {
         Ok(())
     }
     /// Pointer entered or left the notch. Entering swells the pill at once and opens it only after
-    /// `INTENT_TIME` (a pointer passing along the screen edge never pops the panel open); leaving
+    /// the hover wait (a pointer passing along the screen edge never pops the panel open); leaving
     /// closes from wherever the motion is. The HWND itself never moves.
     fn set_notch_hover(&mut self, over: bool) {
         let Role::Notch {
@@ -974,11 +974,11 @@ impl Surface {
                 self.motion
                     .retarget(NOTCH_SWELL, motion::INTENT_TIME, motion::SETTLE);
             }
-        } else if self.motion.value(Instant::now()) > NOTCH_SWELL {
-            // Re-entered while still closing: reopen directly.
+        } else if self.motion.value(Instant::now()) > NOTCH_SWELL || motion::open_wait().is_zero() {
+            // Re-entered while still closing, or no hover wait: open directly.
             open_notch(intent, &mut self.motion);
         } else {
-            *intent = Some(Instant::now() + motion::time(motion::INTENT_TIME));
+            *intent = Some(Instant::now() + motion::time(motion::open_wait()));
             self.motion
                 .retarget(NOTCH_SWELL, motion::INTENT_TIME, motion::SETTLE);
         }
