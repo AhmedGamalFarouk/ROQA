@@ -133,13 +133,86 @@ impl Drop for Handle {
     }
 }
 
-/// `https://host/path` through the OS stack: the system proxy and certificate checks apply. A body over
-/// `cap` bytes is refused. The lyrics fetch (`lyrics.rs`) uses it too.
-pub fn get(host: &str, path: &str, cap: usize) -> Result<String, Fail> {
+/// One open HTTPS request; the handles close child first (fields drop in declaration order).
+pub struct Response {
+    request: Handle,
+    _connection: Handle,
+    _session: Handle,
+    pub status: u32,
+    deadline: Option<std::time::Instant>,
+}
+impl Response {
+    /// The next chunk of the body into `buffer`; 0 at its end.
+    pub fn read(&self, buffer: &mut [u8]) -> Result<usize, Fail> {
+        timeouts(self.request.0, self.deadline, 1)?;
+        let mut got = 0;
+        // SAFETY: a live request handle and a live buffer of the length passed.
+        unsafe {
+            WinHttpReadData(
+                self.request.0,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+                &mut got,
+            )
+        }
+        .map_err(|_| Fail::Network)?;
+        Ok(got as usize)
+    }
+    /// The `Location` header of a redirect.
+    pub fn location(&self) -> Option<String> {
+        let mut buffer = [0u16; 2048];
+        let mut size = (buffer.len() * 2) as u32;
+        // SAFETY: a live request handle; `size` is the buffer's length in bytes.
+        unsafe {
+            WinHttpQueryHeaders(
+                self.request.0,
+                WINHTTP_QUERY_LOCATION,
+                PCWSTR::null(),
+                Some(buffer.as_mut_ptr().cast()),
+                &mut size,
+                std::ptr::null_mut(),
+            )
+        }
+        .ok()?;
+        Some(String::from_utf16_lossy(&buffer[..size as usize / 2]))
+    }
+}
+
+/// Sends `GET https://host/path` through the OS stack (the system proxy and certificate checks apply). With
+/// `follow` false a redirect comes back as its own response, for the caller to check (`update.rs`).
+pub fn request(host: &str, path: &str, follow: bool) -> Result<Response, Fail> {
+    request_until(host, path, follow, None)
+}
+
+fn timeouts(
+    handle: *mut std::ffi::c_void,
+    deadline: Option<std::time::Instant>,
+    stages: i32,
+) -> Result<(), Fail> {
+    let remaining = match deadline {
+        Some(due) => due
+            .checked_duration_since(std::time::Instant::now())
+            .map(|time| time.as_millis().min(TIMEOUT_MS as u128) as i32 / stages)
+            .filter(|ms| *ms > 0)
+            .ok_or(Fail::Network)?,
+        None => TIMEOUT_MS,
+    };
+    // SAFETY: a live WinHTTP session or request; the bounded timeout is never the zero/infinite value.
+    unsafe { WinHttpSetTimeouts(handle, remaining, remaining, remaining, remaining) }
+        .map_err(|_| Fail::Network)
+}
+
+/// A request whose network operations share an absolute deadline, including redirects managed by the caller.
+pub fn request_until(
+    host: &str,
+    path: &str,
+    follow: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<Response, Fail> {
     let (host, path) = (wide(host), wide(path));
     let agent = wide(concat!("ROQA ", env!("CARGO_PKG_VERSION")));
-    // SAFETY: every handle is owned by a `Handle` that outlives its children (declared in order, dropped in
-    // reverse); the wide strings and the buffers below outlive the calls using them.
+    // SAFETY: every handle is owned by a `Handle` that the `Response` keeps; the wide strings and the buffers
+    // below outlive the calls using them.
     unsafe {
         let session = Handle::open(WinHttpOpen(
             PCWSTR(agent.as_ptr()),
@@ -148,8 +221,7 @@ pub fn get(host: &str, path: &str, cap: usize) -> Result<String, Fail> {
             PCWSTR::null(),
             0,
         ))?;
-        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
-            .map_err(|_| Fail::Network)?;
+        timeouts(session.0, deadline, 4)?;
         let connection = Handle::open(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
         let request = Handle::open(WinHttpOpenRequest(
             connection.0,
@@ -160,7 +232,32 @@ pub fn get(host: &str, path: &str, cap: usize) -> Result<String, Fail> {
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
+        let disabled = WINHTTP_DISABLE_COOKIES;
+        WinHttpSetOption(
+            Some(request.0),
+            WINHTTP_OPTION_DISABLE_FEATURE,
+            Some(&disabled.to_ne_bytes()),
+        )
+        .map_err(|_| Fail::Network)?;
+        if !follow {
+            let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            WinHttpSetOption(
+                Some(request.0),
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                Some(&policy.to_ne_bytes()),
+            )
+            .map_err(|_| Fail::Network)?;
+        }
+        let retries = 0u32;
+        WinHttpSetOption(
+            Some(request.0),
+            WINHTTP_OPTION_CONNECT_RETRIES,
+            Some(&retries.to_ne_bytes()),
+        )
+        .map_err(|_| Fail::Network)?;
+        timeouts(request.0, deadline, 4)?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|_| Fail::Network)?;
+        timeouts(request.0, deadline, 1)?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|_| Fail::Network)?;
         let (mut status, mut size) = (0u32, size_of::<u32>() as u32);
         WinHttpQueryHeaders(
@@ -172,29 +269,35 @@ pub fn get(host: &str, path: &str, cap: usize) -> Result<String, Fail> {
             std::ptr::null_mut(),
         )
         .map_err(|_| Fail::Network)?;
-        if status != 200 {
-            return Err(Fail::Network);
-        }
-        let (mut body, mut chunk) = (Vec::new(), [0u8; 4096]);
-        loop {
-            let mut got = 0;
-            WinHttpReadData(
-                request.0,
-                chunk.as_mut_ptr().cast(),
-                chunk.len() as u32,
-                &mut got,
-            )
-            .map_err(|_| Fail::Network)?;
-            if got == 0 {
-                break;
-            }
-            body.extend_from_slice(&chunk[..got as usize]);
-            if body.len() > cap {
-                return Err(Fail::Data);
-            }
-        }
-        String::from_utf8(body).map_err(|_| Fail::Data)
+        Ok(Response {
+            request,
+            _connection: connection,
+            _session: session,
+            status,
+            deadline,
+        })
     }
+}
+
+/// `https://host/path`'s body as text, following redirects; a body over `cap` bytes is refused. The lyrics
+/// fetch (`lyrics.rs`) and the update check (`update.rs`) use it too.
+pub fn get(host: &str, path: &str, cap: usize) -> Result<String, Fail> {
+    let response = request(host, path, true)?;
+    if response.status != 200 {
+        return Err(Fail::Network);
+    }
+    let (mut body, mut chunk) = (Vec::new(), [0u8; 4096]);
+    loop {
+        let got = response.read(&mut chunk)?;
+        if got == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..got]);
+        if body.len() > cap {
+            return Err(Fail::Data);
+        }
+    }
+    String::from_utf8(body).map_err(|_| Fail::Data)
 }
 
 /// The device's position, coarse is enough; `None` when location is off, denied or unavailable. The

@@ -251,6 +251,11 @@ impl Desktop {
                 power::Extra::Snooze | power::Extra::Water | power::Extra::Eject(_) => {
                     part.is_some()
                 }
+                power::Extra::Update(
+                    power::Step::Offer | power::Step::OpenRelease | power::Step::Ready,
+                ) => row,
+                power::Extra::Update(power::Step::Checking) => false,
+                power::Extra::Update(_) => part.is_some(),
                 _ => false,
             })
             .and_then(PaintedFooter::identity);
@@ -287,6 +292,12 @@ impl Desktop {
                     } else if extra == power::Extra::Water && part == Some(layout::Part::Primary) {
                         if self.power.settled(now) {
                             self.drink_from_notice();
+                        }
+                    } else if matches!(extra, power::Extra::Update(_))
+                        && part == Some(layout::Part::Primary)
+                    {
+                        if self.power.settled(now) {
+                            self.update_click();
                         }
                     } else if let power::Extra::Eject(letter) = extra {
                         if self.power.settled(now) {

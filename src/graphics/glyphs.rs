@@ -95,8 +95,11 @@ pub enum Glyph {
     Gauge,
     /// The Limits popup's Refresh row: an open circle arrow.
     Refresh,
+    /// The update notice: an arrow down into a tray, and a check once the file is verified.
+    Download,
+    Check,
 }
-const ALL: [Glyph; 59] = [
+const ALL: [Glyph; 61] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -156,6 +159,8 @@ const ALL: [Glyph; 59] = [
     Glyph::Glass,
     Glyph::Gauge,
     Glyph::Refresh,
+    Glyph::Download,
+    Glyph::Check,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
@@ -296,6 +301,8 @@ impl Glyph {
             Glyph::Glass => "M6.5 4h11l-1.4 14.6a2 2 0 0 1-2 1.8h-4.2a2 2 0 0 1-2-1.8z",
             Glyph::Gauge => "M4.5 16.5A8 8 0 1 1 19.5 16.5M12 13l3.6-3.6M12 13.5a.6.6 0 1 0 .01 0",
             Glyph::Refresh => "M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5",
+            Glyph::Download => "M12 4v11M8 11l4 4 4-4M5 15v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2",
+            Glyph::Check => "M5 12.5l4.5 4.5L19 7.5",
             Glyph::Forward => "M9 6l6 6-6 6",
             Glyph::Shuffle => "M4 7h3l10 10h3M17 14l3 3l-3 3M4 17h3l3-3M14 10l3-3h3M17 4l3 3l-3 3",
             Glyph::Repeat => {

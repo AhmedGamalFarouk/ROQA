@@ -131,6 +131,9 @@ pub enum Mark {
     Info,
     /// A plain notice (`show_notice`): like a prayer it shows over a full-screen app.
     Notice,
+    /// The update notice (`update.rs`): an arrow into a tray, then a check once the file is verified.
+    Download,
+    Check,
 }
 
 /// What the notice row carries besides its text.
@@ -154,7 +157,24 @@ pub enum Extra {
     Bell,
     /// A short plain line in the compact row (Caps Lock, a device, rain) with its mark; it never opens the panel.
     Peek(Mark),
+    /// The update notice at this step (`update.rs`).
+    Update(Step),
 }
+
+/// The update notice's steps: an offer (Later, Update), the download (its progress and Cancel), the verified file
+/// (Later, Restart) and a failure (a row click dismisses it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Offer,
+    OpenRelease,
+    Getting(u8),
+    Checking,
+    Ready,
+    Failed,
+}
+
+/// The footer's one wide action, for opening a release page in a protected installation folder.
+pub const WIDE_NOTICE_BUTTON: u8 = 3;
 
 impl Extra {
     pub fn footer(self) -> bool {
@@ -167,6 +187,7 @@ impl Extra {
                 | Self::Peek(_)
                 | Self::Eject(_)
                 | Self::Progress(_)
+                | Self::Update(_)
         )
     }
 
@@ -178,6 +199,11 @@ impl Extra {
             Self::Water => Mark::Glass,
             Self::Eject(_) => Mark::Drive,
             Self::Peek(mark) => mark,
+            Self::Update(Step::Offer | Step::OpenRelease | Step::Getting(_) | Step::Checking) => {
+                Mark::Download
+            }
+            Self::Update(Step::Ready) => Mark::Check,
+            Self::Update(Step::Failed) => Mark::Info,
             _ => Mark::None,
         }
     }
@@ -185,22 +211,30 @@ impl Extra {
     /// How many buttons the footer row carries: the quiet one and the primary one.
     pub fn buttons(self) -> u8 {
         match self {
-            Self::Snooze | Self::Water => 2,
-            Self::Eject(_) => 1,
+            Self::Snooze | Self::Water | Self::Update(Step::Offer | Step::Ready) => 2,
+            Self::Eject(_) | Self::Update(Step::Getting(_)) => 1,
+            Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             _ => 0,
         }
     }
 
     /// A footer row a click on it closes: no button of its own.
     pub fn row(self) -> bool {
-        matches!(self, Self::Bell | Self::Snoozed | Self::Peek(_))
+        matches!(
+            self,
+            Self::Bell | Self::Snoozed | Self::Peek(_) | Self::Update(Step::Failed)
+        )
     }
 
     /// No button or bar: the notice may wait in the queue and may be cut short or dismissed.
     fn plain(self) -> bool {
         matches!(
             self,
-            Extra::None | Extra::Bell | Extra::Snoozed | Extra::Peek(_)
+            Extra::None
+                | Extra::Bell
+                | Extra::Snoozed
+                | Extra::Peek(_)
+                | Extra::Update(Step::Failed)
         )
     }
 }
@@ -260,7 +294,17 @@ impl Power {
     fn guarded(&self) -> bool {
         matches!(
             self.extra(),
-            Extra::Ask(_) | Extra::Eject(_) | Extra::Snooze | Extra::Water
+            Extra::Ask(_)
+                | Extra::Eject(_)
+                | Extra::Snooze
+                | Extra::Water
+                | Extra::Update(
+                    Step::Offer
+                        | Step::OpenRelease
+                        | Step::Getting(_)
+                        | Step::Checking
+                        | Step::Ready
+                )
         )
     }
 
@@ -284,6 +328,9 @@ impl Power {
 
     /// `admits`, where a prayer (`prayer`) or a button or bar row has priority over a plain notice.
     fn takes(&self, now: Instant, hold: Duration, extra: Extra, prayer: bool) -> bool {
+        if matches!(extra, Extra::Update(_)) && self.notice.is_some() {
+            return false;
+        }
         if self.guarded() || self.shot == Some(true) {
             return false;
         }
@@ -336,7 +383,7 @@ impl Power {
                 self.next.insert(0, (text, hold, extra));
             } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
                 // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
-                || (matches!(extra, Extra::Water | Extra::Eject(_))
+                || (matches!(extra, Extra::Water | Extra::Eject(_) | Extra::Update(_))
                     && self.extra() != extra
                     && !self.waiting(extra))
             {
@@ -366,6 +413,38 @@ impl Power {
     /// Drops the waiting notices with this `extra`: what they offer no longer holds (a removed drive, a met goal).
     pub fn forget(&mut self, extra: Extra) {
         self.next.retain(|queued| queued.2 != extra);
+    }
+
+    /// Moves the showing update notice to `step` with `text`, keeping its start; false when none shows.
+    pub fn restep(&mut self, step: Step, text: String, now: Instant, hold: Duration) -> bool {
+        if !matches!(self.extra(), Extra::Update(_)) {
+            return false;
+        }
+        self.extra = Extra::Update(step);
+        self.notice = Some((text, now + hold));
+        self.hold = hold;
+        true
+    }
+
+    /// Drops this feature's pending notice when its switch is off.
+    pub fn forget_updates(&mut self) {
+        self.next
+            .retain(|queued| !matches!(queued.2, Extra::Update(_)));
+    }
+
+    /// A queued update follows the current step without moving ahead of another notice.
+    pub fn restep_waiting(&mut self, step: Step, text: &str, hold: Duration) -> bool {
+        let Some(queued) = self
+            .next
+            .iter_mut()
+            .find(|queued| matches!(queued.2, Extra::Update(_)))
+        else {
+            return false;
+        };
+        if queued.2 != Extra::Update(step) || queued.0 != text {
+            *queued = (text.to_owned(), hold, Extra::Update(step));
+        }
+        true
     }
 
     /// Rewords the showing notice in place, keeping its start and end; true when the words changed.
@@ -477,6 +556,55 @@ impl Power {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_wait_behind_a_timer_and_keep_one_current_queued_step() {
+        let now = Instant::now();
+        let mut power = Power::new(None);
+        assert!(power.announce(
+            "Timer done".into(),
+            now,
+            Duration::from_secs(20),
+            Extra::Bell
+        ));
+        assert!(!power.announce(
+            "Offer".into(),
+            now,
+            Duration::from_secs(60),
+            Extra::Update(Step::Offer)
+        ));
+        assert_eq!(power.text(), Some("Timer done"));
+        assert!(power.restep_waiting(Step::Getting(30), "Getting", Duration::from_secs(120)));
+        assert!(power.restep_waiting(Step::Ready, "Ready", Duration::from_secs(60)));
+        assert_eq!(power.next.len(), 1);
+        assert_eq!(power.text(), Some("Timer done"));
+        assert!(power.clear());
+        assert!(power.promote(now));
+        assert_eq!(power.extra(), Extra::Update(Step::Ready));
+        assert_eq!(power.text(), Some("Ready"));
+        power.clear();
+        power.announce("Timer".into(), now, Duration::from_secs(20), Extra::Bell);
+        power.announce(
+            "Offer".into(),
+            now,
+            Duration::from_secs(60),
+            Extra::Update(Step::Offer),
+        );
+        power.forget_updates();
+        assert!(power.next.is_empty());
+        assert_eq!(power.text(), Some("Timer"));
+        power.clear();
+        assert!(power.announce(
+            "Failed".into(),
+            now,
+            Duration::from_secs(8),
+            Extra::Update(Step::Failed)
+        ));
+        assert!(
+            power.clear_plain(),
+            "a failed update dismisses with a row click"
+        );
+    }
 
     const fn raw(ac: u8, flag: u8, percent: u8) -> Option<Raw> {
         Some(Raw {

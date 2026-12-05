@@ -5,6 +5,33 @@
 use super::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 
+#[test]
+fn about_update_keeps_one_status_row_and_the_button_routes_to_the_host() {
+    let mut window = sample(900, 700);
+    window.show_page(page_of(UPDCHK)).unwrap();
+    assert!(!window.extras.visible(UPD_TEXT) && !window.extras.visible(UPD_BTN));
+    window
+        .set_update(("Checking for updates.".into(), ""))
+        .unwrap();
+    assert!(window.extras.visible(UPD_TEXT) && !window.extras.visible(UPD_BTN));
+    window
+        .set_update(("ROQA 9.9.9 is ready.\nYou have 0.1.0.".into(), "Update"))
+        .unwrap();
+    assert!(!window.extras.visible(UPD_TEXT) && window.extras.visible(UPD_BTN));
+    let item = window.items.iter().find(|item| item.id == UPD_BTN).unwrap();
+    assert!(text(item.label, 256).contains("You have 0.1.0."));
+    // SAFETY: click the hidden test window's own button; its action is recorded, never executed.
+    unsafe {
+        SendMessageW(window.h(UPD_BTN), BM_CLICK, None, None);
+    }
+    for message in drain(window.window) {
+        window.message(&message).unwrap();
+    }
+    assert_eq!(window.take_extra(), Some(ExtraAction::Update));
+    window.set_update((String::new(), "")).unwrap();
+    assert!(!window.extras.visible(UPD_TEXT) && !window.extras.visible(UPD_BTN));
+}
+
 fn monitor(n: i32, x: i32) -> Monitor {
     let bounds = |x: i32| Bounds {
         x,

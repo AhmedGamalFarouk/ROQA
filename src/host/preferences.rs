@@ -304,6 +304,7 @@ impl Desktop {
                 self.sync_preferences(false)?;
             }
             ExtraAction::GuideSeen => self.mark_guide_seen(),
+            ExtraAction::Update => self.update_click(),
             ExtraAction::GuideTry(step) => self.guide_try(step)?,
             ExtraAction::Export if self.preferences.preview.is_none() => self.backup_job(
                 Purpose::Export,

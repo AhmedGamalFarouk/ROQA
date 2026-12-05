@@ -1,4 +1,5 @@
 use super::*;
+use crate::power::WIDE_NOTICE_BUTTON;
 use crate::tabs::Tab;
 
 const PLATE_HEIGHT: f32 = 44.0;
@@ -12,7 +13,7 @@ static TOP: AtomicU16 = AtomicU16::new(0);
 static BUTTONS: AtomicU8 = AtomicU8::new(0);
 
 fn compact_width() -> f32 {
-    if BUTTONS.load(Relaxed) > 1 {
+    if BUTTONS.load(Relaxed) == 2 || BUTTONS.load(Relaxed) == WIDE_NOTICE_BUTTON {
         360.0
     } else {
         320.0
@@ -156,8 +157,14 @@ impl NoticeFooter {
             right = slot.x - scaled(6.0, dpi);
             slot
         };
-        let button = (buttons > 0).then(|| slot(PRIMARY_WIDTH));
-        let quiet = (buttons > 1).then(|| slot(QUIET_WIDTH));
+        let button = (buttons > 0).then(|| {
+            slot(if buttons == WIDE_NOTICE_BUTTON {
+                128.0
+            } else {
+                PRIMARY_WIDTH
+            })
+        });
+        let quiet = (buttons == 2).then(|| slot(QUIET_WIDTH));
         // The text ends 8 DIP before the leftmost button, or 12 before the row's end.
         let end = if buttons > 0 {
             right - scaled(2.0, dpi)

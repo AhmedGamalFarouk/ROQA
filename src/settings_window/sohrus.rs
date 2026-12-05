@@ -14,6 +14,8 @@ pub(super) const BACKUP_APPLY: usize = 0x224;
 pub(super) const BACKUP_REFRESH: usize = 0x225;
 pub(super) const BACKUP_UNDO: usize = 0x226;
 pub(super) const BACKUP_KEEP: usize = 0x227;
+pub(super) const UPD_TEXT: usize = 0x240;
+pub(super) const UPD_BTN: usize = 0x241;
 pub(super) const GUIDE_TEXT: usize = 0x230;
 pub(super) const GUIDE_SHOW: usize = 0x231;
 pub(super) const GUIDE_TRY: usize = 0x232;
@@ -33,6 +35,8 @@ pub enum ExtraAction {
     DismissResult,
     GuideSeen,
     GuideTry(u8),
+    /// The About update row's button: Update, Cancel, Restart or Open release page.
+    Update,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackupView {
@@ -53,6 +57,8 @@ pub(super) struct Extras {
     pub backup: BackupView,
     pub guide: Option<u8>,
     pub guide_target: Option<&'static str>,
+    /// The About update row: its words and its button (empty hides each).
+    pub update: (String, &'static str),
 }
 static OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 impl Extras {
@@ -75,6 +81,8 @@ impl Extras {
             GUIDE_TEXT | GUIDE_SKIP | GUIDE_NEXT => self.guide.is_some(),
             GUIDE_BACK => self.guide.is_some_and(|n| n > 0),
             GUIDE_TRY => self.guide.is_some(),
+            UPD_TEXT => !self.update.0.is_empty() && self.update.1.is_empty(),
+            UPD_BTN => !self.update.1.is_empty(),
             _ => true,
         }
     }
@@ -180,6 +188,20 @@ impl SettingsWindow {
             }
         }
         Ok(())
+    }
+    /// The About update row follows `update.rs` (`Updater::about`).
+    pub fn set_update(&mut self, view: (String, &'static str)) -> Result<()> {
+        if view == self.extras.update {
+            return Ok(());
+        }
+        self.note(UPD_TEXT, &view.0)?;
+        if let Some(item) = self.items.iter().find(|item| item.id == UPD_BTN) {
+            set_text(item.label, &view.0)?;
+        }
+        set_text(self.h(UPD_BTN), view.1)?;
+        self.extras.update = view;
+        self.refresh_extra_visibility();
+        self.layout()
     }
     pub(super) fn refresh_extra_visibility(&self) {
         for item in &self.items {
@@ -410,6 +432,7 @@ impl SettingsWindow {
             }
             GUIDE_TRY if self.extras.guide == Some(0) => self.focus_displays()?,
             GUIDE_TRY => self.extras.action = self.extras.guide.map(ExtraAction::GuideTry),
+            UPD_BTN => self.extras.action = Some(ExtraAction::Update),
             BACKUP_EXPORT | BACKUP_IMPORT | BACKUP_CANCEL | BACKUP_APPLY | BACKUP_REFRESH
             | BACKUP_UNDO | BACKUP_KEEP => {
                 if self.extras.backup.busy {

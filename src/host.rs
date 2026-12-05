@@ -12,6 +12,7 @@ mod screen_text;
 mod settings_bridge;
 mod shots;
 mod sysbar_feed;
+mod update_feed;
 mod weather_feed;
 use crate::{
     agent,
@@ -225,6 +226,7 @@ struct Pages {
     reminders: remind::Reminders,
     lyrics: crate::lyrics::Lyrics,
     sysbar: crate::sysbar::Sysbar,
+    update: crate::update::Updater,
 }
 impl Pages {
     fn new(settings: &Settings, last: Tab) -> Self {
@@ -266,6 +268,7 @@ impl Pages {
             reminders: remind::Reminders::default(),
             lyrics: crate::lyrics::Lyrics::new(),
             sysbar: crate::sysbar::Sysbar::new(settings.sysbar),
+            update: crate::update::Updater::new(settings.update_check, Instant::now()),
         };
         pages.set_privacy(settings.privacy, Instant::now());
         pages
@@ -4229,7 +4232,8 @@ impl Desktop {
             .min(close_wait)
             .min(self.refresh_stats())
             .min(self.refresh_lyrics())
-            .min(self.refresh_sysbar());
+            .min(self.refresh_sysbar())
+            .min(self.refresh_update());
         self.refresh_widget_readings()?;
         self.refresh_today();
         self.paint_requested()?;

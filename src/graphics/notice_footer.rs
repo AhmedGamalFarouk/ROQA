@@ -1,4 +1,5 @@
 use super::*;
+use crate::power::Step;
 use windows::Win32::Graphics::{
     Direct2D::{D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, ID2D1Geometry},
     DirectWrite::{DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_WORD_WRAPPING_WRAP},
@@ -106,7 +107,7 @@ pub(super) fn draw(
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
         let progress = match scene.extra {
-            Extra::Progress(percent) => Some(percent),
+            Extra::Progress(percent) | Extra::Update(Step::Getting(percent)) => Some(percent),
             _ => None,
         };
         let (title, subtitle) = split_copy(text, scene.extra == Extra::Bell);
@@ -144,30 +145,28 @@ pub(super) fn draw(
                     let fraction = f32::from(percent.min(100)) / 100.0;
                     let radius = 2.0 * scale;
                     fill(track, radius, ink(SELECTED))?;
-                    return fill(
+                    fill(
                         D2D_RECT_F {
                             right: track.left + (track.right - track.left) * fraction,
                             ..track
                         },
                         radius,
                         with_alpha(p.accent, 1.0),
-                    );
+                    )?;
+                } else if let Some(subtitle) = subtitle {
+                    let small = Font {
+                        size: 12.0 * scale,
+                        weight: DWRITE_FONT_WEIGHT_NORMAL,
+                        ..font
+                    };
+                    draw_text(
+                        context,
+                        subtitle,
+                        &small,
+                        line(top + 16.0 * scale),
+                        ink(SECONDARY),
+                    )?;
                 }
-                let Some(subtitle) = subtitle else {
-                    return Ok(());
-                };
-                let small = Font {
-                    size: 12.0 * scale,
-                    weight: DWRITE_FONT_WEIGHT_NORMAL,
-                    ..font
-                };
-                draw_text(
-                    context,
-                    subtitle,
-                    &small,
-                    line(top + 16.0 * scale),
-                    ink(SECONDARY),
-                )?;
             } else {
                 draw_text(context, title, &font, copy, ink(1.0))?;
             }
@@ -188,9 +187,18 @@ pub(super) fn draw(
             Extra::Snooze => ("Snooze", "Done"),
             Extra::Water => ("Later", "Drank"),
             Extra::Eject(_) => ("", "Eject"),
+            Extra::Update(Step::Offer) => ("Later", "Update"),
+            Extra::Update(Step::OpenRelease) => ("", "Open release page"),
+            Extra::Update(Step::Getting(_)) => ("", "Cancel"),
+            Extra::Update(Step::Ready) => ("Later", "Restart"),
             _ => return Ok(()),
         };
-        let primary = if neutral {
+        // Cancel is a quiet button: only Update and Restart are the primary action.
+        let primary = if neutral
+            || matches!(
+                scene.extra,
+                Extra::Update(Step::Getting(_) | Step::OpenRelease)
+            ) {
             quiet
         } else {
             (
@@ -268,6 +276,8 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Keys => Glyph::Keys,
         Mark::Rain => Glyph::Rain,
         Mark::Info | Mark::Notice => Glyph::Info,
+        Mark::Download => Glyph::Download,
+        Mark::Check => Glyph::Check,
     })
 }
 

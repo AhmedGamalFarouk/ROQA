@@ -674,25 +674,35 @@ pub(super) const PAGES: &[Page] = &[
         cards: &[
             Card {
                 label: "ROQA",
-                rows: &[r(
-                    LABEL,
-                    Kind::Note,
-                    concat!(
-                        "ROQA ",
-                        env!("CARGO_PKG_VERSION"),
-                        " (",
-                        env!("ROQA_COMMIT"),
-                        ")"
+                rows: &[
+                    r(
+                        LABEL,
+                        Kind::Note,
+                        concat!(
+                            "ROQA ",
+                            env!("CARGO_PKG_VERSION"),
+                            " (",
+                            env!("ROQA_COMMIT"),
+                            ")"
+                        ),
+                        "",
                     ),
-                    "",
-                )],
+                    r(
+                        UPDCHK,
+                        C,
+                        "Check for updates",
+                        "Asks GitHub once when ROQA starts.",
+                    ),
+                    r(UPD_TEXT, Kind::Note, "", ""),
+                    r(UPD_BTN, Kind::Btn, "Update", "Checking for updates."),
+                ],
             },
             Card {
                 label: "Online",
                 rows: &[r(
                     LABEL,
                     Kind::Note,
-                    "Weather, Limits and lyrics go online.",
+                    "Weather, Limits, lyrics and updates go online.",
                     "",
                 )],
             },
@@ -842,6 +852,8 @@ mod tests {
             (
                 "About",
                 vec![
+                    UPDCHK,
+                    UPD_BTN,
                     BACKUP_UNDO,
                     BACKUP_KEEP,
                     BACKUP_EXPORT,
@@ -873,8 +885,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 136 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 136);
+        // The map covers all 138 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 138);
     }
 
     #[test]

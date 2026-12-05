@@ -78,6 +78,7 @@ mod timer;
 mod toast;
 mod topology;
 mod tray;
+mod update;
 mod water;
 mod weather;
 mod weather_os;
@@ -111,6 +112,18 @@ fn run() -> Result<()> {
         [command] if command == "--probe-device-loss" => host::run(host::Probe::DeviceLoss, None),
         [command, path] if command == "--diagnostics" => {
             host::run(host::Probe::None, Some(std::path::PathBuf::from(path)))
+        }
+        [command] if command == "--updated" => {
+            update::remove_old();
+            host::run(host::Probe::None, None)
+        }
+        [command, pid] if command == "--updated" => {
+            if pid.parse().ok().is_some_and(update::wait_for_previous) {
+                update::remove_old();
+                host::run(host::Probe::None, None)
+            } else {
+                Err(Error::new(E_INVALIDARG, "Previous ROQA did not finish."))
+            }
         }
         [command] => ipc::Command::parse(command)?.signal(),
         [command, ask, name] if command == "agent" && ask == "ask" => {

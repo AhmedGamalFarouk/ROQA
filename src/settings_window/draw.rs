@@ -214,11 +214,10 @@ fn is_push(h: HWND) -> bool {
 fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
     let state = note.uItemState.0;
-    let primary = matches!(
-        // SAFETY: scalar query of a live child.
-        unsafe { GetDlgCtrlID(h) } as usize,
-        START | PSTART | WDRANK | BACKUP_APPLY | GUIDE_NEXT
-    );
+    // SAFETY: scalar query of this live child control.
+    let id = unsafe { GetDlgCtrlID(h) } as usize;
+    let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY | GUIDE_NEXT)
+        || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
     let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
         (p.pal.off, p.pal.dim)
     } else if primary {
