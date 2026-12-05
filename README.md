@@ -14,7 +14,7 @@
 - **Single-Binary Footprint:** Compiles to a self-contained ~2.2 MB executable (`lto = "fat"`, `panic = "abort"`, stripped debug info).
 - **Hardware-Accelerated Rendering:** Sub-pixel Direct2D, DirectWrite, and WIC rendering via DirectComposition with three shared motion curves (`settle`, `pop`, `slide`) in `src/motion.rs` that tick frames only while animating.
 - **Event-Driven Single UI Thread:** Runs on one host UI thread (`src/host.rs`) with zero keyboard hooks and no idle polling—waking on Windows shell events, device/audio callbacks, and explicit deadlines.
-- **Multi-Monitor & DPI-Native:** Per-Monitor V2 DPI awareness, per-display enable/disable toggles, automatic full-screen suppression, and optional exclusion from screen sharing and recordings.
+- **Multi-Monitor & DPI-Native:** Per-Monitor V2 DPI awareness, per-display enable/disable toggles, automatic full-screen suppression (or a slim notch strip that grows on hover), and optional exclusion from screen sharing and recordings.
 - **Reversible Windows Integration:** Optionally hides the native Windows taskbar while ROQA runs and restores it on exit or crash; creates no background services, scheduled tasks, or startup entries unless you turn on **Start with Windows**.
 
 ---
@@ -25,7 +25,7 @@
 - **Interactive Top Capsule:** Displays time and date when collapsed, expanding on hover or click (configurable) with a **Mascot** (`eyes.rs`) that blinks, dozes, greets, and glances toward active timers or media.
 - **Compact Status Pills & Notices:** Shows transient pills on the notch row for power state changes, Caps Lock and keyboard layout switches, live audio level bars during playback, Windows notification peeks, headphones connecting (name and battery), finished downloads (opt-in, watches your Downloads folder), and recent screenshots with drag-and-drop thumbnails (held in memory only).
 - **Privacy Indicators:** Live microphone (orange) and camera (green) dots backed by Windows consent-store registry notifications, plus a muted-mic indicator you can click (or toggle via `Ctrl+Alt+M`) to mute/unmute your default recording device.
-- **Media Tab:** Full Windows GSMTC (`GlobalSystemMediaTransportControls`) integration with album art, track info, playback controls, scrubbable progress bar, volume slider, and output device switcher.
+- **Media Tab:** Full Windows GSMTC (`GlobalSystemMediaTransportControls`) integration with album art, track info, playback controls, scrubbable progress bar, volume slider, and output device switcher. Optional **Synced lyrics** (off by default) show the current line in the media pill and panel, from lrclib.net.
 - **Weather Tab:** Real-time weather, temperature (`°C`/`°F`), hourly forecast and, behind the calendar button, the next 4 days via Open-Meteo over `WinHTTP` (OS TLS), using either a manual city or opt-in Windows Geolocation.
 - **Prayer Times Tab:** Local astronomical prayer times (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`) supporting four calculation methods (**Egyptian General Authority**, **Muslim World League**, **Umm al-Qura**, **ISNA**), per-prayer minute shifts (`-30` to `+30`), configurable heads-up leads, optional media auto-pause at prayer time, and custom audio alerts.
 - **Timer, Pomodoro & Water:** Quick presets or custom countdowns, Pomodoro cycles (focus, short break, long break, rounds), and optional hourly water-intake reminders.
@@ -87,7 +87,7 @@ Measured on this project's Windows 11 PC with the release build, one monitor sho
 
 These move with your monitors, widgets and drivers. `./scripts/measure-idle.ps1` samples them on your machine.
 
-**What goes online:** only the weather feed (the Weather tab or dock tile, and a Prayer tile or tab that needs your place), and only when you set a city or turn on **Detect automatically**. It asks `api.open-meteo.com` (and `geocoding-api.open-meteo.com` for a typed city) for a forecast through Windows' own WinHTTP and TLS, sending that city or location and nothing else. There is no telemetry, no update check and no account. The opt-in Limits page runs your own `codex` or `agy` tools on your machine; those tools make their own connections. Everything else, including text read from the screen, the clipboard list, notices and screenshots, stays in memory.
+**What goes online:** the weather feed (the Weather tab or dock tile, and a Prayer tile or tab that needs your place), and only when you set a city or turn on **Detect automatically**. It asks `api.open-meteo.com` (and `geocoding-api.open-meteo.com` for a typed city) for a forecast through Windows' own WinHTTP and TLS, sending that city or location and nothing else. With **Synced lyrics** on, each new track's title, artist, album and length go to `lrclib.net` once (with your IP address, like any request); the lines stay in memory for that track and the last three, and are dropped when the switch is turned off. There is no telemetry, no update check and no account. The opt-in Limits page runs your own `codex` or `agy` tools on your machine; those tools make their own connections. Everything else, including text read from the screen, the clipboard list, notices and screenshots, stays in memory.
 
 ---
 
