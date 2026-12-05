@@ -70,6 +70,8 @@ pub struct Settings {
     pub notifications: bool,
     /// Synced lyrics from lrclib.net in the media pill and panel (`lyrics.rs`); off asks and keeps nothing.
     pub lyrics: bool,
+    /// The system capsule: CPU, RAM and network beside the clock in the plain pill (`sysbar.rs`).
+    pub sysbar: bool,
     /// The weather city as typed (empty is none), the opt-in device location (it wins over the city while
     /// it works) and Â°C or Â°F. Nothing is requested until a city is set or detection is on.
     pub city: String,
@@ -170,6 +172,7 @@ impl Default for Settings {
             clipboard: true,
             notifications: true,
             lyrics: false,
+            sysbar: false,
             city: String::new(),
             detect: false,
             units: Units::Auto,
@@ -343,6 +346,7 @@ impl Settings {
             "clipcopy" => flag(value).map(|v| self.clipboard = v).is_some(),
             "notifs" => flag(value).map(|v| self.notifications = v).is_some(),
             "lyrics" => flag(value).map(|v| self.lyrics = v).is_some(),
+            "sysbar" => flag(value).map(|v| self.sysbar = v).is_some(),
             "detect" => flag(value).map(|v| self.detect = v).is_some(),
             "premind" => flag(value).map(|v| self.prayer_remind = v).is_some(),
             "pmethod" => Method::from_key(value)
@@ -528,11 +532,12 @@ impl Settings {
             u8::from(self.download_pill)
         ));
         out.push_str(&format!(
-            "dockbadge={}\nclipcopy={}\nnotifs={}\nlyrics={}\n",
+            "dockbadge={}\nclipcopy={}\nnotifs={}\nlyrics={}\nsysbar={}\n",
             u8::from(self.dock_badges),
             u8::from(self.clipboard),
             u8::from(self.notifications),
-            u8::from(self.lyrics)
+            u8::from(self.lyrics),
+            u8::from(self.sysbar)
         ));
         let one_line = |v: &&String| !v.contains(['\n', '\r']);
         out.push_str(&format!(
@@ -1262,6 +1267,7 @@ mod tests {
             clipboard: false,
             notifications: false,
             lyrics: true,
+            sysbar: true,
             city: "Cairo".into(),
             detect: true,
             units: Units::Fahrenheit,

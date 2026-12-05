@@ -54,6 +54,26 @@ pub(super) fn media_page(
         row(15.0 + 36.0 * open, 24.0),
         with_alpha(p.ink, p.ink_alpha(tab_art::clock_shown(scene))),
     )?;
+    if let Some(view) = scene.sysbar {
+        // The wings clear the widest clock of this format ("00:00 pm" for "9:41 pm"), so they never move per minute.
+        let mut widest: String = scene
+            .time
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        if widest.find(':') == Some(1) {
+            widest.insert(0, '0');
+        }
+        let gap = (text_width(&widest, &clock)? / scale / 2.0 + 8.0).max(28.0);
+        sysbar_wings(
+            context,
+            view,
+            body,
+            (scale, gap),
+            (1.0 - open / 0.4).max(0.0),
+            p,
+        )?;
+    }
     let date = motion::reveal(scene.progress);
     if date <= 0.0 {
         return Ok(());
@@ -159,6 +179,126 @@ pub(super) fn media_page(
             p.ink_alpha((SECONDARY + (1.0 - SECONDARY) * wash) * date),
         ),
     )
+}
+
+/// The system capsule's wings either side of the pill's centre (`sysbar.rs`): the left one ends `gap` DIP (28 or
+/// more, past the clock) before the centre, the right one starts `gap` after it, so the clock and the eyes never move. Labels, arrows and the unit are
+/// secondary, values primary, 8 DIP between items. It also records the capsule's width from the widest readings,
+/// so the pill never breathes as digits change.
+fn sysbar_wings(
+    context: &ID2D1DeviceContext,
+    view: &crate::sysbar::View,
+    body: &D2D_RECT_F,
+    (scale, gap): (f32, f32),
+    alpha: f32,
+    p: &Palette,
+) -> Result<()> {
+    let font = Font {
+        family: TEXT_FONT,
+        size: BODY * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    let mut widest = 0.0f32;
+    for text in crate::sysbar::WIDEST {
+        widest = widest.max(text_width(text, &font)? / scale);
+    }
+    layout::set_sysbar_width((2.0 * (gap + widest + 14.0)).ceil() as u16);
+    if alpha <= 0.0 {
+        return Ok(());
+    }
+    // (text, or an arrow down/up for `None`, its ink, the gap after it in DIPs)
+    type Piece<'a> = (Option<&'a str>, bool, f32, f32);
+    let left: [Piece; 4] = [
+        (Some("CPU"), false, SECONDARY, 4.0),
+        (Some(&view.cpu), false, 1.0, 8.0),
+        (Some("RAM"), false, SECONDARY, 4.0),
+        (Some(&view.ram), false, 1.0, 0.0),
+    ];
+    let right: Vec<Piece> = if view.offline {
+        vec![(Some("Offline"), false, SECONDARY, 0.0)]
+    } else {
+        vec![
+            (None, true, SECONDARY, 2.0),
+            (Some(&view.down), false, 1.0, 8.0),
+            (None, false, SECONDARY, 2.0),
+            (Some(&view.up), false, 1.0, 8.0),
+            (Some(view.unit), false, SECONDARY, 0.0),
+        ]
+    };
+    let width = |pieces: &[Piece]| -> Result<f32> {
+        let mut total = 0.0;
+        for (text, _, _, gap) in pieces {
+            total += text.map_or(Ok(10.0 * scale), |t| text_width(t, &font))? + gap * scale;
+        }
+        Ok(total)
+    };
+    let centre = (body.left + body.right) / 2.0;
+    let middle = body.top + 15.0 * scale;
+    for (pieces, start) in [
+        (&left[..], centre - gap * scale - width(&left)?),
+        (&right[..], centre + gap * scale),
+    ] {
+        let mut x = start;
+        for &(text, down, ink, gap) in pieces {
+            let color = with_alpha(p.ink, p.ink_alpha(ink * alpha));
+            let advance = match text {
+                Some(text) => {
+                    let advance = text_width(text, &font)?;
+                    let rect = D2D_RECT_F {
+                        left: x,
+                        top: middle - 12.0 * scale,
+                        right: x + advance + scale,
+                        bottom: middle + 12.0 * scale,
+                    };
+                    draw_text(context, text, &font, rect, color)?;
+                    advance
+                }
+                None => {
+                    arrow(context, x + 5.0 * scale, middle, scale, down, color)?;
+                    10.0 * scale
+                }
+            };
+            x += advance + gap * scale;
+        }
+    }
+    Ok(())
+}
+
+/// A 10 x 12 DIP outline arrow centred on (`x`, `middle`), pointing down or up: stroke 1.75, round caps.
+fn arrow(
+    context: &ID2D1DeviceContext,
+    x: f32,
+    middle: f32,
+    scale: f32,
+    down: bool,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    let point = |dx: f32, dy: f32| Vector2 {
+        X: x + dx * scale,
+        Y: middle + dy * scale * if down { 1.0 } else { -1.0 },
+    };
+    // SAFETY: live draw context between BeginDraw/EndDraw; the brush and style are scoped to this draw.
+    unsafe {
+        let style = glyphs::stroke_style(&context.GetFactory()?)?;
+        let brush = context.CreateSolidColorBrush(&color, None)?;
+        let width = 1.75 * scale;
+        for (from, to) in [
+            ((0.0, -6.0), (0.0, 6.0)),
+            ((-4.0, 2.0), (0.0, 6.0)),
+            ((4.0, 2.0), (0.0, 6.0)),
+        ] {
+            context.DrawLine(
+                point(from.0, from.1),
+                point(to.0, to.1),
+                &brush,
+                width,
+                &style,
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Fill of the cover slot when the track has no album art; art fills the same geometry.

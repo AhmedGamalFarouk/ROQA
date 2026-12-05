@@ -295,6 +295,8 @@ pub struct NotchScene<'a> {
     pub slim: f32,
     /// The synced lyric line (`lyrics.rs`); none while the track has none or the switch is off.
     pub lyric: Option<crate::lyrics::Scene<'a>>,
+    /// The system capsule's readings beside the pill's clock (`sysbar.rs`); none while it is not drawn.
+    pub sysbar: Option<&'a crate::sysbar::View>,
 }
 
 /// The tab handle: its geometry, the cell under the pointer and the shown tabs in order.

@@ -11,6 +11,7 @@ mod rail;
 mod screen_text;
 mod settings_bridge;
 mod shots;
+mod sysbar_feed;
 mod weather_feed;
 use crate::{
     agent,
@@ -223,6 +224,7 @@ struct Pages {
     /// Reminders waiting: the idle Timer page lists them.
     reminders: remind::Reminders,
     lyrics: crate::lyrics::Lyrics,
+    sysbar: crate::sysbar::Sysbar,
 }
 impl Pages {
     fn new(settings: &Settings, last: Tab) -> Self {
@@ -263,6 +265,7 @@ impl Pages {
             call: false,
             reminders: remind::Reminders::default(),
             lyrics: crate::lyrics::Lyrics::new(),
+            sysbar: crate::sysbar::Sysbar::new(settings.sysbar),
         };
         pages.set_privacy(settings.privacy, Instant::now());
         pages
@@ -708,6 +711,7 @@ impl Surface {
         };
         layout::set_page_height(layout::reminders_height(reminders.len()));
         layout::set_lyric(pages.lyrics.band.value(now));
+        layout::set_sysbar(pages.sysbar.fx.value(now));
         let progress = self.motion.value(now);
         let slim = self.slim(now);
         layout::set_slim(slim);
@@ -955,6 +959,7 @@ impl Surface {
             // An alert opening over the strip shows its panel whole.
             slim: slim * (1.0 - progress.clamp(0.0, 1.0)),
             lyric: track.and(pages.lyrics.scene(now)),
+            sysbar: pages.sysbar.view(),
         };
         shadow.paint(&scene, self.window.0)?;
         let glance =
@@ -2522,7 +2527,8 @@ impl Desktop {
                     || surface.volume_fill.running(now)
                     || surface.page_fx.running(now)
                     || (surface.kind() == SurfaceKind::Notch && self.pages.days_fx.running(now))
-                    || (surface.kind() == SurfaceKind::Notch && self.pages.lyrics.running(now))
+                    || (surface.kind() == SurfaceKind::Notch
+                        && (self.pages.lyrics.running(now) || self.pages.sysbar.fx.running(now)))
                     || surface.notice_fx.running(now)
                     || self.shelf.shots.running(now)
                     || surface.rail_fx.running(now)
@@ -4222,7 +4228,8 @@ impl Desktop {
             .min(self.refresh_reminders())
             .min(close_wait)
             .min(self.refresh_stats())
-            .min(self.refresh_lyrics());
+            .min(self.refresh_lyrics())
+            .min(self.refresh_sysbar());
         self.refresh_widget_readings()?;
         self.refresh_today();
         self.paint_requested()?;

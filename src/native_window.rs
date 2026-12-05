@@ -151,6 +151,8 @@ static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
 pub fn wake_read() -> bool {
     WAKE_PENDING.swap(false, Ordering::AcqRel)
 }
+/// The session is locked (`WM_WTSSESSION_CHANGE`): the system capsule stops reading until it unlocks.
+pub static LOCKED: AtomicBool = AtomicBool::new(false);
 /// `WM_WTSSESSION_CHANGE` unlock, or a console-display-state setting that reads "on" (1).
 fn wakes(message: u32, wparam: usize, display: Option<(windows::core::GUID, u8)>) -> bool {
     match message {
@@ -954,6 +956,11 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
                 let setting = &*(lparam.0 as *const POWERBROADCAST_SETTING);
                 (setting.PowerSetting, setting.Data[0])
             });
+        if message == WM_WTSSESSION_CHANGE
+            && matches!(wparam.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK)
+        {
+            LOCKED.store(wparam.0 as u32 == WTS_SESSION_LOCK, Ordering::Relaxed);
+        }
         if wakes(message, wparam.0, display) {
             if claim(&WAKE_PENDING) && PostMessageW(None, WAKE, WPARAM(0), LPARAM(0)).is_err() {
                 WAKE_PENDING.store(false, Ordering::Release);

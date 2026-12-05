@@ -139,6 +139,7 @@ fn planned<'a>(
         fx: Fx::REST,
         slim: 0.0,
         lyric: None,
+        sysbar: None,
     };
     let clock = clock_width(time, progress, dpi);
     media_plan(&scene, scene.track.unwrap(), &body(dpi, progress), clock)
@@ -189,6 +190,7 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
             fx: Fx::REST,
             slim: 0.0,
             lyric: None,
+            sysbar: None,
         };
         let clock = clock_width("9:50 pm", progress, 96);
         let plan = media_plan(&scene, scene.track.unwrap(), &body(96, progress), clock);
@@ -506,6 +508,7 @@ fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
         fx: Fx::REST,
         slim: 0.0,
         lyric: None,
+        sysbar: None,
     };
     // The collapsed pill's bars follow the live level: 3 DIP flat to 12 DIP full.
     let closed = scene(0.0);
@@ -576,6 +579,7 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
         fx: Fx::REST,
         slim: 0.0,
         lyric: None,
+        sysbar: None,
     };
     let radius = |scene: &NotchScene| volume_bar(scene, &body(96, 1.0)).unwrap().thumb.2;
     let rest = radius(&scene);

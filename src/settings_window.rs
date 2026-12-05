@@ -154,6 +154,8 @@ const NWAIT: usize = 244;
 const DOCK_MAG: usize = 245;
 /// Notch "Synced lyrics" (`lyrics.rs`).
 const LYRICS: usize = 246;
+/// Notch "System readings" (`sysbar.rs`).
+const SYSBAR: usize = 247;
 /// The six shortcut switches (`hotkeys::KEYS` order).
 const HOTKEY: usize = 222;
 /// The hidden-apps list and its "Show in dock" button.
@@ -522,6 +524,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         CLIP => &mut s.clipboard,
         NOTIFS => &mut s.notifications,
         LYRICS => &mut s.lyrics,
+        SYSBAR => &mut s.sysbar,
         DETECT => &mut s.detect,
         PRAYER => &mut s.prayer_remind,
         LIMCODEX => &mut s.limits_codex,

@@ -1,5 +1,5 @@
 //! Extra room in the notch: synced lyrics (`lyrics.rs`) widen the media pill to 340 and grow the panel by
-//! `LYRIC_BAND` for the line, 0 to 1 in permille. Set by the host before each paint, like the page height.
+//! `LYRIC_BAND` for the line, and the system capsule widens the plain pill. Set by the host before each paint.
 
 use super::*;
 
@@ -28,4 +28,26 @@ pub(super) fn media_shapes() -> (NotchShape, NotchShape) {
         ..MEDIA_EXPANDED
     };
     (pill, tall(panel, false))
+}
+
+/// The system capsule (`sysbar.rs`): how far the plain pill has widened to `SYS_W`, in permille, and that width
+/// in DIPs, measured from the widest readings when drawn (like the screenshot chip's width).
+static SYS_AT: AtomicU16 = AtomicU16::new(0);
+static SYS_W: AtomicU16 = AtomicU16::new(320);
+pub fn set_sysbar(shown: f32) {
+    SYS_AT.store((shown.clamp(0.0, 1.0) * 1000.0).round() as u16, Relaxed);
+}
+pub fn set_sysbar_width(dips: u16) {
+    SYS_W.store(dips, Relaxed);
+}
+
+/// The plain pill and open panel with the capsule's width now.
+pub(super) fn plain_shapes() -> (NotchShape, NotchShape) {
+    let at = f32::from(SYS_AT.load(Relaxed)) / 1000.0;
+    let wide = f32::from(SYS_W.load(Relaxed)).max(NOTCH.width);
+    let pill = NotchShape {
+        width: NOTCH.width + (wide - NOTCH.width) * at,
+        ..NOTCH
+    };
+    (pill, tall(NOTCH_EXPANDED, true))
 }

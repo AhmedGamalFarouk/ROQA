@@ -68,6 +68,7 @@ mod shots;
 mod sort;
 mod stopwatch;
 mod store;
+mod sysbar;
 mod system_os;
 mod tabs;
 mod taskbar;

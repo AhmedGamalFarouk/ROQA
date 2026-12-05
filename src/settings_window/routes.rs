@@ -343,6 +343,12 @@ pub(super) const PAGES: &[Page] = &[
                 label: "In the notch",
                 rows: &[
                     r(EYES, C, "Mascot eyes", ""),
+                    r(
+                        SYSBAR,
+                        C,
+                        "System readings",
+                        "Reads every 2 seconds while shown.",
+                    ),
                     r(PRIVACY, C, "Privacy indicator", ""),
                     r(NOTIFS, C, "Show Windows notifications", ""),
                     r(
@@ -787,8 +793,8 @@ mod tests {
                 "Notch",
                 cat(&[
                     vec![
-                        NSIZE, NOPEN, NWAIT, NOTCH_HIDE, EYES, PRIVACY, NOTIFS, LYRICS, CAPS_PILL,
-                        DOWNLOADS, CLIP, SHELF,
+                        NSIZE, NOPEN, NWAIT, NOTCH_HIDE, EYES, SYSBAR, PRIVACY, NOTIFS, LYRICS,
+                        CAPS_PILL, DOWNLOADS, CLIP, SHELF,
                     ],
                     range(TAB, 5),
                     vec![TAB + 6],
@@ -867,8 +873,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 135 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 135);
+        // The map covers all 136 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 136);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 mod days_tests;
 mod notice_footer;
 mod room;
-pub use room::{LYRIC_BAND, lyric_room, set_lyric};
+pub use room::{LYRIC_BAND, lyric_room, set_lyric, set_sysbar, set_sysbar_width};
 mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer};
 pub use strip::set_slim;
@@ -181,7 +181,7 @@ pub fn notch_shape_with_notice(progress: f32, media: bool, compact: bool) -> Not
     let (from, to) = if media {
         room::media_shapes()
     } else {
-        (NOTCH, tall(NOTCH_EXPANDED, true))
+        room::plain_shapes()
     };
     let from = pill(from, to, PILL_PERCENT.load(Relaxed));
     let shown = f32::from(NOTICE_SHOWN.load(Relaxed)) / 1000.0;
