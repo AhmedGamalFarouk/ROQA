@@ -178,16 +178,6 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                 );
             }
         }
-        if let Some((rect, step)) = p.geometry.guide_count.filter(|(r, _)| touches(*r, dirty)) {
-            SelectObject(dc, p.display_meta.into());
-            write(
-                dc,
-                &format!("Step {step} of 3"),
-                rect,
-                p.pal.dim,
-                DT_LEFT | DT_NOPREFIX,
-            );
-        }
         if let Some(empty) = p
             .geometry
             .display_empty

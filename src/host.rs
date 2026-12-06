@@ -3926,7 +3926,6 @@ impl Desktop {
         if before == self.fullscreen {
             return Ok(());
         }
-        self.sync_guide_target()?;
         // A strip never shows over a full-screen app: the tuck pass drops it.
         self.tuck_generation = None;
         self.apply_visibility()
@@ -4049,7 +4048,6 @@ impl Desktop {
         if broken {
             self.settings_window.take();
         }
-        self.sync_guide_target()?;
         failure.map_or(Ok(()), |error| self.retry_topology(error))
     }
     /// Schedules a bounded re-read. Once retries run out with no surface left, `error` ends the host
@@ -4627,7 +4625,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 continue;
             }
             if message.message == preferences::FIRST_GUIDE {
-                desktop.start_first_guide()?;
+                desktop.start_first_guide();
                 continue;
             }
             if desktop.tuck.message(&message, Instant::now())

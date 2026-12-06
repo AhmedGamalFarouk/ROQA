@@ -1712,8 +1712,8 @@ Other hooks stay. A copy of the file is kept.",
             }
         }
         self.refresh_page_order()?;
-        self.refresh_guide()?;
-        Ok(())
+        self.refresh_extra_visibility();
+        self.layout()
     }
 
     /// Every setting back to its default, applied like any change. The notch page order is not a control, so it
@@ -2223,14 +2223,6 @@ Other hooks stay. A copy of the file is kept.",
                     )
                 }
             };
-            if let Some(item) = self.items.iter().find(|i| i.id == GUIDE_TEXT) {
-                SendMessageW(
-                    item.label,
-                    WM_SETFONT,
-                    Some(WPARAM(display_meta.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
             let route = &ROUTES[self.route];
             PAINT.with(|p| {
                 p.replace(Some(Paint {

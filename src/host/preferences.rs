@@ -6,20 +6,54 @@ use crate::{
     settings_window::{BackupView, ExtraAction},
 };
 
-const GREETING: [&str; 3] = [
+const GREETING: [&str; 4] = [
     "Hover to open me.",
     "Pick a tab to switch.",
+    "Drop a file to keep it.",
     "Right-click for more.",
 ];
-/// The hello's next line (1 to 3) after `last` (0 before any), or `None` while it waits: Settings closing, the
-/// notch opened by the user (not by a notice), a tab picked or the notch closing again.
-fn greeting_line(last: u8, ready: bool, user_open: bool, open: bool, picked: bool) -> Option<u8> {
-    match last {
-        0 if ready => Some(1),
-        1 if user_open => Some(2),
-        2 if picked || !open => Some(3),
-        _ => None,
-    }
+/// Line 1 for those who open the notch by clicking.
+const CLICK_TO_OPEN: &str = "Click me to open.";
+/// Whether `text` is a line of the hello (a click on it moves the hello on).
+pub(super) fn is_hello(text: &str) -> bool {
+    text == CLICK_TO_OPEN || GREETING.contains(&text)
+}
+/// The hello in progress: the line last shown (0 before the first), the tab then, whether the user has opened the
+/// notch since, whether a file landed on the Shelf since, and whether a click closed the line.
+#[derive(Clone, Copy, Default)]
+struct Greeting {
+    line: u8,
+    tab: Tab,
+    opened: bool,
+    kept: bool,
+    clicked: bool,
+}
+/// What the hello waits on now.
+struct Seen {
+    /// Settings is closed and the first run is marked.
+    ready: bool,
+    /// The notch is open by the user (not by a notice).
+    user_open: bool,
+    open: bool,
+    picked: bool,
+    shelf: bool,
+}
+/// The hello's next line (1 to 4) after `g.line`, or `None` while it waits: Settings closing, the notch opened by the
+/// user, a tab picked or the notch closing, a file kept on the Shelf (skipped while its tab is off) or the notch
+/// opened and closed again. A click on a line moves on too.
+fn greeting_line(g: &Greeting, s: &Seen) -> Option<u8> {
+    let done = match g.line {
+        0 => s.ready,
+        1 => g.clicked || s.user_open,
+        2 => g.clicked || s.picked || !s.open,
+        3 => g.clicked || g.kept || (g.opened && !s.open),
+        _ => return None,
+    };
+    done.then_some(if g.line == 2 && !s.shelf {
+        4
+    } else {
+        g.line + 1
+    })
 }
 pub(super) const FIRST_GUIDE: u32 = WM_APP + 112;
 pub(super) fn post_first_guide() {
@@ -39,8 +73,8 @@ enum Purpose {
 }
 pub(super) struct Preferences {
     pub first_run: bool,
-    /// The first-run hello: the line last shown (0 before the first) and the tab then (`refresh_greeting`).
-    greeting: Option<(u8, Tab)>,
+    /// The first-run hello, or a replay asked for in About (`refresh_greeting`).
+    greeting: Option<Greeting>,
     epoch: u64,
     dirty: bool,
     serial: u64,
@@ -56,7 +90,7 @@ impl Preferences {
     pub fn new(first_run: bool) -> Self {
         Self {
             first_run,
-            greeting: first_run.then_some((0, Tab::default())),
+            greeting: first_run.then(Greeting::default),
             epoch: 0,
             dirty: true,
             serial: 0,
@@ -114,6 +148,9 @@ impl Preferences {
 impl Desktop {
     pub(super) fn add_shelf_files(&mut self, paths: &[String]) {
         self.shelf.copied = false; // dropped files show on the Files list
+        if let Some(g) = &mut self.preferences.greeting {
+            g.kept = true;
+        }
         let before = self.shelf.shelf.entries().len();
         let mut displaced = 0;
         self.change_shelf(|shelf| {
@@ -134,31 +171,58 @@ impl Desktop {
             self.add_shelf_files(&paths);
         }
     }
-    pub(super) fn start_first_guide(&mut self) -> Result<()> {
-        if self.preferences.first_run && self.fullscreen.is_empty() {
-            self.open_settings()?;
+    /// A new install: the guide is marked seen at once and the notch says hello (Settings stays closed).
+    pub(super) fn start_first_guide(&mut self) {
+        if self.preferences.first_run {
+            self.mark_guide_seen();
+            self.refresh_greeting();
         }
-        Ok(())
+    }
+    /// A click closed a line of the hello: it moves on.
+    pub(super) fn greeting_clicked(&mut self) {
+        if let Some(g) = &mut self.preferences.greeting {
+            g.clicked = true;
+        }
+        self.refresh_greeting();
     }
     /// The first-run hello (`cook/design/first-run-greeting.md`): each notice line shows once the user has done what the
-    /// one before taught. A new install only; it waits for Settings to close and for a full-screen app to end.
+    /// one before taught. It waits for Settings to close and for a full-screen app to end.
     pub(super) fn refresh_greeting(&mut self) {
-        let Some((last, tab)) = self.preferences.greeting else {
+        if self.preferences.greeting.is_none() {
             return;
-        };
+        }
         let open = self.surfaces.iter().any(Surface::expanded);
         let page = self.page();
-        let ready = self.settings_window.is_none() && !self.preferences.first_run;
         let user_open = open && self.power.text().is_none();
-        let Some(line) = greeting_line(last, ready, user_open, open, page != tab) else {
+        let Some(g) = &mut self.preferences.greeting else {
+            return;
+        };
+        g.opened |= user_open;
+        let seen = Seen {
+            ready: self.settings_window.is_none() && !self.preferences.first_run,
+            user_open,
+            open,
+            picked: page != g.tab,
+            shelf: self.pages.tabs.on(Tab::Shelf),
+        };
+        let Some(line) = greeting_line(g, &seen) else {
             return;
         };
         if !self.fullscreen.is_empty() {
             return;
         }
         let now = Instant::now();
-        self.show_notice(GREETING[usize::from(line) - 1].into(), now);
-        self.preferences.greeting = (usize::from(line) < GREETING.len()).then_some((line, page));
+        let text = if line == 1 && self.settings.open_click {
+            CLICK_TO_OPEN
+        } else {
+            GREETING[usize::from(line) - 1]
+        };
+        self.show_notice(text.into(), now);
+        self.preferences.greeting = (usize::from(line) < GREETING.len()).then_some(Greeting {
+            line,
+            tab: page,
+            ..Greeting::default()
+        });
         if line == 1 && self.pages.eyes.as_mut().is_some_and(|eyes| eyes.poke(now)) {
             self.request_notches(Repaint::Full, |_| true);
         }
@@ -308,9 +372,8 @@ impl Desktop {
                 self.preferences.result.clear();
                 self.sync_preferences(false)?;
             }
-            ExtraAction::GuideSeen => self.mark_guide_seen(),
+            ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
             ExtraAction::Update => self.update_click(),
-            ExtraAction::GuideTry(step) => self.guide_try(step)?,
             ExtraAction::Export if self.preferences.preview.is_none() => self.backup_job(
                 Purpose::Export,
                 Task::Export(Box::new((self.settings.clone(), self.pins.clone()))),
@@ -595,90 +658,6 @@ impl Desktop {
         }
         self.sync_preferences(true)
     }
-    fn guide_surface(&self) -> Option<usize> {
-        let work = self.settings_window.as_ref().and_then(|w| {
-            let mut r = windows::Win32::Foundation::RECT::default();
-            // SAFETY: our live independent Settings window.
-            unsafe { GetWindowRect(w.owner_hwnd(), &mut r) }.ok()?;
-            self.monitors
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, m)| {
-                    let width =
-                        (r.right.min(m.rect.x + m.rect.width) - r.left.max(m.rect.x)).max(0);
-                    let height =
-                        (r.bottom.min(m.rect.y + m.rect.height) - r.top.max(m.rect.y)).max(0);
-                    i64::from(width) * i64::from(height)
-                })
-                .map(|(i, _)| i)
-        });
-        let wanted = work.and_then(|i| self.monitors.get(i)).map(|m| &m.device);
-        let eligible = |s: &&Surface| {
-            s.kind() == SurfaceKind::Notch && !self.fullscreen.iter().any(|(_, d)| d == &s.monitor)
-        };
-        self.surfaces
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| eligible(s))
-            .find(|(_, s)| Some(&s.monitor) == wanted)
-            .or_else(|| self.surfaces.iter().enumerate().find(|(_, s)| eligible(s)))
-            .map(|(i, _)| i)
-    }
-    pub(super) fn sync_guide_target(&mut self) -> Result<()> {
-        let available = self.guide_surface().is_some();
-        if let Some(w) = &mut self.settings_window {
-            w.set_guide_target(if available { None } else { Some("unavailable") })?;
-        }
-        Ok(())
-    }
-    fn guide_try(&mut self, step: u8) -> Result<()> {
-        if !self.settings.notch {
-            if let Some(w) = &mut self.settings_window {
-                w.focus_notch_switch(false)?;
-            }
-            return Ok(());
-        }
-        if step == 2 && !self.pages.tabs.on(Tab::Shelf) {
-            if let Some(w) = &mut self.settings_window {
-                w.focus_notch_switch(true)?;
-            }
-            return Ok(());
-        }
-        let Some(index) = self.guide_surface() else {
-            if let Some(w) = &mut self.settings_window {
-                w.focus_displays()?;
-            }
-            return Ok(());
-        };
-        if step == 2 {
-            self.select_tab(Tab::Shelf);
-        }
-        let device = self.surfaces[index].monitor.clone();
-        let now = Instant::now();
-        if self
-            .tuck_notch
-            .alert(&device, now, motion::time(motion::PEEK_TIME))
-        {
-            self.apply_visibility()?;
-        }
-        self.peek = Some(now + motion::PEEK_TIME);
-        let surface = &mut self.surfaces[index];
-        if let Role::Notch { intent, linger, .. } = &mut surface.role {
-            linger.clear();
-            open_notch(intent, &mut surface.motion);
-            surface.live = true;
-        }
-        if let Some(n) = self
-            .monitors
-            .iter()
-            .position(|m| m.device == surface.monitor)
-            && let Some(w) = &self.settings_window
-        {
-            w.say(&format!("On Display {}.", n + 1))?;
-        }
-        self.request_notches(Repaint::Full, |_| true);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -686,15 +665,77 @@ mod tests {
     use super::*;
     #[test]
     fn the_hello_goes_in_order_and_waits_for_what_the_user_does() {
-        assert_eq!(greeting_line(0, false, false, false, false), None);
-        assert_eq!(greeting_line(0, true, false, false, false), Some(1));
+        let at = |line: u8| Greeting {
+            line,
+            ..Greeting::default()
+        };
+        let seen = |ready, user_open, open, picked, shelf| Seen {
+            ready,
+            user_open,
+            open,
+            picked,
+            shelf,
+        };
+        assert_eq!(
+            greeting_line(&at(0), &seen(false, false, false, false, true)),
+            None
+        );
+        assert_eq!(
+            greeting_line(&at(0), &seen(true, false, false, false, true)),
+            Some(1)
+        );
         // A notice opening the notch is not the user opening it.
-        assert_eq!(greeting_line(1, true, false, true, false), None);
-        assert_eq!(greeting_line(1, true, true, true, false), Some(2));
-        assert_eq!(greeting_line(2, true, true, true, false), None);
-        assert_eq!(greeting_line(2, true, true, true, true), Some(3));
-        assert_eq!(greeting_line(2, true, false, false, false), Some(3));
-        assert_eq!(greeting_line(3, true, true, true, true), None);
+        assert_eq!(
+            greeting_line(&at(1), &seen(true, false, true, false, true)),
+            None
+        );
+        assert_eq!(
+            greeting_line(&at(1), &seen(true, true, true, false, true)),
+            Some(2)
+        );
+        assert_eq!(
+            greeting_line(&at(2), &seen(true, true, true, false, true)),
+            None
+        );
+        assert_eq!(
+            greeting_line(&at(2), &seen(true, true, true, true, true)),
+            Some(3)
+        );
+        assert_eq!(
+            greeting_line(&at(2), &seen(true, false, false, false, true)),
+            Some(3)
+        );
+        // No Shelf tab: the drop line is skipped, never waited on.
+        assert_eq!(
+            greeting_line(&at(2), &seen(true, true, true, true, false)),
+            Some(4)
+        );
+        let open = seen(true, true, true, false, true);
+        assert_eq!(greeting_line(&at(3), &open), None);
+        let kept = Greeting {
+            kept: true,
+            ..at(3)
+        };
+        assert_eq!(greeting_line(&kept, &open), Some(4));
+        let opened = Greeting {
+            opened: true,
+            ..at(3)
+        };
+        assert_eq!(
+            greeting_line(&opened, &seen(true, false, false, false, true)),
+            Some(4)
+        );
+        // A click on a line moves on; the last line has shown once and ends the hello.
+        let clicked = Greeting {
+            clicked: true,
+            ..at(1)
+        };
+        assert_eq!(
+            greeting_line(&clicked, &seen(true, false, false, false, true)),
+            Some(2)
+        );
+        assert_eq!(greeting_line(&at(4), &open), None);
+        assert!(is_hello("Drop a file to keep it.") && is_hello(CLICK_TO_OPEN) && !is_hello("Asr"));
     }
     fn preview() -> Preview {
         Preview {

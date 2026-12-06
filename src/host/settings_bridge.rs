@@ -90,15 +90,7 @@ impl Desktop {
         self.sync_water();
         self.sync_settings_hotkeys();
         self.preferences.owner_opened();
-        self.sync_preferences(false)?;
-        self.sync_guide_target()?;
-        if self.preferences.first_run {
-            if let Some(window) = &mut self.settings_window {
-                window.start_guide()?;
-            }
-            self.mark_guide_seen();
-        }
-        Ok(())
+        self.sync_preferences(false)
     }
     /// Settings on the city field: the card or page "Set city" button.
     pub(super) fn open_city_settings(&mut self) {
@@ -436,7 +428,6 @@ impl Desktop {
                     .map(std::path::PathBuf::from),
             );
         }
-        self.sync_guide_target()?;
         Ok(())
     }
 }

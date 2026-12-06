@@ -314,17 +314,13 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         | BACKUP_KEEP
                         | RESET_KEEP
                         | RESET_YES
-                        | GUIDE_SKIP
-                        | GUIDE_BACK
-                        | GUIDE_NEXT
-                        | GUIDE_TRY
                 ) {
                     continue;
                 }
                 let aliases = match row.id {
                     BACKUP_IMPORT => "backup export import restore settings pins",
                     BACKUP_EXPORT => "backup export settings pins",
-                    GUIDE_SHOW => "guide first steps getting started replay",
+                    GUIDE_SHOW => "replay hello guide",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     _ => "",
                 };
@@ -523,7 +519,6 @@ impl SettingsWindow {
         let id = id.map(|id| match id {
             BACKUP_IMPORT | BACKUP_EXPORT if self.extras.backup.preview => BACKUP_CANCEL,
             BACKUP_IMPORT if self.extras.backup.undo => BACKUP_UNDO,
-            GUIDE_SHOW if self.extras.guide.is_some() => GUIDE_SKIP,
             _ => id,
         });
         let Some((page, focus)) = id

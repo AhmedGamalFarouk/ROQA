@@ -245,7 +245,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let state = note.uItemState.0;
     // SAFETY: scalar query of this live child control.
     let id = unsafe { GetDlgCtrlID(h) } as usize;
-    let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY | GUIDE_NEXT)
+    let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY)
         || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
     let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
         (p.pal.off, p.pal.disabled)

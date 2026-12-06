@@ -60,7 +60,7 @@ Update signatures use the release public key compiled into `src/update.rs`. The 
 - **Notch page order:** Settings > Notch > Tabs and tiles moves an enabled page earlier or later. Hidden pages keep their saved slots; the active page keeps its identity.
 - **Notice dismissal and text contrast:** Protect notice dismissal keeps compact notifications and reminders closed to automatic hovering for 1.8 seconds, then uses Hover wait. Clicking the original glance still opens it. Improve text contrast corrects enabled text on its surface, with neutral text backing where glass needs it. Both switches default on; disabled controls and Windows high contrast keep their own roles.
 - **Settings and pins backups:** Settings > About exports a `.roqa-backup` file or reviews one before importing. Review shows changed preferences, full paths, pins, folder members and hidden apps. Display choices, startup, diagnostics and tool permissions stay local; Shelf entries, copied text, notices, timers and other live content are excluded. Undo survives closing Settings, keeps later edits, and lasts until ROQA quits. Undo or Keep changes releases the import before another can begin.
-- **First steps:** A genuinely new profile opens three optional steps in General after ROQA first paints. Existing and recovered profiles use **Show guide** to replay them. Skip, Done and Close end the guide without resetting preferences or changing display choices.
+- **First steps:** A genuinely new profile gets a short hello on the notch after ROQA first paints: open the notch, pick a tab, drop a file on the Shelf, right-click for more. Each line waits for you; a click on it moves on. **About › Replay the hello** plays it again once Settings closes.
 
 ---
 

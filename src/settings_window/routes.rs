@@ -165,22 +165,6 @@ pub(super) const PAGES: &[Page] = &[
                     ),
                 ],
             },
-            Card {
-                label: "Get started",
-                rows: &[
-                    r(GUIDE_TEXT, Kind::Note, "", ""),
-                    r(
-                        GUIDE_SHOW,
-                        Kind::Btn,
-                        "Show guide",
-                        "Displays, notch, and Shelf.",
-                    ),
-                    r(GUIDE_TRY, Kind::Btn, "Show notch", ""),
-                    r(GUIDE_SKIP, Kind::Btn, "Skip", ""),
-                    r(GUIDE_BACK, Kind::Btn, "Back", ""),
-                    r(GUIDE_NEXT, Kind::Btn, "Next", ""),
-                ],
-            },
         ],
     },
     Page {
@@ -748,6 +732,7 @@ pub(super) const PAGES: &[Page] = &[
                     ),
                     r(UPD_TEXT, Kind::Note, "", ""),
                     r(UPD_BTN, Kind::Btn, "Update", "Checking for updates."),
+                    r(GUIDE_SHOW, Kind::Btn, "Replay the hello", ""),
                 ],
             },
             Card {
@@ -844,7 +829,6 @@ mod tests {
                         CLICK_THRU,
                         CLICK_KEY,
                     ],
-                    vec![GUIDE_SHOW, GUIDE_TRY, GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT],
                 ]),
             ),
             (
@@ -914,6 +898,7 @@ mod tests {
                 vec![
                     UPDCHK,
                     UPD_BTN,
+                    GUIDE_SHOW,
                     BACKUP_UNDO,
                     BACKUP_KEEP,
                     BACKUP_EXPORT,
@@ -947,8 +932,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 143 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 143);
+        // The map covers all 139 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 139);
     }
 
     #[test]

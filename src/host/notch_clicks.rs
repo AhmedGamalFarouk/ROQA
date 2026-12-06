@@ -418,10 +418,14 @@ impl Desktop {
                     return on;
                 };
                 // Its release is the row's too, wherever it lands and whatever the row became.
+                let hello = self.power.text().is_some_and(super::preferences::is_hello);
                 if row_closes(pressed, painted, on)
                     && self.power.settled(now)
                     && self.power.clear_plain()
                 {
+                    if hello {
+                        self.greeting_clicked();
+                    }
                     if self.promote_notice(now) {
                         self.present_notice();
                     } else if !self.shelf.shots.showing() {

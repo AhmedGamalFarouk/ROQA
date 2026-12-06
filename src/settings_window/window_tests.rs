@@ -193,83 +193,43 @@ fn preview_stale_matching_and_undo_states_have_only_their_real_actions() {
 }
 
 #[test]
-fn guide_replay_steps_skip_and_draft_changes_are_independent() {
-    let mut window = sample(600, 472);
-    window.start_guide().unwrap();
-    assert_eq!(window.take_extra(), Some(ExtraAction::GuideSeen));
-    window.extra_click(GUIDE_NEXT).unwrap();
-    window.start_guide().unwrap();
+fn replay_the_hello_asks_the_host_and_says_when_it_plays() {
+    let mut window = sample(900, 700);
+    window.extra_click(GUIDE_SHOW).unwrap();
+    assert_eq!(window.take_extra(), Some(ExtraAction::Hello));
     assert_eq!(
-        window.extras.guide,
-        Some(1),
-        "a running guide keeps its step"
+        text(window.status, 64),
+        "The hello plays when Settings closes."
     );
-    let next = Settings {
-        open_click: true,
-        ..window.current.clone()
-    };
-    window.set_current(&next).unwrap();
-    assert!(
-        text(
-            window
-                .items
-                .iter()
-                .find(|i| i.id == GUIDE_TEXT)
-                .unwrap()
-                .label,
-            256
-        )
-        .contains("Click the capsule")
-    );
-    window.extra_click(GUIDE_NEXT).unwrap();
-    window.extra_click(GUIDE_NEXT).unwrap();
-    assert_eq!(window.extras.guide, None);
-    window.start_guide().unwrap();
-    assert_eq!(window.extras.guide, Some(0));
-    window.extra_click(GUIDE_SKIP).unwrap();
-    assert!(
-        window.current.open_click,
-        "skipping never reverts preferences"
-    );
-    assert!(visible_style(window.h(GUIDE_SHOW)));
-    assert!(!visible_style(window.h(GUIDE_NEXT)));
+    assert_eq!(page_of(GUIDE_SHOW), pages_of(ROUTES.len() - 1).start);
 }
 
 #[test]
-fn compact_guide_and_preview_actions_stack_inside_the_panel() {
+fn compact_preview_actions_stack_inside_the_panel() {
     let mut window = sample(344, 640);
-    window.start_guide().unwrap();
-    window.extra_click(GUIDE_NEXT).unwrap();
-    for id in [GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT] {
-        let r = rect(window.h(id));
-        let v = rect(window.viewport);
-        assert!(r.left >= v.left && r.right <= v.right, "{id}");
-    }
-    assert!(rect(window.h(GUIDE_NEXT)).top > rect(window.h(GUIDE_BACK)).top);
     let view = BackupView {
         preview: true,
         changed: true,
+        caption: "Changes 1 setting.".into(),
         ..Default::default()
     };
     window.set_backup(view, false).unwrap();
     window.show_page(page_of(BACKUP_CANCEL)).unwrap();
     assert!(rect(window.h(BACKUP_APPLY)).top > rect(window.h(BACKUP_CANCEL)).top);
+    let apply = window.items.iter().find(|i| i.id == BACKUP_APPLY).unwrap();
+    assert!(visible_style(apply.label), "the change line shows");
+    assert!(rect(apply.label).bottom <= rect(window.h(BACKUP_CANCEL)).top);
 }
 
 #[test]
-fn reopening_settings_has_a_new_owner_and_collapses_the_ram_only_guide() {
-    let owner = {
-        let mut window = sample(1400, 900);
-        window.start_guide().unwrap();
-        window.owner_id()
-    };
+fn reopening_settings_has_a_new_owner() {
+    let owner = sample(1400, 900).owner_id();
     let window = sample(1400, 900);
     assert_ne!(
         window.owner_id(),
         owner,
         "a reused native handle cannot receive old picker results"
     );
-    assert_eq!(window.extras.guide, None);
 }
 
 #[test]
@@ -511,7 +471,6 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
         RSOUNDS,
         CLICK_THRU,
         CLICK_KEY,
-        GUIDE_SHOW,
     ]));
     want.push("close".into());
     assert_eq!(

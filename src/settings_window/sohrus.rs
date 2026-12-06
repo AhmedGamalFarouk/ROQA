@@ -1,4 +1,4 @@
-//! Page order, inline backups and the replayable first steps. Host data never lives in a draft Settings clone.
+//! Page order, inline backups and the update and reset rows. Host data never lives in a draft Settings clone.
 use super::*;
 use crate::tabs::{Tab, Visible};
 
@@ -18,12 +18,7 @@ pub(super) const RESET_KEEP: usize = 0x228;
 pub(super) const RESET_YES: usize = 0x229;
 pub(super) const UPD_TEXT: usize = 0x240;
 pub(super) const UPD_BTN: usize = 0x241;
-pub(super) const GUIDE_TEXT: usize = 0x230;
 pub(super) const GUIDE_SHOW: usize = 0x231;
-pub(super) const GUIDE_TRY: usize = 0x232;
-pub(super) const GUIDE_SKIP: usize = 0x233;
-pub(super) const GUIDE_BACK: usize = 0x234;
-pub(super) const GUIDE_NEXT: usize = 0x235;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtraAction {
@@ -35,8 +30,8 @@ pub enum ExtraAction {
     Undo,
     Keep,
     DismissResult,
-    GuideSeen,
-    GuideTry(u8),
+    /// Replay the hello: it plays on the notch once Settings closes.
+    Hello,
     /// The About update row's button: Update, Cancel, Restart or Open release page.
     Update,
 }
@@ -59,8 +54,6 @@ pub(super) struct Extras {
     pub selected: Option<Tab>,
     pub action: Option<ExtraAction>,
     pub backup: BackupView,
-    pub guide: Option<u8>,
-    pub guide_target: Option<&'static str>,
     /// The Reset row asks before it resets: Keep and Reset replace its button.
     pub reset: bool,
     /// The About update row: its words and its button (empty hides each).
@@ -83,10 +76,6 @@ impl Extras {
             BACKUP_APPLY => b.preview && b.changed && !b.stale,
             BACKUP_REFRESH => b.preview && b.stale,
             BACKUP_UNDO | BACKUP_KEEP => b.undo,
-            GUIDE_SHOW => self.guide.is_none(),
-            GUIDE_TEXT | GUIDE_SKIP | GUIDE_NEXT => self.guide.is_some(),
-            GUIDE_BACK => self.guide.is_some_and(|n| n > 0),
-            GUIDE_TRY => self.guide.is_some(),
             UPD_TEXT => !self.update.0.is_empty() && self.update.1.is_empty(),
             UPD_BTN => !self.update.1.is_empty(),
             RESET => !self.reset,
@@ -118,7 +107,6 @@ impl SettingsWindow {
         }
         self.show(settings);
         self.refresh_page_order()?;
-        self.refresh_guide()?;
         if restyle {
             self.relayout()
         } else {
@@ -239,32 +227,6 @@ impl SettingsWindow {
         self.layout()?;
         self.focus_extra(if on { RESET_KEEP } else { RESET })
     }
-    pub fn start_guide(&mut self) -> Result<()> {
-        if self.extras.guide.is_none() {
-            self.extras.guide = Some(0);
-        }
-        self.extras.action = Some(ExtraAction::GuideSeen);
-        self.refresh_guide()?;
-        self.focus_extra(GUIDE_SKIP)?;
-        self.reveal_extra_top(GUIDE_TEXT)
-    }
-    pub fn set_guide_target(&mut self, target: Option<&'static str>) -> Result<()> {
-        if self.extras.guide_target == target {
-            return Ok(());
-        }
-        self.extras.guide_target = target;
-        self.refresh_guide()
-    }
-    pub fn focus_notch_switch(&mut self, shelf: bool) -> Result<()> {
-        self.focus_extra(if shelf { TAB + 4 } else { NOTCH })
-    }
-    pub fn focus_displays(&mut self) -> Result<()> {
-        self.focus_extra(if self.devices.is_empty() {
-            NOTCH
-        } else {
-            MONITOR
-        })
-    }
     fn focus_extra(&mut self, id: usize) -> Result<()> {
         let page = self
             .items
@@ -289,59 +251,6 @@ impl SettingsWindow {
             self.jump(item.row.get().0 - inset)?;
         }
         Ok(())
-    }
-    pub(super) fn refresh_guide(&mut self) -> Result<()> {
-        if let Some(n) = self.extras.guide {
-            let (a, b) = match n {
-                0 => ("Choose where ROQA appears.", "Use Displays above."),
-                1 => (
-                    if self.current.open_click {
-                        "Click the capsule at the top."
-                    } else {
-                        "Rest your pointer on the top capsule."
-                    },
-                    "Use the top edge when it's hidden.",
-                ),
-                _ => (
-                    "Drag a file onto the notch.",
-                    "Its reference waits on your Shelf.",
-                ),
-            };
-            let note = if n > 0 && !self.current.notch {
-                "Turn on your notch in General."
-            } else if n == 2 && !self.current.tabs[Tab::Shelf.index()] {
-                "Shelf is off. You can enable it."
-            } else if n > 0 && self.extras.guide_target.is_some() {
-                "No notch is available here."
-            } else {
-                ""
-            };
-            self.note(
-                GUIDE_TEXT,
-                &format!(
-                    "{a}\n{b}{}{}",
-                    if note.is_empty() { "" } else { "\n" },
-                    note
-                ),
-            )?;
-            set_text(self.h(GUIDE_NEXT), if n == 2 { "Done" } else { "Next" })?;
-            let action = if n == 0 {
-                "Go to Displays"
-            } else if !self.current.notch {
-                "General settings"
-            } else if n == 2 && !self.current.tabs[Tab::Shelf.index()] {
-                "Notch settings"
-            } else if self.extras.guide_target.is_some() {
-                "General settings"
-            } else if n == 2 {
-                "Open Shelf"
-            } else {
-                "Show notch"
-            };
-            set_text(self.h(GUIDE_TRY), action)?;
-        }
-        self.refresh_extra_visibility();
-        self.layout()
     }
     pub(super) fn refresh_page_order(&mut self) -> Result<()> {
         let visible = Visible::ordered(self.current.tabs, self.current.page_order);
@@ -425,35 +334,10 @@ impl SettingsWindow {
                     }
                 }
             }
-            GUIDE_SHOW => self.start_guide()?,
-            GUIDE_SKIP => {
-                self.extras.guide = None;
-                self.refresh_guide()?;
-                self.focus_extra(GUIDE_SHOW)?;
+            GUIDE_SHOW => {
+                self.extras.action = Some(ExtraAction::Hello);
+                self.say("The hello plays when Settings closes.")?;
             }
-            GUIDE_BACK | GUIDE_NEXT => {
-                if let Some(n) = self.extras.guide {
-                    self.extras.guide = if id == GUIDE_NEXT && n == 2 {
-                        None
-                    } else {
-                        Some(if id == GUIDE_BACK {
-                            n.saturating_sub(1)
-                        } else {
-                            n + 1
-                        })
-                    };
-                    self.refresh_guide()?;
-                    self.focus_extra(if self.extras.guide.is_none() {
-                        GUIDE_SHOW
-                    } else if id == GUIDE_BACK && self.extras.guide == Some(0) {
-                        GUIDE_SKIP
-                    } else {
-                        id
-                    })?;
-                }
-            }
-            GUIDE_TRY if self.extras.guide == Some(0) => self.focus_displays()?,
-            GUIDE_TRY => self.extras.action = self.extras.guide.map(ExtraAction::GuideTry),
             UPD_BTN => self.extras.action = Some(ExtraAction::Update),
             BACKUP_EXPORT | BACKUP_IMPORT | BACKUP_CANCEL | BACKUP_APPLY | BACKUP_REFRESH
             | BACKUP_UNDO | BACKUP_KEEP => {

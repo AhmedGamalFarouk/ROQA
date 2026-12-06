@@ -8,7 +8,6 @@ use super::*;
 pub(super) struct Geometry {
     pub labels: Vec<(RECT, &'static str)>,
     pub inner_labels: Vec<(RECT, &'static str)>,
-    pub guide_count: Option<(RECT, u8)>,
     pub cards: Vec<RECT>,
     pub fields: Vec<RECT>,
     pub displays: Vec<displays::Face>,
@@ -146,12 +145,7 @@ impl SettingsWindow {
                 }
                 if matches!(
                     item.id,
-                    GUIDE_BACK
-                        | GUIDE_NEXT
-                        | BACKUP_KEEP
-                        | BACKUP_APPLY
-                        | BACKUP_REFRESH
-                        | RESET_YES
+                    BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH | RESET_YES
                 ) {
                     continue; // These share the preceding navigation/action row.
                 }
@@ -187,38 +181,22 @@ impl SettingsWindow {
                     }
                     y += r.bottom + px(10);
                 }
-                if matches!(item.id, GUIDE_SKIP | BACKUP_CANCEL | BACKUP_UNDO) {
+                if matches!(item.id, BACKUP_CANCEL | BACKUP_UNDO) {
                     let ids: &[usize] = match item.id {
-                        GUIDE_SKIP => &[GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT],
                         BACKUP_CANCEL => &[BACKUP_CANCEL, BACKUP_REFRESH, BACKUP_APPLY],
                         _ => &[BACKUP_UNDO, BACKUP_KEEP],
                     };
                     y += self.place_actions(ids, y, width, scale, dc)?;
                     continue;
                 }
-                if item.id == GUIDE_TEXT
-                    || (item.id == BACKUP_TEXT
-                        && (self.extras.backup.preview || self.extras.backup.undo))
+                if item.id == BACKUP_TEXT && (self.extras.backup.preview || self.extras.backup.undo)
                 {
-                    let title = if item.id == GUIDE_TEXT {
-                        match self.extras.guide {
-                            Some(0) => "Choose your displays",
-                            Some(1) => "Open your notch",
-                            _ => "Try your Shelf",
-                        }
-                    } else if self.extras.backup.preview {
+                    let title = if self.extras.backup.preview {
                         "Review backup"
                     } else {
                         "Backup imported"
                     };
-                    let stacked = item.id == GUIDE_TEXT && width < px(360);
-                    let title_width = width
-                        - px(32)
-                        - if item.id == GUIDE_TEXT && !stacked {
-                            px(102)
-                        } else {
-                            0
-                        };
+                    let title_width = width - px(32);
                     let heading_height = heading_height(dc, title, title_width, scale).max(px(22));
                     let heading = RECT {
                         left: px(16),
@@ -227,27 +205,7 @@ impl SettingsWindow {
                         bottom: y + px(8) + heading_height,
                     };
                     geometry.inner_labels.push((heading, title));
-                    if item.id == GUIDE_TEXT {
-                        let count_top = if stacked {
-                            heading.bottom + px(6)
-                        } else {
-                            heading.top + px(3)
-                        };
-                        geometry.guide_count = Some((
-                            RECT {
-                                left: if stacked {
-                                    heading.left
-                                } else {
-                                    width - px(110)
-                                },
-                                top: count_top,
-                                right: width - px(16),
-                                bottom: count_top + px(16),
-                            },
-                            self.extras.guide.unwrap_or(0) + 1,
-                        ));
-                    }
-                    y += heading_height + px(if stacked { 34 } else { 10 });
+                    y += heading_height + px(10);
                 }
                 let (height, field) = self.row(item, scale, (px(16), width - px(16)), y, dc)?;
                 item.row.set((y, y + height));
@@ -300,11 +258,7 @@ impl SettingsWindow {
                 } else {
                     0
                 };
-            let left = if stacked || (ids[0] == GUIDE_SKIP && i == 0) {
-                a
-            } else {
-                x
-            };
+            let left = if stacked { a } else { x };
             // SAFETY: owned live pushbutton, no activation or z-order change.
             unsafe {
                 SetWindowPos(
