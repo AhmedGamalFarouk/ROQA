@@ -382,6 +382,15 @@ impl Desktop {
     }
     /// A press on an app row's icon.
     pub(super) fn mute_row(&mut self, row: usize) {
+        // The Command Center's volume disc.
+        if self
+            .levels
+            .as_ref()
+            .is_some_and(|levels| levels.button == Button::Quick)
+        {
+            self.audio.toggle_mute();
+            return self.refresh_quick_menu();
+        }
         if let Some(app) = self
             .levels
             .as_mut()

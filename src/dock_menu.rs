@@ -16,6 +16,8 @@ use crate::{
     window_model::{Identity, WindowKey},
 };
 mod card;
+mod command;
+pub use command::REFUSED;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::{
@@ -149,7 +151,6 @@ pub enum WidgetAction {
 /// What a quick settings row does when pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
-    Mute,
     Airplane,
     Hotspot,
     WifiPage,
@@ -158,6 +159,9 @@ pub enum Quick {
     BluetoothSettings,
     Connect(usize),
     Back,
+    /// A network page's row that does nothing when pressed (a Bluetooth device, the connected network); true
+    /// for a Wi-Fi network.
+    Row(bool),
     WiFi,
     Bluetooth,
     Power,
@@ -593,7 +597,7 @@ fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
         && (matches!(items.last(), Some(Item::Refresh(_)))
             || matches!(items.first(), Some(Item::Moon(..))));
     while fit > 48 && (card || whole) && {
-        let ((width, height), _, _) = popup_layout(fit, items.len(), items);
+        let ((width, height), _) = popup_layout(fit, items.len(), items);
         width > work.width
             || height > work.height
             || (whole && visible_rows(fit, work, items) < items.len())
@@ -607,55 +611,41 @@ fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
     if card::is_card(items) {
         return items.len(); // a card never scrolls
     }
+    if command::is(items) {
+        let page = command::page(items);
+        let room = work.height - dock::px(48, dpi);
+        return (1..=items.len())
+            .rev()
+            .find(|&rows| command::height(dpi, &items[..rows], page) <= room)
+            .unwrap_or(1);
+    }
     items
         .len()
         .min(((work.height - dock::px(48, dpi)) / dock::px(ROW_H, dpi)).max(1) as usize)
 }
 
-fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds, usize) {
+fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds) {
     if card::is_card(items) {
         let (size, panel, _) = card::layout(dpi, items);
-        return (size, panel, 0);
+        return (size, panel);
     }
     let (mut size, mut panel) = list_layout(dpi, visible);
-    let quick = matches!(
-        items.first(),
-        Some(Item::QuickTile(..) | Item::Quick(Quick::Back))
-    );
-    let grid = if visible == items.len() {
-        items
-            .iter()
-            .take_while(|item| matches!(item, Item::QuickTile(..)))
-            .count()
-    } else {
-        0
-    };
-    if quick {
-        let width = dock::px(308, dpi);
+    if command::is(items) {
+        let width = dock::px(command::WIDTH, dpi);
+        let height = command::height(dpi, &items[..visible], command::page(items));
         size.0 += width - panel.width;
-        panel.width = width;
+        size.1 += height - panel.height;
+        (panel.width, panel.height) = (width, height);
+        return (size, panel);
     }
-    let extra = hero(items, dpi) + grid.div_ceil(2) as i32 * dock::px(52, dpi)
-        - grid as i32 * dock::px(ROW_H, dpi);
+    let extra = hero(items, dpi);
     size.1 += extra;
     panel.height += extra;
-    (size, panel, grid)
+    (size, panel)
 }
 
-fn popup_row(dpi: u32, panel: Bounds, index: usize, grid: usize, hero: i32) -> Bounds {
-    if index < grid {
-        let gap = dock::px(4, dpi);
-        let inset = gap * 2;
-        let width = (panel.width - 2 * inset - gap) / 2;
-        return Bounds {
-            x: panel.x + inset + (index % 2) as i32 * (width + gap),
-            y: panel.y + dock::px(6, dpi) + (index / 2) as i32 * dock::px(52, dpi),
-            width,
-            height: dock::px(48, dpi),
-        };
-    }
-    let mut row = row_rect(dpi, panel, index - grid);
-    row.y += grid.div_ceil(2) as i32 * dock::px(52, dpi);
+fn popup_row(dpi: u32, panel: Bounds, index: usize, hero: i32) -> Bounds {
+    let mut row = row_rect(dpi, panel, index);
     if index == 0 {
         row.height += hero;
     } else {
@@ -677,7 +667,7 @@ impl Menu {
         let room = room(spec.work, spec.dock_bounds, spec.below);
         let dpi = fit_dpi(spec.dpi, room, &spec.items);
         let visible_rows = visible_rows(dpi, room, &spec.items);
-        let (mut size, _, _) = popup_layout(dpi, visible_rows, &spec.items);
+        let (mut size, _) = popup_layout(dpi, visible_rows, &spec.items);
         if hover && spec.items == [Item::Label] && !spec.app.is_empty() {
             size.0 = crate::graphics::dock_label_width(&spec.app, dpi)? + dock::px(6, dpi);
         }
@@ -786,7 +776,7 @@ impl Menu {
         let room = room(self.work, dock, below);
         self.dpi = fit_dpi(self.native_dpi, room, &self.items);
         self.visible_rows = visible_rows(self.dpi, room, &self.items);
-        let (size, _, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
+        let (size, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
         let bounds = match below {
             Some(bottom) => place_below(x, bottom, self.work, size),
             None => place(x, dock, self.work, size),
@@ -967,15 +957,25 @@ impl Menu {
         self.relist(items, titles, Vec::new())
     }
 
+    /// The Command Center's rows on `panel`, from the first one shown.
+    fn flow(&self, panel: Bounds) -> Option<Vec<Bounds>> {
+        command::is(&self.items).then(|| {
+            let shown = &self.items[self.offset..self.offset + self.visible_rows];
+            command::rects(self.dpi, panel, shown, command::page(&self.items))
+        })
+    }
+
     pub fn paint(&mut self) -> Result<()> {
         let now = Instant::now();
         if self.drawn == Some(self.selected) && !self.running(now) {
             return Ok(());
         }
-        let (_, mut panel, grid) = popup_layout(self.dpi, self.visible_rows, &self.items);
+        let (_, mut panel) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
         let hero = hero(&self.items, self.dpi);
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
+        let flow = self.flow(panel);
+        let command = flow.is_some();
         let rows: Vec<ListRow> = self
             .items
             .iter()
@@ -995,8 +995,10 @@ impl Menu {
                 card: cards.is_some().then_some(self.items[index]),
                 quick: match self.items[index] {
                     Item::QuickTile(action, on, details) => Some((action, on, details)),
+                    Item::Quick(action) if command => Some((action, false, false)),
                     _ => None,
                 },
+                command,
                 calendar: match self.items[index] {
                     Item::CalendarWeek(today, ..) => Some(today),
                     _ => None,
@@ -1029,14 +1031,16 @@ impl Menu {
                             .map(|(_, date)| date)
                     })
                     .flatten(),
-                rect: match &cards {
-                    Some(rects) => rects[index],
-                    None => popup_row(self.dpi, panel, index - self.offset, grid, hero),
+                rect: match (&cards, &flow) {
+                    (Some(rects), _) => rects[index],
+                    (_, Some(rects)) => rects[index - self.offset],
+                    _ => popup_row(self.dpi, panel, index - self.offset, hero),
                 },
             })
             .collect();
         self.canvas.paint_list(&ListScene {
             card: cards.is_some(),
+            command,
             reveal: self.reveal.value(now),
             dpi: self.dpi,
             panel,
@@ -1077,18 +1081,20 @@ impl Menu {
         if self.ended {
             return Event::Consumed; // only a picture while it eases out
         }
-        let (_, mut panel, grid) = popup_layout(self.dpi, self.visible_rows, &self.items);
+        let (_, mut panel) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
         let extra = hero(&self.items, self.dpi);
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
+        let flow = self.flow(panel);
+        let rect_of = |index: usize| match (&cards, &flow) {
+            (Some(rects), _) | (_, Some(rects)) => rects[index],
+            _ => popup_row(self.dpi, panel, index, extra),
+        };
         let at = |message: &MSG| {
             let (x, y) = point(message.lParam);
             (0..self.visible_rows)
                 .find(|&index| {
-                    let row = match &cards {
-                        Some(rects) => rects[index],
-                        None => popup_row(self.dpi, panel, index, grid, extra),
-                    };
+                    let row = rect_of(index);
                     (row.x..row.x + row.width).contains(&x)
                         && (row.y..row.y + row.height).contains(&y)
                 })
@@ -1096,11 +1102,8 @@ impl Menu {
         };
         let is_level =
             |row: Option<usize>| row.is_some_and(|row| matches!(self.items[row], Item::Level(..)));
-        let level = |menu: &mut Self, row: usize, x: i32| {
-            let pct = mix_percent(
-                x,
-                popup_row(menu.dpi, panel, row - menu.offset, grid, extra),
-            );
+        let level = |menu: &mut Self, row: usize, x: i32, rect: Bounds| {
+            let pct = mix_percent(x, rect);
             menu.items[row] = Item::Level(pct, false);
             menu.drawn = None;
             Event::Level(row, pct)
@@ -1108,7 +1111,8 @@ impl Menu {
         match message.message {
             WM_MOUSEMOVE if self.grab.is_some() => {
                 if let Some(row) = self.grab.filter(|_| message.wParam.0 & 1 != 0) {
-                    return level(self, row, point(message.lParam).0);
+                    let rect = rect_of(row - self.offset);
+                    return level(self, row, point(message.lParam).0, rect);
                 }
                 self.grab = None;
                 // SAFETY: releases this thread's own capture; harmless if it is already gone.
@@ -1116,16 +1120,22 @@ impl Menu {
             }
             WM_LBUTTONDOWN if is_level(at(message)) => {
                 let row = at(message).unwrap_or_default();
-                // An app's icon mutes it; the rest of the row is its slider.
-                if self.icons.get(row).is_some_and(Option::is_some)
-                    && point(message.lParam).0 < dock::px(crate::edge::MIX_ICON, self.dpi)
+                let rect = rect_of(row - self.offset);
+                let x = point(message.lParam).0;
+                // An app's icon mutes it, and so does the Command Center's volume disc; the rest of the row is
+                // its slider.
+                if (self.icons.get(row).is_some_and(Option::is_some)
+                    && x < dock::px(crate::edge::MIX_ICON, self.dpi))
+                    || (flow.is_some()
+                        && row_label(&self.items, &self.titles, row) == "Volume"
+                        && x < rect.x + dock::px(36, self.dpi))
                 {
                     return Event::Mute(row);
                 }
                 self.grab = Some(row);
                 // SAFETY: captures the pointer for this thread's own live window.
                 unsafe { SetCapture(self.window.0) };
-                return level(self, row, point(message.lParam).0);
+                return level(self, row, x, rect);
             }
             WM_LBUTTONUP if self.grab.take().is_some() => {
                 // SAFETY: releases this thread's own capture.
@@ -1146,6 +1156,7 @@ impl Menu {
             WM_MOUSEMOVE => {
                 self.selected = at(message).filter(|&row| {
                     !card::inert(self.items[row])
+                        && !command::inert(self.items[row])
                         && !matches!(
                             self.items[row],
                             Item::Label
@@ -1195,7 +1206,10 @@ impl Menu {
                         return Event::Consumed; // released on a recovery action it was not pressed on
                     }
                     if let Item::QuickTile(action, _, details) = self.items[row] {
-                        let rect = popup_row(self.dpi, panel, row - self.offset, grid, extra);
+                        if command::inert(self.items[row]) {
+                            return Event::Consumed;
+                        }
+                        let rect = rect_of(row - self.offset);
                         let action = if details
                             && point(message.lParam).0
                                 >= rect.x + rect.width - dock::px(32, self.dpi)
@@ -1673,7 +1687,7 @@ mod tests {
                 for work in works {
                     let fit = fit_dpi(dpi, work, &items);
                     let rows = visible_rows(fit, work, &items);
-                    let ((width, height), _, _) = popup_layout(fit, rows, &items);
+                    let ((width, height), _) = popup_layout(fit, rows, &items);
                     assert!(
                         width <= work.width && height <= work.height && rows == items.len(),
                         "{:?} at {dpi} in {}x{}",
@@ -1710,7 +1724,7 @@ mod tests {
                 let above = room(work, dock, None);
                 assert_eq!(above.height, dock_top);
                 let fit = fit_dpi(dpi, above, &items);
-                let (size, _, _) = popup_layout(fit, items.len(), &items);
+                let (size, _) = popup_layout(fit, items.len(), &items);
                 assert!(size.1 <= dock_top, "{dpi} dpi, dock at {dock_top}");
                 let bounds = place(640, dock, work, size);
                 assert!(bounds.y >= work.y && bounds.y + bounds.height <= dock_top);
@@ -1957,23 +1971,25 @@ mod tests {
     }
 
     #[test]
-    fn command_tiles_share_the_grid_without_overlapping_the_footer() {
+    fn command_rows_fit_the_panel_without_overlapping() {
         let items = [
             Item::QuickTile(Quick::WiFi, true, true),
             Item::QuickTile(Quick::Bluetooth, false, false),
             Item::QuickTile(Quick::Airplane, false, false),
+            Item::Level(40, false),
             Item::Quick(Quick::Sleep),
         ];
         for dpi in [96, 144, 192] {
-            let (_, panel, grid) = popup_layout(dpi, items.len(), &items);
-            assert_eq!(grid, 3);
-            let [left, right, next, footer] =
-                std::array::from_fn(|index| popup_row(dpi, panel, index, grid, 0));
+            let (_, panel) = popup_layout(dpi, items.len(), &items);
+            let [left, right, next, level, last] = command::rects(dpi, panel, &items, false)
+                .try_into()
+                .expect("one rectangle per row");
             assert!(left.x + left.width < right.x);
             assert_eq!(left.y, right.y);
             assert!(left.y + left.height < next.y);
-            assert!(next.y + next.height <= footer.y);
-            assert!(footer.y + footer.height <= panel.y + panel.height);
+            assert!(next.y + next.height < level.y);
+            assert!(level.y + level.height < last.y);
+            assert!(last.y + last.height <= panel.y + panel.height);
         }
     }
 

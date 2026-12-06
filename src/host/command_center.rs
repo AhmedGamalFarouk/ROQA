@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dock_menu::Quick,
+    dock_menu::{Quick, REFUSED},
     quick::networks::{self, Page},
 };
 
@@ -13,52 +13,43 @@ pub(super) struct Center {
     refused: bool,
 }
 
-/// One network page: Back, heading, a note, the rows (saved networks connect), then the settings link.
+/// One network page: its header, a note, the rows (saved networks connect), then the settings link.
 fn page_rows(page: Page, found: Option<&[networks::Row]>, refused: bool) -> Vec<(Item, String)> {
     let wifi = page == Page::WiFi;
-    let mut rows = vec![
-        (Item::Quick(Quick::Back), "Back".into()),
-        (
-            Item::Label,
-            if wifi {
-                "Saved networks in range"
-            } else {
-                "Paired devices"
-            }
-            .into(),
-        ),
-    ];
+    let note = |text: &str| (Item::Label, text.to_owned());
+    let mut rows = vec![(
+        Item::Quick(Quick::Back),
+        if wifi {
+            "Wi-Fi	Saved networks in range"
+        } else {
+            "Bluetooth	Paired devices"
+        }
+        .into(),
+    )];
     if refused {
-        rows.push((Item::Label, "Couldn't connect.".into()));
+        rows.push(note(REFUSED));
     }
     match found {
-        None => rows.push((
-            Item::Label,
-            if wifi {
+        None => {
+            rows.extend([note(""), note(""), note("")]);
+            rows.push(note(if wifi {
                 "Reading networks"
             } else {
                 "Reading devices"
-            }
-            .into(),
-        )),
-        Some([]) => rows.push((
-            Item::Label,
-            if wifi {
-                "No saved networks nearby"
-            } else {
-                "No paired devices reported"
-            }
-            .into(),
-        )),
+            }));
+        }
+        Some([]) => rows.push(note(if wifi {
+            "No saved networks nearby"
+        } else {
+            "No paired devices reported"
+        })),
         Some(found) => rows.extend(found.iter().enumerate().map(|(index, row)| {
-            if row.can_connect() {
-                (
-                    Item::Quick(Quick::Connect(index)),
-                    format!("{}  ·  {}", row.name, row.detail),
-                )
+            let item = if row.can_connect() {
+                Item::QuickTile(Quick::Connect(index), false, false)
             } else {
-                (Item::Pair, format!("{}\t{}", row.name, row.detail))
-            }
+                Item::QuickTile(Quick::Row(wifi), row.connected, false)
+            };
+            (item, format!("{}	{}", row.name, row.detail))
         })),
     }
     rows.push(if wifi {
@@ -161,10 +152,6 @@ impl Desktop {
         );
         if let Some(level) = self.audio.level() {
             rows.push((Item::Level(level.percent, level.muted), "Volume".into()));
-            rows.push((
-                Item::Quick(Quick::Mute),
-                if level.muted { "Unmute" } else { "Mute" }.into(),
-            ));
         } else {
             rows.push((Item::Label, "No sound device".into()));
         }
@@ -184,7 +171,7 @@ impl Desktop {
                 })
                 .map_or_else(
                     || mode.label().to_owned(),
-                    |battery| format!("{} · {battery}", mode.label()),
+                    |battery| format!("{}	{battery}", mode.label()),
                 );
             rows.push((Item::Quick(Quick::Power), title));
         }
@@ -238,7 +225,7 @@ impl Desktop {
             desktop.run_dock_action(dock::Action::Launch(target.into()));
         };
         match action {
-            Quick::Mute => self.audio.toggle_mute(),
+            Quick::Row(_) => return,
             Quick::WiFi | Quick::Bluetooth | Quick::Airplane => {
                 let kind = match action {
                     Quick::WiFi => quick::Kind::WiFi,
@@ -338,18 +325,34 @@ mod tests {
     #[test]
     fn network_page_reads_connects_and_reports_a_refusal() {
         let reading = page_rows(Page::WiFi, None, false);
-        assert_eq!(reading[2], (Item::Label, "Reading networks".into()));
         assert_eq!(
-            page_rows(Page::Bluetooth, None, false)[2].1,
+            reading[0],
+            (
+                Item::Quick(Quick::Back),
+                "Wi-Fi	Saved networks in range".into()
+            )
+        );
+        assert_eq!(reading[4], (Item::Label, "Reading networks".into()));
+        assert_eq!(
+            page_rows(Page::Bluetooth, None, false)[4].1,
             "Reading devices"
         );
         let found = [row("Home", false), row("Cafe", true)];
         let rows = page_rows(Page::WiFi, Some(&found), true);
-        assert_eq!(rows[2], (Item::Label, "Couldn't connect.".into()));
-        assert_eq!(rows[3], (Item::Pair, "Home\tConnected".into()));
+        assert_eq!(rows[1], (Item::Label, REFUSED.into()));
         assert_eq!(
-            rows[4],
-            (Item::Quick(Quick::Connect(1)), "Cafe  ·  Saved".into())
+            rows[2],
+            (
+                Item::QuickTile(Quick::Row(true), true, false),
+                "Home	Connected".into()
+            )
+        );
+        assert_eq!(
+            rows[3],
+            (
+                Item::QuickTile(Quick::Connect(1), false, false),
+                "Cafe	Saved".into()
+            )
         );
         assert_eq!(
             rows.last(),

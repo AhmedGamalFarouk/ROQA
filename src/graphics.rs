@@ -359,6 +359,8 @@ pub type WeekRow = (crate::dock_menu::Item, String);
 pub struct ListScene<'a> {
     /// A widget card (`graphics::card`): a taller radius and a gentler open.
     pub card: bool,
+    /// The Command Center: a 32 radius, its rows drawn by `dock_art::command_row`.
+    pub command: bool,
     pub reveal: f32,
     pub dpi: u32,
     pub panel: Bounds,
@@ -580,7 +582,13 @@ impl Canvas {
             self.panel(
                 context,
                 panel,
-                (scene.panel.height as f32 / 2.0).min(if scene.card { 40.0 } else { 24.0 } * scale),
+                (scene.panel.height as f32 / 2.0).min(
+                    match (scene.card, scene.command) {
+                        (true, _) => 40.0,
+                        (_, true) => 32.0,
+                        _ => 24.0,
+                    } * scale,
+                ),
             )?;
             let font = Font {
                 family: TEXT_FONT,
@@ -622,12 +630,11 @@ impl Canvas {
                     qr::card(context, cell, row.name, scale, &p)?;
                     continue;
                 }
-                if let Some((action, on, details)) = row.quick {
-                    dock_art::quick_tile(
+                if row.command {
+                    dock_art::command_row(
                         context,
                         cell,
-                        row.name,
-                        (action, on, details),
+                        row,
                         scene.hover == Some(index),
                         scale,
                         &p,

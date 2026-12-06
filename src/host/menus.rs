@@ -1374,7 +1374,7 @@ mod tests {
             message,
             ..Default::default()
         };
-        let quick = toggled_by(&[Item::Quick(Quick::Mute)]);
+        let quick = toggled_by(&[Item::Quick(Quick::Lock)]);
         let at = |button| Some(Hit::Button(button));
         let left = press(dock, WM_LBUTTONDOWN);
         assert_eq!(

@@ -51,6 +51,8 @@ pub struct ListRow<'a> {
     pub value: Option<&'a str>,
     /// A widget card's block (the item itself): `name` holds its text, and `graphics::card` draws it.
     pub card: Option<crate::dock_menu::Item>,
+    /// A Command Center row (`graphics::dock_art::command_row`): `quick` or `level` tell which, else a note.
+    pub command: bool,
     pub rect: Bounds,
 }
 
