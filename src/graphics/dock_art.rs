@@ -141,7 +141,11 @@ pub(super) fn calendar_week(
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
         ..*font
     };
-    for (column, day) in text.split('\t').enumerate() {
+    let mut days: Vec<&str> = text.split('\t').collect();
+    if days.len() == 8 {
+        days.remove(0); // the week number: only the card shows it
+    }
+    for (column, day) in days.into_iter().enumerate() {
         let left = cell.left + width * column as f32;
         let color = if today == Some(column as u8) {
             TextPaint::from(with_alpha(palette.accent_text_ink(), 1.0))

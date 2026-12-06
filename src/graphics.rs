@@ -595,7 +595,7 @@ impl Canvas {
                 if let Some(item) = row.card {
                     let digits = !row.name.chars().any(char::is_alphabetic);
                     if let Some((slide, dir, old)) = scene.weeks
-                        && matches!(item, crate::dock_menu::Item::CalendarWeek(_))
+                        && matches!(item, crate::dock_menu::Item::CalendarWeek(..))
                         && digits
                         && let Some((old_item, old_text)) = old.get(index)
                     {

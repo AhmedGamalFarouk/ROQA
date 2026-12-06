@@ -339,6 +339,7 @@ impl Desktop {
             return; // a tile that is leaving opens nothing
         }
         self.pages.month = None;
+        self.pages.day = None;
         if button == Button::System {
             self.pages.system = Default::default();
             self.pages.system_opened = Some(Instant::now());
@@ -436,23 +437,36 @@ impl Desktop {
             }
             Button::Prayer => rows = super::weather_feed::prayer_card(&self.pages.prayer),
             Button::Calendar => {
-                let today = prayer_os::local_now().ymd;
+                let local = prayer_os::local_now();
+                let today = local.ymd;
                 let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
                 let sunday = self.settings.widgets.week_sunday;
+                let numbers = self.settings.widgets.week_numbers;
+                let selection = self.pages.day;
                 rows.push((
-                    Item::Month((i32::from(year), u32::from(month)) != (today.0, today.1)),
+                    Item::Month(
+                        (i32::from(year), u32::from(month)) != (today.0, today.1)
+                            || selection.is_some(),
+                    ),
                     format!("{} {year}", widgets::MONTHS[usize::from(month - 1)]),
                 ));
                 rows.push((
-                    Item::CalendarWeek(None),
-                    if sunday {
-                        "Su\tMo\tTu\tWe\tTh\tFr\tSa"
-                    } else {
-                        "Mo\tTu\tWe\tTh\tFr\tSa\tSu"
-                    }
-                    .to_owned(),
+                    Item::CalendarWeek(None, 0, 0),
+                    format!(
+                        "{}{}",
+                        if numbers { "\t" } else { "" },
+                        if sunday {
+                            "Su\tMo\tTu\tWe\tTh\tFr\tSa"
+                        } else {
+                            "Mo\tTu\tWe\tTh\tFr\tSa\tSu"
+                        }
+                    ),
                 ));
-                for week in widgets::month_grid(year, month, sunday).chunks_exact(7) {
+                let grid = widgets::month_grid(year, month, sunday);
+                let lead = grid.iter().position(|&(_, inside)| inside).unwrap_or(0) as i64;
+                let first = prayer_tab::day_number((year.into(), month.into(), 1)) - lead;
+                for (index, week) in grid.chunks_exact(7).enumerate() {
+                    let start = first + 7 * index as i64;
                     let current = if (i32::from(year), u32::from(month)) == (today.0, today.1) {
                         week.iter()
                             .position(|&(day, inside)| inside && u32::from(day) == today.2)
@@ -460,18 +474,32 @@ impl Desktop {
                     } else {
                         None
                     };
-                    rows.push((
-                        Item::CalendarWeek(current),
-                        week.iter()
-                            .map(|(day, inside)| {
-                                if *inside {
-                                    day.to_string()
-                                } else {
-                                    String::new()
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\t"),
+                    let (ends, band) = week_masks(selection, start, week);
+                    let mut text = week
+                        .iter()
+                        .map(|(day, inside)| {
+                            if *inside {
+                                day.to_string()
+                            } else {
+                                String::new()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\t");
+                    if numbers {
+                        // The row's Thursday: column 3 from Monday, 4 from Sunday.
+                        let thursday = start + if sunday { 4 } else { 3 };
+                        text.insert_str(0, &format!("{}\t", widgets::iso_week(thursday)));
+                    }
+                    rows.push((Item::CalendarWeek(current, ends, band), text));
+                }
+                if let Some(selection) = selection {
+                    rows.extend(day_rows(
+                        selection,
+                        (prayer_tab::day_number(today), today.0),
+                        self.pages.reminders.waiting(),
+                        local.offset_min,
+                        &|secs| prayer_os::time_label(secs),
                     ));
                 }
             }
@@ -611,8 +639,34 @@ impl Desktop {
                 self.sync_water();
                 Button::Water
             }
+            Day(date) => {
+                let today = prayer_os::local_now().ymd;
+                let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
+                let clicked = prayer_tab::day_number((year.into(), month.into(), u32::from(date)));
+                self.pages.day = pick_day(self.pages.day, clicked);
+                Button::Calendar
+            }
+            RemindDay => {
+                let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+                let Some((day, None)) = self.pages.day else {
+                    return;
+                };
+                let Ok(days) = u64::try_from(day - today) else {
+                    return; // a past day offers no button
+                };
+                self.remind_box.take();
+                match self
+                    .dialog_work_area()
+                    .and_then(|work| RemindBox::create(work, days))
+                {
+                    Ok(window) => self.remind_box = Some(window),
+                    Err(error) => eprintln!("Reminder box: {error}"),
+                }
+                return;
+            }
             MonthToday => {
                 self.pages.month = None;
+                self.pages.day = None;
                 if let Some(popup) = &mut self.hover_popup {
                     popup.cancel_weeks();
                 }
@@ -651,6 +705,105 @@ impl Desktop {
         };
         self.refresh_widget_popup(button);
     }
+}
+
+/// The Calendar's click rules: a first click picks a day, the same day again clears it, another day makes a
+/// range (earlier day first), and a click on a range starts over on that day.
+fn pick_day(selection: Option<(i64, Option<i64>)>, clicked: i64) -> Option<(i64, Option<i64>)> {
+    match selection {
+        Some((day, None)) if day == clicked => None,
+        Some((day, None)) => Some((day.min(clicked), Some(day.max(clicked)))),
+        _ => Some((clicked, None)),
+    }
+}
+
+/// A Calendar week row's rings and band (bit n for day column n) for `selection`; `start` is the day number of
+/// the row's first cell. Only this month's cells get bits; the band covers a range's days, both ends included.
+fn week_masks(selection: Option<(i64, Option<i64>)>, start: i64, week: &[(u16, bool)]) -> (u8, u8) {
+    let Some((low, high)) = selection else {
+        return (0, 0);
+    };
+    let mut marks = (0, 0);
+    for (column, _) in week.iter().enumerate().filter(|(_, cell)| cell.1) {
+        let day = start + column as i64;
+        if day == low || Some(day) == high {
+            marks.0 |= 1 << column;
+        }
+        if high.is_some_and(|high| (low..=high).contains(&day)) {
+            marks.1 |= 1 << column;
+        }
+    }
+    marks
+}
+
+/// The Calendar's lines under the grid for `selection`: how far the day is, or the days a range spans, and for a
+/// day from today on its waiting reminders and the Remind me button. `today` is its day number and year;
+/// `offset_min` the UTC offset that puts a reminder on its local day; `clock` writes a time of day.
+fn day_rows(
+    selection: (i64, Option<i64>),
+    (today, year): (i64, i32),
+    waiting: &[(u64, String)],
+    offset_min: i32,
+    clock: &dyn Fn(i32) -> String,
+) -> Vec<(Item, String)> {
+    let (day, end) = selection;
+    if let Some(end) = end {
+        let between = end - day;
+        return vec![(
+            Item::Head,
+            format!(
+                "{} to {}\t{between} day{} between",
+                widgets::date_label(day, false, year),
+                widgets::date_label(end, false, year),
+                if between == 1 { "" } else { "s" }
+            ),
+        )];
+    }
+    let ahead = day - today;
+    let caption = match ahead {
+        0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        -1 => "Yesterday".to_owned(),
+        ahead if ahead > 0 => format!("In {ahead} days"),
+        ago => format!("{} days ago", -ago),
+    };
+    let mut rows = vec![(
+        Item::Head,
+        format!("{}\t{caption}", widgets::date_label(day, true, year)),
+    )];
+    if ahead < 0 {
+        return rows;
+    }
+    // shortcut: uses today's UTC offset, so a DST change before that day can move a reminder near midnight
+    // by an hour; upgrade only if it is seen.
+    let local = |expiry: u64| expiry as i64 + 60 * i64::from(offset_min);
+    let on_day: Vec<_> = waiting
+        .iter()
+        .filter(|(expiry, _)| local(*expiry).div_euclid(86_400) == day)
+        .take(remind::MAX)
+        .collect();
+    rows.extend(on_day.iter().map(|(expiry, label)| {
+        (
+            Item::Pair,
+            format!(
+                "{}\t{}",
+                remind::shown(label),
+                clock(local(*expiry).rem_euclid(86_400) as i32)
+            ),
+        )
+    }));
+    if on_day.is_empty() {
+        rows.push((Item::Note, "No reminders yet".to_owned()));
+    }
+    if waiting.len() >= remind::MAX {
+        rows.push((Item::Note, "Reminders are full".to_owned()));
+    } else {
+        rows.push((
+            Item::Widget(dock_menu::WidgetAction::RemindDay),
+            "Remind me".to_owned(),
+        ));
+    }
+    rows
 }
 
 /// The Prayer tile turns Lamp, and the Prayer page's eyes turn to the adhan, this close to the next prayer.
@@ -782,6 +935,122 @@ fn timer_rows(view: &timer::View) -> [(Item, String); 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prayer_tab::day_number;
+
+    #[test]
+    fn calendar_clicks_pick_a_day_clear_it_or_make_a_range() {
+        assert_eq!(pick_day(None, 10), Some((10, None)));
+        assert_eq!(
+            pick_day(Some((10, None)), 10),
+            None,
+            "the same day clears it"
+        );
+        assert_eq!(pick_day(Some((10, None)), 16), Some((10, Some(16))));
+        assert_eq!(
+            pick_day(Some((16, None)), 10),
+            Some((10, Some(16))),
+            "either order"
+        );
+        assert_eq!(
+            pick_day(Some((10, Some(16))), 12),
+            Some((12, None)),
+            "a third click restarts"
+        );
+    }
+
+    #[test]
+    fn a_range_marks_only_this_months_cells_across_weeks() {
+        // December 2026 from Monday: the first row is 30 Nov (blank) then 1 to 6 Dec.
+        let grid = widgets::month_grid(2026, 12, false);
+        let first = day_number((2026, 12, 1)) - 1;
+        let range = Some((day_number((2026, 11, 28)), Some(day_number((2026, 12, 3)))));
+        // 30 Nov is blank: no bits; 1 to 3 Dec are banded and 3 Dec is ringed (28 Nov is in another month).
+        assert_eq!(week_masks(range, first, &grid[..7]), (0b1000, 0b1110));
+        let range = Some((day_number((2026, 12, 3)), Some(day_number((2026, 12, 9)))));
+        assert_eq!(week_masks(range, first, &grid[..7]), (0b1000, 0b111_1000));
+        assert_eq!(week_masks(range, first + 7, &grid[7..14]), (0b100, 0b111));
+        // 31 Dec to 2 Jan: the row's January cells are blank.
+        let range = Some((day_number((2026, 12, 31)), Some(day_number((2027, 1, 2)))));
+        assert_eq!(
+            week_masks(range, first + 28, &grid[28..35]),
+            (0b1000, 0b1000)
+        );
+        // Today alone: a ring, no band.
+        let today = Some((day_number((2026, 12, 6)), None));
+        assert_eq!(week_masks(today, first, &grid[..7]), (0b100_0000, 0));
+        assert_eq!(week_masks(None, first, &grid[..7]), (0, 0));
+    }
+
+    #[test]
+    fn the_summary_line_says_how_far_or_how_long() {
+        let today = day_number((2026, 12, 6));
+        let head = |selection| {
+            day_rows(selection, (today, 2026), &[], 0, &|_| String::new())[0]
+                .1
+                .clone()
+        };
+        assert_eq!(head((today, None)), "Sun 6 Dec\tToday");
+        assert_eq!(head((today + 1, None)), "Mon 7 Dec\tTomorrow");
+        assert_eq!(head((today - 1, None)), "Sat 5 Dec\tYesterday");
+        assert_eq!(head((today + 12, None)), "Fri 18 Dec\tIn 12 days");
+        assert_eq!(head((today - 8, None)), "Sat 28 Nov\t8 days ago");
+        assert_eq!(
+            head((today - 3, Some(today + 10))),
+            "3 Dec to 16 Dec\t13 days between"
+        );
+        assert_eq!(
+            head((today, Some(today + 1))),
+            "6 Dec to 7 Dec\t1 day between"
+        );
+        // A past day and a range say only that; a day ahead lists its reminders and the button.
+        assert_eq!(
+            day_rows((today - 1, None), (today, 2026), &[], 0, &|_| String::new()).len(),
+            1
+        );
+        assert_eq!(
+            day_rows((today, Some(today + 2)), (today, 2026), &[], 0, &|_| {
+                String::new()
+            })
+            .len(),
+            1
+        );
+        let empty: Vec<Item> = day_rows((today, None), (today, 2026), &[], 0, &|_| String::new())
+            .into_iter()
+            .map(|row| row.0)
+            .collect();
+        assert_eq!(
+            empty,
+            [
+                Item::Head,
+                Item::Note,
+                Item::Widget(dock_menu::WidgetAction::RemindDay)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reminder_sits_on_its_local_day() {
+        let day = day_number((2026, 12, 18));
+        let midnight = (day * 86_400) as u64 - 2 * 3600; // 18 Dec 00:00 at UTC+2, in UTC
+        let waiting = [
+            (midnight - 60, "late".to_owned()),     // 17 Dec 23:59
+            (midnight + 60, "early".to_owned()),    // 18 Dec 00:01
+            (midnight + 86_340, "last".to_owned()), // 18 Dec 23:59
+            (midnight + 86_460, "next".to_owned()), // 19 Dec 00:01
+        ];
+        let clock = |secs: i32| format!("{}:{:02}", secs / 3600, secs / 60 % 60);
+        let rows = day_rows((day, None), (day - 12, 2026), &waiting, 120, &clock);
+        let lines: Vec<&str> = rows.iter().map(|row| row.1.as_str()).collect();
+        assert_eq!(lines[1..3], ["Early\t0:01", "Last\t23:59"]);
+        assert_eq!(
+            rows.last().unwrap().0,
+            Item::Widget(dock_menu::WidgetAction::RemindDay)
+        );
+        let full = vec![(midnight - 60, String::new()); remind::MAX];
+        let rows = day_rows((day, None), (day - 12, 2026), &full, 120, &clock);
+        let notes: Vec<&str> = rows[1..].iter().map(|row| row.1.as_str()).collect();
+        assert_eq!(notes, ["No reminders yet", "Reminders are full"]);
+    }
 
     #[test]
     fn the_prayer_tile_counts_minutes_inside_the_hour_and_names_the_time_beyond_it() {

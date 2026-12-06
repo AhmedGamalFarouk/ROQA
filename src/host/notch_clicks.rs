@@ -641,7 +641,10 @@ impl Desktop {
             && layout::remind_button_at(width, dpi, progress, live, (x, y))
         {
             self.remind_box.take();
-            match self.dialog_work_area().and_then(RemindBox::create) {
+            match self
+                .dialog_work_area()
+                .and_then(|work| RemindBox::create(work, 0))
+            {
                 Ok(window) => self.remind_box = Some(window),
                 Err(error) => eprintln!("Reminder box: {error}"),
             }

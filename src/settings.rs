@@ -448,6 +448,7 @@ impl Settings {
             }
             "netbits" => flag(value).map(|v| self.widgets.net_bits = v).is_some(),
             "weeksun" => flag(value).map(|v| self.widgets.week_sunday = v).is_some(),
+            "weeknum" => flag(value).map(|v| self.widgets.week_numbers = v).is_some(),
             "pilllow" => flag(value).map(|v| self.widgets.pill_low = v).is_some(),
             "lowat" => value
                 .parse()
@@ -529,9 +530,10 @@ impl Settings {
         ));
         let w = &self.widgets;
         out.push_str(&format!(
-            "netbits={}\nweeksun={}\npilllow={}\nlowat={}\n",
+            "netbits={}\nweeksun={}\nweeknum={}\npilllow={}\nlowat={}\n",
             u8::from(w.net_bits),
             u8::from(w.week_sunday),
+            u8::from(w.week_numbers),
             u8::from(w.pill_low),
             w.low_at
         ));
@@ -751,6 +753,23 @@ mod tests {
             }
         }
         assert!(!restored.notice_grace && !restored.text_contrast);
+    }
+
+    #[test]
+    fn week_numbers_default_off_and_round_trip_on() {
+        let mut settings = Settings::default();
+        assert!(!settings.widgets.week_numbers);
+        assert!(settings.set("weeknum", "1"));
+        let mut lines = String::new();
+        settings.write_lines(&mut lines);
+        assert!(lines.contains("weeknum=1\n"));
+        let mut restored = Settings::default();
+        for line in lines.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                restored.set(key, value);
+            }
+        }
+        assert!(restored.widgets.week_numbers);
     }
 
     #[test]
@@ -1299,6 +1318,7 @@ mod tests {
                 disk_drive: Some(b'D'),
                 low_at: 35,
                 week_sunday: true,
+                week_numbers: true,
                 pill_low: false,
             },
             eyes: false,

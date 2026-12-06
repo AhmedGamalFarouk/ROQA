@@ -1259,7 +1259,7 @@ impl Desktop {
             | Item::Moon(..)
             | Item::Qr
             | Item::Pair
-            | Item::CalendarWeek(_)
+            | Item::CalendarWeek(..)
             | Item::Widget(_)
             | Item::Head
             | Item::Note

@@ -422,6 +422,7 @@ pub(super) const PAGES: &[Page] = &[
                     r(NETU, Kind::Combo(160), "Network speed", ""),
                     r(DISKD, Kind::Combo(160), "Disk tile", ""),
                     r(WEEK1, Kind::Combo(160), "Week starts on", ""),
+                    r(WEEKNO, C, "Week numbers", ""),
                     r(LOWAT, Kind::Combo(160), "Low battery at", ""),
                     r(PILLLOW, C, "Low battery bolt in the pill", ""),
                 ],
@@ -824,7 +825,7 @@ mod tests {
                     range(TAB, 5),
                     vec![TAB + 6],
                     vec![PAGE_PICK, PAGE_EARLIER, PAGE_LATER],
-                    vec![NETU, DISKD, WEEK1, LOWAT, PILLLOW],
+                    vec![NETU, DISKD, WEEK1, WEEKNO, LOWAT, PILLLOW],
                 ]),
             ),
             (
@@ -900,8 +901,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 140 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 140);
+        // The map covers all 141 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 141);
     }
 
     #[test]

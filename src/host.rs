@@ -207,6 +207,8 @@ struct Pages {
     pill_low: bool,
     /// The month selected in the Calendar popup, or today's month.
     month: Option<(u16, u16)>,
+    /// The Calendar popup's selected day, or range, as day numbers (`prayer_tab::day_number`).
+    day: Option<(i64, Option<i64>)>,
     /// The System widget's last readings.
     system: crate::widgets::SystemSample,
     system_opened: Option<Instant>,
@@ -257,6 +259,7 @@ impl Pages {
             moon: prayer_tab::moon_day(prayer_os::local_now().ymd, false, &prayer_os::hijri),
             pill_low: settings.widgets.pill_low,
             month: None,
+            day: None,
             system: Default::default(),
             system_opened: None,
             widget_readings: Default::default(),

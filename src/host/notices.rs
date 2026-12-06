@@ -349,12 +349,24 @@ Reminder",
     }
     fn set_reminder(&mut self, delay: u64, label: String) {
         let now = Instant::now();
-        let text = if self.pages.reminders.add(timer::wall_now(), delay, label) {
+        let wall = timer::wall_now();
+        let text = if self.pages.reminders.add(wall, delay, label) {
             self.pages
                 .reminders
                 .write_to(&mut self.store, &mut self.pending, now);
             let (hours, minutes) = (delay / 3600, delay % 3600 / 60);
+            let local = prayer_os::local_now();
             match (hours, minutes) {
+                // A Calendar day ahead: the day, not a count of hours.
+                _ if delay > 86_400 => format!(
+                    "I'll remind you on {}.",
+                    crate::widgets::date_label(
+                        (wall.saturating_add(delay) as i64 + 60 * i64::from(local.offset_min))
+                            .div_euclid(86_400),
+                        true,
+                        local.ymd.0,
+                    )
+                ),
                 (0, minutes) => format!("I'll remind you in {minutes} min."),
                 (hours, 0) => format!("I'll remind you in {hours} h."),
                 (hours, minutes) => format!("I'll remind you in {hours} h {minutes} min."),
@@ -367,6 +379,7 @@ Reminder",
             DEVICE_NOTICE,
             power::Extra::Peek(power::Mark::Clock),
         );
+        self.refresh_widget_popup(Button::Calendar);
     }
     /// A keyboard pill (the language, or Caps Lock's state) on the notice row for a moment; it never replaces a question
     /// or another notice that carries a button.

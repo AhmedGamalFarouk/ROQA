@@ -83,6 +83,22 @@ pub fn parse(text: &str, day_secs: u32) -> Option<(u64, String)> {
     Some((delay, label.chars().take(LABEL).collect()))
 }
 
+/// "9:00 call mum" (or "at 9pm tea") for the day `days` (at least 1) after today: the seconds from now and the
+/// label. `day_secs` is the local time of day in seconds. Only a clock time; "in 20 min" is not on that day.
+pub fn on_day(text: &str, day_secs: u32, days: u64) -> Option<(u64, String)> {
+    let first = text.split_whitespace().next()?;
+    let (ahead, label) = if first.eq_ignore_ascii_case("at") {
+        parse(text, day_secs)?
+    } else {
+        parse(&format!("at {text}"), day_secs)?
+    };
+    // `parse` gives the next such clock time: past today's remaining seconds it is tomorrow's.
+    let tomorrow = ahead >= 86_400 - u64::from(day_secs);
+    (ahead + 86_400 * days)
+        .checked_sub(if tomorrow { 86_400 } else { 0 })
+        .map(|delay| (delay, label))
+}
+
 /// The words a due reminder shows: the label with a capital, or "Reminder" when none was given.
 pub fn shown(label: &str) -> String {
     let mut chars = label.chars();
@@ -210,6 +226,31 @@ mod tests {
                 .len(),
             LABEL
         );
+    }
+
+    #[test]
+    fn a_day_ahead_takes_a_clock_time_on_that_day() {
+        let day = 86_400;
+        // At noon, two days ahead: a later clock, an earlier one, 12-hour, and with "at" typed.
+        assert_eq!(
+            on_day("17:00 tea", NOON, 2),
+            Some((2 * day + 5 * 3600, "tea".into()))
+        );
+        assert_eq!(
+            on_day("9:00 call mum", NOON, 2),
+            Some((2 * day - 3 * 3600, "call mum".into()))
+        );
+        assert_eq!(
+            on_day("9pm walk", NOON, 1),
+            Some((day + 9 * 3600, "walk".into()))
+        );
+        assert_eq!(
+            on_day("at 12:00 lunch", NOON, 1),
+            Some((day, "lunch".into()))
+        );
+        assert_eq!(on_day("in 20 min stretch", NOON, 1), None);
+        assert_eq!(on_day("20m tea", NOON, 1), None);
+        assert_eq!(on_day("", NOON, 1), None);
     }
 
     #[test]

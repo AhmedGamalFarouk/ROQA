@@ -17,6 +17,8 @@ pub struct WidgetPreferences {
     pub low_at: u8,
     /// The week strip starts on Sunday.
     pub week_sunday: bool,
+    /// The Calendar shows ISO week numbers.
+    pub week_numbers: bool,
     /// A bolt in the closed pill while the battery is low.
     pub pill_low: bool,
 }
@@ -28,6 +30,7 @@ impl Default for WidgetPreferences {
             disk_drive: None,
             low_at: 20,
             week_sunday: false,
+            week_numbers: false,
             pill_low: true,
         }
     }
@@ -301,6 +304,51 @@ pub fn month_grid(year: u16, month: u16, sunday_first: bool) -> [(u16, bool); 42
     })
 }
 
+/// The civil date of a day number (`prayer_tab::day_number`, days since 1970-01-01).
+pub fn civil(day: i64) -> crate::prayer::Ymd {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
+    (
+        (yoe + era * 400 + i64::from(m <= 2)) as i32,
+        m as u32,
+        d as u32,
+    )
+}
+
+/// `Sun 6 Dec`, or `6 Dec` without the weekday; the year follows only when it is not `this_year`.
+pub fn date_label(day: i64, weekday: bool, this_year: i32) -> String {
+    let (year, month, date) = civil(day);
+    let mut text = format!("{date} {}", &MONTHS[month as usize - 1][..3]);
+    if weekday {
+        text.insert_str(
+            0,
+            &format!(
+                "{} ",
+                crate::prayer_tab::DAYS[(day + 4).rem_euclid(7) as usize]
+            ),
+        );
+    }
+    if year != this_year {
+        text.push_str(&format!(" {year}"));
+    }
+    text
+}
+
+/// The ISO 8601 week of the week holding `thursday` (a day number on a Thursday): a Thursday is always in its
+/// own ISO year, so the week is how many Thursdays that year has had.
+pub fn iso_week(thursday: i64) -> u8 {
+    let year = civil(thursday).0;
+    ((thursday - crate::prayer_tab::day_number((year, 1, 1))) / 7 + 1) as u8
+}
+
 fn month_days(year: u16, month: u16) -> u16 {
     match month {
         2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
@@ -315,6 +363,37 @@ fn month_days(year: u16, month: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prayer_tab::day_number;
+
+    #[test]
+    fn iso_weeks_count_from_the_rows_thursday() {
+        assert_eq!(iso_week(day_number((2026, 1, 1))), 1); // a Thursday
+        assert_eq!(iso_week(day_number((2026, 12, 31))), 53); // the Thursday of 28 Dec and of 1 Jan 2027
+        assert_eq!(iso_week(day_number((2026, 12, 3))), 49);
+    }
+
+    #[test]
+    fn dates_read_day_then_month_and_name_other_years() {
+        for day in [
+            -1,
+            0,
+            59,
+            789,
+            day_number((2026, 12, 6)),
+            day_number((2000, 2, 29)),
+        ] {
+            assert_eq!(day_number(civil(day)), day);
+        }
+        assert_eq!(
+            date_label(day_number((2026, 12, 6)), true, 2026),
+            "Sun 6 Dec"
+        );
+        assert_eq!(
+            date_label(day_number((2027, 1, 8)), true, 2026),
+            "Fri 8 Jan 2027"
+        );
+        assert_eq!(date_label(day_number((2026, 12, 3)), false, 2026), "3 Dec");
+    }
 
     #[test]
     fn usage_reads_percent_and_gigabytes() {

@@ -58,6 +58,7 @@ const KEYS: &[&str] = &[
     "dockwidgetlimit",
     "netbits",
     "weeksun",
+    "weeknum",
     "pilllow",
     "lowat",
     "diskdrive",
@@ -920,6 +921,10 @@ mod tests {
         assert_eq!(doc.settings["city"], "");
         assert_eq!(doc.settings["psound"], "");
         assert_eq!(doc.settings.len(), KEYS.len());
+    }
+    #[test]
+    fn the_calendar_week_numbers_switch_travels() {
+        assert!(KEYS.contains(&"weeknum"));
     }
     #[test]
     fn strict_envelope_and_values_reject_junk_without_repair() {

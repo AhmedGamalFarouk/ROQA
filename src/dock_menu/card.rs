@@ -47,7 +47,7 @@ fn height(item: Item) -> i32 {
         Item::Pips(..) => 46,
         Item::Ring(..) => 112,
         Item::Sun(_) => 28,
-        Item::Slot(_) | Item::CalendarWeek(_) | Item::Pair => 32,
+        Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair => 32,
         Item::Month(_) => 44,
         Item::Meter(_) => 38,
         Item::Widget(_) | Item::Refresh(_) => BUTTON + GAP,
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_card_scales_with_the_dpi() {
-        let items = [Item::Month(false), Item::CalendarWeek(None)];
+        let items = [Item::Month(false), Item::CalendarWeek(None, 0, 0)];
         let (small, ..) = layout(96, &items);
         let (large, ..) = layout(192, &items);
         assert_eq!(large.0, 2 * small.0);

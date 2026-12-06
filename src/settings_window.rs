@@ -132,6 +132,8 @@ const DISKD: usize = 210;
 const LOWAT: usize = 211;
 const WEEK1: usize = 212;
 const PILLLOW: usize = 213;
+/// The Calendar's week numbers switch.
+const WEEKNO: usize = 208;
 /// The agent-status switch, then one button per `agent_hooks::AGENTS` entry.
 const AGENT_ON: usize = 214;
 const AGENT_BTN: usize = 215;
@@ -565,6 +567,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         DOCK_MAG => &mut s.dock_magnify,
         311..=316 => &mut s.dock_buttons.widgets[id - WIDGET_FIRST],
         PILLLOW => &mut s.widgets.pill_low,
+        WEEKNO => &mut s.widgets.week_numbers,
         AGENT_ON => &mut s.agent_status,
         HOTKEY..=227 => &mut s.hotkeys[id - HOTKEY],
         TAB..=159 if id - TAB < 7 => &mut s.tabs[id - TAB],

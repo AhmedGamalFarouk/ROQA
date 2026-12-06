@@ -35,19 +35,29 @@ pub struct RemindBox {
     /// The work area of the monitor it centres on.
     work: Bounds,
     closed: bool,
+    /// Days after today the reminder is for (the Calendar's Remind me); 0 is the plain box.
+    days: u64,
     /// The reminder just set: seconds from now and its label; the host takes it once.
     made: Option<(u64, String)>,
 }
 
 impl RemindBox {
-    pub fn create(work: Bounds) -> Result<Self> {
+    pub fn create(work: Bounds, days: u64) -> Result<Self> {
+        let (prompt, hint) = if days == 0 {
+            (
+                "Say when, then what",
+                "In 20 min stretch. At 17:30 call mum.",
+            )
+        } else {
+            ("What time, then what", "At 9:00 call mum.")
+        };
         let window = empty_dialog(300, 120, Some(dialog_proc), WINDOW_EX_STYLE(0))?;
         let text =
             |class, title, id, style, extended| control(window, class, title, id, style, extended);
         let none = WINDOW_EX_STYLE(0);
         let mut made = Self {
             window,
-            label: text(w!("Static"), "Say when, then what", 99, 0, none)?,
+            label: text(w!("Static"), prompt, 99, 0, none)?,
             line: text(
                 w!("Edit"),
                 "",
@@ -55,18 +65,13 @@ impl RemindBox {
                 ES_AUTOHSCROLL as u32 | WS_BORDER.0,
                 WS_EX_CLIENTEDGE,
             )?,
-            status: text(
-                w!("Static"),
-                "In 20 min stretch. At 17:30 call mum.",
-                STATUS,
-                0,
-                none,
-            )?,
+            status: text(w!("Static"), hint, STATUS, 0, none)?,
             set: text(w!("Button"), "Set", SET, BS_DEFPUSHBUTTON as u32, none)?,
             close: text(w!("Button"), "Cancel", CLOSE, 0, none)?,
             font: None,
             work,
             closed: false,
+            days,
             made: None,
         };
         made.relayout()?;
@@ -112,13 +117,23 @@ impl RemindBox {
         // SAFETY: our own edit control; Windows writes at most the slice's length.
         let length = unsafe { GetWindowTextW(self.line, &mut text) }.max(0) as usize;
         let line = String::from_utf16_lossy(&text[..length]);
-        match remind::parse(&line, prayer_os::local_now().secs as u32) {
+        let secs = prayer_os::local_now().secs as u32;
+        let made = if self.days == 0 {
+            remind::parse(&line, secs)
+        } else {
+            remind::on_day(&line, secs, self.days)
+        };
+        match made {
             Some(made) => {
                 self.made = Some(made);
                 self.closed = true;
             }
             None => {
-                let hint = wide("Try: in 20 min stretch");
+                let hint = wide(if self.days == 0 {
+                    "Try: in 20 min stretch"
+                } else {
+                    "Try: at 9:00 call mum"
+                });
                 // SAFETY: our own static control; the terminated text is copied by the call.
                 unsafe {
                     let _ = SetWindowTextW(self.status, PCWSTR(hint.as_ptr()));

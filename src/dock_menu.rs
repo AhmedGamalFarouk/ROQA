@@ -66,7 +66,10 @@ pub enum Item {
     /// A read-only two-column row (moon dates, weather hours, Command Center readouts): `Spec::titles` holds
     /// "label\tvalue".
     Pair,
-    CalendarWeek(Option<u8>),
+    /// A Calendar row, the weekday header or a week: today's column, the columns ringed as a picked day (bit n
+    /// for column n) and the columns under a range's band. Columns count day columns only; a leading week number
+    /// rides as an eighth text field (`Spec::titles`).
+    CalendarWeek(Option<u8>, u8, u8),
     Widget(WidgetAction),
     /// A widget card's header: its title and right-hand caption, "title\tcaption" in `Spec::titles`.
     Head,
@@ -129,6 +132,10 @@ pub enum WidgetAction {
     MonthBack,
     MonthNext,
     MonthToday,
+    /// A Calendar day of the month that shows (1 to 31) was clicked.
+    Day(u8),
+    /// The Calendar's Remind me: the reminder box for the picked day.
+    RemindDay,
     WaterAdd,
     WaterRemove,
     /// A card without a place: open Settings on the city field.
@@ -216,7 +223,7 @@ impl Item {
             | Item::Moon(..)
             | Item::Qr
             | Item::Pair
-            | Item::CalendarWeek(_)
+            | Item::CalendarWeek(..)
             | Item::Widget(_)
             | Item::Head
             | Item::Note
@@ -527,6 +534,20 @@ fn month_click(rect: Bounds, x: i32, browsing: bool, dpi: u32) -> Option<WidgetA
     } else {
         browsing.then_some(WidgetAction::MonthToday)
     }
+}
+
+/// The Calendar day under window column `x` of a week row `rect` whose text is `text`: a leading week-number
+/// column (24 DIPs, present when the text has 8 fields) and a blank cell or the weekday header give nothing.
+fn day_click(rect: Bounds, x: i32, text: &str, dpi: u32) -> Option<WidgetAction> {
+    let mut fields: Vec<&str> = text.split('\t').collect();
+    let mut left = rect.x;
+    if fields.len() == 8 {
+        fields.remove(0);
+        left += dock::px(24, dpi);
+    }
+    let width = rect.x + rect.width - left;
+    let column = usize::try_from(x - left).ok()? * 7 / usize::try_from(width.max(1)).ok()?;
+    fields.get(column)?.parse().ok().map(WidgetAction::Day)
 }
 
 fn point(lparam: windows::Win32::Foundation::LPARAM) -> (i32, i32) {
@@ -977,7 +998,7 @@ impl Menu {
                     _ => None,
                 },
                 calendar: match self.items[index] {
-                    Item::CalendarWeek(today) => Some(today),
+                    Item::CalendarWeek(today, ..) => Some(today),
                     _ => None,
                 },
                 current: matches!(self.items[index], Item::Device(_, true)),
@@ -1136,7 +1157,7 @@ impl Menu {
                                 | Item::Moon(..)
                                 | Item::Qr
                                 | Item::Pair
-                                | Item::CalendarWeek(_)
+                                | Item::CalendarWeek(..)
                                 | Item::Month(_)
                         )
                 });
@@ -1200,6 +1221,17 @@ impl Menu {
                             Event::Choose(Item::Widget(action))
                         });
                     }
+                    if let (Item::CalendarWeek(..), Some(rects)) = (self.items[row], &cards) {
+                        return day_click(
+                            rects[row],
+                            point(message.lParam).0,
+                            row_label(&self.items, &self.titles, row),
+                            self.dpi,
+                        )
+                        .map_or(Event::Consumed, |action| {
+                            Event::Choose(Item::Widget(action))
+                        });
+                    }
                     if card::inert(self.items[row])
                         || matches!(
                             self.items[row],
@@ -1211,7 +1243,7 @@ impl Menu {
                                 | Item::Moon(..)
                                 | Item::Qr
                                 | Item::Pair
-                                | Item::CalendarWeek(_)
+                                | Item::CalendarWeek(..)
                                 | Item::Level(..)
                         )
                     {
@@ -1273,8 +1305,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_week_row_click_names_its_day_and_skips_the_week_number() {
+        let rect = Bounds {
+            x: 26,
+            y: 0,
+            width: 252,
+            height: 32,
+        };
+        let week = "\t\t1\t2\t3\t4\t5";
+        assert_eq!(
+            day_click(rect, 26 + 36 * 2 + 5, week, 96),
+            Some(WidgetAction::Day(1))
+        );
+        assert_eq!(
+            day_click(rect, 26 + 36 * 6 + 5, week, 96),
+            Some(WidgetAction::Day(5))
+        );
+        assert_eq!(day_click(rect, 26 + 5, week, 96), None, "a blank cell");
+        assert_eq!(day_click(rect, 30, "Mo\tTu\tWe\tTh\tFr\tSa\tSu", 96), None);
+        // With week numbers the first 24 DIPs are the number; the seven days share 228.
+        let numbered = "49\t30\t1\t2\t3\t4\t5\t6";
+        assert_eq!(day_click(rect, 26 + 10, numbered, 96), None);
+        assert_eq!(
+            day_click(rect, 26 + 24 + 2, numbered, 96),
+            Some(WidgetAction::Day(30))
+        );
+        assert_eq!(
+            day_click(rect, 26 + 251, numbered, 96),
+            Some(WidgetAction::Day(6))
+        );
+        assert_eq!(
+            day_click(rect, 26 + 251, "\tMo\tTu\tWe\tTh\tFr\tSa\tSu", 96),
+            None
+        );
+    }
+
+    #[test]
     fn a_month_change_mid_slide_keeps_the_slide_and_today_ends_it() {
-        let rows = |text: &str| vec![(Item::CalendarWeek(None), text.to_owned())];
+        let rows = |text: &str| vec![(Item::CalendarWeek(None, 0, 0), text.to_owned())];
         let mut slide = WeekSlide::rest();
         let now = Instant::now();
         slide.start(|| rows("1\t2"), 1.0, now);
@@ -1537,7 +1605,7 @@ mod tests {
     #[test]
     fn a_tall_card_shrinks_to_the_work_area_and_a_roomy_one_stays() {
         let mut items = vec![Item::Month(false)];
-        items.extend([Item::CalendarWeek(None); 7]); // the weekday row and six weeks
+        items.extend([Item::CalendarWeek(None, 0, 0); 7]); // the weekday row and six weeks
         let work = |height| Bounds {
             x: 0,
             y: 0,
@@ -1561,7 +1629,15 @@ mod tests {
             Item::Hours,
             Item::Refresh(false),
         ];
-        let calendar = [vec![Item::Month(false)], vec![Item::CalendarWeek(None); 7]].concat();
+        // The tallest Calendar: the bar, the weeks, a picked day with five reminders and its button.
+        let calendar = [
+            vec![Item::Month(false)],
+            vec![Item::CalendarWeek(None, 0, 0); 7],
+            vec![Item::Head],
+            vec![Item::Pair; 5],
+            vec![Item::Widget(WidgetAction::RemindDay)],
+        ]
+        .concat();
         let prayer = [vec![Item::Head, Item::Sun(500)], vec![Item::Slot(1); 5]].concat();
         let water = vec![
             Item::Head,
@@ -1618,7 +1694,11 @@ mod tests {
             width: 1280,
             height: 600,
         };
-        let items = [vec![Item::Month(false)], vec![Item::CalendarWeek(None); 7]].concat();
+        let items = [
+            vec![Item::Month(false)],
+            vec![Item::CalendarWeek(None, 0, 0); 7],
+        ]
+        .concat();
         for dpi in [96, 120, 144, 192] {
             // A dock 64 DIP tall on the bottom edge, and a taller one with room only for half the screen.
             for dock_top in [600 - dock::px(64, dpi), 300] {

@@ -460,7 +460,9 @@ pub(super) fn draw(
                 )?;
             }
         }
-        Item::CalendarWeek(today) => week(context, cell, text, today, 1.0, scale, p)?,
+        Item::CalendarWeek(today, ends, band) => {
+            week(context, cell, text, (today, ends, band), 1.0, scale, p)?
+        }
         Item::Pair => {
             draw_text(
                 context,
@@ -581,9 +583,9 @@ pub(super) fn slide_week(
     scale: f32,
     p: &Palette,
 ) -> Result<()> {
-    let today = |item| match item {
-        Item::CalendarWeek(today) => today,
-        _ => None,
+    let marks = |item| match item {
+        Item::CalendarWeek(today, ends, band) => (today, ends, band),
+        _ => (None, 0, 0),
     };
     let (gone, coming) = week_shifts(slide, dir, scale);
     let moved = |shift: f32| D2D_RECT_F {
@@ -595,12 +597,12 @@ pub(super) fn slide_week(
         context,
         moved(gone),
         old_text,
-        today(old_item),
+        marks(old_item),
         1.0 - slide,
         scale,
         p,
     )?;
-    week(context, moved(coming), text, today(item), slide, scale, p)
+    week(context, moved(coming), text, marks(item), slide, scale, p)
 }
 
 /// How far (pixels) the old and the new week row sit from their place at `slide` (0 to 1): the old one leaves
@@ -613,12 +615,13 @@ fn week_shifts(slide: f32, dir: f32, scale: f32) -> (f32, f32) {
 }
 
 /// The weekday letters over the weeks; a week that starts mid-row has blank cells, never letters. `fade` scales
-/// every ink, the today circle included (a month change cross-fades two rows).
+/// every ink, the today circle included (a month change cross-fades two rows). `marks` is today's column, the
+/// ringed columns and the band's columns (`Item::CalendarWeek`); an eighth leading field is the week number.
 fn week(
     context: &ID2D1DeviceContext,
-    cell: D2D_RECT_F,
+    mut cell: D2D_RECT_F,
     text: &str,
-    today: Option<u8>,
+    (today, ends, band): (Option<u8>, u8, u8),
     fade: f32,
     scale: f32,
     p: &Palette,
@@ -629,8 +632,53 @@ fn week(
     } else {
         (BODY, DWRITE_FONT_WEIGHT(500), 0.9) // off-ladder: day digits sit just under primary
     };
+    let mut days: Vec<&str> = text.split('\t').collect();
+    if days.len() == 8 {
+        let number = days.remove(0);
+        let column = D2D_RECT_F {
+            right: cell.left + 24.0 * scale,
+            ..cell
+        };
+        cell.left = column.right;
+        draw_text(
+            context,
+            number,
+            &font(
+                TEXT_FONT,
+                CAPTION * scale,
+                DWRITE_FONT_WEIGHT(400),
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+            ),
+            column,
+            text_ink(p, SECONDARY, fade, crate::theme::TextSurface::Body, false),
+        )?;
+    }
     let width = (cell.right - cell.left) / 7.0;
-    for (column, day) in text.split('\t').enumerate() {
+    let (mid_y, half) = ((cell.top + cell.bottom) / 2.0, 13.0 * scale);
+    let centre = |column: u32| cell.left + width * (column as f32 + 0.5);
+    // The range's band: one capsule per run of columns; it starts and ends under a ring's circle, else at the
+    // cell's edge (the range carries on in the next or the last row).
+    let mut bits = band;
+    while bits != 0 {
+        let first = bits.trailing_zeros();
+        let last = first + (bits >> first).trailing_ones() - 1;
+        bits &= !(((1u16 << (last + 1)) - 1) as u8);
+        let edge = |column: u32, side: f32| {
+            if ends & (1 << column) != 0 {
+                centre(column) + side * half
+            } else {
+                centre(column) + side * width / 2.0
+            }
+        };
+        let run = D2D_RECT_F {
+            left: edge(first, -1.0),
+            right: edge(last, 1.0),
+            top: mid_y - half,
+            bottom: mid_y + half,
+        };
+        faint(context, p, run, half, HOVER * fade)?;
+    }
+    for (column, day) in days.into_iter().enumerate() {
         let left = cell.left + width * column as f32;
         let day_box = D2D_RECT_F {
             left,
@@ -638,9 +686,40 @@ fn week(
             ..cell
         };
         let mut colour = text_ink(p, alpha, fade, crate::theme::TextSurface::Body, false);
+        if ends & (1 << column) != 0 {
+            // A picked day: a Lamp ring, outside today's fill when it is today.
+            let radius = if today == Some(column as u8) {
+                16.0
+            } else {
+                13.0
+            } * scale;
+            let brush = lamp(p);
+            // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this call.
+            unsafe {
+                let brush = context.CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        a: brush.a * fade,
+                        ..brush
+                    },
+                    None,
+                )?;
+                context.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: centre(column as u32),
+                            Y: mid_y,
+                        },
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    &brush,
+                    1.75 * scale,
+                    None,
+                );
+            }
+        }
         if today == Some(column as u8) {
-            let mid = ((left + left + width) / 2.0, (cell.top + cell.bottom) / 2.0);
-            let half = 13.0 * scale;
+            let mid = ((left + left + width) / 2.0, mid_y);
             let brush = lamp(p);
             fill(
                 context,
