@@ -305,6 +305,7 @@ impl Desktop {
             self.pages
                 .reminders
                 .write_to(&mut self.store, &mut self.pending, now);
+            self.refresh_widget_popup(Button::Calendar);
             if self.settings.reminder_plays() {
                 chime();
             }

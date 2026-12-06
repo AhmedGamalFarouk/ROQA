@@ -35,15 +35,16 @@ pub struct RemindBox {
     /// The work area of the monitor it centres on.
     work: Bounds,
     closed: bool,
-    /// Days after today the reminder is for (the Calendar's Remind me); 0 is the plain box.
-    days: u64,
+    /// The Unix day number the reminder is for (the Calendar's Remind me); none is the plain box. Kept as a day, not
+    /// a count from today, so a box left open past midnight still lands on the day it was opened for.
+    day: Option<i64>,
     /// The reminder just set: seconds from now and its label; the host takes it once.
     made: Option<(u64, String)>,
 }
 
 impl RemindBox {
-    pub fn create(work: Bounds, days: u64) -> Result<Self> {
-        let (prompt, hint) = if days == 0 {
+    pub fn create(work: Bounds, day: Option<i64>) -> Result<Self> {
+        let (prompt, hint) = if day.is_none() {
             (
                 "Say when, then what",
                 "In 20 min stretch. At 17:30 call mum.",
@@ -71,7 +72,7 @@ impl RemindBox {
             font: None,
             work,
             closed: false,
-            days,
+            day,
             made: None,
         };
         made.relayout()?;
@@ -118,10 +119,14 @@ impl RemindBox {
         let length = unsafe { GetWindowTextW(self.line, &mut text) }.max(0) as usize;
         let line = String::from_utf16_lossy(&text[..length]);
         let secs = prayer_os::local_now().secs as u32;
-        let made = if self.days == 0 {
-            remind::parse(&line, secs)
-        } else {
-            remind::on_day(&line, secs, self.days)
+        let made = match self.day {
+            None => remind::parse(&line, secs),
+            Some(day) => {
+                let today = crate::prayer_tab::day_number(prayer_os::local_now().ymd);
+                u64::try_from(day - today)
+                    .ok()
+                    .and_then(|days| remind::on_day(&line, secs, days))
+            }
         };
         match made {
             Some(made) => {
@@ -129,7 +134,7 @@ impl RemindBox {
                 self.closed = true;
             }
             None => {
-                let hint = wide(if self.days == 0 {
+                let hint = wide(if self.day.is_none() {
                     "Try: in 20 min stretch"
                 } else {
                     "Try: at 9:00 call mum"

@@ -633,6 +633,7 @@ impl Desktop {
             self.pages
                 .reminders
                 .write_to(&mut self.store, &mut self.pending, now);
+            self.refresh_widget_popup(Button::Calendar);
             self.request_notches(Repaint::Full, |_| true);
             return true;
         }
@@ -643,7 +644,7 @@ impl Desktop {
             self.remind_box.take();
             match self
                 .dialog_work_area()
-                .and_then(|work| RemindBox::create(work, 0))
+                .and_then(|work| RemindBox::create(work, None))
             {
                 Ok(window) => self.remind_box = Some(window),
                 Err(error) => eprintln!("Reminder box: {error}"),

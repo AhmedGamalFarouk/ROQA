@@ -651,13 +651,13 @@ impl Desktop {
                 let Some((day, None)) = self.pages.day else {
                     return;
                 };
-                let Ok(days) = u64::try_from(day - today) else {
+                if day < today {
                     return; // a past day offers no button
-                };
+                }
                 self.remind_box.take();
                 match self
                     .dialog_work_area()
-                    .and_then(|work| RemindBox::create(work, days))
+                    .and_then(|work| RemindBox::create(work, Some(day)))
                 {
                     Ok(window) => self.remind_box = Some(window),
                     Err(error) => eprintln!("Reminder box: {error}"),
@@ -752,8 +752,8 @@ fn day_rows(
         return vec![(
             Item::Head,
             format!(
-                "{} to {}\t{between} day{} between",
-                widgets::date_label(day, false, year),
+                "{} to {}\t{between} day{}",
+                widgets::date_label(day, false, widgets::civil(end).0),
                 widgets::date_label(end, false, year),
                 if between == 1 { "" } else { "s" }
             ),
@@ -996,12 +996,9 @@ mod tests {
         assert_eq!(head((today - 8, None)), "Sat 28 Nov\t8 days ago");
         assert_eq!(
             head((today - 3, Some(today + 10))),
-            "3 Dec to 16 Dec\t13 days between"
+            "3 Dec to 16 Dec\t13 days"
         );
-        assert_eq!(
-            head((today, Some(today + 1))),
-            "6 Dec to 7 Dec\t1 day between"
-        );
+        assert_eq!(head((today, Some(today + 1))), "6 Dec to 7 Dec\t1 day");
         // A past day and a range say only that; a day ahead lists its reminders and the button.
         assert_eq!(
             day_rows((today - 1, None), (today, 2026), &[], 0, &|_| String::new()).len(),
