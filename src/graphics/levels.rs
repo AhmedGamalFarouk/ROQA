@@ -68,7 +68,7 @@ impl Canvas {
                     if current {
                         let dot = pixel_square(
                             cell.left + 14.0 * scale,
-                            cell.top + 21.0 * scale,
+                            cell.top + 19.0 * scale,
                             6.0 * scale,
                         );
                         capsule(context, dot, p.accent_dim(false, 1.0))?;
@@ -81,7 +81,7 @@ impl Canvas {
                         },
                         ..font
                     };
-                    let text = box_at(32.0, 7.0, 16.0, 34.0);
+                    let text = box_at(32.0, 5.0, 16.0, 34.0);
                     let lines = device_lines(name, |line| {
                         text_width(line, &font).is_ok_and(|width| width <= text.right - text.left)
                     });
@@ -169,7 +169,7 @@ impl Canvas {
                             weight: DWRITE_FONT_WEIGHT_NORMAL,
                             ..font
                         },
-                        box_at(40.0, 40.0, 0.0, 16.0),
+                        box_at(40.0, 36.0, 0.0, 16.0),
                         text_ink(&p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false),
                     )?;
                     continue;
@@ -272,14 +272,14 @@ mod tests {
                 "Speakers (High Definition Audio Device connected through DisplayPort)",
                 "An exceptionally long application name that must never cross into its percentage",
             ] {
-                let layout = text_layout(name, &font, 268.0 * scale, 17.0 * scale).unwrap();
+                let layout = text_layout(name, &font, 236.0 * scale, 17.0 * scale).unwrap();
                 let mut metrics = DWRITE_TEXT_METRICS::default();
                 // SAFETY: layout and the output metrics are valid local objects.
                 unsafe {
                     layout.GetMetrics(&mut metrics).unwrap();
                 }
                 assert_eq!(metrics.lineCount, 1);
-                assert!(metrics.width <= 268.0 * scale);
+                assert!(metrics.width <= 236.0 * scale);
             }
         }
     }

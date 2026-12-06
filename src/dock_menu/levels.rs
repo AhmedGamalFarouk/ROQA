@@ -57,34 +57,34 @@ pub(crate) fn layout(native_dpi: u32, room: Bounds, items: &[Item], offset: usiz
     let mut dpi = native_dpi.max(1);
     let tallest = items
         .iter()
-        .map(|&item| if device(item) { 48 } else { 72 })
+        .map(|&item| if device(item) { 44 } else { 64 })
         .max()
-        .unwrap_or(72);
+        .unwrap_or(64);
     while dpi > 1
         && (dock::px(280, dpi) + 2 * dock::px(8, dpi) > room.width
-            || dock::px(tallest + 32, dpi) + 2 * dock::px(8, dpi) > room.height)
+            || dock::px(tallest + 24, dpi) + 2 * dock::px(8, dpi) > room.height)
     {
         dpi -= 1;
     }
     let px = |dip| dock::px(dip, dpi);
     let margin = px(8);
-    let width = px(360).min(room.width - 2 * margin);
+    let width = px(320).min(room.width - 2 * margin);
     let mut rows = Vec::new();
     // Accumulate DIP edges before scaling so fractional DPI cannot drift between rows.
-    let mut bottom = 16;
+    let mut bottom = 12;
     let mut previous_device = true;
     for &item in &items[offset..] {
         let is_device = device(item);
         let gap = if !previous_device && is_device { 12 } else { 0 };
         let top = bottom + gap;
-        let next = top + if is_device { 48 } else { 72 };
-        if px(next + 16) + 2 * margin > room.height {
+        let next = top + if is_device { 44 } else { 64 };
+        if px(next + 12) + 2 * margin > room.height {
             break;
         }
         rows.push(Bounds {
-            x: margin + px(16),
+            x: margin + px(12),
             y: margin + px(top),
-            width: width - 2 * px(16),
+            width: width - 2 * px(12),
             height: px(next) - px(top),
         });
         bottom = next;
@@ -96,7 +96,7 @@ pub(crate) fn layout(native_dpi: u32, room: Bounds, items: &[Item], offset: usiz
             x: margin,
             y: margin,
             width,
-            height: px(bottom + 16),
+            height: px(bottom + 12),
         },
         rows,
     }
@@ -107,7 +107,7 @@ pub(crate) fn rail(row: Bounds, dpi: u32) -> Bounds {
     let px = |dip| dock::px(dip, dpi);
     Bounds {
         x: row.x + px(40),
-        y: row.y + px(36),
+        y: row.y + px(32),
         width: row.width - px(40),
         height: px(24),
     }
@@ -117,7 +117,7 @@ pub(crate) fn icon(row: Bounds, dpi: u32) -> Bounds {
     let px = |dip| dock::px(dip, dpi);
     Bounds {
         x: row.x,
-        y: row.y + px(32),
+        y: row.y + px(28),
         width: px(32),
         height: px(32),
     }
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn approved_panels_have_the_mock_dimensions_and_row_rhythm() {
         let apps = [Item::Level(68, false); 4];
-        assert_eq!(layout(96, room(1920, 1000), &apps, 0).size(), (376, 336));
+        assert_eq!(layout(96, room(1920, 1000), &apps, 0).size(), (336, 296));
         let monitors = [
             Item::Level(72, false),
             Item::LevelState(true),
@@ -206,7 +206,7 @@ mod tests {
         ];
         assert_eq!(
             layout(96, room(1920, 1000), &monitors, 0).size(),
-            (376, 264)
+            (336, 232)
         );
         let devices = [
             Item::Level(54, false),
@@ -215,7 +215,7 @@ mod tests {
             Item::Device(1, true),
             Item::Device(2, false),
         ];
-        assert_eq!(layout(96, room(1920, 1000), &devices, 0).size(), (376, 348));
+        assert_eq!(layout(96, room(1920, 1000), &devices, 0).size(), (336, 312));
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
             ] {
                 assert_eq!(mix_percent(x, rail), expected, "{dpi} DPI, x={x}");
             }
-            assert_eq!(rail.width, dock::px(288, dpi));
+            assert_eq!(rail.width, dock::px(256, dpi));
         }
     }
 
@@ -364,7 +364,7 @@ mod tests {
             Item::Device(2, false),
         ];
         for dpi in [96, 120, 144, 192] {
-            let room = room(1920, dock::px(264, dpi));
+            let room = room(1920, dock::px(224, dpi));
             let first = layout(dpi, room, &items, 0);
             assert_eq!(first.rows.len(), 3);
             assert_eq!(
@@ -374,8 +374,8 @@ mod tests {
             let offset = scroll(0, first.rows.len(), items.len(), false);
             let next = layout(dpi, room, &items, offset);
             assert_eq!(offset, 3);
-            assert_eq!(next.rows[0].y, dock::px(24, dpi));
-            assert_eq!(next.rows[0].height, dock::px(48, dpi));
+            assert_eq!(next.rows[0].y, dock::px(20, dpi));
+            assert_eq!(next.rows[0].height, dock::px(44, dpi));
             assert_eq!(next.rows.len(), 2);
             assert!(next.size().1 <= room.height);
         }
@@ -419,6 +419,6 @@ mod tests {
             }
         }
         let narrow = layout(96, room(296, 600), &items, 0);
-        assert_eq!(rail(narrow.rows[0], 96).width, 208);
+        assert_eq!(rail(narrow.rows[0], 96).width, 216);
     }
 }
