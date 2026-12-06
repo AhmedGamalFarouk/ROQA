@@ -1,4 +1,4 @@
-//! What Settings shows: ten destinations (the rail), each with one or more short local pages, each page with
+//! What Settings shows: twelve destinations (the rail), each with one or more short local pages, each page with
 //! its groups and rows. Every setting appears once; the monitors are added at runtime after `NOTCH`.
 
 use super::*;
@@ -49,7 +49,7 @@ const fn r(id: usize, kind: Kind, title: &'static str, caption: &'static str) ->
 const C: Kind = Kind::Check;
 
 /// The rail, in its fixed order. The first is where Settings opens.
-pub(super) const ROUTES: [Route; 10] = [
+pub(super) const ROUTES: [Route; 12] = [
     Route {
         name: "General",
         caption: "Where ROQA shows up.",
@@ -71,9 +71,14 @@ pub(super) const ROUTES: [Route; 10] = [
         glyph: Glyph::Notch,
     },
     Route {
-        name: "Timers & water",
-        caption: "Set up timers and reminders.",
+        name: "Timers",
+        caption: "Timers and focus rounds.",
         glyph: Glyph::Timer,
+    },
+    Route {
+        name: "Water",
+        caption: "Drink reminders through your day.",
+        glyph: Glyph::Glass,
     },
     Route {
         name: "Weather",
@@ -86,9 +91,14 @@ pub(super) const ROUTES: [Route; 10] = [
         glyph: Glyph::Prayer,
     },
     Route {
-        name: "Limits & agents",
-        caption: "Manage limits and agent hooks.",
+        name: "Limits",
+        caption: "See your AI usage limits.",
         glyph: Glyph::Limits,
+    },
+    Route {
+        name: "Agents",
+        caption: "Show when coding agents work.",
+        glyph: Glyph::Prompt,
     },
     Route {
         name: "Hotkeys",
@@ -479,8 +489,8 @@ pub(super) const PAGES: &[Page] = &[
         ],
     },
     Page {
-        route: 4,
-        name: "Water",
+        route: 5,
+        name: "",
         cards: &[
             Card {
                 label: "Reminders",
@@ -515,7 +525,7 @@ pub(super) const PAGES: &[Page] = &[
         ],
     },
     Page {
-        route: 5,
+        route: 6,
         name: "",
         cards: &[
             Card {
@@ -543,7 +553,7 @@ pub(super) const PAGES: &[Page] = &[
         ],
     },
     Page {
-        route: 6,
+        route: 7,
         name: "",
         cards: &[
             Card {
@@ -615,8 +625,8 @@ pub(super) const PAGES: &[Page] = &[
         ],
     },
     Page {
-        route: 7,
-        name: "Limits",
+        route: 8,
+        name: "",
         cards: &[
             Card {
                 label: "Dock",
@@ -657,8 +667,8 @@ pub(super) const PAGES: &[Page] = &[
         ],
     },
     Page {
-        route: 7,
-        name: "Agent status",
+        route: 9,
+        name: "",
         cards: &[Card {
             label: "Hooks",
             rows: &[
@@ -691,7 +701,7 @@ pub(super) const PAGES: &[Page] = &[
         }],
     },
     Page {
-        route: 8,
+        route: 10,
         name: "",
         cards: &[Card {
             label: "Shortcuts",
@@ -707,7 +717,7 @@ pub(super) const PAGES: &[Page] = &[
         }],
     },
     Page {
-        route: 9,
+        route: 11,
         name: "",
         cards: &[
             Card {
@@ -854,15 +864,14 @@ mod tests {
                 ]),
             ),
             (
-                "Timers & water",
+                "Timers",
                 cat(&[
                     vec![SOUND, TIMER, START],
                     range(PCFG, 4),
-                    vec![PSTART, PSKIP, WATER],
-                    range(WCFG, 5),
-                    vec![WDRANK],
+                    vec![PSTART, PSKIP],
                 ]),
             ),
+            ("Water", cat(&[vec![WATER], range(WCFG, 5), vec![WDRANK]])),
             ("Weather", vec![DETECT, CITY, UNITS]),
             (
                 "Prayer",
@@ -873,21 +882,12 @@ mod tests {
                 ]),
             ),
             (
-                "Limits & agents",
-                cat(&[
-                    vec![
-                        TAB + 5,
-                        LIMGROUP,
-                        LIMCODEX,
-                        LIMAGY,
-                        LIMSNIP,
-                        LIMCOPY,
-                        AGENT_ON,
-                        ADD_ALL,
-                    ],
-                    range(AGENT_BTN, 7),
-                    vec![ASK_BTN],
-                ]),
+                "Limits",
+                vec![TAB + 5, LIMGROUP, LIMCODEX, LIMAGY, LIMSNIP, LIMCOPY],
+            ),
+            (
+                "Agents",
+                cat(&[vec![AGENT_ON, ADD_ALL], range(AGENT_BTN, 7), vec![ASK_BTN]]),
             ),
             ("Hotkeys", range(HOTKEY, 6)),
             (

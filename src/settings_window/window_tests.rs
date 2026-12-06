@@ -347,7 +347,7 @@ const SCROLL_LAST: u32 = crate::dialog::SCROLL;
 
 #[test]
 fn a_dropdown_prints_only_inside_the_dirty_strip_without_native_erase() {
-    let mut window = sample(720, 584);
+    let mut window = sample(720, 600);
     window
         .show_page(page_of(NETU))
         .expect("the notch page opens");
@@ -554,7 +554,7 @@ fn clearing_search_restores_the_page_scroll_and_status() {
 
 #[test]
 fn search_enter_reveals_the_exact_setting_without_applying_it() {
-    let mut window = sample(720, 584);
+    let mut window = sample(720, 600);
     set_text(window.search.edit, "finish sound").unwrap();
     window.open_search_hit(None).unwrap();
     let finish = PAGES[window.page]
@@ -583,7 +583,7 @@ fn enter_in_empty_results_does_not_close_settings() {
 
 #[test]
 fn a_result_click_cannot_land_on_a_reordered_result() {
-    let mut window = sample(720, 584);
+    let mut window = sample(720, 600);
     set_text(window.search.edit, "finish sound").unwrap();
     window.search_changed().unwrap();
     let clicked = PAINT.with(|paint| {

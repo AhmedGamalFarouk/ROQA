@@ -38,13 +38,13 @@ impl Frame {
     }
 }
 
-/// The frame of a `width` by `height` pixel client at `scale` (DPI times text size). The rail needs 720 by 584
+/// The frame of a `width` by `height` pixel client at `scale` (DPI times text size). The rail needs 720 by 600
 /// DIPs; below that the category picker is the page title and the margins shrink.
 pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
     let dip = |px: i32| (f64::from(px) / scale).round() as i32;
     let px = |v: i32| (f64::from(v) * scale).round() as i32;
     let (dw, dh) = (dip(width), dip(height));
-    let compact = dw < 720 || dh < 584;
+    let compact = dw < 720 || dh < 600;
     let short = dh < 400;
     let margin = match (compact, dw < 400) {
         (false, _) => 24,
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn the_frame_scales_with_the_screen_and_stays_inside_it() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            for (w, h) in [(880, 680), (720, 584), (600, 472), (400, 300), (320, 240)] {
+            for (w, h) in [(880, 680), (720, 600), (600, 472), (400, 300), (320, 240)] {
                 let (cw, ch) = (
                     (f64::from(w) * scale).round() as i32,
                     (f64::from(h) * scale).round() as i32,
@@ -344,9 +344,9 @@ mod tests {
 
     #[test]
     fn the_rail_needs_room_and_compact_replaces_it_with_a_picker() {
-        assert!(!frame(720, 584, 1.0, false).compact);
-        assert!(frame(719, 584, 1.0, false).compact);
-        assert!(frame(720, 583, 1.0, false).compact);
+        assert!(!frame(720, 600, 1.0, false).compact);
+        assert!(frame(719, 600, 1.0, false).compact);
+        assert!(frame(720, 599, 1.0, false).compact);
         let c = frame(600, 472, 1.0, true);
         assert_eq!(c.rail, RECT::default());
         assert_eq!((c.picker.top, c.picker.bottom), (8, 44));

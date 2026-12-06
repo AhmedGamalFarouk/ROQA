@@ -1357,7 +1357,7 @@ Other hooks stay. A copy of the file is kept.",
             }
         }
         if page != self.page
-            && self.route == 9
+            && self.route == ROUTES.len() - 1
             && !self.extras.backup.preview
             && !self.extras.backup.undo
             && self.extras.action.is_none()

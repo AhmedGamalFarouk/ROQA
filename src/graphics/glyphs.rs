@@ -71,6 +71,8 @@ pub enum Glyph {
     Drive,
     /// Settings' Hotkeys page: a keyboard.
     Keys,
+    /// Settings' Agents page: a terminal prompt in a capsule-cornered screen.
+    Prompt,
     /// The month page's arrows: a chevron left and right.
     Back,
     Forward,
@@ -99,7 +101,7 @@ pub enum Glyph {
     Download,
     Check,
 }
-const ALL: [Glyph; 61] = [
+const ALL: [Glyph; 62] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -142,6 +144,7 @@ const ALL: [Glyph; 61] = [
     Glyph::Info,
     Glyph::Drive,
     Glyph::Keys,
+    Glyph::Prompt,
     Glyph::Back,
     Glyph::Forward,
     Glyph::Shuffle,
@@ -333,6 +336,10 @@ impl Glyph {
             }
             Glyph::Keys => {
                 "M6 6.5h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM8 10.2h.01M12 10.2h.01M16 10.2h.01M8.5 14h7"
+            }
+            // The 20-grid spec scaled to 24: screen (2,4)-(18,16) r3, chevron, underscore.
+            Glyph::Prompt => {
+                "M6 4.8h12a3.6 3.6 0 0 1 3.6 3.6v7.2a3.6 3.6 0 0 1 -3.6 3.6h-12a3.6 3.6 0 0 1 -3.6 -3.6v-7.2a3.6 3.6 0 0 1 3.6 -3.6zM7.2 9.6l2.4 2.4 -2.4 2.4M12 14.4h4.8"
             }
             Glyph::Widgets => {
                 "M5.5 4h3.5a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM15 4h3.5A1.5 1.5 0 0 1 20 5.5V9a1.5 1.5 0 0 1-1.5 1.5H15A1.5 1.5 0 0 1 13.5 9V5.5A1.5 1.5 0 0 1 15 4zM15 13.5h3.5a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1-1.5 1.5H15a1.5 1.5 0 0 1-1.5-1.5V15a1.5 1.5 0 0 1 1.5-1.5z"
