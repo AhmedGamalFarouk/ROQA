@@ -4,7 +4,7 @@
 use super::{
     BODY, CAPTION, DWRITE_TEXT_ALIGNMENT_LEADING, Font, ID2D1Bitmap1, ID2D1DeviceContext,
     IconPixels, NotchScene, Palette, Result, TEXT_FONT, cached, draw_text, layout, motion, rgba,
-    rounded, text_width, upload, with_alpha,
+    rounded, text_ink, text_width, upload, with_alpha,
 };
 use crate::{shots, theme::Rgba};
 use std::cell::RefCell;
@@ -235,13 +235,13 @@ pub fn chip(
         &first,
         &big,
         line(6.0, 17.0),
-        with_alpha(p.ink, p.ink_alpha(text_alpha)),
+        text_ink(p, 1.0, text_alpha, crate::theme::TextSurface::Tile, false),
     )?;
     draw_text(
         context,
         second,
         &small,
         line(23.0, 15.0),
-        with_alpha(p.ink, p.ink_alpha(0.6 * text_alpha)),
+        text_ink(p, 0.6, text_alpha, crate::theme::TextSurface::Tile, false),
     )
 }

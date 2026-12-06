@@ -12,7 +12,13 @@ pub(super) fn quick_tile(
     use crate::dock_menu::Quick;
     let (name, state) = text.split_once('\t').unwrap_or((text, ""));
     let middle = (cell.top + cell.bottom) / 2.0;
-    let color = tint(palette.ink_dim(false, if on { 1.0 } else { 0.72 }));
+    let color = text_ink(
+        palette,
+        if on { 1.0 } else { 0.72 },
+        1.0,
+        crate::theme::TextSurface::Quick,
+        false,
+    );
     let glyph = match action {
         Quick::WiFi => Glyph::WiFi,
         Quick::Bluetooth => Glyph::Bluetooth,
@@ -46,7 +52,12 @@ pub(super) fn quick_tile(
             20.0 * scale,
         ),
         glyph,
-        color,
+        tint(palette.icon_ink(
+            if on { 1.0 } else { 0.72 },
+            1.0,
+            crate::theme::TextSurface::Quick,
+            false,
+        )),
     )?;
     let right = cell.right
         - if on || details {
@@ -87,7 +98,7 @@ pub(super) fn quick_tile(
             top: middle,
             bottom: middle + 16.0 * scale,
         },
-        tint(palette.ink_dim(false, 0.70)),
+        text_ink(palette, 0.70, 1.0, crate::theme::TextSurface::Quick, false),
     )?;
     if on {
         let dot = pixel_square(
@@ -111,7 +122,7 @@ pub(super) fn quick_tile(
                 14.0 * scale,
             ),
             Glyph::Forward,
-            color,
+            tint(palette.icon_ink(0.72, 1.0, crate::theme::TextSurface::Quick, false)),
         )?;
     }
     Ok(())
@@ -133,9 +144,9 @@ pub(super) fn calendar_week(
     for (column, day) in text.split('\t').enumerate() {
         let left = cell.left + width * column as f32;
         let color = if today == Some(column as u8) {
-            tint(palette.accent_dim(false, 1.0))
+            TextPaint::from(with_alpha(palette.accent_text_ink(), 1.0))
         } else {
-            tint(palette.ink_dim(false, 0.9))
+            text_ink(palette, 0.9, 1.0, crate::theme::TextSurface::Body, false)
         };
         draw_text(
             context,

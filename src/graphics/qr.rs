@@ -70,5 +70,11 @@ pub(super) fn card(
         right: cell.right - 10.0 * scale,
         bottom: cell.top + 278.0 * scale,
     };
-    draw_text(context, caption, &font, line, tint(p.ink_dim(false, 0.6)))
+    draw_text(
+        context,
+        caption,
+        &font,
+        line,
+        text_ink(p, 0.6, 1.0, crate::theme::TextSurface::Body, false),
+    )
 }

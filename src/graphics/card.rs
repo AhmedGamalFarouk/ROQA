@@ -69,6 +69,20 @@ pub(super) fn draw(
     p: &Palette,
 ) -> Result<()> {
     let ink = |alpha: f32| tint(p.ink_dim(false, alpha));
+    let surface = match item {
+        Item::Widget(_) | Item::Refresh(_) => {
+            if hover {
+                crate::theme::TextSurface::Hover
+            } else {
+                crate::theme::TextSurface::Raised
+            }
+        }
+        Item::Slot(1) | Item::Hours | Item::Month(_) | Item::Pair => {
+            crate::theme::TextSurface::Raised
+        }
+        _ => crate::theme::TextSurface::Body,
+    };
+    let text_color = |alpha| text_ink(p, alpha, 1.0, surface, false);
     let (leading, centre, trailing) = (
         DWRITE_TEXT_ALIGNMENT_LEADING,
         DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -86,14 +100,14 @@ pub(super) fn draw(
                 label,
                 &font(DISPLAY_FONT, TITLE * scale, bold, leading),
                 line,
-                ink(1.0),
+                text_color(1.0),
             )?;
             draw_text(
                 context,
                 value,
                 &font(TEXT_FONT, BODY * scale, normal, trailing),
                 line,
-                ink(SECONDARY),
+                text_color(SECONDARY),
             )?;
         }
         Item::Note | Item::Label => {
@@ -103,7 +117,7 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, BODY * scale, normal, leading),
                 line,
-                ink(SECONDARY),
+                text_color(SECONDARY),
             )?;
         }
         Item::Hero(icon) => {
@@ -127,7 +141,7 @@ pub(super) fn draw(
                 temp,
                 &font(DISPLAY_FONT, 28.0 * scale, bold, leading),
                 temp_box,
-                ink(1.0),
+                text_color(1.0),
             )?;
             let side_box = band(cell, scale, (120.0, 0.0), (4.0, 20.0));
             draw_text(
@@ -135,7 +149,7 @@ pub(super) fn draw(
                 place,
                 &font(TEXT_FONT, LABEL * scale, bold, trailing),
                 side_box,
-                ink(1.0),
+                text_color(1.0),
             )?;
             let sky_box = band(cell, scale, (120.0, 0.0), (24.0, 18.0));
             draw_text(
@@ -143,7 +157,7 @@ pub(super) fn draw(
                 sky,
                 &font(TEXT_FONT, CAPTION * scale, normal, trailing),
                 sky_box,
-                ink(SECONDARY),
+                text_color(SECONDARY),
             )?;
         }
         Item::Hours => {
@@ -170,7 +184,7 @@ pub(super) fn draw(
                     time,
                     &font(TEXT_FONT, CAPTION * scale, medium, centre),
                     at(4.0, 14.0),
-                    ink(SECONDARY),
+                    text_color(SECONDARY),
                 )?;
                 if let Some(icon) = picture.and_then(|n| crate::weather::Icon::ALL.get(n)) {
                     let side = 16.0 * scale;
@@ -190,7 +204,7 @@ pub(super) fn draw(
                     temp,
                     &font(TEXT_FONT, BODY * scale, bold, centre),
                     at(37.0, 16.0),
-                    ink(1.0),
+                    text_color(1.0),
                 )?;
             }
         }
@@ -271,7 +285,7 @@ pub(super) fn draw(
                 text,
                 &font(DISPLAY_FONT, HERO_S * scale, bold, centre),
                 line,
-                ink(dim),
+                text_color(dim),
             )?;
         }
         Item::Sun(thousandths) => {
@@ -348,7 +362,7 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, LABEL * scale, weight, leading),
                 name,
-                ink(alpha),
+                text_color(alpha),
             )?;
             let time = D2D_RECT_F {
                 right: cell.right - 14.0 * scale,
@@ -359,7 +373,7 @@ pub(super) fn draw(
                 value,
                 &font(TEXT_FONT, LABEL * scale, weight, trailing),
                 time,
-                ink(alpha),
+                text_color(alpha),
             )?;
         }
         Item::Month(browsing) => {
@@ -405,7 +419,7 @@ pub(super) fn draw(
                     "Today",
                     &font(TEXT_FONT, CAPTION * scale, bold, centre),
                     today,
-                    ink(1.0),
+                    text_color(1.0),
                 )?;
                 title.right = today.left - 6.0 * scale;
             }
@@ -414,7 +428,7 @@ pub(super) fn draw(
                 label,
                 &font(DISPLAY_FONT, TITLE * scale, bold, centre),
                 title,
-                ink(1.0),
+                text_color(1.0),
             )?;
         }
         Item::Meter(percent) => {
@@ -423,14 +437,14 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, BODY * scale, normal, leading),
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
-                ink(SECONDARY),
+                text_color(SECONDARY),
             )?;
             draw_text(
                 context,
                 value,
                 &font(TEXT_FONT, BODY * scale, medium, trailing),
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
-                ink(if percent.is_some() { 1.0 } else { SECONDARY }),
+                text_color(if percent.is_some() { 1.0 } else { SECONDARY }),
             )?;
             let bar = band(cell, scale, (0.0, 0.0), (24.0, 6.0));
             faint(context, p, bar, 3.0 * scale, SELECTED)?;
@@ -453,14 +467,14 @@ pub(super) fn draw(
                 label,
                 &font(TEXT_FONT, BODY * scale, normal, leading),
                 cell,
-                ink(SECONDARY),
+                text_color(SECONDARY),
             )?;
             draw_text(
                 context,
                 value,
                 &font(TEXT_FONT, BODY * scale, medium, trailing),
                 cell,
-                ink(1.0),
+                text_color(1.0),
             )?;
         }
         Item::Widget(action) => {
@@ -485,7 +499,7 @@ pub(super) fn draw(
                     label,
                     &font(TEXT_FONT, LABEL * scale, bold, centre),
                     cell,
-                    with_alpha(p.ink_on_accent(), 1.0),
+                    text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Primary, false),
                 )?;
             } else {
                 faint(context, p, cell, radius, if hover { HOVER } else { RAISED })?;
@@ -511,7 +525,7 @@ pub(super) fn draw(
                         label,
                         &font(TEXT_FONT, LABEL * scale, bold, centre),
                         cell,
-                        ink(1.0),
+                        text_color(1.0),
                     )?;
                 }
             }
@@ -548,7 +562,7 @@ pub(super) fn draw(
                     left: left + side + gap,
                     ..cell
                 },
-                ink,
+                text_ink(p, if busy { TERTIARY } else { 1.0 }, 1.0, surface, busy),
             )?;
         }
         _ => {}
@@ -623,7 +637,7 @@ fn week(
             right: left + width,
             ..cell
         };
-        let mut colour = tint(p.ink_dim(false, alpha * fade));
+        let mut colour = text_ink(p, alpha, fade, crate::theme::TextSurface::Body, false);
         if today == Some(column as u8) {
             let mid = ((left + left + width) / 2.0, (cell.top + cell.bottom) / 2.0);
             let half = 13.0 * scale;
@@ -641,7 +655,7 @@ fn week(
                     ..brush
                 },
             )?;
-            colour = with_alpha(p.ink_on_accent(), fade);
+            colour = with_alpha(p.ink_on_accent(), fade).into();
         }
         draw_text(
             context,

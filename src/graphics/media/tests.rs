@@ -217,7 +217,14 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
 fn lines<'a>(plan: &'a MediaPlan) -> Vec<(&'a str, D2D_RECT_F, f32, f32)> {
     plan.lines
         .iter()
-        .map(|line| (line.text.as_ref(), line.rect, line.font.size, line.alpha))
+        .map(|line| {
+            (
+                line.text.as_ref(),
+                line.rect,
+                line.font.size,
+                line.alpha * line.strength,
+            )
+        })
         .collect()
 }
 
@@ -448,7 +455,7 @@ fn the_travelling_elapsed_label_never_paints_through_a_visible_artist() {
             let (Some(artist), Some(elapsed)) = (find(artist), find("1:23")) else {
                 continue;
             };
-            if artist.alpha < 0.05 {
+            if artist.alpha * artist.strength < 0.05 {
                 continue;
             }
             // Glyph half heights: 12 DIP artist, 11 DIP label (7 and 6 DIP around each centre).
@@ -464,7 +471,7 @@ fn the_travelling_elapsed_label_never_paints_through_a_visible_artist() {
         assert!(
             open.lines
                 .iter()
-                .any(|l| l.text == artist && l.alpha == SECONDARY)
+                .any(|l| l.text == artist && l.alpha * l.strength == SECONDARY)
         );
     }
 }

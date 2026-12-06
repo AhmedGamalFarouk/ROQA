@@ -74,6 +74,12 @@ pub(super) fn draw(
             Ok(())
         };
         let ink = |alpha| with_alpha(p.ink, p.ink_alpha(alpha));
+        let text_surface = if footer.compact {
+            crate::theme::TextSurface::Body
+        } else {
+            crate::theme::TextSurface::Raised
+        };
+        let copy_ink = |alpha| text_ink(p, alpha, 1.0, text_surface, false);
         if !footer.compact {
             fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
         }
@@ -124,7 +130,7 @@ pub(super) fn draw(
                     copy,
                     scale,
                     footer.compact,
-                    ink(1.0),
+                    copy_ink(1.0),
                 )?;
             } else if subtitle.is_some() || progress.is_some() {
                 let top = plate.top + (plate.bottom - plate.top - 32.0 * scale) / 2.0;
@@ -133,7 +139,7 @@ pub(super) fn draw(
                     bottom: top + 16.0 * scale,
                     ..copy
                 };
-                draw_text(context, title, &font, line(top), ink(1.0))?;
+                draw_text(context, title, &font, line(top), copy_ink(1.0))?;
                 if let Some(percent) = progress {
                     // A quiet track with the accent fill: the one progress fill, in the subtitle's slot.
                     let mid = top + 24.0 * scale;
@@ -164,11 +170,11 @@ pub(super) fn draw(
                         subtitle,
                         &small,
                         line(top + 16.0 * scale),
-                        ink(SECONDARY),
+                        copy_ink(SECONDARY),
                     )?;
                 }
             } else {
-                draw_text(context, title, &font, copy, ink(1.0))?;
+                draw_text(context, title, &font, copy, copy_ink(1.0))?;
             }
         }
         let neutral = !footer.compact
@@ -182,7 +188,11 @@ pub(super) fn draw(
             align: DWRITE_TEXT_ALIGNMENT_CENTER,
             ..font
         };
-        let quiet = (with_alpha(p.ink, SELECTED), ink(1.0), p.ink);
+        let quiet = (
+            with_alpha(p.ink, SELECTED),
+            text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Stacked, false),
+            p.ink,
+        );
         let labels = match scene.extra {
             Extra::Snooze => ("Snooze", "Done"),
             Extra::Water => ("Later", "Drank"),
@@ -203,7 +213,7 @@ pub(super) fn draw(
         } else {
             (
                 with_alpha(p.accent, 1.0),
-                with_alpha(p.ink_on_accent(), 1.0),
+                text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Primary, false),
                 p.ink_on_accent(),
             )
         };
@@ -246,7 +256,7 @@ fn bell_text(
     rect: D2D_RECT_F,
     scale: f32,
     compact: bool,
-    ink: D2D1_COLOR_F,
+    ink: TextPaint,
 ) -> Result<()> {
     font.size = 13.0 * scale;
     let step = if compact { 14.0 } else { 16.0 } * scale;

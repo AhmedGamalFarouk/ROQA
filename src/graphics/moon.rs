@@ -76,7 +76,7 @@ pub(super) fn hero(
             line,
             &font,
             at(top, height),
-            tint(p.ink_dim(false, alpha)),
+            text_ink(p, alpha, 1.0, crate::theme::TextSurface::Body, false),
         )?;
     }
     let divider = D2D_RECT_F {
@@ -114,7 +114,13 @@ pub(super) fn date_row(
         right: cell.right - 8.0 * scale,
         ..cell
     };
-    draw_text(context, label, &font, inner, tint(p.ink_dim(false, 0.86)))?;
+    draw_text(
+        context,
+        label,
+        &font,
+        inner,
+        text_ink(p, 0.86, 1.0, crate::theme::TextSurface::Body, false),
+    )?;
     let trailing = Font {
         align: DWRITE_TEXT_ALIGNMENT_TRAILING,
         ..font
@@ -124,6 +130,6 @@ pub(super) fn date_row(
         date,
         &trailing,
         inner,
-        tint(p.ink_dim(false, 0.55)),
+        text_ink(p, 0.55, 1.0, crate::theme::TextSurface::Body, false),
     )
 }

@@ -1,3 +1,5 @@
+mod text_ink;
+use text_ink::{TextPaint, text_ink};
 mod card;
 mod dock_art;
 mod readings;
@@ -754,7 +756,7 @@ impl Canvas {
                         &label,
                         &trailing,
                         digits,
-                        tint(p.ink_dim(false, STRONG)),
+                        text_ink(&p, STRONG, 1.0, crate::theme::TextSurface::Hover, false),
                     )?;
                 }
                 draw_text(
@@ -762,7 +764,7 @@ impl Canvas {
                     row.name,
                     &font,
                     text,
-                    tint(p.ink_dim(false, STRONG)),
+                    text_ink(&p, STRONG, 1.0, crate::theme::TextSurface::Hover, false),
                 )?;
             }
             Ok(())
@@ -1173,7 +1175,13 @@ fn timer_text(
         &view.pill,
         &font,
         rect,
-        with_alpha(p.ink, p.ink_alpha(STRONG * (1.0 - reveal))),
+        text_ink(
+            p,
+            STRONG,
+            1.0 - reveal,
+            crate::theme::TextSurface::Body,
+            false,
+        ),
     )
 }
 
@@ -1225,7 +1233,7 @@ fn notice_text(
         bottom: top + slot.height as f32,
     };
     let alpha = reveal * scene.fx.notice;
-    let colour = with_alpha(p.ink, p.ink_alpha(STRONG * alpha));
+    let colour = text_ink(p, STRONG, alpha, crate::theme::TextSurface::Body, false);
     let width = rect.right - rect.left;
     let lines = if ask {
         wrapped(text, width, |line| {
@@ -1258,10 +1266,10 @@ fn notice_text(
             bottom: cell_top + button.height as f32,
         };
         let primary = from_right == 0;
-        let (fill, ink) = if primary {
-            (with_alpha(p.accent, p.ink_alpha(alpha)), p.ink_on_accent())
+        let fill = if primary {
+            with_alpha(p.accent, p.ink_alpha(alpha))
         } else {
-            (with_alpha(p.ink, p.ink_alpha(SELECTED * alpha)), p.ink)
+            with_alpha(p.ink, p.ink_alpha(SELECTED * alpha))
         };
         // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
         unsafe {
@@ -1278,7 +1286,11 @@ fn notice_text(
             name,
             &label,
             cell,
-            with_alpha(ink, p.ink_alpha(alpha)),
+            if primary {
+                text_ink(p, 1.0, alpha, crate::theme::TextSurface::Primary, false)
+            } else {
+                text_ink(p, 1.0, alpha, crate::theme::TextSurface::Selected, false)
+            },
         )?;
     }
     Ok(())
@@ -1402,7 +1414,7 @@ fn draw_text(
     text: &str,
     font: &Font,
     rect: D2D_RECT_F,
-    color: D2D1_COLOR_F,
+    color: impl Into<TextPaint>,
 ) -> Result<()> {
     // A text that cannot be laid out is left out of the frame: a bad string or box must never exit ROQA.
     let Ok(layout) = text_layout(text, font, rect.right - rect.left, rect.bottom - rect.top) else {
@@ -1415,11 +1427,16 @@ fn draw_layout(
     context: &ID2D1DeviceContext,
     layout: &IDWriteTextLayout,
     rect: D2D_RECT_F,
-    color: D2D1_COLOR_F,
+    color: impl Into<TextPaint>,
 ) -> Result<()> {
+    let paint = color.into();
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
     unsafe {
-        let brush = context.CreateSolidColorBrush(&color, None)?;
+        if let Some(backing) = paint.backing {
+            let brush = context.CreateSolidColorBrush(&backing, None)?;
+            context.FillRoundedRectangle(&rounded(rect, (rect.bottom - rect.top) / 2.0), &brush);
+        }
+        let brush = context.CreateSolidColorBrush(&paint.color, None)?;
         context.DrawTextLayout(
             Vector2 {
                 X: rect.left,
@@ -1727,17 +1744,23 @@ fn draw_button(
                 &read.old[index],
                 &font,
                 lifted(-travel * slid),
-                tint(p.ink_dim(false, ink * (1.0 - slid))),
+                text_ink(p, ink, 1.0 - slid, crate::theme::TextSurface::Dock, false),
             )?;
             draw_text(
                 context,
                 text,
                 &font,
                 lifted(travel * (1.0 - slid)),
-                tint(p.ink_dim(false, ink * slid)),
+                text_ink(p, ink, slid, crate::theme::TextSurface::Dock, false),
             )?;
         } else {
-            draw_text(context, text, &font, room, tint(p.ink_dim(false, ink)))?;
+            draw_text(
+                context,
+                text,
+                &font,
+                room,
+                text_ink(p, ink, 1.0, crate::theme::TextSurface::Dock, false),
+            )?;
         }
     }
     if let Some(index) = button.widget() {
@@ -1803,7 +1826,7 @@ fn draw_button(
                     top: square.top + (square.bottom - square.top) * 0.26,
                     ..square
                 },
-                with_alpha(p.glyph, ink),
+                text_ink(p, ink, 1.0, crate::theme::TextSurface::Dock, false),
             );
         }
         dock::Button::Water => {

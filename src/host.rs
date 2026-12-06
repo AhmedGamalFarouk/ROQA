@@ -5,6 +5,7 @@ mod levels;
 mod lyrics_feed;
 mod menus;
 mod notch_clicks;
+mod notice_grace;
 mod notices;
 mod preferences;
 mod rail;
@@ -652,6 +653,7 @@ impl Surface {
         })
     }
     fn leave(&mut self) {
+        self.notice_input.grace.consumed = false;
         self.recovery_press = None;
         self.rail_fx.down = None;
         if self.hovered {
@@ -981,6 +983,7 @@ impl Surface {
     /// the hover wait (a pointer passing along the screen edge never pops the panel open); leaving
     /// closes from wherever the motion is. The HWND itself never moves.
     fn set_notch_hover(&mut self, over: bool) {
+        let guarded = self.notice_input.grace.blocks(Instant::now());
         let Role::Notch {
             engaged,
             intent,
@@ -1014,7 +1017,7 @@ impl Surface {
                 return;
             }
             self.motion.retarget(0.0, motion::CLOSE_TIME, motion::CLOSE);
-        } else if motion::click_to_open() {
+        } else if motion::click_to_open() || guarded {
             // Click mode: the pill only swells (and never shrinks an open panel); a click opens it.
             if swells(self.motion.target()) {
                 self.motion
@@ -1715,7 +1718,7 @@ impl Desktop {
             through_fx: Tween::rest(0.0),
             snip: None,
             downloads: settings.download_pill.then(Self::watch_downloads).flatten(),
-            palette: crate::theme::system_palette(settings.theme, effective_accent),
+            palette: settings.palette(effective_accent),
             palette_dirty: false,
             settings_window: None,
             preferences: preferences::Preferences::new(first_run),
@@ -2503,11 +2506,6 @@ impl Desktop {
         let mut settled = false;
         running |= self.refresh_overlays(now)?;
         for surface in &mut self.surfaces {
-            if let Role::Notch { intent, .. } = &mut surface.role
-                && intent.is_some_and(|at| now >= at)
-            {
-                open_notch(intent, &mut surface.motion);
-            }
             if surface.live {
                 match surface.kind() {
                     SurfaceKind::Notch => surface.paint_notch(
@@ -2537,7 +2535,7 @@ impl Desktop {
                     || surface.rail_fx.running(now)
                     || surface.slide.running(now)
                     || match &surface.role {
-                        Role::Notch { intent, slim, .. } => intent.is_some() || slim.running(now),
+                        Role::Notch { slim, .. } => slim.running(now),
                         Role::Dock { slots, .. } => {
                             slots.iter().any(|tween| tween.running(now))
                                 || self.pages.widget_readings.running(now)
@@ -4121,8 +4119,7 @@ impl Desktop {
         // The accent changed (the event only flagged it): rebuild like any palette change.
         let accent = self.text.take_colors_changed();
         if std::mem::take(&mut self.palette_dirty) || accent {
-            let palette =
-                crate::theme::system_palette(self.settings.theme, self.effective_accent());
+            let palette = self.settings.palette(self.effective_accent());
             if palette != self.palette {
                 self.palette = palette;
                 self.menu = None;
@@ -4209,6 +4206,7 @@ impl Desktop {
         let hover_wait = self.refresh_hover_popup();
         self.refresh_limits(); // after the hover popup's close, so an expired popup never starts a waiting Refresh
         self.refresh_menu();
+        let notice_wait = self.refresh_notice_open();
         let close_wait = self.refresh_close();
         self.refresh_tuck(stamp)?;
         let wait = self
@@ -4230,6 +4228,7 @@ impl Desktop {
             .min(self.refresh_water())
             .min(self.refresh_reminders())
             .min(close_wait)
+            .min(notice_wait)
             .min(self.refresh_stats())
             .min(self.refresh_lyrics())
             .min(self.refresh_sysbar())
@@ -4244,6 +4243,7 @@ impl Desktop {
         {
             self.settings_window.take();
         }
+        let wait = wait.min(self.refresh_notice_open());
         let running = self.animate()?;
         let wait = wait.min(self.refresh_footer_hover());
         Ok((wait, running))

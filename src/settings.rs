@@ -110,6 +110,10 @@ pub struct Settings {
     pub open_click: bool,
     /// How long the pointer rests before the notch opens: a row of `motion::open_wait` (1 is today's).
     pub open_wait: u8,
+    /// Keep compact notices dismissible before automatic hover opening.
+    pub notice_grace: bool,
+    /// Correct enabled text against its rendered surface.
+    pub text_contrast: bool,
     /// Closed pill size, one of `NOTCH_SIZES` percent.
     pub notch_size: u16,
     /// Quicker animations.
@@ -196,6 +200,8 @@ impl Default for Settings {
             dock_magnify: true,
             open_click: false,
             open_wait: 1,
+            notice_grace: true,
+            text_contrast: true,
             notch_size: 0,
             anim_fast: false,
             reminder_sounds: true,
@@ -307,7 +313,11 @@ impl Settings {
         self.timer_sound && self.reminder_sounds
     }
 
-    /// Pushes the settings that live outside the host's own state: animation pace, click-to-open, pill size.
+    /// Resolve contrast once before a themed surface is created.
+    pub fn palette(&self, accent: Option<crate::theme::Rgb>) -> crate::theme::Palette {
+        crate::theme::system_palette(self.theme, accent, self.text_contrast)
+    }
+    /// Push the host-independent animation, input and pill settings.
     pub fn apply_globals(&self) {
         crate::motion::configure(self.anim_fast, self.open_click, self.open_wait);
         crate::layout::set_pill_percent(self.notch_size);
@@ -363,6 +373,8 @@ impl Settings {
             "notchauto" => flag(value).map(|v| self.notch_hide = v).is_some(),
             "revealdelay" => value.parse().map(|v| self.reveal_delay = v).is_ok(),
             "hidedelay" => value.parse().map(|v| self.hide_delay = v).is_ok(),
+            "noticegrace" => flag(value).map(|v| self.notice_grace = v).is_some(),
+            "textcontrast" => flag(value).map(|v| self.text_contrast = v).is_some(),
             "openwait" => value.parse().map(|v| self.open_wait = v).is_ok(),
             "dockleft" => flag(value).map(|v| self.dock_left = v).is_some(),
             "dockmag" => flag(value).map(|v| self.dock_magnify = v).is_some(),
@@ -509,6 +521,11 @@ impl Settings {
         out.push_str(&format!(
             "dockwidgets={mask}\ndockwidgetlimit={}\n",
             self.widget_limit
+        ));
+        out.push_str(&format!(
+            "noticegrace={}\ntextcontrast={}\n",
+            u8::from(self.notice_grace),
+            u8::from(self.text_contrast)
         ));
         let w = &self.widgets;
         out.push_str(&format!(
@@ -717,6 +734,24 @@ pub fn parse_timer(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_protection_and_text_contrast_default_on_and_round_trip_off() {
+        let mut settings = Settings::default();
+        assert!(settings.notice_grace && settings.text_contrast);
+        assert!(settings.set("noticegrace", "0"));
+        assert!(settings.set("textcontrast", "0"));
+        assert!(!settings.set("noticegrace", "invalid"));
+        let mut lines = String::new();
+        settings.write_lines(&mut lines);
+        let mut restored = Settings::default();
+        for line in lines.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                restored.set(key, value);
+            }
+        }
+        assert!(!restored.notice_grace && !restored.text_contrast);
+    }
 
     #[test]
     fn dock_widgets_round_trip_and_ignore_retired_slots() {
@@ -1294,6 +1329,8 @@ mod tests {
             dock_magnify: false,
             open_click: true,
             open_wait: 3,
+            notice_grace: false,
+            text_contrast: false,
             notch_size: 130,
             anim_fast: true,
             reminder_sounds: false,

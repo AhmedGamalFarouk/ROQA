@@ -32,6 +32,7 @@ pub const DISABLED: f32 = 0.30;
 pub struct Palette {
     /// The notch body and the dock bar at rest, one flat fill.
     pub body: Rgba,
+    text: Option<TextPalette>,
     /// High contrast only: the system (bar track, grey text) colours; `None` in every theme.
     pub high_contrast: Option<(Rgb, Rgb)>,
     /// The dock bar with the pointer inside.
@@ -148,6 +149,7 @@ impl Theme {
         match self {
             Self::Classic => Palette {
                 high_contrast: None,
+                text: None,
                 body: Rgba(0, 0, 0, 1.0),
                 dock_hover: Rgba(20, 20, 22, 1.0),
                 ink: (255, 255, 255),
@@ -161,6 +163,7 @@ impl Theme {
             },
             Self::Light => Palette {
                 high_contrast: None,
+                text: None,
                 body: Rgba(236, 238, 242, 1.0),
                 dock_hover: Rgba(226, 229, 234, 1.0),
                 ink: (20, 22, 26),
@@ -174,6 +177,7 @@ impl Theme {
             },
             Self::Midnight => Palette {
                 high_contrast: None,
+                text: None,
                 body: Rgba(11, 16, 32, 1.0),
                 dock_hover: Rgba(22, 30, 56, 1.0),
                 ink: (232, 238, 255),
@@ -187,6 +191,7 @@ impl Theme {
             },
             Self::Ember => Palette {
                 high_contrast: None,
+                text: None,
                 body: Rgba(23, 17, 13, 1.0),
                 dock_hover: Rgba(36, 26, 20, 1.0),
                 ink: (246, 235, 221),
@@ -200,6 +205,7 @@ impl Theme {
             },
             Self::Moss => Palette {
                 high_contrast: None,
+                text: None,
                 body: Rgba(14, 23, 18, 1.0),
                 dock_hover: Rgba(24, 38, 30, 1.0),
                 ink: (228, 241, 232),
@@ -213,6 +219,7 @@ impl Theme {
             },
             Self::Frosted => Palette {
                 high_contrast: None,
+                text: None,
                 // Graphite, not navy: the one neutral glass.
                 body: Rgba(19, 21, 25, 0.90),
                 dock_hover: Rgba(19, 21, 25, 0.94),
@@ -227,6 +234,7 @@ impl Theme {
             },
             Self::Liquid => Palette {
                 high_contrast: None,
+                text: None,
                 // A saturated blue, apart from Midnight's navy-black, lit by its sheen and rim.
                 body: Rgba(14, 22, 60, 0.90),
                 dock_hover: Rgba(14, 22, 60, 0.94),
@@ -280,7 +288,7 @@ pub fn windows_accent_color() -> Option<Rgb> {
 }
 
 /// Read only at construction or a system notification; never polls or changes Windows settings.
-pub fn system_palette(theme: Theme, accent: Option<Rgb>) -> Palette {
+pub fn system_palette(theme: Theme, accent: Option<Rgb>, text_contrast: bool) -> Palette {
     use windows::Win32::{
         Graphics::Gdi::{
             COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
@@ -325,6 +333,7 @@ pub fn system_palette(theme: Theme, accent: Option<Rgb>) -> Palette {
         Some(accent) => theme.palette_with(accent),
         None => theme.palette(),
     }
+    .with_text_contrast(text_contrast)
 }
 
 impl Palette {
@@ -344,13 +353,25 @@ impl Palette {
             rim: None,
             sheen: None,
             high_contrast: Some((track, gray)),
+            text: None,
         }
     }
     pub fn ink_on_accent(&self) -> Rgb {
-        self.contrasting_ink(self.accent, self.on_ink)
+        self.text.as_ref().map_or_else(
+            || self.contrasting_ink(self.accent, self.on_ink),
+            |text| text.accent,
+        )
     }
 
+    pub fn accent_text_ink(&self) -> Rgb {
+        self.text
+            .as_ref()
+            .map_or(self.accent, |text| text.accent_text)
+    }
     pub fn rail_selected_ink(&self) -> Rgb {
+        if let Some(text) = self.text.as_ref() {
+            return text.selected;
+        }
         let Rgba(r, g, b, _) = self.body;
         let fill = over(self.accent, self.ink_alpha(ACCENT_WASH), (r, g, b));
         self.contrasting_ink(
@@ -443,6 +464,231 @@ impl Palette {
     }
 }
 
+/// Text-bearing material roles. Translucent roles include both extreme backdrops and baked sheen.
+#[derive(Clone, Copy)]
+pub enum TextSurface {
+    Body,
+    Raised,
+    Hover,
+    Selected,
+    Tile,
+    Dock,
+    AccentWash,
+    Quick,
+    Stacked,
+    Rail,
+    Primary,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TextRole {
+    ink: Rgb,
+    text: f32,
+    icon: f32,
+    icon_color: Rgb,
+    backing: Option<Rgb>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TextPalette {
+    roles: [TextRole; 11],
+    accent: Rgb,
+    selected: Rgb,
+    accent_text: Rgb,
+}
+
+impl Palette {
+    pub fn with_text_contrast(mut self, enabled: bool) -> Self {
+        self.text = None;
+        if !enabled || self.high_contrast.is_some() {
+            return self;
+        }
+        let roles = [
+            TextSurface::Body,
+            TextSurface::Raised,
+            TextSurface::Hover,
+            TextSurface::Selected,
+            TextSurface::Tile,
+            TextSurface::Dock,
+            TextSurface::AccentWash,
+            TextSurface::Quick,
+            TextSurface::Stacked,
+            TextSurface::Rail,
+            TextSurface::Primary,
+        ]
+        .map(|surface| {
+            let fills = self.text_fills(surface);
+            let icon_color = [
+                self.ink,
+                self.on_ink,
+                (20, 22, 26),
+                (255, 255, 255),
+                (0, 0, 0),
+            ]
+            .into_iter()
+            .find(|&ink| fills.iter().all(|&fill| contrast(ink, fill) >= 3.0))
+            .unwrap_or(self.ink);
+            let icon = opacity_for(icon_color, &fills, 3.0);
+            let backing = (!readable_on(self.ink, &fills)
+                && ![(20, 22, 26), (255, 255, 255), (0, 0, 0)]
+                    .into_iter()
+                    .any(|ink| readable_on(ink, &fills)))
+            .then_some((20, 22, 26));
+            let fills = backing.map_or(fills, |fill| [fill; 6]);
+            let ink = readable_ink(
+                if matches!(surface, TextSurface::Primary) {
+                    self.on_ink
+                } else {
+                    self.ink
+                },
+                &fills,
+            );
+            TextRole {
+                ink,
+                text: opacity_for(ink, &fills, 4.5),
+                icon,
+                icon_color,
+                backing,
+            }
+        });
+        let accent = readable_ink(self.on_ink, &[self.accent]);
+        let selected = readable_ink(self.accent, &self.text_fills(TextSurface::Rail));
+        let accent_text = readable_ink(self.accent, &self.text_fills(TextSurface::Body));
+        self.text = Some(TextPalette {
+            roles,
+            accent,
+            selected,
+            accent_text,
+        });
+        self
+    }
+    fn text_fills(&self, surface: TextSurface) -> [Rgb; 6] {
+        let mut fills = [(0, 0, 0); 6];
+        for (index, Rgba(r, g, b, alpha)) in self.fills().into_iter().enumerate() {
+            for (side, backdrop) in [(0, 0, 0), (255, 255, 255)].into_iter().enumerate() {
+                let mut body = over((r, g, b), alpha, backdrop);
+                if let Some(sheen) = self.sheen.filter(|_| side == 1) {
+                    body = over((255, 255, 255), sheen.spec, body);
+                }
+                fills[index * 2 + side] = match surface {
+                    TextSurface::Body => body,
+                    TextSurface::Raised => over(self.ink, self.ink_alpha(RAISED), body),
+                    TextSurface::Hover => over(self.ink, self.ink_alpha(HOVER), body),
+                    TextSurface::Selected => over(self.ink, self.ink_alpha(SELECTED), body),
+                    TextSurface::AccentWash => over(self.accent, ACCENT_WASH, body),
+                    TextSurface::Quick => over(self.ink, self.ink_alpha(0.35), body),
+                    TextSurface::Stacked => over(
+                        self.ink,
+                        self.ink_alpha(SELECTED),
+                        over(self.ink, self.ink_alpha(RAISED), body),
+                    ),
+                    TextSurface::Rail => over(
+                        self.ink,
+                        self.ink_alpha(HOVER),
+                        (self.body.0, self.body.1, self.body.2),
+                    ),
+                    TextSurface::Primary => match index {
+                        0 => self.accent,
+                        1 => over(self.on_ink, HOVER, self.accent),
+                        _ => over(self.accent, 0.92, backdrop),
+                    },
+                    TextSurface::Tile => {
+                        over((self.tile.0, self.tile.1, self.tile.2), self.tile.3, body)
+                    }
+                    TextSurface::Dock => over(
+                        self.accent,
+                        0.18,
+                        over(
+                            (self.dock_hover.0, self.dock_hover.1, self.dock_hover.2),
+                            self.dock_hover.3,
+                            backdrop,
+                        ),
+                    ),
+                };
+            }
+        }
+        fills
+    }
+    pub fn text_backing(&self, surface: TextSurface, disabled: bool) -> Option<Rgb> {
+        self.text
+            .as_ref()
+            .filter(|_| !disabled)
+            .and_then(|text| text.roles[surface as usize].backing)
+    }
+    /// Correct only settled text opacity; preserve disabled roles and multiply animation fades afterwards.
+    pub fn text_ink(
+        &self,
+        alpha: f32,
+        fade: f32,
+        surface: TextSurface,
+        disabled: bool,
+    ) -> (Rgb, f32) {
+        if matches!(surface, TextSurface::Primary) && self.text.is_none() {
+            return (self.ink_on_accent(), self.ink_alpha(alpha) * fade);
+        }
+        if disabled || self.text.is_none() {
+            let (ink, alpha) = self.ink_dim(disabled, alpha);
+            return (ink, alpha * fade);
+        }
+        let Some(text) = self.text.as_ref() else {
+            return (self.ink, alpha * fade);
+        };
+        let role = text.roles[surface as usize];
+        (role.ink, self.ink_alpha(alpha).max(role.text) * fade)
+    }
+    pub fn icon_ink(
+        &self,
+        alpha: f32,
+        fade: f32,
+        surface: TextSurface,
+        disabled: bool,
+    ) -> (Rgb, f32) {
+        if let Some(text) = self.text.as_ref().filter(|_| !disabled) {
+            let role = text.roles[surface as usize];
+            (role.icon_color, self.ink_alpha(alpha).max(role.icon) * fade)
+        } else {
+            let (ink, alpha) = self.ink_dim(disabled, alpha);
+            (ink, alpha * fade)
+        }
+    }
+}
+
+/// Shared with the opaque native Settings surfaces. Authored foregrounds that pass stay byte-for-byte.
+pub fn readable_text(ink: Rgb, alpha: f32, fills: &[Rgb]) -> Rgb {
+    if fills
+        .iter()
+        .all(|&fill| contrast(over(ink, alpha, fill), fill) >= 4.5)
+    {
+        return over(ink, alpha, fills[0]);
+    }
+    let ink = readable_ink(ink, fills);
+    over(ink, alpha.max(opacity_for(ink, fills, 4.5)), fills[0])
+}
+fn readable_on(ink: Rgb, fills: &[Rgb]) -> bool {
+    fills.iter().all(|&fill| contrast(ink, fill) >= 4.5)
+}
+fn readable_ink(preferred: Rgb, fills: &[Rgb]) -> Rgb {
+    [preferred, (20, 22, 26), (255, 255, 255), (0, 0, 0)]
+        .into_iter()
+        .find(|&ink| fills.iter().all(|&fill| contrast(ink, fill) >= 4.5))
+        .unwrap_or(preferred)
+}
+fn opacity_for(ink: Rgb, fills: &[Rgb], target: f32) -> f32 {
+    let passes = |alpha| {
+        fills
+            .iter()
+            .all(|&fill| contrast(over(ink, alpha, fill), fill) >= target)
+    };
+    let (mut low, mut high) = (0u16, 255u16);
+    while low < high {
+        let mid = (low + high) / 2;
+        if passes(f32::from(mid) / 255.0) {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    f32::from(high) / 255.0
+}
+
 /// `accent` a fifth darker, for text and washes on the Light theme's pale body.
 fn deepen((r, g, b): Rgb) -> Rgb {
     let dark = |c: u8| (f32::from(c) * 0.8).round() as u8;
@@ -455,7 +701,7 @@ const ACCENT_CONTRAST: f32 = 3.0;
 fn luminance((r, g, b): Rgb) -> f32 {
     let channel = |c: f32| {
         let c = c / 255.0;
-        if c <= 0.03928 {
+        if c <= 0.04045 {
             c / 12.92
         } else {
             ((c + 0.055) / 1.055).powf(2.4)
@@ -482,6 +728,115 @@ fn contrast(a: Rgb, b: Rgb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_uses_an_opaque_text_capsule_only_when_no_common_neutral_can_read() {
+        let p = Theme::Liquid.palette().with_text_contrast(true);
+        assert_eq!(p.text_backing(TextSurface::Body, false), None);
+        assert_eq!(
+            p.text_backing(TextSurface::Stacked, false),
+            Some((20, 22, 26))
+        );
+        assert_eq!(p.text_backing(TextSurface::Stacked, true), None);
+        assert_eq!(
+            p.with_text_contrast(false)
+                .text_backing(TextSurface::Stacked, false),
+            None
+        );
+        let authored = Theme::Classic.palette();
+        assert_eq!(
+            authored.text_ink(1.0, 1.0, TextSurface::Primary, false).0,
+            authored.ink_on_accent()
+        );
+    }
+    #[test]
+    fn cached_text_and_icons_read_on_every_actual_composite() {
+        for theme in Theme::ALL {
+            for accent in [
+                None,
+                Some((0, 0, 0)),
+                Some((255, 255, 255)),
+                Some((255, 0, 0)),
+                Some((0, 255, 0)),
+            ] {
+                let authored = accent.map_or_else(|| theme.palette(), |a| theme.palette_with(a));
+                let p = authored.with_text_contrast(true);
+                for surface in [
+                    TextSurface::Body,
+                    TextSurface::Raised,
+                    TextSurface::Hover,
+                    TextSurface::Selected,
+                    TextSurface::Tile,
+                    TextSurface::Dock,
+                    TextSurface::AccentWash,
+                    TextSurface::Quick,
+                    TextSurface::Stacked,
+                    TextSurface::Rail,
+                    TextSurface::Primary,
+                ] {
+                    for alpha in [TERTIARY, SECONDARY, STRONG, 1.0] {
+                        let (ink, corrected) = p.text_ink(alpha, 1.0, surface, false);
+                        for fill in p
+                            .text_backing(surface, false)
+                            .map_or_else(|| p.text_fills(surface), |fill| [fill; 6])
+                        {
+                            assert!(
+                                contrast(over(ink, corrected, fill), fill) >= 4.5,
+                                "{theme:?} {alpha} {fill:?}"
+                            );
+                        }
+                        let (ink, corrected) = p.icon_ink(alpha, 1.0, surface, false);
+                        for fill in p.text_fills(surface) {
+                            assert!(contrast(over(ink, corrected, fill), fill) >= 3.0);
+                        }
+                        assert_eq!(
+                            p.text_ink(alpha, 0.4, surface, false).1,
+                            p.text_ink(alpha, 1.0, surface, false).1 * 0.4
+                        );
+                    }
+                }
+                assert!(contrast(p.ink_on_accent(), p.accent) >= 4.5);
+                for fill in p.text_fills(TextSurface::Body) {
+                    assert!(contrast(p.accent_text_ink(), fill) >= 4.5);
+                }
+                assert_eq!(p.accent, authored.accent);
+            }
+        }
+    }
+    #[test]
+    fn correction_preserves_passing_authored_ink_disabled_roles_and_high_contrast() {
+        for theme in Theme::ALL {
+            let authored = theme.palette();
+            let p = authored.with_text_contrast(true);
+            assert_eq!(p.text_ink(DISABLED, 0.5, TextSurface::Body, true), {
+                let (ink, alpha) = authored.ink_dim(true, DISABLED);
+                (ink, alpha * 0.5)
+            });
+            assert_eq!(p.with_text_contrast(false), authored);
+            assert_eq!(
+                p.text_ink(1.0, 1.0, TextSurface::Body, false),
+                (authored.ink, 1.0)
+            );
+        }
+        let hc = Palette::contrast((1, 2, 3), (250, 251, 252), (12, 13, 14), (100, 101, 102));
+        assert_eq!(hc.with_text_contrast(true), hc);
+        assert_eq!(hc.with_text_contrast(false), hc);
+    }
+    #[test]
+    fn correction_rechecks_rounded_channels_and_uses_neutral_for_unreadable_full_ink() {
+        let fill = (128, 128, 128);
+        let p = readable_text(fill, TERTIARY, &[fill]);
+        assert!(contrast(p, fill) >= 4.5);
+        for level in 0..=255u8 {
+            let fill = (level, level, level);
+            let ink = readable_ink((128, 128, 128), &[fill]);
+            let alpha = opacity_for(ink, &[fill], 4.5);
+            assert!(contrast(over(ink, alpha, fill), fill) >= 4.5);
+            if alpha > 0.0 {
+                assert!(contrast(over(ink, (alpha - 1.0 / 255.0).max(0.0), fill), fill) < 4.5);
+            }
+        }
+    }
 
     #[test]
     fn selected_tab_and_current_date_read_on_their_actual_fills() {
@@ -741,14 +1096,14 @@ mod tests {
 
     #[test]
     fn system_palette_with_none_accent_keeps_theme_default() {
-        let default_classic = system_palette(Theme::Classic, None);
+        let default_classic = system_palette(Theme::Classic, None, false);
         assert_eq!(default_classic.accent, Theme::Classic.palette().accent);
 
-        let default_light = system_palette(Theme::Light, None);
+        let default_light = system_palette(Theme::Light, None, false);
         assert_eq!(default_light.accent, Theme::Light.palette().accent);
 
         let custom_accent = (0, 120, 215);
-        let tinted_classic = system_palette(Theme::Classic, Some(custom_accent));
+        let tinted_classic = system_palette(Theme::Classic, Some(custom_accent), false);
         assert_eq!(tinted_classic.accent, custom_accent);
         assert_eq!(Theme::Classic.palette().accent, LAMP);
     }

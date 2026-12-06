@@ -150,6 +150,8 @@ const CLICK_KEY: usize = 242;
 const DOWNLOADS: usize = 243;
 /// Notch "Hover wait" (None, Short, Medium, Long).
 const NWAIT: usize = 244;
+const NGRACE: usize = 249;
+const TEXT_CONTRAST: usize = 250;
 /// Dock "Magnify icons under the pointer".
 const DOCK_MAG: usize = 245;
 /// Notch "Synced lyrics" (`lyrics.rs`).
@@ -270,6 +272,7 @@ struct Pal {
     sel: u32,
     text: u32,
     dim: u32,
+    disabled: u32,
     accent: u32,
     /// Toggle track when off; the toggle's knob (white in every theme, the window colour in high contrast).
     off: u32,
@@ -351,6 +354,7 @@ fn palette(settings: &Settings) -> Pal {
             sel: select,
             text,
             dim: system(COLOR_GRAYTEXT),
+            disabled: system(COLOR_GRAYTEXT),
             accent: select,
             off: system(COLOR_GRAYTEXT),
             thumb: window,
@@ -366,6 +370,7 @@ fn palette(settings: &Settings) -> Pal {
             .match_accent
             .then(crate::theme::windows_accent_color)
             .flatten(),
+        settings.text_contrast,
     );
     let pack =
         |(r, g, b): crate::theme::Rgb| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
@@ -382,7 +387,7 @@ fn palette(settings: &Settings) -> Pal {
     };
     let dark = settings.theme != Theme::Light;
     let tile = mix(tokens.tile);
-    Pal {
+    let mut pal = Pal {
         side: opaque(tokens.dock_hover),
         content: body,
         card: mix(crate::theme::Rgba(
@@ -397,14 +402,22 @@ fn palette(settings: &Settings) -> Pal {
         sel: tile,
         text: pack(tokens.ink),
         dim: pack(tokens.glyph),
+        disabled: pack(tokens.glyph),
         accent: pack(tokens.accent),
         off: tile,
         thumb: 0xffffff,
-        on_accent: if dark { body } else { 0xffffff },
+        on_accent: pack(tokens.ink_on_accent()),
         seltext: pack(tokens.ink),
         dark,
         contrast: false,
+    };
+    if settings.text_contrast {
+        let unpack = |value: u32| ((value >> 16) as u8, (value >> 8) as u8, value as u8);
+        let fills = [pal.side, pal.content, pal.card, pal.well, pal.sel].map(unpack);
+        pal.text = pack(crate::theme::readable_text(tokens.ink, 1.0, &fills));
+        pal.dim = pack(crate::theme::readable_text(tokens.glyph, 1.0, &fills));
     }
+    pal
 }
 
 /// A capsule or card in one fill and one outline colour (the same colour means no outline).
@@ -543,6 +556,8 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         PMOON => &mut s.dock_moon,
         WATER => &mut s.water,
         MATCH_ACCENT => &mut s.match_accent,
+        NGRACE => &mut s.notice_grace,
+        TEXT_CONTRAST => &mut s.text_contrast,
         DOCK_BADGES => &mut s.dock_badges,
         DOCK_HIDE => &mut s.dock_hide,
         NOTCH_HIDE => &mut s.notch_hide,
@@ -1469,6 +1484,8 @@ Other hooks stay. A copy of the file is kept.",
         let _ = unsafe { EnableWindow(self.h(CLICK_KEY), settings.click_through) };
         // SAFETY: our own live child control.
         let _ = unsafe { EnableWindow(self.h(NWAIT), !settings.open_click) };
+        // SAFETY: our own live child control.
+        let _ = unsafe { EnableWindow(self.h(NGRACE), !settings.open_click) };
     }
 
     /// The sound list row for a stored setting: silent is 0; the default is its file's row (or silent without one).

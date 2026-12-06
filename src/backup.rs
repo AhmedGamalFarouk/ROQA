@@ -82,6 +82,8 @@ const KEYS: &[&str] = &[
     "hktray",
     "hkmic",
     "hkocr",
+    "noticegrace",
+    "textcontrast",
 ];
 
 pub type Values = BTreeMap<String, String>;
@@ -660,6 +662,11 @@ fn display(key: &str, value: &str) -> String {
     }
 }
 pub fn setting_name(key: &str) -> String {
+    match key {
+        "noticegrace" => return "Protect notice dismissal".into(),
+        "textcontrast" => return "Improve text contrast".into(),
+        _ => {}
+    }
     let names = [
         "Show the dock",
         "Show the notch",

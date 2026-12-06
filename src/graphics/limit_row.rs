@@ -43,7 +43,7 @@ pub(super) fn paint(
             right: digits.left - 8.0 * scale,
             ..digits
         },
-        tint(p.ink_dim(false, SECONDARY)),
+        text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false),
     )?;
     // Segoe UI Variable's default figures are tabular, so the percents line up.
     if let Some(percent) = percent {
@@ -52,7 +52,7 @@ pub(super) fn paint(
             &format!("{percent}%"),
             &font(DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_TRAILING),
             digits,
-            tint(p.ink_dim(false, 1.0)),
+            text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
         )?;
     }
     let height = (4.0 * scale).round();
@@ -119,7 +119,7 @@ pub(super) fn head(
             DWRITE_TEXT_ALIGNMENT_LEADING,
         ),
         line,
-        tint(p.ink_dim(false, 1.0)),
+        text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
     )?;
     draw_text(
         context,
@@ -130,7 +130,7 @@ pub(super) fn head(
             DWRITE_TEXT_ALIGNMENT_TRAILING,
         ),
         line,
-        tint(p.ink_dim(false, SECONDARY)),
+        text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false),
     )
 }
 
@@ -177,6 +177,12 @@ pub(super) fn refresh(
             right: cell.right - 12.0 * scale,
             ..cell
         },
-        ink(1.0),
+        text_ink(
+            p,
+            if busy { 0.45 } else { 1.0 },
+            1.0,
+            crate::theme::TextSurface::Stacked,
+            busy,
+        ),
     )
 }

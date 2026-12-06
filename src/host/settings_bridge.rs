@@ -289,7 +289,8 @@ impl Desktop {
         // A new theme, pill size or accent mode is fixed when a surface is created, so they rebuild the surfaces.
         let restyle = old.theme != self.settings.theme
             || old.notch_size != self.settings.notch_size
-            || old.match_accent != self.settings.match_accent;
+            || old.match_accent != self.settings.match_accent
+            || old.text_contrast != self.settings.text_contrast;
         if self.settings.open_click && !old.open_click {
             // A hover intent still pending must not open the notch after the switch to click mode.
             for surface in &mut self.surfaces {
@@ -399,8 +400,7 @@ impl Desktop {
         self.surfaces
             .retain(|s| !destroy.contains(&(s.kind(), s.monitor.clone())));
         if restyle {
-            self.palette =
-                crate::theme::system_palette(self.settings.theme, self.effective_accent());
+            self.palette = self.settings.palette(self.effective_accent());
             self.menu = None;
             // Colours are fixed when a surface is created, so a new theme rebuilds the survivors (as a text-scale
             // change does); the diff's creations below then find nothing left to skip and place themselves.

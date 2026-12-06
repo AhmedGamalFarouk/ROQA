@@ -219,7 +219,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY | GUIDE_NEXT)
         || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
     let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
-        (p.pal.off, p.pal.dim)
+        (p.pal.off, p.pal.disabled)
     } else if primary {
         (p.pal.accent, p.pal.on_accent)
     } else if state & (CDIS_HOT.0 | CDIS_SELECTED.0) != 0 {

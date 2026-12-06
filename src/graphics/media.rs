@@ -52,7 +52,13 @@ pub(super) fn media_page(
         scene.time,
         &clock,
         row(15.0 + 36.0 * open, 24.0),
-        with_alpha(p.ink, p.ink_alpha(tab_art::clock_shown(scene))),
+        text_ink(
+            p,
+            1.0,
+            tab_art::clock_shown(scene),
+            crate::theme::TextSurface::Body,
+            false,
+        ),
     )?;
     if let Some(view) = scene.sysbar {
         // The wings clear the widest clock of this format ("00:00 pm" for "9:41 pm"), so they never move per minute.
@@ -90,7 +96,7 @@ pub(super) fn media_page(
         scene.date,
         &font,
         row(82.0 - 6.0 * (1.0 - date), 10.0),
-        with_alpha(p.ink, p.ink_alpha(SECONDARY * date)),
+        text_ink(p, SECONDARY, date, crate::theme::TextSurface::Body, false),
     )?;
     if !scene.hijri.is_empty() {
         draw_text(
@@ -101,7 +107,7 @@ pub(super) fn media_page(
                 ..font
             },
             row(100.0 - 6.0 * (1.0 - date), 9.0),
-            with_alpha(p.ink, p.ink_alpha(TERTIARY * date)),
+            text_ink(p, TERTIARY, date, crate::theme::TextSurface::Body, false),
         )?;
     }
     // The shared header: the page's title at the left (the tune disc takes the right).
@@ -121,7 +127,7 @@ pub(super) fn media_page(
             right: body.left + (title.x + title.width) as f32,
             bottom: body.top + (title.y + title.height) as f32,
         },
-        with_alpha(p.ink, p.ink_alpha(date)),
+        text_ink(p, 1.0, date, crate::theme::TextSurface::Body, false),
     )?;
     // The mascot rests beside the clock, even with its shows off (then a still pair), the status line under it.
     let centre = layout::NOTCH_EXPANDED.width - 16.0 - 56.0;
@@ -174,9 +180,12 @@ pub(super) fn media_page(
             right: body.left + (centre + 56.0) * scale,
             bottom: body.top + (eyes_y + 30.0) * scale,
         },
-        with_alpha(
-            p.ink,
-            p.ink_alpha((SECONDARY + (1.0 - SECONDARY) * wash) * date),
+        text_ink(
+            p,
+            SECONDARY + (1.0 - SECONDARY) * wash,
+            date,
+            crate::theme::TextSurface::Raised,
+            false,
         ),
     )
 }
@@ -242,7 +251,7 @@ fn sysbar_wings(
     ] {
         let mut x = start;
         for &(text, down, ink, gap) in pieces {
-            let color = with_alpha(p.ink, p.ink_alpha(ink * alpha));
+            let color = text_ink(p, ink, alpha, crate::theme::TextSurface::Body, false);
             let advance = match text {
                 Some(text) => {
                     let advance = text_width(text, &font)?;
@@ -256,7 +265,7 @@ fn sysbar_wings(
                     advance
                 }
                 None => {
-                    arrow(context, x + 5.0 * scale, middle, scale, down, color)?;
+                    arrow(context, x + 5.0 * scale, middle, scale, down, color.color)?;
                     10.0 * scale
                 }
             };
@@ -308,6 +317,7 @@ pub const COVER_DIPS: f32 = 80.0;
 
 /// One text element of the media notch, in physical pixels.
 struct Line<'a> {
+    strength: f32,
     text: Cow<'a, str>,
     font: Font,
     rect: D2D_RECT_F,
@@ -592,12 +602,14 @@ fn media_plan<'a>(
     });
     let mut lines = vec![
         Line {
+            strength: at(1.0, SECONDARY),
             text: scene.time.into(),
             font: media_clock(open, scale),
             rect: row((cover.right, end), at(middle, 19.0), 12.0),
-            alpha: at(1.0, SECONDARY),
+            alpha: 1.0,
         },
         Line {
+            strength: at(0.85, 1.0) * dim,
             text: track.title.as_str().into(),
             font: font(
                 at(12.0, 15.0),
@@ -609,9 +621,10 @@ fn media_plan<'a>(
             ),
             rect: row(title, at(middle, 30.0), 12.0),
             // The pill shows the elapsed time and level bars instead; the title arrives with the panel.
-            alpha: at(0.85, 1.0) * dim * title_fade * ((open - 0.4) / 0.6).max(0.0),
+            alpha: title_fade * ((open - 0.4) / 0.6).max(0.0),
         },
         Line {
+            strength: SECONDARY,
             text: track.artist.as_str().into(),
             font: font(BODY, DWRITE_FONT_WEIGHT_NORMAL),
             rect: row(
@@ -620,9 +633,10 @@ fn media_plan<'a>(
                 50.0 + 6.0 * (1.0 - artist),
                 10.0,
             ),
-            alpha: SECONDARY * artist,
+            alpha: artist,
         },
         Line {
+            strength: at(dim, SECONDARY),
             text: scene
                 .played
                 .map_or_else(String::new, |p| p.times()[0].clone())
@@ -640,27 +654,30 @@ fn media_plan<'a>(
                     at(12.0, height / 2.0 + 1.0),
                 )
             },
-            alpha: at(dim * title_fade * (1.0 - band), SECONDARY),
+            alpha: at(title_fade * (1.0 - band), 1.0),
         },
     ];
     let lane = (leading, title.1.max(pill_text));
     let mut band_lines = Vec::new();
     if let Some(lyric) = lyric {
         lines.push(Line {
+            strength: SECONDARY,
             text: track.title.as_str().into(),
             font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
             rect: row(lane, middle, 12.0),
-            alpha: SECONDARY * lyric.gap() * band * fade,
+            alpha: lyric.gap() * band * fade,
         });
         let panel = motion::reveal(scene.progress);
         for (text, rise, alpha) in lyric.lines() {
             lines.push(Line {
+                strength: 1.0,
                 text: text.into(),
                 font: font(12.0, DWRITE_FONT_WEIGHT_NORMAL),
                 rect: row(lane, middle + rise, 12.0),
                 alpha: alpha * band * fade,
             });
             band_lines.push(Line {
+                strength: 1.0,
                 text: text.into(),
                 font: Font {
                     align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -736,6 +753,7 @@ fn progress_row(
     // The elapsed label travels from the pill (`media_plan`); the total stays at the right.
     let (from, y, w, h) = layout::MEDIA_TIMES[1];
     lines.push(Line {
+        strength: SECONDARY,
         text: played.times()[1].clone().into(),
         font: Font {
             family: TEXT_FONT,
@@ -750,7 +768,7 @@ fn progress_row(
             right: body.left + (from + w) * scale,
             bottom: body.top + (y + h + 1.0) * scale,
         },
-        alpha: SECONDARY * reveal,
+        alpha: reveal,
     });
     let radius = thickness / 2.0;
     Some(([rounded(track, radius), rounded(fill, radius)], reveal))
@@ -929,14 +947,26 @@ fn media_text(
             &line.text,
             &line.font,
             line.rect,
-            with_alpha(p.ink, p.ink_alpha(line.alpha)),
+            text_ink(
+                p,
+                line.strength,
+                line.alpha,
+                crate::theme::TextSurface::Body,
+                false,
+            ),
         )?;
     }
     if !plan.band.is_empty() {
         // SAFETY: live draw context between BeginDraw/EndDraw; popped below on every path.
         unsafe { context.PushAxisAlignedClip(&plan.band_clip, D2D1_ANTIALIAS_MODE_ALIASED) };
         let drawn = plan.band.iter().try_for_each(|line| {
-            let color = with_alpha(p.ink, p.ink_alpha(line.alpha));
+            let color = text_ink(
+                p,
+                line.strength,
+                line.alpha,
+                crate::theme::TextSurface::Body,
+                false,
+            );
             draw_text(context, &line.text, &line.font, line.rect, color)
         });
         // SAFETY: balances the push above.
@@ -944,7 +974,12 @@ fn media_text(
         drawn?;
     }
     for chip in &plan.chips {
-        let color = tint(p.ink_dim(chip.disabled, chip.alpha));
+        let color = tint(p.icon_ink(
+            if chip.disabled { DISABLED } else { 1.0 },
+            chip.alpha / if chip.disabled { DISABLED } else { 1.0 },
+            crate::theme::TextSurface::Hover,
+            chip.disabled,
+        ));
         if chip.capsule {
             let radius = (chip.rect.bottom - chip.rect.top) / 2.0;
             // The primary play/pause is a solid accent capsule, the others a faint ink one.
@@ -1003,7 +1038,13 @@ fn media_text(
             chip.name,
             &chip.font,
             text,
-            with_alpha(p.ink, p.ink_alpha(strength * chip.alpha)),
+            text_ink(
+                p,
+                strength,
+                chip.alpha,
+                crate::theme::TextSurface::Quick,
+                false,
+            ),
         )?;
     }
     if let Some(bar) = &plan.volume {
@@ -1037,7 +1078,7 @@ fn media_text(
                 text,
                 &font,
                 *rect,
-                with_alpha(p.ink, p.ink_alpha(STRONG)),
+                text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Body, false),
             )?;
         }
     }

@@ -177,6 +177,12 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[
                     r(THEME, Kind::Combo(170), "Theme", ""),
                     r(
+                        TEXT_CONTRAST,
+                        C,
+                        "Improve text contrast",
+                        "Keeps small text easy to read.",
+                    ),
+                    r(
                         MATCH_ACCENT,
                         C,
                         "Match Windows accent colour",
@@ -330,6 +336,12 @@ pub(super) const PAGES: &[Page] = &[
                         Kind::Combo(120),
                         "Hover wait",
                         "How long before it opens",
+                    ),
+                    r(
+                        NGRACE,
+                        C,
+                        "Protect notice dismissal",
+                        "Keeps hover closed for 1.8 seconds.",
                     ),
                     r(
                         NOTCH_HIDE,
@@ -780,7 +792,10 @@ mod tests {
                     vec![GUIDE_SHOW, GUIDE_TRY, GUIDE_SKIP, GUIDE_BACK, GUIDE_NEXT],
                 ]),
             ),
-            ("Appearance", vec![THEME, MATCH_ACCENT, ANIM, REVEAL, HIDE]),
+            (
+                "Appearance",
+                vec![THEME, TEXT_CONTRAST, MATCH_ACCENT, ANIM, REVEAL, HIDE],
+            ),
             (
                 "Dock",
                 cat(&[
@@ -803,8 +818,8 @@ mod tests {
                 "Notch",
                 cat(&[
                     vec![
-                        NSIZE, NOPEN, NWAIT, NOTCH_HIDE, EYES, SYSBAR, PRIVACY, NOTIFS, LYRICS,
-                        CAPS_PILL, DOWNLOADS, CLIP, SHELF,
+                        NSIZE, NOPEN, NWAIT, NGRACE, NOTCH_HIDE, EYES, SYSBAR, PRIVACY, NOTIFS,
+                        LYRICS, CAPS_PILL, DOWNLOADS, CLIP, SHELF,
                     ],
                     range(TAB, 5),
                     vec![TAB + 6],
@@ -885,8 +900,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 138 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 138);
+        // The map covers all 140 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 140);
     }
 
     #[test]

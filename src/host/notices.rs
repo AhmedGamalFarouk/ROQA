@@ -463,6 +463,7 @@ Reminder",
         } else {
             self.open_notches();
         }
+        self.refresh_notice_open();
         self.request_notches(Repaint::Full, |_| true);
     }
     /// The Snooze button on a due reminder: the same words again in ten minutes, or, with the list full, the

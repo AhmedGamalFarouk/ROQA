@@ -45,6 +45,8 @@ impl PaintedFooter {
 
 #[derive(Default)]
 pub(super) struct NoticeInput {
+    pub(super) grace: super::notice_grace::Grace,
+    pub(super) glance_dirty: bool,
     presentation: Option<bool>,
     footer: Option<PaintedFooter>,
     // A press anywhere in the notice is consumed. Only a press on its action carries an identity.
@@ -82,6 +84,7 @@ impl NoticeInput {
             started,
         });
         if footer != self.footer {
+            self.glance_dirty = true;
             if let Some(pressed) = &mut self.press
                 && *pressed != footer.and_then(PaintedFooter::identity)
             {
@@ -108,11 +111,12 @@ impl NoticeInput {
         self.button = None;
         self.row = None;
         self.hover = None;
+        self.grace = Default::default();
     }
 }
 
 impl Surface {
-    fn notice_limits_glance(&self) -> bool {
+    pub(super) fn notice_limits_glance(&self) -> bool {
         self.motion.target() < 1.0 && self.notice_input.presentation.is_some()
     }
 
@@ -121,6 +125,9 @@ impl Surface {
             return;
         }
         self.notice_input.stationary = None;
+        if !over || !self.notice_glance(media, message.lParam) {
+            self.notice_input.grace.consumed = false;
+        }
         let over =
             over && (!self.notice_limits_glance() || self.notice_glance(media, message.lParam));
         self.set_notch_hover(over);
@@ -263,6 +270,7 @@ impl Desktop {
         let apron = surface.notice_limits_glance() && !surface.notice_glance(media, message.lParam);
         match message.message {
             WM_LBUTTONDOWN if (row || apron) && !surface.grip.drag => {
+                surface.notice_input.grace.consumed = true;
                 surface.notice_input.press = Some(action);
                 surface.notice_input.part = part;
                 // SAFETY: captures to the owned notch during the press, including a release outside it.
@@ -401,6 +409,7 @@ impl Desktop {
             }
             // A press on the row is the row's; it counts only if this notice was drawn.
             WM_LBUTTONDOWN if on => {
+                input.grace.consumed = true;
                 input.row = Some(painted);
                 return true;
             }
@@ -540,9 +549,11 @@ impl Desktop {
                 return true;
             }
         }
-        // Click mode: a click on the closed pill opens it.
+        // An explicit glance click bypasses automatic hover guards. Notice presses returned above.
+        let media = self.pages.track(&self.media).is_some();
         let closed = &mut self.surfaces[notch];
-        if motion::click_to_open()
+        if (motion::click_to_open()
+            || closed.notice_limits_glance() && closed.notice_glance(media, lparam))
             && closed.motion.target() < 1.0
             && let Role::Notch {
                 intent, engaged, ..
