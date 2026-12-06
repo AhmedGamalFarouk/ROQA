@@ -64,6 +64,28 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
     }
 }
 
+/// The ink of a row's label or caption static: its own colour, greyed (the row does nothing now) or the
+/// secondary tier (a reason that replaced the caption).
+#[derive(Clone, Copy)]
+pub(super) enum Ink {
+    Normal,
+    Greyed,
+    Reason,
+}
+const INK: PCWSTR = w!("roqa.ink");
+
+/// Marks a static's ink (a null handle is absent) and repaints it.
+pub(super) fn set_ink(h: HWND, ink: Ink) {
+    if h.0.is_null() {
+        return;
+    }
+    // SAFETY: a plain number stored as a property of our own live static, then a repaint of it.
+    unsafe {
+        let _ = SetPropW(h, INK, Some(HANDLE(ink as usize as *mut _)));
+        let _ = InvalidateRect(Some(h), None, true);
+    }
+}
+
 fn is_toggle(h: HWND) -> bool {
     // SAFETY: scalar query of a live child.
     (unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32) & 0xf == BS_AUTOCHECKBOX as u32
@@ -78,6 +100,8 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
     let tall = style & 0xc00 == BS_TOP as u32;
     let on = checked(h);
+    // SAFETY: scalar query of a live child.
+    let live = unsafe { IsWindowEnabled(h) }.as_bool();
     let mid = if tall {
         r.top + px(14)
     } else {
@@ -130,7 +154,7 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
         fill(dc, r, p.pal.card);
-        let track = if on { p.pal.accent } else { p.pal.off };
+        let track = if on && live { p.pal.accent } else { p.pal.off };
         let knob = RECT {
             left: thumb,
             top: mid - px(8),
@@ -141,12 +165,17 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
         batch_gdi(dc, r, |b| {
             ringed_in(b, pill, px(12), track, focused, p);
             // One knob rule in every theme: the same knob on and off, only the track changes.
-            let knob_colour = swap(p.pal.thumb);
+            let knob_colour = swap(if live || p.pal.contrast {
+                p.pal.thumb
+            } else {
+                p.pal.disabled
+            });
             b.round(knob, px(8), knob_colour, knob_colour);
         });
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, p.font.into());
-        write(dc, &text(h, 256), title, p.pal.text, DT_LEFT);
+        let ink = if live { p.pal.text } else { p.pal.disabled };
+        write(dc, &text(h, 256), title, ink, DT_LEFT);
     }
 }
 
@@ -331,7 +360,11 @@ pub(super) unsafe extern "system" fn settings_proc(
                 let dc = HDC(wparam.0 as *mut _);
                 // SAFETY: the DC is the one this message carries; the child is live.
                 unsafe {
-                    let (text, back) = match GetDlgCtrlID(HWND(lparam.0 as *mut _)) as usize {
+                    let child = HWND(lparam.0 as *mut _);
+                    let marked = GetPropW(child, INK).0 as usize;
+                    let (text, back) = match GetDlgCtrlID(child) as usize {
+                        _ if marked == Ink::Greyed as usize => (p.pal.disabled, p.pal.card),
+                        _ if marked == Ink::Reason as usize => (p.pal.dim, p.pal.card),
                         STATUS => (p.pal.dim, p.pal.side),
                         SIDE => (p.pal.text, p.pal.side),
                         CAPTION => (p.pal.dim, p.pal.card),
@@ -451,10 +484,15 @@ pub(super) unsafe extern "system" fn combo_proc(
                         bottom: (rect.bottom + px(16)) / 2,
                     };
                     let focused = focus_ring(hwnd);
+                    let (face, ink) = if IsWindowEnabled(hwnd).as_bool() {
+                        (p.pal.sel, p.pal.text)
+                    } else {
+                        (p.pal.off, p.pal.disabled)
+                    };
                     batch_gdi(dc, rect, |b| {
-                        ringed_in(b, rect, radius, p.pal.sel, focused, p);
+                        ringed_in(b, rect, radius, face, focused, p);
                         b.round(rect, radius, u32::MAX, swap(p.pal.field));
-                        b.glyph(glyph, Glyph::Expand, swap(p.pal.text));
+                        b.glyph(glyph, Glyph::Expand, swap(ink));
                     });
                     let name = RECT {
                         left: rect.left + px(10),
@@ -466,7 +504,7 @@ pub(super) unsafe extern "system" fn combo_proc(
                         dc,
                         &text(hwnd, 128),
                         name,
-                        p.pal.text,
+                        ink,
                         DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
                     );
                     SelectObject(dc, previous);

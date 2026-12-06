@@ -43,7 +43,7 @@ use windows::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Controls::*,
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
+            Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus},
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::*,
         },
@@ -404,7 +404,13 @@ fn palette(settings: &Settings) -> Pal {
         sel: tile,
         text: pack(tokens.ink),
         dim: pack(tokens.glyph),
-        disabled: pack(tokens.glyph),
+        // Ink at the disabled tier over a group's fill (itself ink at RAISED over the body).
+        disabled: mix(crate::theme::Rgba(
+            tokens.ink.0,
+            tokens.ink.1,
+            tokens.ink.2,
+            crate::theme::DISABLED + crate::theme::RAISED * (1.0 - crate::theme::DISABLED),
+        )),
         accent: pack(tokens.accent),
         off: tile,
         thumb: 0xffffff,
@@ -461,7 +467,7 @@ unsafe fn write(dc: HDC, text: &str, mut r: RECT, colour: u32, flags: DRAW_TEXT_
     }
 }
 
-use draw::{combo_proc, settings_proc};
+use draw::{Ink, combo_proc, settings_proc};
 use paint::paint;
 use place::Geometry;
 use routes::*;
@@ -769,14 +775,26 @@ impl SettingsWindow {
             };
             let status = agent_hooks::status(spec, &home);
             let (words, button) = match status {
-                agent_hooks::Status::NotInstalled => ("not installed", "Add hook"),
+                agent_hooks::Status::NotInstalled => ("", "Add hook"),
                 agent_hooks::Status::Ready => ("detected", "Add hook"),
                 agent_hooks::Status::Added => ("hook added", "Undo"),
             };
-            let _ = set_text(item.label, &format!("{}: {words}", spec.label));
+            let installed = status != agent_hooks::Status::NotInstalled;
+            let _ = set_text(
+                item.label,
+                &if installed {
+                    format!("{}: {words}", spec.label)
+                } else {
+                    format!("{}. Not installed.", spec.label)
+                },
+            );
+            draw::set_ink(
+                item.label,
+                if installed { Ink::Normal } else { Ink::Reason },
+            );
             let _ = set_text(item.h, button);
             // SAFETY: our own live child control.
-            let _ = unsafe { EnableWindow(item.h, status != agent_hooks::Status::NotInstalled) };
+            let _ = unsafe { EnableWindow(item.h, installed) };
         }
     }
 
@@ -913,7 +931,6 @@ Other hooks stay. A copy of the file is kept.",
     }
     /// Each move button is on only when the chosen pin can go that way (none, with no pins).
     fn pin_buttons(&self) {
-        use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
         let pins = self.h(PIN);
         // SAFETY: scalar queries and enables on our own live controls.
         unsafe {
@@ -1483,12 +1500,7 @@ Other hooks stay. A copy of the file is kept.",
                 _ => {}
             }
         }
-        // SAFETY: our own live child control.
-        let _ = unsafe { EnableWindow(self.h(CLICK_KEY), settings.click_through) };
-        // SAFETY: our own live child control.
-        let _ = unsafe { EnableWindow(self.h(NWAIT), !settings.open_click) };
-        // SAFETY: our own live child control.
-        let _ = unsafe { EnableWindow(self.h(NGRACE), !settings.open_click) };
+        self.grey_dependents(settings);
     }
 
     /// The sound list row for a stored setting: silent is 0; the default is its file's row (or silent without one).
@@ -2351,6 +2363,7 @@ fn footer_status(kept_a_kind: bool, monitor_kept: bool, changed: bool) -> Option
     }
 }
 
+mod dependents;
 mod displays;
 mod sohrus;
 use sohrus::*;

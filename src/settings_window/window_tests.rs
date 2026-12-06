@@ -819,7 +819,6 @@ fn reset_restores_the_notch_page_order_in_the_change_it_hands_over() {
 
 #[test]
 fn pin_move_buttons_turn_off_at_the_ends() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     let window = sample(1400, 900);
     let names: Vec<String> = ["a", "b", "c"].map(String::from).into();
     let on = |id: usize| {
@@ -914,4 +913,33 @@ fn a_switch_click_keeps_the_correction_the_leaving_edit_just_wrote() {
     set_checked(w.h(WATER), !checked(w.h(WATER)));
     w.commit().unwrap();
     assert_eq!(text(w.status, 80), "Applied.", "the next save speaks again");
+}
+
+#[test]
+fn a_dependent_row_greys_with_a_reason_and_keeps_its_value() {
+    let on = |window: &SettingsWindow, id: usize| {
+        // SAFETY: a scalar query of a live test control.
+        unsafe { IsWindowEnabled(window.h(id)) }.as_bool()
+    };
+    let cap = |window: &SettingsWindow, id: usize| {
+        text(window.items.iter().find(|i| i.id == id).unwrap().cap, 128)
+    };
+    let window = sample(900, 700);
+    let mut settings = Settings {
+        click_through: false,
+        reminder_sounds: false,
+        timer_sound: true,
+        ..Settings::default()
+    };
+    window.show(&settings);
+    assert!(!on(&window, CLICK_KEY) && !on(&window, SOUND));
+    assert_eq!(cap(&window, CLICK_KEY), "Turn on Click through above.");
+    assert_eq!(cap(&window, SOUND), "Reminder sounds are off in General.");
+    assert!(checked(window.h(SOUND)), "the stored value is still shown");
+    settings.click_through = true;
+    settings.reminder_sounds = true;
+    window.show(&settings);
+    assert!(on(&window, CLICK_KEY) && on(&window, SOUND));
+    assert_eq!(cap(&window, CLICK_KEY), "The key you hold.");
+    assert_eq!(cap(&window, SOUND), "Play a sound when a timer ends.");
 }

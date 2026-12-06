@@ -157,7 +157,12 @@ pub(super) const PAGES: &[Page] = &[
                         "Click through while holding a key",
                         "Hold it to click what's behind ROQA.",
                     ),
-                    r(CLICK_KEY, Kind::Combo(120), "Click-through key", ""),
+                    r(
+                        CLICK_KEY,
+                        Kind::Combo(120),
+                        "Click-through key",
+                        "The key you hold.",
+                    ),
                 ],
             },
             Card {
@@ -571,7 +576,7 @@ pub(super) const PAGES: &[Page] = &[
                         PPAUSE,
                         C,
                         "Pause media at prayer time",
-                        "Needs the Media tab. You resume it.",
+                        "Media stays paused until you resume.",
                     ),
                 ],
             },
