@@ -1873,7 +1873,7 @@ Other hooks stay. A copy of the file is kept.",
                         let answer = unsafe {
                             MessageBoxW(
                                 Some(self.window),
-                                w!("Restore ROQA settings to their defaults?"),
+                                w!("Reset every setting to its default? Your pins stay."),
                                 w!("Reset settings"),
                                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
                             )
