@@ -1,4 +1,4 @@
-//! The dock's volume and brightness popups (design `cook/design/dock-sliders.md`): slider rows over the button, the
+//! The dock's volume and brightness popups (design `cook/design/roomier-sliders.md`): slider rows over the button, the
 //! master level, the apps playing sound and the output devices, or one row per monitor. One `impl Desktop` block;
 //! the methods are `pub(super)` so the host reaches them. Nothing runs while no popup shows.
 
@@ -50,13 +50,9 @@ impl Levels {
             for screen in &self.screens {
                 match screen.know {
                     Know::Level(percent) => add(Item::Level(percent, false), &screen.name, None),
-                    Know::Pending => add(Item::Label, &format!("{}: reading", screen.name), None),
+                    Know::Pending => add(Item::LevelState(true), &screen.name, None),
                     Know::Unsupported => {
-                        add(
-                            Item::Label,
-                            &format!("{}: not supported", screen.name),
-                            None,
-                        );
+                        add(Item::LevelState(false), &screen.name, None);
                     }
                 }
             }
@@ -176,7 +172,12 @@ impl Desktop {
             below: None,
             return_to: None,
         };
-        match dock_menu::Menu::open_hover(&self.graphics, self.palette, spec) {
+        let origin = if button == Button::Volume {
+            dock_menu::levels::Origin::Volume
+        } else {
+            dock_menu::levels::Origin::Brightness
+        };
+        match dock_menu::Menu::open_levels(&self.graphics, self.palette, spec, origin) {
             Ok(mut popup) => {
                 popup.hover_hit = Some(hit);
                 self.hover_popup = Some(popup);
@@ -312,7 +313,10 @@ impl Desktop {
             }
         }
         let mut icons_changed = false;
-        if mine && levels.button == Button::Volume {
+        if mine
+            && levels.button == Button::Volume
+            && !self.hover_popup.as_ref().is_some_and(dock_menu::Menu::held)
+        {
             let epoch = self.audio.apps_epoch();
             if levels.apps_read != Some(epoch) {
                 levels.apps_read = Some(epoch);
@@ -450,15 +454,15 @@ mod tests {
             read_due: None,
         };
         let (items, titles, icons) = levels.rows(&Audio::create());
-        assert_eq!(items, [Item::Level(70, false), Item::Label, Item::Label]);
         assert_eq!(
-            titles,
+            items,
             [
-                "This screen",
-                "Screen 2: reading",
-                "Screen 3: not supported"
+                Item::Level(70, false),
+                Item::LevelState(true),
+                Item::LevelState(false)
             ]
         );
+        assert_eq!(titles, ["This screen", "Screen 2", "Screen 3"]);
         assert_eq!(icons.len(), 3);
     }
 

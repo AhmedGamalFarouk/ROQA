@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roomier dock sliders: design mocks</title>
+<style>
+:root { color-scheme: dark light; }
+body { margin:0; font:13px/1.45 var(--font-sans, "Segoe UI Variable", "Segoe UI", sans-serif); color:var(--foreground, CanvasText); }
+p { margin:0 0 16px; color:inherit; }
+.gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,376px),1fr)); gap:24px; align-items:start; }
+figure { margin:0; overflow:auto; }
+figcaption { font-weight:500; margin-bottom:8px; }
+img { display:block; width:376px; max-width:none; height:auto; }
+small { display:block; max-width:376px; margin-top:8px; color:inherit; }
+</style>
+<p>Design mocks, not live ROQA captures. Native 1 px per DIP, Classic theme. Illustrative names and values; neutral app placeholders. Transparent 8 DIP frame included. Open a PNG for the exact native-size still.</p>
+<main class="gallery">
+<figure><figcaption>Volume with apps</figcaption><img src="G:/Code/ROQA/cook/design/roomier-sliders/volume-apps.png" width="376" height="336" alt="Volume mock with master and three app sliders, Discord muted"><small>360 × 320 DIP painted panel. Names stay above the unobstructed 288 DIP rails.</small></figure>
+<figure><figcaption>Brightness on three monitors</figcaption><img src="G:/Code/ROQA/cook/design/roomier-sliders/brightness-monitors.png" width="376" height="264" alt="Brightness mock with one slider, one reading state and one unsupported monitor"><small>360 × 248 DIP panel. Reading and unsupported states retain each monitor's row height.</small></figure>
+<figure><figcaption>Inline device chooser</figcaption><img src="G:/Code/ROQA/cook/design/roomier-sliders/device-chooser.png" width="376" height="348" alt="Volume mock with quiet row and three inline output device choices"><small>360 × 332 DIP panel. Existing inline choices; Lamp dot marks the current output.</small></figure>
+<figure><figcaption>Long names and muted state</figcaption><img src="G:/Code/ROQA/cook/design/roomier-sliders/long-labels.png" width="376" height="372" alt="Long names truncate above slider rails and wrap on output device rows"><small>360 × 356 DIP panel. Level labels ellipsize; device choices use two lines then ellipsis.</small></figure>
+</main></html>

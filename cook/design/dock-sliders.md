@@ -1,5 +1,7 @@
 # Volume and brightness on the dock
 
+The current dock popup geometry and interaction details are specified in [Roomier dock sliders](roomier-sliders.md). Device choices stay inline; only app icon targets mute.
+
 The two screen-edge sliders move into the dock as two buttons. Brightness gets one slider per monitor. Owner choices (2026-11-24): two dock buttons; one brightness slider per monitor.
 
 ## What is wrong today

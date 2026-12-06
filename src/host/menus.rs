@@ -1272,6 +1272,7 @@ impl Desktop {
             | Item::Month(_)
             | Item::Meter(_)
             | Item::Level(..)
+            | Item::LevelState(_)
             | Item::Device(..) => {}
         }
     }

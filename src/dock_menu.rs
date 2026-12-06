@@ -17,6 +17,7 @@ use crate::{
 };
 mod card;
 mod command;
+pub(crate) mod levels;
 pub use command::REFUSED;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -97,6 +98,8 @@ pub enum Item {
     /// A slider row of the volume and brightness popups: its level in percent and whether it is muted; its name
     /// is in `Spec::titles`.
     Level(u8, bool),
+    /// A stable brightness monitor slot: true while reading, false when unsupported.
+    LevelState(bool),
     /// An output device row of the volume popup (an index into the host's list) and whether it is the default.
     Device(usize, bool),
     NewInstance,
@@ -240,6 +243,7 @@ impl Item {
             | Item::Month(_)
             | Item::Meter(_)
             | Item::Level(..)
+            | Item::LevelState(_)
             | Item::Device(..) => "",
             Item::NewInstance => "New instance",
             Item::OpenFileLocation => "Open file location",
@@ -493,6 +497,9 @@ pub struct Menu {
     dpi: u32,
     /// The monitor's DPI; `dpi` is this, or less for a card that must fit the work area.
     native_dpi: u32,
+    levels: Option<levels::Origin>,
+    /// Pointer position for the app icon hover, independent of row wheel selection.
+    icon_hover: Option<usize>,
     selected: Option<usize>,
     drawn: Option<Option<usize>>,
     pub return_to: Option<WindowKey>,
@@ -658,16 +665,38 @@ impl Menu {
     /// Creates, paints and shows the popup (not yet the foreground: the host asks for that).
     pub fn open(graphics: &Graphics, palette: Palette, spec: Spec) -> Result<Self> {
         crate::places::invalidate(); // a folder stack still being read is not wanted any more
-        Self::create(graphics, palette, spec, false)
+        Self::create(graphics, palette, spec, false, None)
     }
     pub fn open_hover(graphics: &Graphics, palette: Palette, spec: Spec) -> Result<Self> {
-        Self::create(graphics, palette, spec, true)
+        Self::create(graphics, palette, spec, true, None)
     }
-    fn create(graphics: &Graphics, palette: Palette, spec: Spec, hover: bool) -> Result<Self> {
+    pub(crate) fn open_levels(
+        graphics: &Graphics,
+        palette: Palette,
+        spec: Spec,
+        origin: levels::Origin,
+    ) -> Result<Self> {
+        Self::create(graphics, palette, spec, true, Some(origin))
+    }
+    fn create(
+        graphics: &Graphics,
+        palette: Palette,
+        spec: Spec,
+        hover: bool,
+        levels: Option<levels::Origin>,
+    ) -> Result<Self> {
         let room = room(spec.work, spec.dock_bounds, spec.below);
-        let dpi = fit_dpi(spec.dpi, room, &spec.items);
-        let visible_rows = visible_rows(dpi, room, &spec.items);
+        let layout = levels.map(|_| levels::layout(spec.dpi, room, &spec.items, 0));
+        let dpi = layout
+            .as_ref()
+            .map_or_else(|| fit_dpi(spec.dpi, room, &spec.items), |l| l.dpi);
+        let visible_rows = layout
+            .as_ref()
+            .map_or_else(|| visible_rows(dpi, room, &spec.items), |l| l.rows.len());
         let (mut size, _) = popup_layout(dpi, visible_rows, &spec.items);
+        if let Some(layout) = &layout {
+            size = layout.size();
+        }
         if hover && spec.items == [Item::Label] && !spec.app.is_empty() {
             size.0 = crate::graphics::dock_label_width(&spec.app, dpi)? + dock::px(6, dpi);
         }
@@ -701,6 +730,8 @@ impl Menu {
             icons: spec.icons,
             dpi,
             native_dpi: spec.dpi,
+            levels,
+            icon_hover: None,
             selected: None,
             drawn: None,
             return_to: spec.return_to,
@@ -774,6 +805,14 @@ impl Menu {
         self.armed = None;
         let (x, dock, below) = self.anchor;
         let room = room(self.work, dock, below);
+        if self.levels.is_some() {
+            self.offset = self.offset.min(self.items.len().saturating_sub(1));
+            self.refit_levels()?;
+            self.selected = None;
+            self.icon_hover = None;
+            self.drawn = None;
+            return self.paint();
+        }
         self.dpi = fit_dpi(self.native_dpi, room, &self.items);
         self.visible_rows = visible_rows(self.dpi, room, &self.items);
         let (size, _) = popup_layout(self.dpi, self.visible_rows, &self.items);
@@ -958,6 +997,30 @@ impl Menu {
     }
 
     /// The Command Center's rows on `panel`, from the first one shown.
+    fn levels_layout(&self) -> Option<levels::Layout> {
+        self.levels.map(|_| {
+            levels::layout(
+                self.native_dpi,
+                room(self.work, self.anchor.1, self.anchor.2),
+                &self.items,
+                self.offset,
+            )
+        })
+    }
+    fn refit_levels(&mut self) -> Result<()> {
+        let Some(layout) = self.levels_layout() else {
+            return Ok(());
+        };
+        self.dpi = layout.dpi;
+        self.visible_rows = layout.rows.len();
+        let bounds = place(self.anchor.0, self.anchor.1, self.work, layout.size());
+        if self.bounds != bounds {
+            self.bounds = bounds;
+            self.window.resize(bounds)?;
+            self.canvas.resize(bounds)?;
+        }
+        Ok(())
+    }
     fn flow(&self, panel: Bounds) -> Option<Vec<Bounds>> {
         command::is(&self.items).then(|| {
             let shown = &self.items[self.offset..self.offset + self.visible_rows];
@@ -968,6 +1031,25 @@ impl Menu {
     pub fn paint(&mut self) -> Result<()> {
         let now = Instant::now();
         if self.drawn == Some(self.selected) && !self.running(now) {
+            return Ok(());
+        }
+        if let (Some(origin), Some(layout)) = (self.levels, self.levels_layout()) {
+            self.canvas.paint_levels(&crate::graphics::levels::Scene {
+                layout: &layout,
+                origin,
+                items: &self.items,
+                titles: &self.titles,
+                icons: &self.icons,
+                offset: self.offset,
+                selected: self.selected,
+                icon_hover: self.icon_hover,
+                reveal: self.reveal.value(now),
+            })?;
+            self.drawn = if self.running(now) {
+                None
+            } else {
+                Some(self.selected)
+            };
             return Ok(());
         }
         let (_, mut panel) = popup_layout(self.dpi, self.visible_rows, &self.items);
@@ -1086,9 +1168,15 @@ impl Menu {
         let extra = hero(&self.items, self.dpi);
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let flow = self.flow(panel);
-        let rect_of = |index: usize| match (&cards, &flow) {
-            (Some(rects), _) | (_, Some(rects)) => rects[index],
-            _ => popup_row(self.dpi, panel, index, extra),
+        let levels = self.levels_layout();
+        let rect_of = |index: usize| {
+            if let Some(layout) = &levels {
+                return layout.rows[index];
+            }
+            match (&cards, &flow) {
+                (Some(rects), _) | (_, Some(rects)) => rects[index],
+                _ => popup_row(self.dpi, panel, index, extra),
+            }
         };
         let at = |message: &MSG| {
             let (x, y) = point(message.lParam);
@@ -1103,6 +1191,11 @@ impl Menu {
         let is_level =
             |row: Option<usize>| row.is_some_and(|row| matches!(self.items[row], Item::Level(..)));
         let level = |menu: &mut Self, row: usize, x: i32, rect: Bounds| {
+            let rect = if menu.levels.is_some() {
+                levels::rail(rect, menu.dpi)
+            } else {
+                rect
+            };
             let pct = mix_percent(x, rect);
             menu.items[row] = Item::Level(pct, false);
             menu.drawn = None;
@@ -1124,7 +1217,17 @@ impl Menu {
                 let x = point(message.lParam).0;
                 // An app's icon mutes it, and so does the Command Center's volume disc; the rest of the row is
                 // its slider.
-                if (self.icons.get(row).is_some_and(Option::is_some)
+                if self.levels.is_some_and(|origin| {
+                    levels::target(
+                        origin,
+                        row,
+                        self.items[row],
+                        rect,
+                        self.dpi,
+                        point(message.lParam),
+                    ) == levels::Target::Mute
+                }) || (self.levels.is_none()
+                    && self.icons.get(row).is_some_and(Option::is_some)
                     && x < dock::px(crate::edge::MIX_ICON, self.dpi))
                     || (flow.is_some()
                         && row_label(&self.items, &self.titles, row) == "Volume"
@@ -1141,6 +1244,9 @@ impl Menu {
                 // SAFETY: releases this thread's own capture.
                 let _ = unsafe { ReleaseCapture() };
             }
+            WM_MOUSEWHEEL if self.levels.is_some() && self.grab.is_some() => {
+                return Event::Consumed;
+            }
             WM_MOUSEWHEEL if is_level(self.selected) => {
                 let row = self.selected.unwrap_or_default();
                 let Item::Level(pct, muted) = self.items[row] else {
@@ -1154,12 +1260,29 @@ impl Menu {
                 return Event::Level(row, pct);
             }
             WM_MOUSEMOVE => {
+                let icon_hover = at(message).filter(|&row| {
+                    self.levels.is_some_and(|origin| {
+                        levels::mute(
+                            origin,
+                            row,
+                            self.items[row],
+                            rect_of(row - self.offset),
+                            self.dpi,
+                            point(message.lParam),
+                        )
+                    })
+                });
+                if self.icon_hover != icon_hover {
+                    self.icon_hover = icon_hover;
+                    self.drawn = None;
+                }
                 self.selected = at(message).filter(|&row| {
                     !card::inert(self.items[row])
                         && !command::inert(self.items[row])
                         && !matches!(
                             self.items[row],
                             Item::Label
+                                | Item::LevelState(_)
                                 | Item::Battery
                                 | Item::Limit(_)
                                 | Item::LimitHead
@@ -1189,15 +1312,39 @@ impl Menu {
             }
             windows::Win32::UI::Controls::WM_MOUSELEAVE => {
                 self.selected = None;
+                self.icon_hover = None;
                 self.armed = None;
             }
             native_window::PRESS_LOST | native_window::DEACTIVATED if self.hover_popup => {
+                if self.levels.is_some() && self.grab.take().is_some() {
+                    // SAFETY: releases only this menu's capture when its press is cancelled.
+                    let _ = unsafe { ReleaseCapture() };
+                }
                 self.armed = None;
             }
             WM_LBUTTONDOWN => {
                 self.armed = at(message)
                     .map(|row| (row, self.items[row]))
                     .filter(|&(_, item)| recovery(item));
+            }
+            WM_LBUTTONUP if self.levels.is_some() => {
+                return at(message).map_or(Event::Consumed, |row| {
+                    let target = self.levels.map(|origin| {
+                        levels::target(
+                            origin,
+                            row,
+                            self.items[row],
+                            rect_of(row - self.offset),
+                            self.dpi,
+                            point(message.lParam),
+                        )
+                    });
+                    if matches!(target, Some(levels::Target::Device(_))) {
+                        Event::Choose(self.items[row])
+                    } else {
+                        Event::Consumed
+                    }
+                });
             }
             WM_LBUTTONUP => {
                 let armed = self.armed.take();
@@ -1272,6 +1419,15 @@ impl Menu {
                     Item::Member(index) => Event::Choose(Item::MemberMenu(index)),
                     _ => Event::Consumed,
                 });
+            }
+            WM_MOUSEWHEEL if self.levels.is_some() => {
+                let delta = (message.wParam.0 >> 16) as u16 as i16;
+                self.offset =
+                    levels::scroll(self.offset, self.visible_rows, self.items.len(), delta > 0);
+                let _ = self.refit_levels();
+                self.selected = None;
+                self.icon_hover = None;
+                self.drawn = None;
             }
             WM_MOUSEWHEEL => {
                 let delta = (message.wParam.0 >> 16) as u16 as i16;

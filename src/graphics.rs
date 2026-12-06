@@ -84,6 +84,7 @@ mod moon;
 mod qr;
 pub use glyphs::{GdiBatch, batch_gdi, draw_gdi as draw_settings_glyph, round_gdi};
 mod ask;
+pub(crate) mod levels;
 mod limit_row;
 mod media;
 mod notice_footer;
