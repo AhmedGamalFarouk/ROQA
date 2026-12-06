@@ -32,7 +32,7 @@
 - **File Shelf & Clipboard:** Drag-and-drop staging drawer for file and folder references (with Windows Share sheet support) alongside an in-memory list of recently copied text.
 - **Verified Updates:** About checks GitHub once per run after 30 seconds, unless **Check for updates** is off. A newer signed release queues a notice; Update downloads it, and Restart replaces ROQA only after its ECDSA P-256 signature, size and SHA-256 pass. The download is deleted on cancel or quit. A folder ROQA cannot write to gets an **Open release page** action.
 
-Update signing is not activated yet: the compiled public key is a clearly marked placeholder that rejects every manifest. Before publishing signed updates, the owner generates a private key outside the repository and synced folders with `scripts/sign-update.ps1 -NewKey`, replaces `PUBLIC_KEY` in `src/update.rs`, then uses the script to sign each release's `roqa-update.txt`. Never commit the private key.
+Update signatures use the release public key compiled into `src/update.rs`. The matching private key stays outside the repository at `%LOCALAPPDATA%\ROQA\keys\update-p256.key`; keep a separate offline backup. Sign each release with `scripts/sign-update.ps1 -KeyFile "$env:LOCALAPPDATA/ROQA/keys/update-p256.key" -Exe target/release/roqa.exe -Version <version>`, then upload `roqa.exe` and `roqa-update.txt` as release assets. Never commit the private key or replace it when preparing another release.
 
 ### Application Dock
 - **Window Grouping & Pins:** Tracks open windows via out-of-context `SetWinEventHook` events, matching by AppUserModelID (falling back to executable path) with drag-and-drop pin reordering, custom app groups/folders, and up to three faded recently closed apps.

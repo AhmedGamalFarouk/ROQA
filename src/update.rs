@@ -24,10 +24,13 @@ use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
 
 /// The owner's repository; the manifest is its latest release's asset.
 pub const REPO: &str = "AhmedGamalFarouk/ROQA";
-/// PLACEHOLDER, NOT A REAL KEY. The owner replaces these 64 bytes (the P-256 public point, X then Y) with the key
-/// `scripts/sign-update.ps1 -NewKey` prints. All zeros never verifies, so until then every check says
-/// "Couldn't check" and nothing is ever offered.
-const PUBLIC_KEY: [u8; 64] = [0; 64];
+/// Release signing public point (P-256, X then Y). The private key stays outside the repository.
+const PUBLIC_KEY: [u8; 64] = [
+    0x51, 0x17, 0x7d, 0x27, 0xcf, 0xce, 0x9b, 0xff, 0x6b, 0x31, 0xed, 0x1b, 0x21, 0xb9, 0x37, 0x82,
+    0xba, 0xc6, 0x09, 0x1b, 0xb1, 0x87, 0x17, 0xe0, 0xa0, 0x4b, 0x48, 0xdc, 0x24, 0x3c, 0x26, 0xf7,
+    0xfd, 0xf0, 0xba, 0x0a, 0x46, 0x3f, 0x9f, 0x5e, 0x23, 0xf0, 0xcb, 0xf4, 0x1f, 0xd2, 0xbf, 0xb1,
+    0x9b, 0xdd, 0x5c, 0xbf, 0x8e, 0x7f, 0x27, 0x1c, 0xfb, 0x6f, 0x76, 0x5b, 0x54, 0x2e, 0xb4, 0x52,
+];
 /// The check waits this long after start.
 pub const CHECK_AFTER: Duration = Duration::from_secs(30);
 const MANIFEST_MAX: usize = 4096;
@@ -839,7 +842,7 @@ mod tests {
         assert_eq!(
             accept(&text, &PUBLIC_KEY, "0.1.0"),
             Err(()),
-            "the placeholder never verifies"
+            "the release key rejects a test-key signature"
         );
     }
 
