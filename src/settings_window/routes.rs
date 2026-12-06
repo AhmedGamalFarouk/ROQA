@@ -779,7 +779,12 @@ pub(super) const PAGES: &[Page] = &[
                     ),
                     r(BACKUP_CANCEL, Kind::Btn, "Cancel", ""),
                     r(BACKUP_REFRESH, Kind::Btn, "Refresh preview", ""),
-                    r(BACKUP_APPLY, Kind::Btn, "Import backup", ""),
+                    r(
+                        BACKUP_APPLY,
+                        Kind::Btn,
+                        "Import backup",
+                        "Nothing to change.",
+                    ),
                 ],
             },
             Card {
@@ -793,7 +798,16 @@ pub(super) const PAGES: &[Page] = &[
             },
             Card {
                 label: "Reset",
-                rows: &[r(RESET, Kind::Btn, "Reset settings", "Your pins stay.")],
+                rows: &[
+                    r(RESET, Kind::Btn, "Reset settings", "Your pins stay."),
+                    r(
+                        RESET_KEEP,
+                        Kind::Btn,
+                        "Keep",
+                        "Reset every setting? Pins stay.",
+                    ),
+                    r(RESET_YES, Kind::Btn, "Reset", ""),
+                ],
             },
         ],
     },
@@ -909,6 +923,8 @@ mod tests {
                     BACKUP_APPLY,
                     DIAGNOSTICS,
                     RESET,
+                    RESET_KEEP,
+                    RESET_YES,
                 ],
             ),
         ]
@@ -931,8 +947,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 141 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 141);
+        // The map covers all 143 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 143);
     }
 
     #[test]

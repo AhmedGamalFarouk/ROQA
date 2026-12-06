@@ -1373,6 +1373,10 @@ Other hooks stay. A copy of the file is kept.",
                 }));
             }
         }
+        // Leaving the page answers Keep to an open Reset question.
+        if page != self.page && std::mem::take(&mut self.extras.reset) {
+            self.refresh_extra_visibility();
+        }
         if page != self.page
             && self.route == ROUTES.len() - 1
             && !self.extras.backup.preview
@@ -1880,19 +1884,13 @@ Other hooks stay. A copy of the file is kept.",
                             None => self.say("Use 1 second to 24 hours.")?,
                         }
                     }
-                    (RESET, _) if notification == BN_CLICKED => {
-                        // SAFETY: the live settings dialog owns this confirmation.
-                        let answer = unsafe {
-                            MessageBoxW(
-                                Some(self.window),
-                                w!("Reset every setting to its default? Your pins stay."),
-                                w!("Reset settings"),
-                                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-                            )
-                        };
-                        if answer == IDYES {
-                            self.reset()?;
-                        }
+                    (RESET | RESET_KEEP, _) if notification == BN_CLICKED => {
+                        self.confirm_reset(id == RESET)?
+                    }
+                    (RESET_YES, _) if notification == BN_CLICKED => {
+                        self.confirm_reset(false)?;
+                        self.reset()?;
+                        self.say("Settings reset. Your pins stayed.")?;
                     }
                     (CLOSE, _) => {
                         self.commit()?; // an edit still being typed is kept

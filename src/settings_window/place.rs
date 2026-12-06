@@ -146,9 +146,46 @@ impl SettingsWindow {
                 }
                 if matches!(
                     item.id,
-                    GUIDE_BACK | GUIDE_NEXT | BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH
+                    GUIDE_BACK
+                        | GUIDE_NEXT
+                        | BACKUP_KEEP
+                        | BACKUP_APPLY
+                        | BACKUP_REFRESH
+                        | RESET_YES
                 ) {
                     continue; // These share the preceding navigation/action row.
+                }
+                // Import's caption, what it would change, is read before the Cancel | Import line.
+                let caption = self
+                    .items
+                    .iter()
+                    .find(|i| i.id == BACKUP_APPLY)
+                    .map(|i| (i.label, text(i.label, 128)))
+                    .filter(|(_, words)| !words.is_empty());
+                if item.id == BACKUP_CANCEL
+                    && let Some((label, words)) = caption
+                {
+                    let (a, b) = (px(16), width - px(16));
+                    // Never an empty buffer: DrawTextW would read through its dangling pointer.
+                    let mut words: Vec<u16> = words.encode_utf16().collect();
+                    let mut r = RECT {
+                        right: b - a,
+                        ..Default::default()
+                    };
+                    // SAFETY: measures a local buffer on the caller's live DC, then moves our own static.
+                    unsafe {
+                        DrawTextW(dc, &mut words, &mut r, DT_CALCRECT | DT_WORDBREAK);
+                        SetWindowPos(
+                            label,
+                            None,
+                            a,
+                            y + px(10),
+                            b - a,
+                            r.bottom,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+                        )?;
+                    }
+                    y += r.bottom + px(10);
                 }
                 if matches!(item.id, GUIDE_SKIP | BACKUP_CANCEL | BACKUP_UNDO) {
                     let ids: &[usize] = match item.id {
@@ -214,6 +251,11 @@ impl SettingsWindow {
                 }
                 let (height, field) = self.row(item, scale, (px(16), width - px(16)), y, dc)?;
                 item.row.set((y, y + height));
+                if item.id == RESET_KEEP
+                    && let Some(yes) = self.items.iter().find(|i| i.id == RESET_YES)
+                {
+                    yes.row.set((y, y + height));
+                }
                 geometry.fields.extend(field);
                 y += height;
             }
@@ -421,9 +463,14 @@ impl SettingsWindow {
                 let mut measured = RECT::default();
                 // SAFETY: measures a local buffer on the caller's live DC.
                 unsafe { DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE) };
-                let width = (measured.right + px(32))
-                    .max(px(if item.id >= 0x200 { 112 } else { 96 }))
-                    .min(b - a);
+                // Keep and Reset share one place: 84 each, 8 apart.
+                let width = if item.id == RESET_KEEP {
+                    px(176).min(b - a)
+                } else {
+                    (measured.right + px(32))
+                        .max(px(if item.id >= 0x200 { 112 } else { 96 }))
+                        .min(b - a)
+                };
                 let side = b - a - width - px(8);
                 let stacked = side < px(160) && !item.label.0.is_null();
                 let l = lines(item.label, if stacked { b - a } else { side });
@@ -432,8 +479,7 @@ impl SettingsWindow {
                 } else {
                     (l + px(20)).max(px(42))
                 };
-                put(
-                    item.h,
+                let (x, top, w) = (
                     if stacked { a } else { b - width },
                     if stacked {
                         y + l + px(14)
@@ -441,8 +487,20 @@ impl SettingsWindow {
                         y + (height - px(BOX)) / 2
                     },
                     if stacked { b - a } else { width },
-                    px(BOX),
-                )?;
+                );
+                if item.id == RESET_KEEP {
+                    let half = (w - px(8)) / 2;
+                    put(item.h, x, top, half, px(BOX))?;
+                    put(
+                        self.h(RESET_YES),
+                        x + half + px(8),
+                        top,
+                        w - half - px(8),
+                        px(BOX),
+                    )?;
+                } else {
+                    put(item.h, x, top, w, px(BOX))?;
+                }
                 put(
                     item.label,
                     a,

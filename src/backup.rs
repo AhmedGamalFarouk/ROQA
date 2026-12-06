@@ -448,6 +448,20 @@ impl Preview {
         let (s, p, _) = self.proposed();
         s != self.settings || p != self.pins
     }
+    /// What Import would change, in one line read before its button.
+    pub fn change_line(&self) -> String {
+        let (next, pins, _) = self.proposed();
+        let (before, after) = (values(&self.settings), values(&next));
+        let count = after
+            .iter()
+            .filter(|(k, v)| before.get(*k) != Some(*v))
+            .count();
+        let old = &self.pins;
+        change_words(
+            count,
+            pins.pins != old.pins || pins.folders != old.folders || pins.hidden != old.hidden,
+        )
+    }
     pub fn details(&self) -> String {
         let (next, pins, notes) = self.proposed();
         let before = values(&self.settings);
@@ -501,6 +515,18 @@ impl Preview {
             text.push_str("\nThis backup matches your settings.");
         }
         text
+    }
+}
+fn change_words(settings: usize, pins: bool) -> String {
+    let counted = match settings {
+        1 => "1 setting".to_owned(),
+        n => format!("{n} settings"),
+    };
+    match (settings, pins) {
+        (0, false) => "Nothing to change.".into(),
+        (0, true) => "Changes your pins only.".into(),
+        (_, true) => format!("Changes {counted} and your pins."),
+        (_, false) => format!("Changes {counted}."),
     }
 }
 fn list(items: &[String]) -> String {
@@ -827,6 +853,15 @@ pub fn write(path: &Path, doc: &Document) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_import_line_says_what_changes() {
+        assert_eq!(change_words(12, true), "Changes 12 settings and your pins.");
+        assert_eq!(change_words(12, false), "Changes 12 settings.");
+        assert_eq!(change_words(1, false), "Changes 1 setting.");
+        assert_eq!(change_words(0, true), "Changes your pins only.");
+        assert_eq!(change_words(0, false), "Nothing to change.");
+    }
     fn document(body: &str) -> Document {
         parse(format!("roqa-backup=1\n{body}end\n").as_bytes()).unwrap()
     }

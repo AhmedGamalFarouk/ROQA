@@ -101,6 +101,11 @@ impl SettingsWindow {
                 let _ = SetFocus(Some(self.search.edit));
                 return Ok(true);
             }
+            // An open Reset question is the innermost thing Esc closes, before Settings itself.
+            if key == Some(VK_ESCAPE.0) && self.extras.reset && !self.any_combo_dropped() {
+                self.confirm_reset(false)?;
+                return Ok(true);
+            }
             if h == self.search.edit {
                 match key {
                     Some(key) if key == VK_RETURN.0 => {

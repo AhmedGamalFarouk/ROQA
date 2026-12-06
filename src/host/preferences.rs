@@ -227,6 +227,11 @@ impl Desktop {
             view.changed = preview.changed();
             view.stale = preview.epoch != p.epoch;
             view.text = preview.details();
+            view.caption = if view.stale {
+                "Refresh to see what changes.".into()
+            } else {
+                preview.change_line()
+            };
             if view.stale {
                 view.text
                     .push_str("\nSettings changed. Review the backup again.");

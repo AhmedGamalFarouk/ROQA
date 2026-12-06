@@ -312,6 +312,8 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         | BACKUP_REFRESH
                         | BACKUP_UNDO
                         | BACKUP_KEEP
+                        | RESET_KEEP
+                        | RESET_YES
                         | GUIDE_SKIP
                         | GUIDE_BACK
                         | GUIDE_NEXT

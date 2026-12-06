@@ -14,6 +14,8 @@ pub(super) const BACKUP_APPLY: usize = 0x224;
 pub(super) const BACKUP_REFRESH: usize = 0x225;
 pub(super) const BACKUP_UNDO: usize = 0x226;
 pub(super) const BACKUP_KEEP: usize = 0x227;
+pub(super) const RESET_KEEP: usize = 0x228;
+pub(super) const RESET_YES: usize = 0x229;
 pub(super) const UPD_TEXT: usize = 0x240;
 pub(super) const UPD_BTN: usize = 0x241;
 pub(super) const GUIDE_TEXT: usize = 0x230;
@@ -48,6 +50,8 @@ pub struct BackupView {
     pub busy: bool,
     pub saving: bool,
     pub applying: bool,
+    /// What Import changes, in one line (the Import row's caption).
+    pub caption: String,
 }
 #[derive(Default)]
 pub(super) struct Extras {
@@ -57,6 +61,8 @@ pub(super) struct Extras {
     pub backup: BackupView,
     pub guide: Option<u8>,
     pub guide_target: Option<&'static str>,
+    /// The Reset row asks before it resets: Keep and Reset replace its button.
+    pub reset: bool,
     /// The About update row: its words and its button (empty hides each).
     pub update: (String, &'static str),
 }
@@ -83,6 +89,8 @@ impl Extras {
             GUIDE_TRY => self.guide.is_some(),
             UPD_TEXT => !self.update.0.is_empty() && self.update.1.is_empty(),
             UPD_BTN => !self.update.1.is_empty(),
+            RESET => !self.reset,
+            RESET_KEEP | RESET_YES => self.reset,
             _ => true,
         }
     }
@@ -160,6 +168,10 @@ impl SettingsWindow {
                 "Import backup"
             },
         )?;
+        if let Some(item) = self.items.iter().find(|i| i.id == BACKUP_APPLY) {
+            set_text(item.label, &b.caption)?;
+            draw::set_ink(item.label, Ink::Reason);
+        }
         for id in [
             BACKUP_EXPORT,
             BACKUP_IMPORT,
@@ -210,12 +222,22 @@ impl SettingsWindow {
                 .into_iter()
                 .filter(|h| !h.0.is_null())
             {
+                // Import's caption says what it would change even while Import itself is hidden.
+                let show = show
+                    || (item.id == BACKUP_APPLY && h == item.label && self.extras.backup.preview);
                 // SAFETY: our live controls, parent pages still govern page visibility.
                 unsafe {
                     let _ = ShowWindow(h, if show { SW_SHOWNA } else { SW_HIDE });
                 }
             }
         }
+    }
+    /// The Reset row's in-place question; either answer puts its button back and focuses it.
+    pub(super) fn confirm_reset(&mut self, on: bool) -> Result<()> {
+        self.extras.reset = on;
+        self.refresh_extra_visibility();
+        self.layout()?;
+        self.focus_extra(if on { RESET_KEEP } else { RESET })
     }
     pub fn start_guide(&mut self) -> Result<()> {
         if self.extras.guide.is_none() {

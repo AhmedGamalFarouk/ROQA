@@ -943,3 +943,33 @@ fn a_dependent_row_greys_with_a_reason_and_keeps_its_value() {
     assert_eq!(cap(&window, CLICK_KEY), "The key you hold.");
     assert_eq!(cap(&window, SOUND), "Play a sound when a timer ends.");
 }
+
+#[test]
+fn reset_asks_in_place_and_keep_puts_the_button_back() {
+    let mut window = sample(900, 700);
+    window.show_page(page_of(RESET)).unwrap();
+    let click = |window: &mut SettingsWindow, id: usize| {
+        // SAFETY: click the hidden test window's own button; nothing reaches the owner's settings.
+        unsafe {
+            SendMessageW(window.h(id), BM_CLICK, None, None);
+        }
+        for message in drain(window.window) {
+            window.message(&message).unwrap();
+        }
+    };
+    assert!(window.extras.visible(RESET) && !window.extras.visible(RESET_KEEP));
+    click(&mut window, RESET);
+    assert!(!window.extras.visible(RESET) && window.extras.visible(RESET_YES));
+    click(&mut window, RESET_KEEP);
+    assert!(window.extras.visible(RESET) && !window.extras.visible(RESET_KEEP));
+    window.current.click_through = !Settings::default().click_through;
+    click(&mut window, RESET);
+    click(&mut window, RESET_YES);
+    assert!(window.extras.visible(RESET));
+    assert_eq!(window.take_change(), Some(Settings::default()));
+    assert_eq!(text(window.status, 64), "Settings reset. Your pins stayed.");
+    // Leaving the page answers Keep.
+    click(&mut window, RESET);
+    window.show_route(0).unwrap();
+    assert!(!window.extras.reset);
+}
