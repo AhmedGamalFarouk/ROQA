@@ -1600,6 +1600,8 @@ struct Desktop {
     dock_away: bool,
     /// The first app slot the docks show while the pins are too many to fit; the wheel moves it.
     dock_first: usize,
+    /// The return pills shown while the dock is hidden by its button or shortcut (`dock_pill.rs`).
+    pills: crate::dock_pill::Pills,
     /// When the next water reminder is due; `None` until `refresh_water` computes it.
     water_due: Option<Instant>,
 }
@@ -1796,6 +1798,7 @@ impl Desktop {
             rain_told: None,
             dock_away: false,
             dock_first: 0,
+            pills: Default::default(),
             water_due: None,
         };
         desktop.hotkeys.sync(desktop.settings.hotkeys);
@@ -4003,8 +4006,28 @@ impl Desktop {
             surface.set_visible(visible);
         }
         Ok(())
+        self.sync_pills();
     }
     fn fullscreen_wait(&self) -> u32 {
+    /// One return pill per monitor with a dock while the dock is hidden by its button or shortcut.
+    fn sync_pills(&mut self) {
+        let want: Vec<_> = self
+            .surfaces
+            .iter()
+            .filter(|s| s.kind() == SurfaceKind::Dock && self.dock_away && !self.hidden)
+            .filter(|s| {
+                !self
+                    .fullscreen
+                    .iter()
+                    .any(|(_, device)| *device == s.monitor)
+            })
+            .filter_map(|s| {
+                let monitor = self.monitors.iter().find(|m| m.device == s.monitor)?;
+                Some((monitor.device.clone(), monitor.work, s.dpi))
+            })
+            .collect();
+        self.pills.sync(&want, &self.palette);
+    }
         self.fullscreen_due
             .map_or(INFINITE, |due| milliseconds_until(due, Instant::now()))
     }
@@ -4640,6 +4663,12 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 continue;
             }
             if desktop.tuck.message(&message, Instant::now())
+            if let Some(click) = desktop.pills.message(&message, &desktop.palette) {
+                if click {
+                    desktop.tray_show();
+                }
+                continue;
+            }
                 || desktop.tuck_notch.message(&message, Instant::now())
             {
                 continue;
