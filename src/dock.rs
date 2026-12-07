@@ -304,6 +304,8 @@ pub enum Button {
     Brightness,
     /// ROQA's own Settings: a cog after the chevron. Always present; no stored setting.
     Settings,
+    /// Hides the dock like the Dock shortcut. Always present; no stored setting. Rides on `Buttons::settings`.
+    Hide,
     Weather,
     Prayer,
     Calendar,
@@ -329,7 +331,7 @@ impl Button {
             | Button::Volume
             | Button::Brightness
             | Button::Battery => 1,
-            Button::Tray | Button::Settings | Button::Desktop => 2,
+            Button::Tray | Button::Settings | Button::Hide | Button::Desktop => 2,
             _ => 0,
         }
     }
@@ -338,13 +340,14 @@ impl Button {
         self.index().checked_sub(Self::Weather.index())
     }
     /// The buttons a switch elsewhere shows, after the configurable ones.
-    pub const EXTRA: [Button; 6] = [
+    pub const EXTRA: [Button; 7] = [
         Button::Battery,
         Button::Limits,
         Button::Moon,
         Button::Volume,
         Button::Brightness,
         Button::Settings,
+        Button::Hide,
     ];
     /// Configurable buttons; Battery is fixed and never stored.
     pub const ALL: [Button; 7] = [
@@ -382,6 +385,7 @@ impl Button {
             | Button::Volume
             | Button::Brightness
             | Button::Settings
+            | Button::Hide
             | Button::Weather
             | Button::Prayer
             | Button::Calendar
@@ -418,6 +422,9 @@ pub struct Buttons {
     /// App slots to centre in a bar wider than they are; 0 leaves them at the start.
     /// The host sets it from the "Icons at the start" setting and the dock's slot count; it is not stored.
     pub centre: usize,
+    /// The first app slot shown when the slots are too many to fit: the wheel scrolls it. The host clamps it
+    /// (`scrolled`); it is not stored.
+    pub first: usize,
 }
 impl Buttons {
     #[cfg(test)]
@@ -436,7 +443,14 @@ impl Buttons {
             timer_full: TIMER_DIPS,
             rtl: false,
             centre: 0,
+            first: 0,
         }
+    }
+    /// The first slot to show, kept so the last slot can sit at the end of the room `width_px` wide: 0 when all fit.
+    pub fn scrolled(mut self, first: usize, width_px: i32, dpi: u32, slots: usize) -> Self {
+        self.first = 0;
+        self.first = first.min(slots.saturating_sub(visible_slots(self, width_px, dpi, slots)));
+        self
     }
     pub fn fit_widgets(mut self, width: i32, dpi: u32) -> Self {
         // The Timer tile counts at its full width, so a growing chip never drops another tile or slot.
@@ -457,7 +471,7 @@ impl Buttons {
         }
         match button {
             Button::Battery => self.battery,
-            Button::Settings => self.settings,
+            Button::Settings | Button::Hide => self.settings,
             Button::Limits => self.limits,
             Button::Moon => self.moon.is_some(),
             Button::Volume => self.volume,
@@ -507,6 +521,7 @@ impl Buttons {
             Button::Battery,
             Button::Tray,
             Button::Settings,
+            Button::Hide,
             Button::Desktop,
         ]
         .into_iter()
@@ -719,7 +734,7 @@ fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
         Hit::Slot(slot) => (
             lead_px(buttons, dpi)
                 + centre_px(buttons, width_px, dpi)
-                + px(SLOT_DIPS, dpi) * slot as i32,
+                + px(SLOT_DIPS, dpi) * (slot as i32 - buttons.first as i32),
             px(SLOT_DIPS, dpi),
         ),
         Hit::Button(Button::Desktop) => (width_px - strip, strip),
@@ -759,11 +774,13 @@ pub fn slot_center_x(dock_x: i32, buttons: Buttons, width_px: i32, slot: usize, 
     dock_x + left + width / 2
 }
 
-/// Slots that fit inside the realized window width; the rest are clipped.
+/// Slots shown from `buttons.first` inside the realized window width; the rest are clipped.
 #[inline(never)]
 pub fn visible_slots(buttons: Buttons, width_px: i32, dpi: u32, slots: usize) -> usize {
     let room = width_px - lead_px(buttons, dpi) - tail_px(buttons, dpi);
-    slots.min((room / px(SLOT_DIPS, dpi).max(1)).max(0) as usize)
+    slots
+        .saturating_sub(buttons.first)
+        .min((room / px(SLOT_DIPS, dpi).max(1)).max(0) as usize)
 }
 
 /// What is under window x `x_px`: a button, or a fully visible slot.
@@ -787,7 +804,7 @@ pub fn hit_at(buttons: Buttons, x_px: i32, width_px: i32, dpi: u32, slots: usize
         return None;
     }
     let slot = (offset / px(SLOT_DIPS, dpi).max(1)) as usize;
-    (slot < visible_slots(buttons, width_px, dpi, slots)).then_some(Hit::Slot(slot))
+    (slot < visible_slots(buttons, width_px, dpi, slots)).then_some(Hit::Slot(buttons.first + slot))
 }
 
 /// Window x of the hairline between the lead buttons and the slots, and between the slots and the tail,
@@ -851,12 +868,12 @@ pub fn drop_index(
     slots: usize,
     pins: usize,
 ) -> Option<usize> {
-    let last = visible_slots(buttons, width_px, dpi, slots)
+    let last = (buttons.first + visible_slots(buttons, width_px, dpi, slots))
         .min(pins)
         .checked_sub(1)?;
     let x_px = ltr_x(buttons, x_px, width_px);
     let offset = x_px - lead_px(buttons, dpi) - centre_px(buttons, width_px, dpi);
-    let slot = offset.div_euclid(px(SLOT_DIPS, dpi).max(1));
+    let slot = offset.div_euclid(px(SLOT_DIPS, dpi).max(1)) + buttons.first as i32;
     Some(slot.clamp(0, last as i32) as usize)
 }
 
@@ -1232,6 +1249,24 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn scrolling_shows_a_later_run_of_slots_and_clamps_at_the_end() {
+        let narrow = Buttons::default();
+        let width = width_px(narrow, 4, 96);
+        let (slots, fit) = (10, visible_slots(narrow, width, 96, 10));
+        assert!(fit < slots);
+        let end = narrow.scrolled(99, width, 96, slots);
+        assert_eq!(end.first, slots - fit);
+        let moved = narrow.scrolled(2, width, 96, slots);
+        let (left, size) = span(moved, width, 96, Hit::Slot(2));
+        assert_eq!(
+            hit_at(moved, left + size / 2, width, 96, slots),
+            Some(Hit::Slot(2))
+        );
+        assert_eq!(drop_index(moved, left, width, 96, slots, slots), Some(2));
+        assert_eq!(narrow.scrolled(3, width_px(narrow, 3, 96), 96, 3).first, 0);
+    }
+
+    #[test]
     fn the_settings_cog_follows_the_chevron_and_hits_its_own_cell() {
         for dpi in [96, 144] {
             for rtl in [false, true] {
@@ -1250,7 +1285,8 @@ mod tests {
                 let tray = cell_index(buttons, 3, Hit::Button(Button::Tray)).unwrap();
                 let cog = cell_index(buttons, 3, Hit::Button(Button::Settings)).unwrap();
                 let pill = cell_index(buttons, 3, Hit::Button(Button::Desktop)).unwrap();
-                assert_eq!((cog, pill), (tray + 1, tray + 2));
+                let hide = cell_index(buttons, 3, Hit::Button(Button::Hide)).unwrap();
+                assert_eq!((cog, hide, pill), (tray + 1, tray + 2, tray + 3));
             }
         }
     }

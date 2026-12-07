@@ -33,6 +33,8 @@ pub enum Glyph {
     Gear,
     /// The dock's Settings button: a cog.
     Cog,
+    /// The dock's Hide button: a chevron down over a ledge.
+    Hide,
     /// The brightness slider's icon: a half-filled sun.
     Sun,
     Clear,
@@ -107,7 +109,7 @@ pub enum Glyph {
     Lock,
     Power,
 }
-const ALL: [Glyph; 64] = [
+const ALL: [Glyph; 65] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -119,6 +121,7 @@ const ALL: [Glyph; 64] = [
     Glyph::Muted,
     Glyph::Gear,
     Glyph::Cog,
+    Glyph::Hide,
     Glyph::Sun,
     Glyph::Clear,
     Glyph::PartlyCloudy,
@@ -292,6 +295,7 @@ impl Glyph {
             }
             Glyph::Clock => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 6L12 12L16 14",
             Glyph::Chevron => "M18 15l-6 -6 -6 6",
+            Glyph::Hide => "M6 8l6 6 6 -6M6 19h12",
             Glyph::Expand => "M6 9l6 6 6 -6",
             Glyph::Back => "M15 18l-6 -6 6 -6",
             Glyph::Forward => "M9 18l6 -6 -6 -6",

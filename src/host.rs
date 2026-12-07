@@ -1598,6 +1598,8 @@ struct Desktop {
     /// The hour whose coming rain the notch already announced (`weather::rain_soon`), so it says it once.
     rain_told: Option<u64>,
     dock_away: bool,
+    /// The first app slot the docks show while the pins are too many to fit; the wheel moves it.
+    dock_first: usize,
     /// When the next water reminder is due; `None` until `refresh_water` computes it.
     water_due: Option<Instant>,
 }
@@ -1793,6 +1795,7 @@ impl Desktop {
             hotkeys: hotkeys::Hotkeys::default(),
             rain_told: None,
             dock_away: false,
+            dock_first: 0,
             water_due: None,
         };
         desktop.hotkeys.sync(desktop.settings.hotkeys);
@@ -1879,6 +1882,14 @@ impl Desktop {
             self.dock_buttons()
                 .fit_widgets(monitor.dock_room(self.settings.dock_style).width, dpi),
         )?;
+        if kind == SurfaceKind::Dock {
+            surface.dock_buttons = surface.dock_buttons.scrolled(
+                self.dock_first,
+                surface.bounds.width,
+                dpi,
+                self.dock_slots(),
+            );
+        }
         if kind == SurfaceKind::Notch {
             // Advances every existing notch first, so all monitors show the same minute.
             self.refresh_clock()?;
@@ -2753,6 +2764,7 @@ impl Desktop {
         );
         let icons = self.dock_icons();
         self.animation_icons = None;
+        let first = self.dock_first;
         for dock in &mut self.surfaces {
             let Some(monitor) = self.monitors.iter().find(|m| m.device == dock.monitor) else {
                 continue;
@@ -2773,7 +2785,7 @@ impl Desktop {
                 None,
                 vec![Tween::rest(0.0); dock::cell_count(buttons, slots)],
             );
-            (dock.dock_style, dock.dock_buttons) = (style, buttons);
+            dock.dock_style = style;
             dock.bounds = placement_styled(
                 monitor.dock_room(style),
                 dock.dpi,
@@ -2782,6 +2794,7 @@ impl Desktop {
                 style,
                 buttons,
             );
+            dock.dock_buttons = buttons.scrolled(first, dock.bounds.width, dock.dpi, slots);
             dock.window.resize(dock.bounds)?;
             dock.canvas.resize(dock.bounds)?;
             dock.paint_dock(

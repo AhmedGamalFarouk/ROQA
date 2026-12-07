@@ -1582,7 +1582,8 @@ fn paint_slots(
     };
     // The held icon last, so it rides over its neighbours.
     for held in [false, true] {
-        for (index, slot) in scene.slots.iter().take(visible).enumerate() {
+        let first = scene.layout.first;
+        for (index, slot) in scene.slots.iter().enumerate().skip(first).take(visible) {
             if slot.held == held {
                 let mut at = cell(dock::Hit::Slot(index));
                 (at.left, at.right) = (at.left + slot.dx, at.right + slot.dx);
@@ -1675,7 +1676,7 @@ fn draw_button(
     // The Settings cog is drawn in the 20 DIP box (its design), like the readings' glyphs.
     let side = px(if button == dock::Button::Start {
         18
-    } else if reading.is_some() || button == dock::Button::Settings {
+    } else if reading.is_some() || matches!(button, dock::Button::Settings | dock::Button::Hide) {
         20
     } else {
         DOCK_GLYPH
@@ -1840,6 +1841,7 @@ fn draw_button(
             dock::Button::Volume => Glyph::Speaker,
             dock::Button::Brightness => Glyph::Sun,
             dock::Button::Settings => Glyph::Cog,
+            dock::Button::Hide => Glyph::Hide,
             dock::Button::Moon => return Ok(()), // drawn above while switched on
         };
         glyphs::draw(context, square, shape, with_alpha(p.glyph, ink))

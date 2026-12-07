@@ -545,6 +545,36 @@ impl Desktop {
             self.run_dock_action(action);
         }
     }
+    /// Applies `dock_first` to every dock, each clamped to its own room, and repaints the ones that moved.
+    fn scroll_docks(&mut self) {
+        let slots = self.dock_slots();
+        // The wheel's own dock sets the bound for all, so the monitors scroll together.
+        let first = self.dock_first;
+        for dock in &mut self.surfaces {
+            if dock.kind() != SurfaceKind::Dock {
+                continue;
+            }
+            let moved = dock
+                .dock_buttons
+                .scrolled(first, dock.bounds.width, dock.dpi, slots);
+            if moved != dock.dock_buttons {
+                dock.dock_buttons = moved;
+                dock.live = true;
+                if let Role::Dock { hover, .. } = &mut dock.role {
+                    *hover = None;
+                }
+            }
+        }
+        if let Some(top) = self
+            .surfaces
+            .iter()
+            .filter(|s| s.kind() == SurfaceKind::Dock)
+            .map(|s| s.dock_buttons.first)
+            .max()
+        {
+            self.dock_first = top.min(self.dock_first);
+        }
+    }
     /// Says a pin was refused because the dock holds `MAX_PINS` already (`add_pin`).
     pub(super) fn say_pins_full(&mut self, full: bool) {
         if full {
@@ -556,6 +586,24 @@ impl Desktop {
         let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
         let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Dock, delta);
         let slots = self.dock_slots();
+        // Too many pins to fit: the wheel scrolls them (Shift keeps the window stepping).
+        let shift = message.wParam.0 & 0x4 != 0; // MK_SHIFT
+        let overflow = self.dock_at(message.hwnd).is_some_and(|surface| {
+            let at = surface.dock_buttons;
+            dock::visible_slots(
+                Buttons { first: 0, ..at },
+                surface.bounds.width,
+                surface.dpi,
+                slots,
+            ) < slots
+        });
+        if overflow && !shift {
+            if steps != 0 {
+                self.dock_first = self.dock_first.saturating_add_signed(-steps as isize);
+                self.scroll_docks();
+            }
+            return;
+        }
         let hovered = self
             .dock_at(message.hwnd)
             .and_then(|surface| match surface.role {
@@ -715,6 +763,12 @@ impl Desktop {
             (Button::Settings, _) => {
                 if let Err(error) = self.open_settings() {
                     eprintln!("Settings: {error}");
+                }
+            }
+            (Button::Hide, _) => {
+                self.dock_away = true;
+                if let Err(error) = self.apply_visibility() {
+                    eprintln!("Hide dock: {error}");
                 }
             }
             (button, _) if keeps_glance(button) => {

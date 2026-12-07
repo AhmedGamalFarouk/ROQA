@@ -280,6 +280,7 @@ impl Desktop {
             self.dock_slots(),
         );
         let mut icons = None;
+        let first = self.dock_first;
         for at in 0..self.surfaces.len() {
             let dock = &self.surfaces[at];
             let Some(monitor) = self.monitors.iter().find(|m| m.device == dock.monitor) else {
@@ -300,7 +301,7 @@ impl Desktop {
                 );
             }
             let dock = &mut self.surfaces[at];
-            dock.dock_buttons = buttons;
+            dock.dock_buttons = buttons.scrolled(first, bounds.width, dock.dpi, slots);
             let Some(icons) = icons.as_ref().filter(|_| resized) else {
                 dock.live = true;
                 continue;
