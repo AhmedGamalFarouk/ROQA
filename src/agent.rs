@@ -103,7 +103,11 @@ pub fn text(name: &str, state: State) -> String {
     }
 }
 
-fn title(name: &str) -> String {
+pub fn title(name: &str) -> String {
+    // opencode spells its own name in lower case.
+    if name == "opencode" {
+        return name.to_owned();
+    }
     let mut chars = name.chars();
     chars
         .next()

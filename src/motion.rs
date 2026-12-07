@@ -96,6 +96,12 @@ pub const POP: Curve = Curve::Bezier(0.34, 1.45, 0.5, 1.0);
 pub const SETTLE_TIME: Duration = Duration::from_millis(260);
 /// pop's time.
 pub const POP_TIME: Duration = Duration::from_millis(360);
+/// The Water glass's ripple (one `SETTLE` run, long enough to read the slosh).
+pub const WATER_RIPPLE_TIME: Duration = Duration::from_millis(800);
+/// The water notice after Drink: its title crossfades over this, and its buttons fade within the first
+/// `WATER_BUTTONS_FADE` of it.
+pub const WATER_ANSWER_TIME: Duration = Duration::from_millis(160);
+pub const WATER_BUTTONS_FADE: Duration = Duration::from_millis(120);
 /// slide: tab and page switches, notices (brand curve 3, `PAGE_TIME`).
 pub const SLIDE: Curve = Curve::Bezier(0.3, 0.0, 0.15, 1.0);
 /// A tab switch (slide and fade) and a notice's entry.
@@ -172,6 +178,7 @@ pub struct Tween {
     start: Instant,
     duration: Duration,
     curve: Curve,
+    awaiting_frame: bool,
 }
 
 impl Tween {
@@ -182,6 +189,7 @@ impl Tween {
             start: Instant::now(),
             duration: Duration::ZERO,
             curve: SETTLE,
+            awaiting_frame: false,
         }
     }
     /// Always animates, like Nusa: by user decision (2026-11-09) the Windows "Animation effects"
@@ -199,15 +207,17 @@ impl Tween {
             start: now,
             duration,
             curve,
+            awaiting_frame: true,
         };
     }
     /// Starts the run's clock at `now`: the first painted frame of a run that began earlier (the retarget came
     /// from a mouse message, the frame is a few ms later) then shows the rest value, not a step into the curve.
-    /// A tween that has already settled is left alone.
+    /// Only a newly retargeted tween restarts; other cells' hover changes must not rewind this run.
     pub fn restart(&mut self, now: Instant) {
-        if self.running(now) {
+        if self.awaiting_frame && self.running(now) {
             self.start = now;
         }
+        self.awaiting_frame = false;
     }
     pub fn value(&self, now: Instant) -> f32 {
         let elapsed = now.saturating_duration_since(self.start);
@@ -305,6 +315,20 @@ mod tests {
         assert!(tween.value(late).abs() < 1e-4);
         assert!(tween.value(late + Duration::from_millis(100)) > 0.1);
         assert_eq!(tween.value(late + POP_TIME), 1.0);
+    }
+
+    #[test]
+    fn another_cells_first_frame_does_not_rewind_a_hover() {
+        let mut tween = Tween::rest(0.0);
+        tween.retarget(1.0, POP_TIME, POP);
+        let first = Instant::now();
+        tween.restart(first);
+        let next_cell = first + Duration::from_millis(80);
+        let before = tween.value(next_cell);
+        tween.restart(next_cell);
+        assert!(before > 0.0);
+        assert_eq!(tween.value(next_cell), before);
+        assert_eq!(tween.value(first + tween.duration), 1.0);
     }
 
     #[test]

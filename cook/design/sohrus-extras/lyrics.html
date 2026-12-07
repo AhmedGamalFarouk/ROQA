@@ -1,0 +1,109 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Synced lyrics</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  body { --w: 1240px; }
+  .cover { position: absolute; background: rgba(var(--ink), .18); overflow: hidden; }
+  .cover::after { content: ""; position: absolute; left: 30%; top: 22%; width: 40%; height: 56%; border-radius: 999px; background: rgba(255,180,84,.0); }
+  .art { position: absolute; inset: 0; background: linear-gradient(160deg, #46606B, #2B3A44); }
+  .art i { position: absolute; left: 34%; top: 20%; width: 32%; height: 60%; border-radius: 999px; background: #8D8466; }
+  .ctl { position: absolute; top: 84px; height: 28px; border-radius: 14px; background: rgba(var(--ink), .12); display: grid; place-items: center; }
+  .ctl.p { background: var(--accent); color: var(--on-accent); }
+  .bar { position: absolute; height: 4px; border-radius: 2px; background: rgba(var(--ink), .42); }
+  .bar b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
+  .band { position: absolute; left: 32px; right: 32px; top: 128px; height: 32px; overflow: hidden; }
+  .lyr { position: absolute; left: 0; right: 0; top: 7px; text-align: center; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clip { position: absolute; overflow: hidden; }
+  .clip .ln { position: absolute; left: 0; right: 0; top: 7px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .frame { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .tick { font-size: 10.5px; color: var(--muted); font-weight: 500; }
+  .guide { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255,180,84,.55); }
+  .dimg { position: absolute; white-space: nowrap; font-size: 10.5px; color: #FFB454; font-weight: 500; }
+</style></head>
+<body>
+<h1>Synced lyrics</h1>
+<div class="sub">One current line, in the Media panel and the closed media pill. Off by default. Synthetic song and lyrics.</div>
+
+<div class="row" id="expanded"></div>
+<div class="row" id="pills" style="flex-wrap:wrap;row-gap:14px"></div>
+<div class="row" style="margin-top:26px"><div class="col"><div class="lab">Line change, 260 ms slide with cross-fade (14 DIP up, outgoing gone by 60%)</div><div class="row" id="film" style="margin-top:4px"></div></div></div>
+<div class="row" style="margin-top:26px">
+  <div class="col">
+    <div class="lab">Settings, Notch page, In the notch card</div>
+    <div class="group classic">
+      <div class="srow"><div><div class="t">Synced lyrics</div><div class="c">Sends song and artist to lrclib.net.</div></div><div class="sw on"></div></div>
+    </div>
+    <div class="note" style="width:560px">About &gt; Online note becomes "Weather, Limits, lyrics and updates go online." Nothing about lyrics is written to disk.</div>
+  </div>
+  <div class="col" style="width:560px">
+    <div class="lab">States</div>
+    <div class="note">Off: panel and pill exactly as today. No request, no cue list, no deadline.<br>
+    Looking up / not found / offline: today's layout, no band, no message. The line simply never appears.<br>
+    Playing: one current line. Paused: line holds still. Instrumental gap: band stays, text fades out; pill shows the title in secondary ink.<br>
+    Seek or track change: snap, no slide. Long line: end ellipsis, never scrolls. Right-to-left lines centre the same way.</div>
+  </div>
+</div>
+
+<script>
+// slide curve from motion.rs: cubic-bezier(0.3, 0.0, 0.15, 1.0)
+function bez(x1,y1,x2,y2){return t=>{let lo=0,hi=1,u=t;for(let i=0;i<40;i++){u=(lo+hi)/2;const x=3*(1-u)*(1-u)*u*x1+3*(1-u)*u*u*x2+u*u*u;if(x<t)lo=u;else hi=u;}return 3*(1-u)*(1-u)*u*y1+3*(1-u)*u*u*y2+u*u*u;};}
+const slide=bez(.3,0,.15,1);
+const PLAY='<svg class="g" width="14" height="14" viewBox="0 0 20 20"><path d="M7 4v12M13 4v12"/></svg>';
+const PREV='<svg class="g" width="14" height="14" viewBox="0 0 20 20"><path d="M5 4v12M15 4l-7 6 7 6z"/></svg>';
+const NEXT='<svg class="g" width="14" height="14" viewBox="0 0 20 20"><path d="M15 4v12M5 4l7 6-7 6z"/></svg>';
+const VOL='<svg class="g" width="16" height="16" viewBox="0 0 20 20"><path d="M3 8h3l4-3v10l-4-3H3z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5"/></svg>';
+
+function panel(theme, line, h, extra=''){
+  return `<div class="desk ${theme==='light'?'light':''}" style="width:580px;height:${h+40}px">
+  <div class="notch panel ${theme}" style="--nw:360px;--nh:${h}px">
+    <div class="cover" style="left:16px;top:24px;width:80px;height:80px;border-radius:14px"><div class="art"><i></i></div></div>
+    <div class="abs i2 t12" style="right:24px;top:10px">10:24</div>
+    <div class="abs i1 b600" style="left:108px;top:22px;font-size:15px">Night walk</div>
+    <div class="abs i2 t12" style="left:108px;top:44px">Studio session</div>
+    <div class="abs i2" style="left:108px;top:63px;font-size:10.5px">1:24</div>
+    <div class="bar" style="left:134px;top:68px;width:150px"><b style="width:62px"></b></div>
+    <div class="abs i2" style="left:292px;top:63px;font-size:10.5px">-1:54</div>
+    <div class="ctl" style="left:108px;width:32px">${PREV}</div>
+    <div class="ctl p" style="left:146px;width:48px">${PLAY}</div>
+    <div class="ctl" style="left:200px;width:32px">${NEXT}</div>
+    <div class="abs i1" style="left:246px;top:90px">${VOL}</div>
+    <div class="bar" style="left:268px;top:96px;width:52px"><b style="width:34px;background:rgba(var(--ink),1)"></b></div>
+    ${line!==null?`<div class="band"><div class="lyr i1">${line}</div></div>`:''}
+    ${extra}
+  </div></div>`;
+}
+const L1='We kept the porch light on for you';
+const L2='and the streets went quiet one by one';
+document.getElementById('expanded').innerHTML=
+  `<div class="col"><div class="lab">Media panel, Classic</div>${panel('classic',L1,160,
+   '<div class="guide" style="top:128px"></div><div class="dimg" style="left:372px;top:121px">band y 128</div><div class="dimg" style="left:372px;top:150px">body 160</div>')}
+   <div class="note">Band 32 DIP under the controls; text 13/500 primary, centred, max width 296.</div></div>
+   <div class="col"><div class="lab">Media panel, Light</div>${panel('light',L1,160)}
+   <div class="note">The body grows once per track that has lyrics, never per line.</div></div>`;
+
+function pill(theme, w, text, cls='i1', cover=true){
+  return `<div class="desk ${theme==='light'?'light':''}" style="width:${w+60}px;height:52px">
+  <div class="notch pill ${theme}" style="--nw:${w}px">
+    <div class="cover" style="left:4px;top:4px;width:22px;height:22px;border-radius:11px"><div class="art"><i></i></div></div>
+    <div class="abs t12 ell ${cls}" style="left:34px;top:7px;width:${w-34-58}px">${text}</div>
+    <div class="abs clock i1" style="right:14px;top:6px">10:24</div>
+  </div></div>`;
+}
+document.getElementById('pills').innerHTML=
+  `<div class="col"><div class="lab">Closed, no lyrics (today, 262)</div>${pill('classic',262,'Night walk')}</div>
+   <div class="col"><div class="lab">Closed, a line (340)</div>${pill('classic',340,L1)}</div>
+   <div class="col"><div class="lab">Light, a long line ends in an ellipsis</div>${pill('light',340,'and the streets went quiet one by one until only the river')}</div>
+   <div class="col"><div class="lab">Instrumental gap</div>${pill('classic',340,'Night walk','i2')}</div>`;
+
+// filmstrip of the closed pill's text area
+const T=[0,65,130,195,260];
+document.getElementById('film').innerHTML=T.map(ms=>{
+  const p=slide(ms/260);
+  const out=`<div class="ln i1" style="transform:translateY(${-14*p}px);opacity:${Math.max(0,1-p/0.6)}">${L1}</div>`;
+  const inn=`<div class="ln i1" style="transform:translateY(${14*(1-p)}px);opacity:${p}">${L2}</div>`;
+  return `<div class="frame"><div class="desk" style="width:212px;height:44px">
+    <div class="notch pill classic" style="--nw:200px">
+      <div class="clip" style="left:10px;right:10px;top:0;bottom:0">${out}${inn}</div></div></div>
+    <div class="tick">${ms} ms &middot; ${(p*100).toFixed(0)}%</div></div>`;}).join('');
+</script>
+</body></html>

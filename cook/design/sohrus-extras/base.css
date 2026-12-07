@@ -1,0 +1,88 @@
+/* Synthetic design stills for cook/design/sohrus-extras.md. 1 CSS px = 1 DIP; rendered at 2x. */
+:root {
+  --board: #202227;
+  --muted: #B9BEC7;
+  --desk-a: #5B6372;
+  --desk-b: #3A404C;
+  --lamp: #FFB454;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--board);
+  color: #fff;
+  font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: 28px 32px 32px;
+  width: var(--w, 1200px);
+}
+h1 { font-family: "Segoe UI Variable Display", "Segoe UI"; font-weight: 600; font-size: 22px; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.row { display: flex; gap: 24px; margin-top: 22px; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 8px; }
+.cap { color: var(--muted); font-size: 12px; }
+.lab { font-size: 13px; font-weight: 600; color: #E8EAEE; }
+.note { color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 1.4; }
+
+/* A slice of desktop with the notch hanging from its top edge. */
+.desk {
+  position: relative;
+  background: linear-gradient(180deg, var(--desk-a), var(--desk-b));
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex; justify-content: center;
+}
+.desk.light { --desk-a: #C9D2DE; --desk-b: #9FAABA; }
+
+/* Theme tokens (BRAND.md section 9, ink ladder from theme.rs). */
+.classic { --body: #000; --ink: 255,255,255; --accent: #FFB454; --on-accent: #14161A; }
+.light   { --body: #ECEEF2; --ink: 20,22,26; --accent: #9A5200; --on-accent: #FFFFFF; }
+
+/* Notch body: attached to the top, concave top flares, capsule or panel bottom. */
+.notch {
+  position: relative;
+  background: var(--body);
+  width: var(--nw); height: var(--nh);
+  border-radius: 0 0 var(--nr) var(--nr);
+  color: rgb(var(--ink));
+  flex: none;
+}
+.notch::before, .notch::after {
+  content: ""; position: absolute; top: 0; width: var(--ear); height: var(--ear);
+}
+.notch::before { left: calc(-1 * var(--ear)); background: radial-gradient(circle at 0 100%, transparent calc(var(--ear) - .5px), var(--body) var(--ear)); }
+.notch::after  { right: calc(-1 * var(--ear)); background: radial-gradient(circle at 100% 100%, transparent calc(var(--ear) - .5px), var(--body) var(--ear)); }
+.pill { --nh: 30px; --nr: 15px; --ear: 10px; }
+.panel { --nr: 40px; --ear: 14px; }
+
+.abs { position: absolute; }
+.clock { font-family: "Segoe UI Variable Display"; font-weight: 600; font-size: 13px; }
+.eye { position: absolute; width: 9.5px; height: 18px; border-radius: 4.75px; background: var(--accent); }
+.i1 { color: rgba(var(--ink), 1); }
+.i2 { color: rgba(var(--ink), .62); }
+.i3 { color: rgba(var(--ink), .42); }
+.t12 { font-size: 12px; }
+.t13 { font-size: 13px; }
+.b600 { font-weight: 600; }
+.b500 { font-weight: 500; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cap-fill { border-radius: 999px; }
+
+/* Settings rows (settings-redesign look). */
+.group { background: #141414; border-radius: 16px; padding: 4px 16px; width: 560px; }
+.group.lt { background: #DBDDE1; color: #14161A; }
+.srow { display: flex; align-items: center; justify-content: space-between; min-height: 52px; gap: 16px; }
+.srow + .srow { border-top: 0; }
+.srow .t { font-size: 13px; font-weight: 600; }
+.srow .c { font-size: 11px; color: #DCE1E8; margin-top: 2px; }
+.group.lt .srow .c { color: #343840; }
+.sw { width: 44px; height: 24px; border-radius: 12px; background: #3A3A40; position: relative; flex: none; }
+.sw::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 8px; top: 4px; left: 4px; background: #E6E8EC; }
+.sw.on { background: var(--lamp); }
+.sw.on::after { left: 24px; background: #14161A; }
+.combo { height: 32px; border-radius: 16px; background: #3A3A40; padding: 0 14px; display: flex; align-items: center; font-size: 13px; min-width: 140px; justify-content: space-between; gap: 10px; }
+.combo::after { content: ""; width: 6px; height: 6px; border-right: 1.75px solid #DCE1E8; border-bottom: 1.75px solid #DCE1E8; transform: rotate(45deg) translateY(-2px); }
+.btn { height: 32px; border-radius: 16px; background: #3A3A40; padding: 0 16px; display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; }
+.btn.primary { background: var(--lamp); color: #14161A; }
+.ghead { font-size: 15px; font-weight: 600; margin: 4px 0 6px; }
+svg.g { overflow: visible; }
+svg.g * { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }

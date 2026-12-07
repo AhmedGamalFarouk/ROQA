@@ -27,6 +27,8 @@ One accent + a neutral ramp. Accent options (hex, contrast on #000):
 | C | Coral | `#FF7A7A` | 8.3 | affectionate, risks reading as error red |
 
 Recommended: **Lamp `#FFB454`**. Ink on Lamp: `#14161A` (10.3:1).
+
+Owner decision 2026-12-06: water is exempt from the one-accent rule. The water in the Water glass (dock tile, notice glass, reminder glass) is blue per theme; Lamp stays the only accent everywhere else, including the Drink capsule.
 Light theme deepened accent for text/eyes/strokes: `#9A5200` (5.05:1 on `#ECEEF2`; the old `deepen` rule gave ~4.0, too low).
 
 Neutral ramp (from the existing palettes, so no theme re-tune):

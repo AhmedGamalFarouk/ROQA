@@ -134,6 +134,10 @@ pub enum Mark {
     /// The update notice (`update.rs`): an arrow into a tray, then a check once the file is verified.
     Download,
     Check,
+    /// An agent's status: its two eyes, in the accent.
+    Eyes,
+    /// A snoozed reminder.
+    Moon,
 }
 
 /// What the notice row carries besides its text.
@@ -195,7 +199,8 @@ impl Extra {
     pub fn mark(self) -> Mark {
         match self {
             Self::Bell => Mark::Bell,
-            Self::Snooze | Self::Snoozed => Mark::Clock,
+            Self::Snooze => Mark::Clock,
+            Self::Snoozed => Mark::Moon,
             Self::Water => Mark::Glass,
             Self::Eject(_) => Mark::Drive,
             Self::Peek(mark) => mark,

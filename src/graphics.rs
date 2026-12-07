@@ -300,6 +300,8 @@ pub struct NotchScene<'a> {
     pub lyric: Option<crate::lyrics::Scene<'a>>,
     /// The system capsule's readings beside the pill's clock (`sysbar.rs`); none while it is not drawn.
     pub sysbar: Option<&'a crate::sysbar::View>,
+    /// The Water glass's level and ripple while a notice with the glass shows (the notice's glass draws them).
+    pub water: Option<&'a Readings>,
 }
 
 /// The tab handle: its geometry, the cell under the pointer and the shown tabs in order.
@@ -1597,32 +1599,7 @@ fn paint_slots(
             // SAFETY: live draw context; balanced by the Pop below on the same context.
             unsafe { context.PushAxisAlignedClip(&at, D2D1_ANTIALIAS_MODE_ALIASED) };
         }
-        // Magnify grows and lifts a button like an icon (a wide widget or the Show desktop edge stays put).
-        let wide = at.right - at.left > px(dock::SLOT_DIPS) || button == dock::Button::Desktop;
-        let mut before = Matrix3x2::identity();
-        let grown = scene.magnify && hover > 0.0 && !wide;
-        if grown {
-            let centre = Vector2 {
-                X: (at.left + at.right) / 2.0,
-                Y: (at.top + at.bottom) / 2.0,
-            };
-            let scale = 1.0 + dock::MAGNIFY * hover;
-            let lift = ICON_LIFT_DIPS * scene.dpi as f32 / 96.0 * hover;
-            // SAFETY: live draw context; the transform is restored after this button.
-            unsafe {
-                context.GetTransform(&mut before);
-                context.SetTransform(
-                    &(Matrix3x2::scale_around(scale, scale, centre)
-                        * Matrix3x2::translation(0.0, -lift)
-                        * before),
-                );
-            }
-        }
         let drawn = draw_button(context, &at, button, hover, scene, px, p);
-        if grown {
-            // SAFETY: restores the transform saved above on the same context.
-            unsafe { context.SetTransform(&before) };
-        }
         if clip {
             // SAFETY: balances the PushAxisAlignedClip above.
             unsafe { context.PopAxisAlignedClip() };
@@ -1637,6 +1614,7 @@ fn paint_slots(
         for x in dock::separators(scene.layout, width, scene.dpi)
             .into_iter()
             .flatten()
+            .chain(dock::group_lines(scene.layout, width, scene.dpi))
         {
             let at = rect.left + x as f32;
             let hairline = D2D_RECT_F {
@@ -1693,27 +1671,11 @@ fn draw_button(
         (cell.left + cell.right) / 2.0,
         (cell.top + cell.bottom) / 2.0,
     );
-    // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
-    unsafe {
-        if hover > 0.0 {
-            let (half_w, half_h) = ((cell.right - cell.left) / 2.0 - px(2), px(18));
-            let chip = D2D_RECT_F {
-                left: centre.0 - half_w,
-                top: centre.1 - half_h,
-                right: centre.0 + half_w,
-                bottom: centre.1 + half_h,
-            };
-            let brush =
-                context.CreateSolidColorBrush(&tint(p.accent_dim(false, 0.18 * hover)), None)?;
-            context.FillRoundedRectangle(&rounded(chip, half_h), &brush);
-        }
-    }
-    if button == dock::Button::Start {
-        return windows_logo(context, centre, px);
-    }
     let has_reading = reading.is_some_and(|text| !text.is_empty());
     // The Settings cog is drawn in the 20 DIP box (its design), like the readings' glyphs.
-    let side = px(if reading.is_some() || button == dock::Button::Settings {
+    let side = px(if button == dock::Button::Start {
+        18
+    } else if reading.is_some() || button == dock::Button::Settings {
         20
     } else {
         DOCK_GLYPH
@@ -1723,7 +1685,7 @@ fn draw_button(
     } else {
         centre.0 - side / 2.0
     };
-    let mut square = pixel_square(left, centre.1 - side / 2.0, side);
+    let square = pixel_square(left, centre.1 - side / 2.0, side);
     if let Some(text) = reading.filter(|_| has_reading) {
         let font = Font {
             family: windows::core::w!("Segoe UI Variable"),
@@ -1771,110 +1733,120 @@ fn draw_button(
             )?;
         }
     }
-    if let Some(index) = button.widget() {
-        // The glyph swells to 1.10 under the pointer (the hover tween's pop) and dips to 0.92 while pressed.
-        let hover = hover.max(0.0);
-        let pressed = read.press_value(index, Instant::now()) * hover.min(1.0);
-        let scale = (1.0 + 0.10 * hover) * (1.0 - pressed) + 0.92 * pressed;
-        // A glass just added hops 3 DIPs and swells 8 percent, once (a pop up and back).
-        let hop = if button == dock::Button::Water {
-            let t = read.hop.value(Instant::now()).clamp(0.0, 1.0);
-            4.0 * t * (1.0 - t)
-        } else {
-            0.0
-        };
-        let grown = side * scale * (1.0 + 0.08 * hop);
-        let lift = px(3) * hop;
-        square = D2D_RECT_F {
-            left: (square.left + square.right) / 2.0 - grown / 2.0,
-            top: (square.top + square.bottom) / 2.0 - grown / 2.0 - lift,
-            right: (square.left + square.right) / 2.0 + grown / 2.0,
-            bottom: (square.top + square.bottom) / 2.0 + grown / 2.0 - lift,
-        };
-    }
-    if let (dock::Button::Moon, Some((pct, right))) = (button, layout.moon) {
-        let crate::theme::Rgba(r, g, b, _) = p.body;
-        let ink = glyphs::moon_icon(p.glyph, with_alpha((r, g, b), 1.0), side);
-        return glyphs::moon(context, square, f32::from(pct) / 100.0, right, &ink);
-    }
-    let shape = match button {
-        dock::Button::Start => unreachable!("drawn above"),
-        dock::Button::Search => Glyph::Search,
-        dock::Button::TaskView => Glyph::TaskView,
-        dock::Button::Desktop => unreachable!("drawn above"),
-        dock::Button::Quick => Glyph::Sliders,
-        dock::Button::Weather => match read.weather {
-            Some((crate::weather::Icon::Clear, true)) => Glyph::MoonTheme,
-            Some((icon, _)) => Glyph::weather(icon),
-            None => Glyph::Cloud,
-        },
-        dock::Button::Prayer if read.prayer_soon => {
-            // The prayer sun: Lamp for the quarter hour before the next prayer.
-            return glyphs::draw(
-                context,
-                square,
-                Glyph::Prayer,
-                tint(p.accent_dim(false, 1.0)),
-            );
-        }
-        dock::Button::Prayer => Glyph::Prayer,
-        dock::Button::Calendar => {
-            glyphs::draw(context, square, Glyph::Calendar, with_alpha(p.glyph, ink))?;
-            return draw_text(
-                context,
-                &read.day.to_string(),
-                &Font {
-                    family: windows::core::w!("Segoe UI Variable"),
-                    size: (square.right - square.left) * 0.425,
-                    weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    designator: 1.0,
-                    align: DWRITE_TEXT_ALIGNMENT_CENTER,
-                },
-                D2D_RECT_F {
-                    top: square.top + (square.bottom - square.top) * 0.26,
-                    ..square
-                },
-                text_ink(p, ink, 1.0, crate::theme::TextSurface::Dock, false),
-            );
-        }
-        dock::Button::Water => {
-            glyphs::glass_fill(
-                context,
-                square,
-                f32::from(read.water) / 1000.0,
-                tint(p.accent_dim(false, 1.0)),
-            )?;
-            Glyph::Glass
-        }
-        dock::Button::System => Glyph::Gauge,
-        dock::Button::Timer => {
-            let side = square.right - square.left;
-            let mid = (
-                (square.left + square.right) / 2.0,
-                (square.top + square.bottom) / 2.0,
-            );
-            return glyphs::ring(
-                context,
-                mid,
-                side * 0.35,
-                (side * 0.1).round().max(1.0),
-                (
-                    with_alpha(p.glyph, 0.25 * ink),
-                    tint(p.accent_dim(ink < 1.0, ink)),
-                ),
-                f32::from(read.timer) / 1000.0,
-            );
-        }
-        dock::Button::Places => Glyph::Drive,
-        dock::Button::Tray => Glyph::Chevron,
-        dock::Button::Battery => Glyph::Battery,
-        dock::Button::Limits => Glyph::Limits,
-        dock::Button::Volume => Glyph::Speaker,
-        dock::Button::Brightness => Glyph::Sun,
-        dock::Button::Settings => Glyph::Cog,
-        dock::Button::Moon => return Ok(()), // drawn above while switched on
+    let hover = hover.max(0.0);
+    let grow = if scene.magnify { dock::MAGNIFY } else { 0.1 };
+    let (size, lift) = icon_metrics(hover, side, scene.dpi, grow);
+    let pressed = button.widget().map_or(0.0, |index| {
+        read.press_value(index, Instant::now()) * hover.min(1.0)
+    });
+    let scale = (size * (1.0 - pressed) + side * 0.92 * pressed) / side;
+    let centre = Vector2 {
+        X: (square.left + square.right) / 2.0,
+        Y: (square.top + square.bottom) / 2.0,
     };
-    glyphs::draw(context, square, shape, with_alpha(p.glyph, ink))
+    let mut before = Matrix3x2::identity();
+    // SAFETY: glyph-only transform; restore it even when a glyph draw fails.
+    unsafe {
+        context.GetTransform(&mut before);
+        context.SetTransform(
+            &(Matrix3x2::scale_around(scale, scale, centre)
+                * Matrix3x2::translation(0.0, -lift)
+                * before),
+        );
+    }
+    let drawn = (|| {
+        if button == dock::Button::Start {
+            return windows_logo(context, (centre.X, centre.Y), px);
+        }
+        if let (dock::Button::Moon, Some((pct, right))) = (button, layout.moon) {
+            let crate::theme::Rgba(r, g, b, _) = p.body;
+            let ink = glyphs::moon_icon(p.glyph, with_alpha((r, g, b), 1.0), side);
+            return glyphs::moon(context, square, f32::from(pct) / 100.0, right, &ink);
+        }
+        let shape = match button {
+            dock::Button::Start => unreachable!("drawn above"),
+            dock::Button::Search => Glyph::Search,
+            dock::Button::TaskView => Glyph::TaskView,
+            dock::Button::Desktop => unreachable!("drawn above"),
+            dock::Button::Quick => Glyph::Sliders,
+            dock::Button::Weather => match read.weather {
+                Some((crate::weather::Icon::Clear, true)) => Glyph::MoonTheme,
+                Some((icon, _)) => Glyph::weather(icon),
+                None => Glyph::Cloud,
+            },
+            dock::Button::Prayer if read.prayer_soon => {
+                // The prayer sun: Lamp for the quarter hour before the next prayer.
+                return glyphs::draw(
+                    context,
+                    square,
+                    Glyph::Prayer,
+                    tint(p.accent_dim(false, 1.0)),
+                );
+            }
+            dock::Button::Prayer => Glyph::Prayer,
+            dock::Button::Calendar => {
+                glyphs::draw(context, square, Glyph::Calendar, with_alpha(p.glyph, ink))?;
+                return draw_text(
+                    context,
+                    &read.day.to_string(),
+                    &Font {
+                        family: windows::core::w!("Segoe UI Variable"),
+                        size: (square.right - square.left) * 0.425,
+                        weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        designator: 1.0,
+                        align: DWRITE_TEXT_ALIGNMENT_CENTER,
+                    },
+                    D2D_RECT_F {
+                        top: square.top + (square.bottom - square.top) * 0.26,
+                        ..square
+                    },
+                    text_ink(p, ink, 1.0, crate::theme::TextSurface::Dock, false),
+                );
+            }
+            dock::Button::Water => {
+                let now = Instant::now();
+                return glyphs::glass(
+                    context,
+                    square,
+                    read.level_now(now),
+                    read.wave(now),
+                    (p, false),
+                    with_alpha(p.glyph, ink),
+                );
+            }
+            dock::Button::System => Glyph::Gauge,
+            dock::Button::Timer => {
+                let side = square.right - square.left;
+                let mid = (
+                    (square.left + square.right) / 2.0,
+                    (square.top + square.bottom) / 2.0,
+                );
+                return glyphs::ring(
+                    context,
+                    mid,
+                    side * 0.35,
+                    (side * 0.1).round().max(1.0),
+                    (
+                        with_alpha(p.glyph, 0.25 * ink),
+                        tint(p.accent_dim(ink < 1.0, ink)),
+                    ),
+                    f32::from(read.timer) / 1000.0,
+                );
+            }
+            dock::Button::Places => Glyph::Drive,
+            dock::Button::Tray => Glyph::Chevron,
+            dock::Button::Battery => Glyph::Battery,
+            dock::Button::Limits => Glyph::Limits,
+            dock::Button::Volume => Glyph::Speaker,
+            dock::Button::Brightness => Glyph::Sun,
+            dock::Button::Settings => Glyph::Cog,
+            dock::Button::Moon => return Ok(()), // drawn above while switched on
+        };
+        glyphs::draw(context, square, shape, with_alpha(p.glyph, ink))
+    })();
+    // SAFETY: balances the glyph-only transform on this live context.
+    unsafe { context.SetTransform(&before) };
+    drawn
 }
 
 /// The show-desktop capsule brightens with `hover`; the whole cell is the click target.
@@ -2475,9 +2447,17 @@ mod tests {
     fn the_largest_magnified_icon_stays_inside_its_cell() {
         use super::icon_metrics;
         use crate::dock::{self, Buttons, Hit};
-        for dpi in [96, 144, 192] {
+        use crate::motion;
+        use std::time::Instant;
+        for dpi in [96, 120, 144, 192] {
             let px = |dips| dock::px(dips, dpi) as f32;
-            let (size, lift) = icon_metrics(1.0, px(dock::ICON_DIPS), dpi, dock::MAGNIFY);
+            let mut tween = motion::Tween::rest(0.0);
+            tween.retarget(1.0, motion::POP_TIME, motion::POP);
+            let now = Instant::now();
+            let peak = (0..=360)
+                .map(|ms| tween.value(now + std::time::Duration::from_millis(ms)))
+                .fold(1.0, f32::max);
+            let (size, lift) = icon_metrics(peak, px(dock::ICON_DIPS), dpi, dock::MAGNIFY);
             let (_, cell) = dock::span(
                 Buttons::default(),
                 dock::width_px(Buttons::default(), 3, dpi),
@@ -2489,6 +2469,11 @@ mod tests {
             assert!(
                 height / 2.0 - size / 2.0 - lift >= 0.0,
                 "{dpi}: pokes out the top"
+            );
+            let (glyph, _) = icon_metrics(peak, px(20), dpi, dock::MAGNIFY);
+            assert!(
+                px(5) - (glyph - px(20)) / 2.0 > 0.0,
+                "{dpi}: glyph overlaps reading"
             );
         }
     }

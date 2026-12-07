@@ -25,13 +25,41 @@ pub struct Readings {
     pub old: [String; 6],
     pub slide: [Tween; 6],
     pub press: [Tween; 6],
-    /// The Water glass's hop when a glass is added (0 to 1, once).
-    pub hop: Tween,
+    /// Glasses drunk today: tells an added glass from a lowered one when the level (`water`) does not move.
+    pub drank: u8,
+    /// The Water glass's shown level (0 to 1) and its ripple (0 to 1, once), with the ripple's boost and direction.
+    pub level: Tween,
+    pub ripple: Tween,
+    pub splash: (f32, f32),
+    /// After Drink on the water notice: 0 to 1 over `WATER_ANSWER_TIME` while its buttons fade and its title
+    /// crossfades from `was`.
+    pub answer: Tween,
+    pub was: String,
     /// The Timer tile's width, 0 (no chip) to 1: it grows with the pop and leaves with the settle. `laid` is the
     /// width the dock last laid out, so one more frame lands exactly on the end.
     pub chip: Tween,
     pub laid: std::cell::Cell<u16>,
 }
+/// The glass's shown level for `water` thousandths of the goal: empty at 0, else one glass is always visible.
+fn shown_level(water: u16) -> f32 {
+    if water == 0 {
+        0.0
+    } else {
+        0.12 + 0.88 * f32::from(water.min(1000)) / 1000.0
+    }
+}
+
+/// A ripple's (boost, direction): a glass added runs right (1.0; 1.8 when it meets the goal; 0.6 past it), anything
+/// else runs left, weaker.
+fn splash_for(add: bool, was_full: bool, now_full: bool) -> (f32, f32) {
+    match (add, was_full, now_full) {
+        (true, false, true) => (1.8, 1.0),
+        (true, true, _) => (0.6, 1.0),
+        (true, ..) => (1.0, 1.0),
+        _ => (0.6, -1.0),
+    }
+}
+
 impl Default for Readings {
     fn default() -> Self {
         Self {
@@ -47,7 +75,12 @@ impl Default for Readings {
             old: Default::default(),
             slide: [Tween::rest(1.0); 6],
             press: [Tween::rest(0.0); 6],
-            hop: Tween::rest(1.0),
+            drank: 0,
+            level: Tween::rest(0.0),
+            ripple: Tween::rest(1.0),
+            splash: (0.0, 1.0),
+            answer: Tween::rest(1.0),
+            was: String::new(),
             chip: Tween::rest(0.0),
             laid: Default::default(),
         }
@@ -61,6 +94,7 @@ impl PartialEq for Readings {
             && self.timer_long == other.timer_long
             && self.weather == other.weather
             && self.water == other.water
+            && self.drank == other.drank
             && self.timer == other.timer
             && self.day == other.day
             && self.prayer_soon == other.prayer_soon
@@ -73,7 +107,8 @@ impl Readings {
         if *self == new {
             return false;
         }
-        new.hop = self.hop;
+        (new.level, new.ripple, new.splash) = (self.level, self.ripple, self.splash);
+        (new.answer, new.was) = (self.answer, std::mem::take(&mut self.was));
         new.chip = self.chip;
         new.laid = std::mem::take(&mut self.laid);
         if new.timer_on != self.timer_on {
@@ -83,9 +118,15 @@ impl Readings {
                 new.chip.retarget(0.0, motion::SETTLE_TIME, motion::SETTLE);
             }
         }
-        if new.water > self.water {
-            new.hop = Tween::rest(0.0);
-            new.hop.retarget(1.0, motion::POP_TIME, motion::POP);
+        if new.water != self.water || new.drank != self.drank {
+            let add = new.drank > self.drank;
+            let (time, curve) = if add {
+                (motion::POP_TIME, motion::POP)
+            } else {
+                (motion::SETTLE_TIME, motion::SETTLE)
+            };
+            new.level.retarget(shown_level(new.water), time, curve);
+            new.start_ripple(splash_for(add, self.water >= 1000, new.water >= 1000));
         }
         let timer = dock::Button::Timer.widget();
         for index in 0..6 {
@@ -100,6 +141,57 @@ impl Readings {
         }
         *self = new;
         true
+    }
+    /// Starts the glass's ripple: `boost` more amplitude, running right (`dir` 1) or left (-1).
+    pub fn start_ripple(&mut self, (boost, dir): (f32, f32)) {
+        self.splash = (boost, dir);
+        self.ripple = Tween::rest(0.0);
+        self.ripple
+            .retarget(1.0, motion::WATER_RIPPLE_TIME, motion::SETTLE);
+    }
+    /// The glass's shown level now (the pop's overshoot is clamped to the full glass).
+    pub fn level_now(&self, now: Instant) -> f32 {
+        self.level.value(now).clamp(0.0, 1.0)
+    }
+    /// The glass's ripple now (eased progress, boost, direction); at the end it is the rest wave.
+    pub fn wave(&self, now: Instant) -> super::glyphs::Ripple {
+        let (boost, dir) = self.splash;
+        super::glyphs::Ripple {
+            w: self.ripple.value(now).clamp(0.0, 1.0),
+            boost,
+            dir,
+        }
+    }
+    /// The notice answers a Drink: its title is crossfading from `was`.
+    pub fn start_answer(&mut self, was: &str) {
+        self.was = was.to_owned();
+        self.answer = Tween::rest(0.0);
+        self.answer
+            .retarget(1.0, motion::WATER_ANSWER_TIME, motion::SLIDE);
+    }
+    /// While the answer runs: (the old buttons' opacity, which fades out in the first 120 ms; the new title's
+    /// opacity, which crossfades over `WATER_ANSWER_TIME`).
+    pub fn answering(&self, now: Instant) -> Option<(f32, f32)> {
+        self.answer.running(now).then(|| {
+            let t = self.answer.value(now).clamp(0.0, 1.0);
+            let buttons =
+                motion::WATER_ANSWER_TIME.as_secs_f32() / motion::WATER_BUTTONS_FADE.as_secs_f32();
+            ((1.0 - t * buttons).max(0.0), t)
+        })
+    }
+    /// How many buttons the notice lays out: after Drink the water notice's two stay while they fade.
+    pub fn buttons(&self, extra: crate::power::Extra, now: Instant) -> u8 {
+        let fading = extra == crate::power::Extra::Peek(crate::power::Mark::Glass)
+            && self.answering(now).is_some_and(|fade| fade.0 > 0.0);
+        if fading {
+            crate::power::Extra::Water.buttons()
+        } else {
+            extra.buttons()
+        }
+    }
+    /// The glass is rising, falling, rippling or the notice is answering: whoever draws it keeps painting frames.
+    pub fn water_running(&self, now: Instant) -> bool {
+        self.level.running(now) || self.ripple.running(now) || self.answer.running(now)
     }
     /// A press on a widget tile starts (`down`) or ends: its glyph shrinks to 0.92 and springs back.
     pub fn press(&mut self, button: dock::Button, down: bool) {
@@ -139,7 +231,7 @@ impl Readings {
             .slide
             .iter()
             .chain(&self.press)
-            .chain([&self.hop, &self.chip])
+            .chain([&self.level, &self.ripple, &self.chip])
             .any(|tween| tween.running(now));
         let end = dock::timer_dips(self.timer_long, self.chip.target());
         if !moving && self.laid.get() != end {
@@ -149,5 +241,58 @@ impl Readings {
             return true;
         }
         moving
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn drank(drank: u8, goal: u8) -> Readings {
+        Readings {
+            drank,
+            water: u16::from(drank) * 1000 / u16::from(goal),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn one_glass_always_shows_and_a_full_glass_stops_below_the_rim() {
+        assert_eq!(shown_level(0), 0.0);
+        assert!((shown_level(33) - (0.12 + 0.88 * 0.033)).abs() < 1e-6);
+        assert_eq!(shown_level(1000), 1.0);
+    }
+
+    #[test]
+    fn a_ripple_is_stronger_for_the_goal_and_runs_left_for_an_undo() {
+        assert_eq!(splash_for(true, false, false), (1.0, 1.0));
+        assert_eq!(splash_for(true, false, true), (1.8, 1.0));
+        assert_eq!(splash_for(true, true, true), (0.6, 1.0));
+        assert_eq!(splash_for(false, true, false), (0.6, -1.0));
+    }
+
+    #[test]
+    fn an_added_glass_pops_up_and_lands_on_the_rest_wave() {
+        let mut reads = Readings::default();
+        let later = Instant::now() + Duration::from_secs(2);
+        assert!(reads.replace(drank(3, 8)));
+        assert!(reads.water_running(Instant::now()));
+        assert_eq!(reads.level_now(later), shown_level(375));
+        assert_eq!(reads.wave(later).w, 1.0);
+        assert!(!reads.water_running(later) && !reads.running(later));
+        // Past the goal the level stays full but the glass still answers the click.
+        assert!(reads.replace(drank(8, 8)));
+        assert_eq!(reads.splash, (1.8, 1.0));
+        assert!(reads.replace(Readings {
+            drank: 9,
+            ..drank(8, 8)
+        }));
+        assert_eq!(reads.level_now(later), 1.0);
+        assert_eq!(reads.splash, (0.6, 1.0));
+        // A glass removed eases down and its ripple runs left.
+        assert!(reads.replace(drank(7, 8)));
+        assert_eq!(reads.level_now(later), shown_level(875));
+        assert_eq!(reads.splash, (0.6, -1.0));
     }
 }

@@ -1,0 +1,14 @@
+# Settings re-review: `a2eae62`
+
+**Score: 7.5/10 (static).** Both caption rewrites and the Water end-hour rule pass. Enter and Space now reach the compact picker. The resize handoff remains blocking, and numeric feedback works for individual corrections but can miss or lose them on common paths. Review limited to the three requested changes.
+
+## Findings, most severe first
+
+1. **Blocking: resizing can still lose keyboard focus.** `src/settings_window.rs:2088` reads focus after `SW_HIDE` has already hidden the focused tab (`:2069`) or picker (`:2082`). Hiding a focused direct child can give focus to its parent, so the handoff sees neither control. Capture the outgoing focus before changing visibility, then focus the replacement after layout has shown it. `src/settings_window/window_tests.rs:832` only tests the decision with synthetic booleans, not the native focus transfer. On the second monitor, focus the selected tab, shrink past the threshold and press Enter; widen with the picker focused and check that the selected tab gets focus. Include a resize while the list is open and a resize with focus elsewhere. Evidence: Microsoft Learn's `ShowWindow` documentation for `SW_HIDE` and Wine's Windows conformance test `dlls/user32/tests/win.c`, `test_SetFocus` (focused child hides; parent receives focus).
+2. **Moderate: correcting a Water start hour can silently change the end.** `src/settings_window.rs:1602` reports only the first correction. From the default Water hours (9-21), type `99` into Active from and press Tab. Active from becomes `23` and Active until becomes `24`, but the footer only reports `23`. When both hours change, report both values in one line (for example, `Active hours: 23 to 24.`). The new test at `src/settings_window/window_tests.rs:859` checks an end-hour correction, not a two-hour correction.
+3. **Moderate: another setting can immediately erase the correction message.** `src/settings_window.rs:1625` and `:1830` let a successful switch replace the message with `Applied.` On Water, clear a numeric field and click Water reminders. Leaving the field restores its prior value and writes the correction; the click commits again and overwrites it. Keep a correction through the immediately following generic save feedback, so it survives the click that triggered the edit's save.
+4. **Minor: one new correction message breaks the seven-word copy rule.** `src/settings_window.rs:1624` and `:2228` format the full Pomodoro label as `Focus sessions before a long break: using 12.` (nine words). Use a short footer label such as `Focus sessions: using 12.` Keep the full field label.
+
+## Verification
+
+`git show a2eae62 --check` passed. No build, tests or app launch. The existing release exe is 2,319,872 B and predates `a2eae62`; no byte delta was measured. No test gate was relaxed; prayer correction coverage moved from the footer helper to the window test.

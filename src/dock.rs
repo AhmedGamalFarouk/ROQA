@@ -274,6 +274,8 @@ const BTN_DIPS: i32 = 44;
 pub const TIMER_DIPS: u16 = 86;
 pub const TIMER_LONG_DIPS: u16 = 96;
 const SEP_DIPS: i32 = 8;
+/// The extra room, with a hairline in it, between the tail's sets.
+const GROUP_DIPS: i32 = 10;
 /// The show-desktop cell: a full button plus the end pad. Its pill hugs the dock's end and the click target runs
 /// to the edge.
 const STRIP_DIPS: i32 = BTN_DIPS + PAD_DIPS;
@@ -318,6 +320,19 @@ impl Button {
         Self::System,
         Self::Timer,
     ];
+
+    /// The tail set: 0 glanceable readings, 1 device controls, 2 Windows shortcuts and Settings.
+    fn set(self) -> u8 {
+        match self {
+            Button::Limits
+            | Button::Quick
+            | Button::Volume
+            | Button::Brightness
+            | Button::Battery => 1,
+            Button::Tray | Button::Settings | Button::Desktop => 2,
+            _ => 0,
+        }
+    }
 
     pub fn widget(self) -> Option<usize> {
         self.index().checked_sub(Self::Weather.index())
@@ -464,6 +479,17 @@ impl Buttons {
     fn has_tail(self) -> bool {
         self.tail().next().is_some()
     }
+    /// Each tail button with the extra DIPs before it: a group gap where its set (readings, controls, system)
+    /// differs from the previous shown button's, none before the first.
+    fn tail_gaps(self) -> impl Iterator<Item = (Button, i32)> {
+        let mut before = None;
+        self.tail().map(move |button| {
+            let set = button.set();
+            let gap = before.map_or(0, |last| if last == set { 0 } else { GROUP_DIPS });
+            before = Some(set);
+            (button, gap)
+        })
+    }
     /// Glanceable readings, device controls, then Windows shortcuts.
     fn tail(self) -> impl Iterator<Item = Button> {
         [
@@ -473,8 +499,8 @@ impl Buttons {
             Button::Moon,
             Button::Water,
             Button::System,
-            Button::Limits,
             Button::Timer,
+            Button::Limits,
             Button::Quick,
             Button::Volume,
             Button::Brightness,
@@ -585,9 +611,15 @@ fn tail_px(buttons: Buttons, dpi: u32) -> i32 {
     }
     px(SEP_DIPS, dpi)
         + buttons
-            .tail()
-            .filter(|button| *button != Button::Desktop)
-            .map(|button| cell_width(buttons, button, dpi))
+            .tail_gaps()
+            .map(|(button, gap)| {
+                px(gap, dpi)
+                    + if button == Button::Desktop {
+                        0
+                    } else {
+                        cell_width(buttons, button, dpi)
+                    }
+            })
             .sum::<i32>()
         + px(
             if buttons.on(Button::Desktop) {
@@ -617,14 +649,8 @@ pub fn width_px(buttons: Buttons, slots: usize, dpi: u32) -> i32 {
     lead_px(buttons, dpi) + px(SLOT_DIPS, dpi) * slots.max(1) as i32 + tail_px(buttons, dpi)
 }
 
-/// The largest extra size of a magnified icon: 1.25x right under the pointer.
+/// The largest extra size of a magnified icon: 1.25x on the hovered icon.
 pub const MAGNIFY: f32 = 0.25;
-
-/// Magnify weight (0 to 1) of a cell whose centre is `d` slots from the pointer, at `amp` (the dock's inside
-/// tween): a cosine bell that reaches 0 at 2.5 slots. The icon scales by `1 + MAGNIFY * weight`.
-pub fn magnify(d: f32, amp: f32) -> f32 {
-    amp * (1.0 + (std::f32::consts::PI * (d.abs() / 2.5).min(1.0)).cos()) / 2.0
-}
 
 /// Window-pixel span `(left, width)` of a slot or button in a dock `width_px` wide.
 pub fn span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
@@ -705,11 +731,17 @@ fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
             };
             // Each button sits left of the tail buttons after it (all but the pill).
             let beside = buttons
-                .tail()
-                .skip_while(|b| *b != button)
+                .tail_gaps()
+                .skip_while(|(b, _)| *b != button)
                 .skip(1)
-                .filter(|b| *b != Button::Desktop)
-                .map(|next| cell_width(buttons, next, dpi))
+                .map(|(next, gap)| {
+                    px(gap, dpi)
+                        + if next == Button::Desktop {
+                            0
+                        } else {
+                            cell_width(buttons, next, dpi)
+                        }
+                })
                 .sum::<i32>();
             let width = cell_width(buttons, button, dpi);
             (width_px - px(end, dpi) - width - beside, width)
@@ -770,6 +802,18 @@ pub fn separators(buttons: Buttons, width_px: i32, dpi: u32) -> [Option<i32>; 2]
             .has_tail()
             .then(|| at(width_px - tail_px(buttons, dpi) + px(SEP_DIPS, dpi))),
     ]
+}
+
+/// Window x of the hairline in each gap between the tail's sets, mirrored like `separators`.
+pub fn group_lines(buttons: Buttons, width_px: i32, dpi: u32) -> impl Iterator<Item = i32> {
+    buttons
+        .tail_gaps()
+        .filter(|(_, gap)| *gap > 0)
+        .map(move |(button, gap)| {
+            let (left, _) = ltr_span(buttons, width_px, dpi, Hit::Button(button));
+            let x = left - px(gap, dpi) / 2;
+            if buttons.rtl { width_px - x } else { x }
+        })
 }
 
 /// How long a file dragged over a dock slot rests there before that app's window comes forward.
@@ -1304,7 +1348,7 @@ mod tests {
             ..ALL
         };
         let full = [
-            Weather, Prayer, Calendar, Moon, Water, System, Limits, Timer, Quick, Volume,
+            Weather, Prayer, Calendar, Moon, Water, System, Timer, Limits, Quick, Volume,
             Brightness, Battery, Tray, Desktop,
         ];
         let sparse = Buttons {
@@ -2139,6 +2183,7 @@ mod tests {
                 + SLOT_DIPS * 3
                 + SEP_DIPS
                 + 2 * BTN_DIPS
+                + GROUP_DIPS
                 + STRIP_DIPS
         );
         assert_eq!(
@@ -2400,13 +2445,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hairline_marks_each_gap_between_tail_sets() {
+        let mut shown = Buttons::default();
+        shown.widgets[0] = true;
+        let width = width_px(shown, 2, 96);
+        let lines: Vec<i32> = group_lines(shown, width, 96).collect();
+        let (quick, _) = span(shown, width, 96, Hit::Button(Button::Quick));
+        assert_eq!((lines.len(), lines[0]), (2, quick - GROUP_DIPS / 2));
+    }
+
+    #[test]
     fn separators_sit_between_the_button_groups_and_the_slots() {
         let width = width_px(Buttons::default(), 2, 96);
         // Lead: pad 8 + two buttons 88 = 96, then half of the 8 separator.
         let [lead, tail] = separators(Buttons::default(), width, 96);
         assert_eq!(lead, Some(8 + 88 + 2));
         // Tail: separator 8, quick settings 44, hidden icons 44, the desktop control at the right edge.
-        assert_eq!(tail, Some(width - (8 + 44 + 44 + STRIP_DIPS) + 8));
+        assert_eq!(
+            tail,
+            Some(width - (8 + 44 + GROUP_DIPS + 44 + STRIP_DIPS) + 8)
+        );
         assert_eq!(separators(N, width, 96), [None, None]);
         assert_eq!(separators(only(Button::Start), width, 96)[1], None);
         assert_eq!(separators(only(Button::Desktop), width, 96)[0], None);
@@ -2435,23 +2493,5 @@ mod tests {
             span(centred, snug, 96, Hit::Slot(0)).0,
             span(b, snug, 96, Hit::Slot(0)).0
         );
-    }
-
-    #[test]
-    fn magnify_is_a_bell_two_and_a_half_slots_wide() {
-        let scale = |d: f32| 1.0 + MAGNIFY * magnify(d, 1.0);
-        assert!((scale(0.0) - 1.25).abs() < 1e-6);
-        assert!((scale(1.0) - 1.16).abs() < 0.01 && (scale(-1.0) - scale(1.0)).abs() < 1e-6);
-        assert!((scale(2.0) - 1.02).abs() < 0.01);
-        assert_eq!((scale(2.5), scale(4.0)), (1.0, 1.0));
-        // Continuous and falling with distance, so the wave glides between icons.
-        let steps: Vec<f32> = (0..=250).map(|i| scale(i as f32 / 100.0)).collect();
-        assert!(steps.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 0.01));
-        // The inside tween scales it: at rest outside nothing grows.
-        assert_eq!(magnify(0.0, 0.0), 0.0);
-        assert!((magnify(0.0, 0.5) - 0.5).abs() < 1e-6);
-        // Neighbours never touch: two adjacent magnified icons fit the slot pitch.
-        let pair = (scale(0.5) + scale(-0.5)) / 2.0 * ICON_DIPS as f32;
-        assert!(pair < SLOT_DIPS as f32);
     }
 }

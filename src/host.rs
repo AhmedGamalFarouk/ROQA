@@ -783,7 +783,7 @@ impl Surface {
         layout::set_notice_footer(
             page,
             track.is_some(),
-            (notice.is_some() && extra.footer()).then(|| extra.buttons()),
+            (notice.is_some() && extra.footer()).then(|| pages.widget_readings.buttons(extra, now)),
         );
         // The plain panel makes room for the notice's row as it eases in, and gives it back as it leaves.
         if power.text().is_some() {
@@ -968,6 +968,7 @@ impl Surface {
             slim: slim * (1.0 - progress.clamp(0.0, 1.0)),
             lyric: track.and(pages.lyrics.scene(now)),
             sysbar: pages.sysbar.view(),
+            water: (extra.mark() == power::Mark::Glass).then_some(&pages.widget_readings),
         };
         shadow.paint(&scene, self.window.0)?;
         let glance =
@@ -1059,9 +1060,16 @@ impl Surface {
                     },
                 )
             } else {
-                (0.0, motion::HOVER_OUT_TIME)
+                (
+                    0.0,
+                    if curve == motion::POP {
+                        motion::SETTLE_TIME
+                    } else {
+                        motion::HOVER_OUT_TIME
+                    },
+                )
             };
-            tween.retarget(target, duration, curve);
+            tween.retarget(target, duration, if on { curve } else { motion::SETTLE });
         };
         ease(&mut self.motion, inside, motion::SETTLE);
         for (index, tween) in slots.iter_mut().enumerate() {
@@ -1100,24 +1108,11 @@ impl Surface {
             return Ok(());
         };
         let count = items.len();
-        // Magnify (off while dragging, so the gap math is untouched): each cell's weight under the pointer.
-        let magnify = pointer.filter(|_| drag.is_none()).map(|x| {
-            let (amp, slot) = (
-                self.motion.value(now),
-                dock::px(dock::SLOT_DIPS, self.dpi) as f32,
-            );
-            move |left: i32, cell: i32| {
-                dock::magnify((x - (left as f32 + cell as f32 / 2.0)) / slot, amp)
-            }
-        });
-        let hover = |hit| match magnify {
-            Some(weight) => {
-                let (left, cell) = dock::span(self.dock_buttons, self.bounds.width, self.dpi, hit);
-                weight(left, cell)
-            }
-            None => dock::cell_index(self.dock_buttons, count, hit)
+        // Magnify: only the icon under the pointer grows, by its own hover tween (no wave onto neighbours).
+        let hover = |hit| {
+            dock::cell_index(self.dock_buttons, count, hit)
                 .and_then(|cell| tweens.get(cell))
-                .map_or(0.0, |t| t.value(now)),
+                .map_or(0.0, |t| t.value(now))
         };
         let slots: Vec<DockSlot> = items
             .iter()
@@ -1202,7 +1197,7 @@ impl Surface {
             dpi: self.dpi,
             attached: self.dock_style == DockStyle::Attached,
             slide,
-            magnify: magnify.is_some(),
+            magnify: pointer.is_some() && drag.is_none(),
         })
     }
     /// The slot or button under the pointer; none off the bar (a captured release reports places far off it).
@@ -2533,6 +2528,9 @@ impl Desktop {
                     || (surface.kind() == SurfaceKind::Notch && self.pages.days_fx.running(now))
                     || (surface.kind() == SurfaceKind::Notch
                         && (self.pages.lyrics.running(now) || self.pages.sysbar.fx.running(now)))
+                    || (surface.kind() == SurfaceKind::Notch
+                        && self.power.extra().mark() == power::Mark::Glass
+                        && self.pages.widget_readings.water_running(now))
                     || surface.notice_fx.running(now)
                     || self.shelf.shots.running(now)
                     || surface.rail_fx.running(now)

@@ -83,24 +83,63 @@ pub(super) fn draw(
         if !footer.compact {
             fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
         }
-        if let Some(glyph) = mark_glyph(scene.extra.mark()) {
+        if let Some(read) = scene.water.filter(|_| scene.extra.mark() == Mark::Glass) {
+            // The glass is the mark itself, no disc: the tile's glass, level and ripple, at 32 DIP (24 open).
             let disc = rect(footer.disc());
-            fill(
-                disc,
-                (disc.right - disc.left) / 2.0,
-                with_alpha(p.ink, HOVER),
-            )?;
-            let size = 16.0 * scale;
-            glyphs::draw(
+            let size = if footer.compact { 32.0 } else { 24.0 } * scale;
+            let now = Instant::now();
+            glyphs::glass(
                 context,
                 pixel_square(
                     (disc.left + disc.right) / 2.0 - size / 2.0,
                     (disc.top + disc.bottom) / 2.0 - size / 2.0,
                     size,
                 ),
+                read.level_now(now),
+                read.wave(now),
+                (p, footer.compact),
+                ink(STRONG),
+            )?;
+        } else if let Some(glyph) = mark_glyph(scene.extra.mark()) {
+            // Each notice's object is its character: drawn big with no disc, and it plays one move while the row
+            // reveals (the notice tween, no clock of its own).
+            let disc = rect(footer.disc());
+            let size = (if footer.compact { 32.0 } else { 24.0 }) * scale;
+            let (dx, dy, grow) = entry_move(scene.extra.mark(), scene.fx.notice);
+            let size = size * grow;
+            glyphs::draw(
+                context,
+                pixel_square(
+                    (disc.left + disc.right) / 2.0 - size / 2.0 + dx * scale,
+                    (disc.top + disc.bottom) / 2.0 - size / 2.0 + dy * scale,
+                    size,
+                ),
                 glyph,
                 ink(STRONG),
             )?;
+        } else if scene.extra.mark() == Mark::Eyes {
+            // An agent's eyes: two accent capsules, the notch's own look.
+            let disc = rect(footer.disc());
+            let size = (if footer.compact { 32.0 } else { 24.0 }) * scale;
+            let (_, _, grow) = entry_move(Mark::Eyes, scene.fx.notice);
+            let unit = size * grow / 24.0;
+            let (cx, cy) = (
+                (disc.left + disc.right) / 2.0,
+                (disc.top + disc.bottom) / 2.0,
+            );
+            for left in [4.5, 14.5] {
+                let x = cx + (left - 12.0) * unit;
+                fill(
+                    D2D_RECT_F {
+                        left: x,
+                        top: cy - 6.0 * unit,
+                        right: x + 5.0 * unit,
+                        bottom: cy + 6.0 * unit,
+                    },
+                    2.5 * unit,
+                    with_alpha(p.accent, 1.0),
+                )?;
+            }
         } else {
             // No disc: the line starts where it would.
             copy.left = plate.left + 16.0 * scale;
@@ -139,7 +178,15 @@ pub(super) fn draw(
                     bottom: top + 16.0 * scale,
                     ..copy
                 };
-                draw_text(context, title, &font, line(top), copy_ink(1.0))?;
+                // After Drink the new title fades in over the old one.
+                match scene.water.filter(|_| scene.extra != Extra::Water) {
+                    Some(read) if read.answering(Instant::now()).is_some() => {
+                        let fade = read.answering(Instant::now()).map_or(1.0, |fade| fade.1);
+                        draw_text(context, &read.was, &font, line(top), copy_ink(1.0 - fade))?;
+                        draw_text(context, title, &font, line(top), copy_ink(fade))?;
+                    }
+                    _ => draw_text(context, title, &font, line(top), copy_ink(1.0))?,
+                }
                 if let Some(percent) = progress {
                     // A quiet track with the accent fill: the one progress fill, in the subtitle's slot.
                     let mid = top + 24.0 * scale;
@@ -193,9 +240,15 @@ pub(super) fn draw(
             text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Stacked, false),
             p.ink,
         );
+        let buttons_fade = scene
+            .water
+            .and_then(|read| read.answering(Instant::now()))
+            .map_or(0.0, |fade| fade.0);
         let labels = match scene.extra {
             Extra::Snooze => ("Snooze", "Done"),
-            Extra::Water => ("Later", "Drank"),
+            Extra::Water => ("Snooze", "Drink"),
+            // The old buttons fade out after Drink (their hits died with the notice's extra).
+            Extra::Peek(Mark::Glass) if buttons_fade > 0.0 => ("Snooze", "Drink"),
             Extra::Eject(_) => ("", "Eject"),
             Extra::Update(Step::Offer) => ("Later", "Update"),
             Extra::Update(Step::OpenRelease) => ("", "Open release page"),
@@ -217,17 +270,37 @@ pub(super) fn draw(
                 p.ink_on_accent(),
             )
         };
-        let button = |slot: Option<Bounds>, label, (back, front, wash), hovered| -> Result<()> {
-            let Some(slot) = slot.map(rect) else {
-                return Ok(());
+        let button =
+            |slot: Option<Bounds>,
+             label,
+             (back, front, wash): (D2D1_COLOR_F, super::text_ink::TextPaint, (u8, u8, u8)),
+             hovered|
+             -> Result<()> {
+                let Some(slot) = slot.map(rect) else {
+                    return Ok(());
+                };
+                let radius = (slot.bottom - slot.top) / 2.0;
+                let fade = |mut color: D2D1_COLOR_F| {
+                    if scene.extra != Extra::Water && buttons_fade > 0.0 {
+                        color.a *= buttons_fade;
+                    }
+                    color
+                };
+                fill(slot, radius, fade(back))?;
+                if hovered {
+                    fill(slot, radius, with_alpha(wash, HOVER))?;
+                }
+                draw_text(
+                    context,
+                    label,
+                    &action,
+                    slot,
+                    super::text_ink::TextPaint {
+                        color: fade(front.color),
+                        backing: front.backing.map(fade),
+                    },
+                )
             };
-            let radius = (slot.bottom - slot.top) / 2.0;
-            fill(slot, radius, back)?;
-            if hovered {
-                fill(slot, radius, with_alpha(wash, HOVER))?;
-            }
-            draw_text(context, label, &action, slot, front)
-        };
         button(
             footer.quiet,
             labels.0,
@@ -270,6 +343,20 @@ fn bell_text(
     draw_layout(context, &layout, D2D_RECT_F { top, ..rect }, ink)
 }
 
+/// The one move a notice's character plays while its row reveals (`t` is the reveal, 0 to 1): a sway, a slide or a
+/// pop, as a shift in DIPs and a size factor. It ends at rest, so nothing draws after the reveal.
+fn entry_move(mark: Mark, t: f32) -> (f32, f32, f32) {
+    let u = (1.0 - t).clamp(0.0, 1.0);
+    match mark {
+        Mark::Bell | Mark::Clock => (2.5 * u * (t * std::f32::consts::TAU * 2.0).sin(), 0.0, 1.0),
+        Mark::Prayer => (0.0, 6.0 * u, 1.0),
+        Mark::Moon | Mark::Rain | Mark::Download => (0.0, -5.0 * u, 1.0),
+        Mark::Info => (0.0, 3.0 * u, 1.0),
+        Mark::Drive => (-8.0 * u, 0.0, 1.0),
+        _ => (0.0, 0.0, 1.0 - 0.2 * u),
+    }
+}
+
 fn mark_glyph(mark: Mark) -> Option<Glyph> {
     Some(match mark {
         Mark::None => return None,
@@ -288,6 +375,8 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Info | Mark::Notice => Glyph::Info,
         Mark::Download => Glyph::Download,
         Mark::Check => Glyph::Check,
+        Mark::Moon => Glyph::MoonTheme,
+        Mark::Eyes => return None,
     })
 }
 

@@ -231,6 +231,7 @@ impl Desktop {
                 u32::from(self.water_today()),
                 u32::from(self.settings.water_cfg[0]),
             ),
+            drank: self.water_today(),
             timer: chip.as_ref().map_or(0, |view| {
                 thousandths(view.total.saturating_sub(view.left), view.total)
             }),
@@ -240,6 +241,9 @@ impl Desktop {
         };
         let repaint = self.pages.widget_readings.replace(reads);
         let moving = self.pages.widget_readings.running(Instant::now());
+        if repaint && self.power.extra().mark() == power::Mark::Glass {
+            self.request_notches(Repaint::Full, |_| true); // the notice's glass follows the count
+        }
         if changed {
             self.relayout_docks()?;
         } else if wider {

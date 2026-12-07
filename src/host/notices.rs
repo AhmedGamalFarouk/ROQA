@@ -228,12 +228,18 @@ impl Desktop {
         for (name, report) in agent::take() {
             match report {
                 agent::Report::Percent(percent) => self.show_progress(&name, percent, now),
-                agent::Report::Ask(id, text) => self.show_ask(id, text, now),
+                agent::Report::Ask(id, text) => {
+                    self.show_ask(id, format!("{}: {text}", agent::title(&name)), now);
+                }
                 agent::Report::State(_) if !self.settings.agent_status => {}
                 agent::Report::State(state) => {
                     if let Some(text) = self.agents.set(&name, state, now) {
                         // The small pill of an app's notification, like a reminder: it never expands the notch.
-                        self.pill_with(Some(text), PRAYER_NOTICE, power::Extra::Bell);
+                        self.pill_with(
+                            Some(text),
+                            PRAYER_NOTICE,
+                            power::Extra::Peek(power::Mark::Eyes),
+                        );
                     }
                 }
             }
@@ -607,26 +613,37 @@ Reminder",
         }
         sound_wait.min(wait.saturating_mul(1000))
     }
-    /// The Drank button on a water notice: one more glass, stored, and the new count on the row.
+    /// The Drink button on a water notice: one more glass (the tile's own path: stored, the tile and the mascot
+    /// answer), and the same row says so with the glass rising: "Goal reached" holds longer.
     pub(super) fn drink_from_notice(&mut self) {
         // The pill may be stale (reminders off, goal met since): no glass is logged for it.
         if !self.water_live() {
             self.water_sync();
             return;
         }
-        self.water_drink();
-        self.sync_water();
-        let text = format!(
-            "One more glass
-{}",
-            water::text(self.water_today(), &self.settings.water_cfg)
-        );
+        self.press_widget(dock_menu::WidgetAction::WaterAdd);
+        let (drank, goal) = (self.water_today(), self.settings.water_cfg[0]);
+        let (title, hold) = drink_answer(drank, goal);
+        let was = self
+            .power
+            .text()
+            .and_then(|text| text.lines().next())
+            .unwrap_or_default()
+            .to_owned();
         self.power.clear();
+        self.pages.widget_readings.start_answer(&was);
         self.pill_with(
-            Some(text),
-            DEVICE_NOTICE,
+            Some(format!("{title}\n{}", water_reading_words(drank, goal))),
+            hold,
             power::Extra::Peek(power::Mark::Glass),
         );
+    }
+    /// The Snooze button on a water notice: the one water deadline moves to ten minutes from now (see
+    /// `water::snooze_secs`); the caller then dismisses the row like Later. Silent: only a new reminder chimes.
+    pub(super) fn snooze_water(&mut self) {
+        let secs = prayer_os::local_now().secs as u32 + 1;
+        let wait = water::snooze_secs(secs, &self.settings.water_cfg);
+        self.water_due = Some(Instant::now() + Duration::from_secs(wait.into()));
     }
     /// Water reminders (F5): one deadline to the next slot, none while the switch is off. A due slot shows
     /// the progress notice (silent once the goal is met) and the next deadline is computed from the clock.
@@ -650,6 +667,7 @@ Reminder",
                 if self.settings.reminder_plays() {
                     chime();
                 }
+                self.pages.widget_readings.start_ripple((0.6, 1.0)); // the glass wakes with the row
                 self.present_notice();
             }
         }
@@ -698,6 +716,7 @@ Reminder",
                 power::Extra::Water => {
                     let copy = self.water_copy();
                     self.power.retext(copy);
+                    self.pages.widget_readings.start_ripple((0.6, 1.0));
                     if self.settings.reminder_plays() {
                         chime();
                     }
@@ -732,7 +751,7 @@ Reminder",
     fn water_copy(&self) -> String {
         format!(
             "Time for water\n{}",
-            water::text(self.water_today(), &self.settings.water_cfg)
+            water_reading_words(self.water_today(), self.settings.water_cfg[0])
         )
     }
     /// The water pill follows the settings and the count: reworded when the count moved, retired (with the one that
@@ -809,10 +828,38 @@ fn drive_line(volume: Option<&crate::system_os::Volume>) -> String {
     }
 }
 
+/// "3 of 8 glasses": the water notice's reading (the amount in ml lives on the card).
+fn water_reading_words(drank: u8, goal: u16) -> String {
+    format!("{drank} of {goal} glasses")
+}
+
+/// The line after Drink and how long it holds from the click: "One more glass" for 1.8 s, "Goal reached" for 2.4 s.
+fn drink_answer(drank: u8, goal: u16) -> (&'static str, Duration) {
+    if u16::from(drank) >= goal {
+        ("Goal reached", Duration::from_millis(2400))
+    } else {
+        ("One more glass", Duration::from_millis(1800))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{drive_gone, drive_line};
+    use super::{drink_answer, drive_gone, drive_line, water_reading_words};
     use crate::system_os::Volume;
+    use std::time::Duration;
+
+    #[test]
+    fn the_water_notice_words_and_holds_follow_the_goal() {
+        assert_eq!(water_reading_words(3, 8), "3 of 8 glasses");
+        assert_eq!(
+            drink_answer(4, 8),
+            ("One more glass", Duration::from_millis(1800))
+        );
+        assert_eq!(
+            drink_answer(8, 8),
+            ("Goal reached", Duration::from_millis(2400))
+        );
+    }
 
     #[test]
     fn the_arrival_line_names_a_known_drive_only() {

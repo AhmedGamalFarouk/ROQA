@@ -41,6 +41,20 @@ pub fn wait_secs(now: u32, c: &Config) -> u32 {
     }
 }
 
+/// How long a water reminder's Snooze waits (matches the Reminder notice's "Snooze 10 min").
+const SNOOZE: u32 = 600;
+
+/// Seconds from `now` to the reminder after a snooze: ten minutes, never later than the next regular slot, and a
+/// snooze that would land past the last active hour is just Later (the regular wait, tomorrow's first slot).
+pub fn snooze_secs(now: u32, c: &Config) -> u32 {
+    let regular = wait_secs(now, c);
+    if now + SNOOZE > u32::from(c[3]) * 3600 {
+        regular
+    } else {
+        regular.min(SNOOZE)
+    }
+}
+
 /// Glasses drunk today: the stored count belongs to its day and is zero on any other day (midnight reset).
 pub fn today(stored: (i64, u8), day: i64) -> u8 {
     if stored.0 == day { stored.1 } else { 0 }
@@ -101,6 +115,24 @@ mod tests {
         // An interval that does not divide the window: 09:00 09:50 10:40 11:30 (12:20 is past the end).
         let c = [8, 250, 9, 12, 50];
         assert_eq!(wait_secs(11 * 3600 + 1800, &c), 86_400 - 41_400 + 32_400);
+    }
+
+    #[test]
+    fn a_snooze_waits_ten_minutes_but_never_past_the_next_slot_or_the_active_hours() {
+        let c = [8, 250, 9, 21, 60];
+        assert_eq!(snooze_secs(10 * 3600, &c), 600);
+        assert_eq!(
+            snooze_secs(10 * 3600 + 3300, &c),
+            300,
+            "the slot comes first"
+        );
+        assert_eq!(snooze_secs(20 * 3600 + 3300, &c), 300);
+        assert_eq!(
+            snooze_secs(21 * 3600, &c),
+            wait_secs(21 * 3600, &c),
+            "past the last hour it is Later"
+        );
+        assert_eq!(snooze_secs(20 * 3600 + 3000, &c), 600);
     }
 
     #[test]

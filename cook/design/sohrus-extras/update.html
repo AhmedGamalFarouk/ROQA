@@ -1,0 +1,75 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Update notice</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  body { --w: 1240px; }
+  .nt { --nr: 37px; --ear: 10px; }
+  .disc { position: absolute; left: 16px; top: 33px; width: 30px; height: 30px; border-radius: 15px; background: rgba(var(--ink), .12); display: grid; place-items: center; color: rgba(var(--ink), .85); }
+  .ttl { position: absolute; left: 56px; top: 31px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .st { position: absolute; left: 56px; top: 49px; font-size: 12px; color: rgba(var(--ink), .62); white-space: nowrap; }
+  .nb { position: absolute; top: 34px; height: 28px; border-radius: 14px; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+  .nb.q { background: rgba(var(--ink), .18); width: 72px; }
+  .nb.p { background: var(--accent); color: var(--on-accent); width: 64px; }
+  .prog { position: absolute; left: 56px; top: 55px; height: 4px; border-radius: 2px; background: rgba(var(--ink), .18); }
+  .prog b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px 20px; margin-top: 18px; }
+  .flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 1176px; }
+  .step { background: #2C2F36; border-radius: 14px; padding: 6px 12px; font-size: 12px; }
+  .step.k { background: #3A3A40; }
+  .to { color: var(--muted); font-size: 12px; }
+</style></head>
+<body>
+<h1>Update notice</h1>
+<div class="sub">One check after start. The notice rides the existing sleek notice pill; About in Settings mirrors it. Version numbers are examples.</div>
+<div class="grid" id="g"></div>
+<div class="row" style="margin-top:24px">
+  <div class="col">
+    <div class="lab">Settings, About page</div>
+    <div class="group">
+      <div class="srow"><div><div class="t">Check for updates</div><div class="c">Asks GitHub once when ROQA starts.</div></div><div class="sw on"></div></div>
+      <div class="srow"><div><div class="t">ROQA 0.2.0 is ready.</div><div class="c">You have 0.1.0.</div></div><span class="btn primary">Update</span></div>
+    </div>
+    <div class="note" style="width:560px">Other status lines: Checking for updates. / You're up to date. / Couldn't check. Try next start. During a download the button reads Cancel (neutral).</div>
+  </div>
+  <div class="col">
+    <div class="lab">Trust chain (no new crate; Windows CNG)</div>
+    <div class="flow" style="width:600px">
+      <span class="step">30 s after start</span><span class="to">then</span>
+      <span class="step">HTTPS GET manifest, 4 KB max</span><span class="to">then</span>
+      <span class="step k">ECDSA P-256 signature, key built into ROQA</span><span class="to">then</span>
+      <span class="step">newer version?</span><span class="to">then</span>
+      <span class="step">notice</span><span class="to">on Update</span>
+      <span class="step">download, size from manifest, 16 MB max</span><span class="to">then</span>
+      <span class="step k">SHA-256 equals manifest</span><span class="to">then</span>
+      <span class="step">Restart: swap exe, relaunch</span>
+    </div>
+    <div class="note" style="width:600px">Any failed step: nothing is replaced, the old ROQA keeps running, the partial file is deleted.</div>
+  </div>
+</div>
+<script>
+const DL='<svg class="g" width="16" height="16" viewBox="0 0 20 20"><path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 15.5h12"/></svg>';
+const OK='<svg class="g" width="16" height="16" viewBox="0 0 20 20"><path d="M4.5 10.5 8.5 14l7-8"/></svg>';
+const INFO='<svg class="g" width="16" height="16" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.5v.01"/></svg>';
+function nt(theme, w, glyph, title, sub, btns=[], prog=null){
+  let x=w-10-6, html='';
+  for(const [label,kind] of btns.slice().reverse()){const bw=kind==='p'?64:72;x-=bw;html=`<div class="nb ${kind}" style="left:${x}px">${label}</div>`+html;x-=6;}
+  return `<div class="desk ${theme==='light'?'light':''}" style="width:380px;height:96px">
+   <div class="notch nt ${theme}" style="--nw:${w}px;--nh:74px">
+     <div class="abs clock" style="left:50%;top:6px;transform:translateX(-50%)">9:41</div>
+     <div class="disc">${glyph}</div>
+     <div class="ttl">${title}</div>
+     ${prog!==null?`<div class="prog" style="width:${w-56-(btns.length?100:22)}px"><b style="width:${prog}%"></b></div>`:`<div class="st">${sub}</div>`}
+     ${html}
+   </div></div>`;
+}
+const cells=[
+ ['Available, Classic', nt('classic',360,DL,'ROQA 0.2.0 is ready','Takes a few seconds.',[['Later','q'],['Update','p']]), 'Queued like any notice; never replaces one. Later or a row click hides it for this run.'],
+ ['Downloading', nt('classic',320,DL,'Getting the update','',[['Cancel','q']],46), 'Progress fill in the subtitle slot, from bytes over the manifest size.'],
+ ['Checking the file', nt('classic',320,DL,'Checking the update','Making sure it is genuine.',[]), 'SHA-256 against the signed manifest. Under a second.'],
+ ['Ready', nt('classic',360,OK,'Update checked','Restart to finish.',[['Later','q'],['Restart','p']]), 'Restart is the only path that replaces the exe. Later waits for About.'],
+ ['Failed', nt('classic',320,INFO,"Couldn't verify the update",'Nothing was installed.',[]), 'Also: Couldn\'t download. Try again. No retry by itself.'],
+ ['Available, Light', nt('light',360,DL,'ROQA 0.2.0 is ready','Takes a few seconds.',[['Later','q'],['Update','p']]), 'Light: white label on #9A5200, as every Light primary.'],
+];
+document.getElementById('g').innerHTML=cells.map(([t,p,n])=>`<div class="col"><div class="lab">${t}</div>${p}<div class="note">${n}</div></div>`).join('');
+</script>
+</body></html>

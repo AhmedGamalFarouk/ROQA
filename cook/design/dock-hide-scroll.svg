@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="11">
+<defs>
+<linearGradient id="fr" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+<linearGradient id="fl" x1="1" x2="0"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+<g id="hide" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 7.5L10 12L14.5 7.5M5.5 15.5H14.5"/></g>
+<g id="cog" fill="none" stroke-width="1.75" stroke-linecap="round"><circle cx="10" cy="10" r="3"/><circle cx="10" cy="10" r="7"/></g>
+<mask id="m"><rect width="760" height="420" fill="#fff"/></mask>
+</defs>
+<rect width="760" height="420" fill="#7a808c"/>
+<text x="20" y="22" fill="#fff">Classic: rest, hover, press (Settings, Hide, show-desktop strip)</text>
+<g transform="translate(20,34)"><rect width="260" height="52" rx="26" fill="#000"/>
+<g stroke="#9A9AA3" transform="translate(16,16)"><use href="#cog"/></g>
+<g stroke="#9A9AA3" transform="translate(60,16)"><use href="#hide"/></g>
+<rect x="104" y="4" width="44" height="44" rx="22" fill="#fff" fill-opacity=".12"/><g stroke="#DCE1E8" transform="translate(116,16) translate(10 10) scale(1.08) translate(-10 -10)"><use href="#hide"/></g>
+<rect x="152" y="4" width="44" height="44" rx="22" fill="#fff" fill-opacity=".18"/><g stroke="#DCE1E8" transform="translate(164,16) translate(10 10) scale(.94) translate(-10 -10)"><use href="#hide"/></g>
+<rect x="204" y="4" width="52" height="44" rx="22" fill="#fff" fill-opacity=".08"/></g>
+<text x="20" y="116" fill="#fff">Light</text>
+<g transform="translate(20,124)"><rect width="260" height="52" rx="26" fill="#ECEEF2"/>
+<rect x="104" y="4" width="44" height="44" rx="22" fill="#14161A" fill-opacity=".12"/><g stroke="#14161A" transform="translate(116,16)"><use href="#hide"/></g>
+<g stroke="#4a4c52" transform="translate(60,16)"><use href="#hide"/></g></g>
+<text x="320" y="116" fill="#fff">Liquid glass</text>
+<g transform="translate(320,124)"><rect width="260" height="52" rx="26" fill="#101828" fill-opacity=".76"/>
+<g stroke="#fff" transform="translate(60,16)"><use href="#hide"/></g></g>
+<text x="20" y="216" fill="#fff">Overflow: slots clip into a 24 DIP alpha fade, tail fixed, no scrollbar</text>
+<g transform="translate(20,228)"><rect width="640" height="52" rx="26" fill="#000"/>
+<g fill="#3A3A40"><rect x="16" y="8" width="36" height="36" rx="18"/><rect x="60" y="8" width="36" height="36" rx="18"/><rect x="104" y="8" width="36" height="36" rx="18"/><rect x="148" y="8" width="36" height="36" rx="18"/><rect x="192" y="8" width="36" height="36" rx="18"/><rect x="236" y="8" width="36" height="36" rx="18"/><rect x="280" y="8" width="36" height="36" rx="18"/><rect x="324" y="8" width="36" height="36" rx="18"/></g>
+<rect x="336" y="0" width="24" height="52" fill="url(#fr)" opacity="0"/>
+<text x="334" y="72" fill="#fff">right fade (alpha mask, not a painted gradient)</text>
+<g stroke="#9A9AA3" transform="translate(440,16)"><use href="#cog"/></g><g stroke="#9A9AA3" transform="translate(488,16)"><use href="#hide"/></g>
+<rect x="580" y="4" width="56" height="44" rx="22" fill="#fff" fill-opacity=".08"/></g>
+</svg>

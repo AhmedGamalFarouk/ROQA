@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Water fill preview</title>
+<style>
+body{margin:0;font:14px "Segoe UI Variable","Segoe UI",sans-serif;background:#222;color:#ddd;padding:20px}
+h1{font-size:15px;font-weight:600;margin:0 0 4px}
+p{margin:0 0 14px;color:#9a9aa3;font-size:13px}
+.row{display:flex;gap:16px;flex-wrap:wrap}
+.pane{border-radius:20px;padding:18px 22px;display:flex;gap:28px;align-items:flex-end}
+.classic{background:#000;color:#ecedf2}.light{background:#ecedf2;color:#14161a}
+.pane small{display:block;text-align:center;margin-top:6px;font-size:12px;opacity:.8;font-variant-numeric:tabular-nums}
+.tile{border-radius:50%;}
+button{font:inherit;border:0;border-radius:14px;padding:6px 14px;margin:0 6px 6px 0;background:#3a3a40;color:#fff;cursor:pointer}
+button:hover{background:#4a4a52}
+.bar{margin:16px 0}
+#frames{font-variant-numeric:tabular-nums;color:#9a9aa3;margin-left:8px}
+</style></head><body>
+<h1>Water fill: intended motion (illustrative, not a live capture)</h1>
+<p>Same maths as the spec in water-tile.md. Goal 8. Frames are drawn only while something moves: the counter stops at rest.</p>
+<div class="bar">
+<button id="drink">Drink a glass</button><button id="undo">Undo</button><button id="goal">Drink to goal</button><button id="reset">Empty</button>
+<button id="slow">Slow motion: off</button><span id="frames"></span>
+</div>
+<div class="row">
+<div class="pane classic"><div><canvas data-s="24" data-t="classic"></canvas><small>24 px · Classic</small></div><div><canvas data-s="96" data-t="classic"></canvas><small>96 px · Classic</small></div></div>
+<div class="pane light"><div><canvas data-s="24" data-t="light"></canvas><small>24 px · Light</small></div><div><canvas data-s="96" data-t="light"></canvas><small>96 px · Light</small></div></div>
+</div>
+<p style="margin-top:14px"><span id="count">0 of 8 glasses</span></p>
+<script>
+const GOAL=8, TAU=Math.PI*2;
+const THEMES={
+ classic:{glyph:'#DCE1E8',top:'#5BB4FF',bot:'#2478E0',crest:'#BFE3FF',sheen:.20},
+ light:{glyph:'#343840',top:'#2F7FE6',bot:'#1B5FC4',crest:'#7DB4FF',sheen:.35}};
+const GLASS=new Path2D("M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z");
+// cubic-bezier curves from src/motion.rs
+function bez(x1,y1,x2,y2){return t=>{if(t<=0)return 0;if(t>=1)return 1;let a=0,b=1,u=t;
+ for(let i=0;i<24;i++){u=(a+b)/2;const x=3*(1-u)*(1-u)*u*x1+3*(1-u)*u*u*x2+u*u*u;x<t?a=u:b=u}
+ return 3*(1-u)*(1-u)*u*y1+3*(1-u)*u*u*y2+u*u*u}}
+const SETTLE=bez(.2,.9,.3,1), POP=bez(.34,1.45,.5,1);
+const RIPPLE_MS=800, POP_MS=360, SETTLE_MS=260;
+let speed=1, count=0, now=0;
+const level={from:0,to:0,t0:0,dur:1,curve:SETTLE};
+const ripple={t0:-1e9,boost:1,dir:1,goal:false};
+const shown=n=>n<=0?0:.12+.88*Math.min(n/GOAL,1);
+function lvlNow(){const u=Math.min(1,(now-level.t0)/level.dur);return Math.max(0,Math.min(1,level.from+(level.to-level.from)*level.curve(u)))}
+function lvlRaw(){const u=Math.min(1,(now-level.t0)/level.dur);return level.from+(level.to-level.from)*level.curve(u)}
+function retarget(to,dur,curve){level.from=lvlRaw();level.to=to;level.t0=now;level.dur=dur;level.curve=curve}
+function splash(boost,dir,goal){ripple.t0=now;ripple.boost=boost;ripple.dir=dir;ripple.goal=!!goal}
+function change(n,add){const was=count;count=Math.max(0,n);
+ const past=was>=GOAL;
+ if(add){retarget(shown(count),POP_MS,POP);splash(count===GOAL?1.8:past?.6:1,1,count===GOAL)}
+ else{retarget(shown(count),SETTLE_MS,SETTLE);splash(.5,-1,false)}
+ document.getElementById('count').textContent=count+' of '+GOAL+' glasses';kick()}
+const running=()=>now-level.t0<level.dur||now-ripple.t0<RIPPLE_MS;
+// ---- the spec's surface: two layers + damped tilt ----
+function surface(L,w,S){ // returns {front:[[x,y]..],back:[[x,y]..]} in 24 grid
+ const y0=20.95-15.45*L, sc=Math.min(1,L/.3), env=(1-w)*(1-w);
+ const b=ripple.boost, dir=ripple.dir;
+ const af=(0.030*24+0.075*24*b*env)*sc, ab=(0.018*24+0.05*24*b*env)*sc;
+ const pf=dir*TAU*2*w, pb=1.1-dir*TAU*3*w;
+ const slope=dir*0.16*Math.min(b,1.2)*env*Math.sin(TAU*2*w)*sc;
+ const f=[],k=[];
+ for(let x=3;x<=21.001;x+=1.5){
+  const yt=slope*(x-12);
+  f.push([x,Math.min(22.5,Math.max(3.6,y0-af*Math.sin(TAU*(x-5.1)/13+pf)+yt))]);
+  k.push([x,Math.min(22.5,Math.max(3.6,y0-ab*Math.sin(TAU*(x-5.1)/9+pb)+yt))]);}
+ return {front:f,back:k,y0}}
+const mix=(a,b,t)=>{const p=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));const A=p(a),B=p(b);
+ return 'rgb('+A.map((v,i)=>Math.round(v+(B[i]-v)*t)).join()+')'};
+function draw(cv){
+ const px=+cv.dataset.s, dpr=window.devicePixelRatio||1, th=THEMES[cv.dataset.t];
+ if(cv.width!==px*dpr){cv.width=cv.height=px*dpr;cv.style.width=cv.style.height=px+'px'}
+ const c=cv.getContext('2d');c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);
+ const k=px*dpr/24;c.setTransform(k,0,0,k,0,0);
+ const L=lvlNow(), w=Math.min(1,(now-ripple.t0)/RIPPLE_MS), we=SETTLE(w);
+ if(L>0.004){
+  const s=surface(L,we),lift=ripple.goal?0.22*Math.sin(Math.PI*we):0;
+  c.save();c.clip(GLASS);
+  const path=(pts)=>{c.beginPath();c.moveTo(pts[0][0],pts[0][1]);for(const p of pts)c.lineTo(p[0],p[1]);c.lineTo(21,23);c.lineTo(3,23);c.closePath()};
+  const top=mix(th.top,'#FFFFFF',lift),bot=mix(th.bot,'#FFFFFF',lift*.6);
+  c.globalAlpha=.5;c.fillStyle=top;path(s.back);c.fill();c.globalAlpha=1;
+  const minY=Math.min(...s.front.map(p=>p[1])),g=c.createLinearGradient(0,minY,0,22);g.addColorStop(0,top);g.addColorStop(1,bot);
+  c.fillStyle=g;path(s.front);c.fill();
+  c.beginPath();s.front.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));
+  c.strokeStyle=th.crest;c.globalAlpha=.85;c.lineWidth=Math.max(0.9,1/k);c.lineCap='round';c.lineJoin='round';c.stroke();c.globalAlpha=1;
+  c.restore()}
+ if(px>=28){c.save();c.clip(GLASS);c.fillStyle='rgba(255,255,255,'+th.sheen+')';c.fillRect(7.1,6,.9,11);c.restore()}
+ c.strokeStyle=th.glyph;c.lineWidth=2.1;c.lineJoin='round';c.lineCap='round';c.stroke(GLASS)}
+let raf=0,t0=null,frames=0,real0=0;
+function tick(ts){if(t0===null){t0=ts;real0=ts}now=(ts-real0)*speed;
+ document.querySelectorAll('canvas').forEach(draw);frames++;
+ document.getElementById('frames').textContent='frames drawn: '+frames+(running()?'':' (idle: none)');
+ if(running())raf=requestAnimationFrame(tick);else raf=0}
+function kick(){if(!raf){ // re-anchor the clock so 'now' continues
+  const ts=performance.now();real0=ts-now/speed;raf=requestAnimationFrame(tick)}}
+document.getElementById('drink').onclick=()=>change(count+1,true);
+document.getElementById('undo').onclick=()=>count>0&&change(count-1,false);
+document.getElementById('goal').onclick=()=>count<GOAL&&change(GOAL,true);
+document.getElementById('reset').onclick=()=>{count=0;retarget(0,SETTLE_MS,SETTLE);splash(.5,-1,false);document.getElementById('count').textContent='0 of 8 glasses';kick()};
+document.getElementById('slow').onclick=e=>{speed=speed===1?.25:1;e.target.textContent='Slow motion: '+(speed===1?'off':'on (4x)');const ts=performance.now();real0=ts-now/speed};
+now=0;document.querySelectorAll('canvas').forEach(draw);
+</script></body></html>

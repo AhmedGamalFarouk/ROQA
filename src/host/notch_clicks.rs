@@ -293,6 +293,13 @@ impl Desktop {
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
                     }
+                    // Snooze moves the water deadline, then the row retires like Later below.
+                    if extra == power::Extra::Water
+                        && part == Some(layout::Part::Quiet)
+                        && self.power.settled(now)
+                    {
+                        self.snooze_water();
+                    }
                     if extra == power::Extra::Snooze && part == Some(layout::Part::Quiet) {
                         if self.power.settled(now) {
                             self.snooze();

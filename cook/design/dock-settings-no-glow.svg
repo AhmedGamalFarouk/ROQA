@@ -1,0 +1,7 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160" viewBox="0 0 420 160">
+<title>Settings without hover glow</title>
+<desc>Illustrative dock detail, enlarged four times. The existing Settings cog is drawn directly on the dock surface, with no accent capsule behind it, both at rest and hovered.</desc>
+<rect width="420" height="160" fill="#303034"/>
+<rect x="30" y="24" width="360" height="112" rx="56" fill="#000000"/>
+<g transform="translate(170 40) scale(3.333333)" fill="none" stroke="#DCE1E8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9.3a2.7 2.7 0 1 0 0 5.4a2.7 2.7 0 1 0 0 -5.4zM18.66 14.7a1.48 1.48 0 0 0 0.3 1.64l0.05 0.05a1.8 1.8 0 0 1 0 2.55a1.8 1.8 0 0 1 -2.55 0l-0.05 -0.05a1.48 1.48 0 0 0 -1.64 -0.3a1.48 1.48 0 0 0 -0.9 1.36V20.1a1.8 1.8 0 0 1 -1.8 1.8a1.8 1.8 0 0 1 -1.8 -1.8v-0.08A1.48 1.48 0 0 0 9.3 18.66a1.48 1.48 0 0 0 -1.64 0.3l-0.05 0.05a1.8 1.8 0 0 1 -2.55 0a1.8 1.8 0 0 1 0 -2.55l0.05 -0.05a1.48 1.48 0 0 0 0.3 -1.64a1.48 1.48 0 0 0 -1.36 -0.9H3.9a1.8 1.8 0 0 1 -1.8 -1.8a1.8 1.8 0 0 1 1.8 -1.8h0.08A1.48 1.48 0 0 0 5.34 9.3a1.48 1.48 0 0 0 -0.3 -1.64l-0.05 -0.05a1.8 1.8 0 0 1 0 -2.55a1.8 1.8 0 0 1 2.55 0l0.05 0.05a1.48 1.48 0 0 0 1.64 0.3H9.3a1.48 1.48 0 0 0 0.9 -1.36V3.9a1.8 1.8 0 0 1 1.8 -1.8a1.8 1.8 0 0 1 1.8 1.8v0.08a1.48 1.48 0 0 0 0.9 1.36a1.48 1.48 0 0 0 1.64 -0.3l0.05 -0.05a1.8 1.8 0 0 1 2.55 0a1.8 1.8 0 0 1 0 2.55l-0.05 0.05a1.48 1.48 0 0 0 -0.3 1.64V9.3a1.48 1.48 0 0 0 1.36 0.9H20.1a1.8 1.8 0 0 1 1.8 1.8a1.8 1.8 0 0 1 -1.8 1.8h-0.08a1.48 1.48 0 0 0 -1.36 0.9z"/></g>
+</svg>

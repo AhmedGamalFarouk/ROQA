@@ -7,11 +7,14 @@ use super::*;
 use crate::weather::Icon;
 use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::{
-    Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN},
+    Common::{
+        D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
+    },
     D2D1_ARC_SIZE_LARGE, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Geometry, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,132 +229,153 @@ impl Glyph {
     /// The glyph's path on the 24-unit grid (SVG syntax: M L H V A Z, absolute or relative).
     fn path(self) -> &'static str {
         match self {
-            Glyph::Close => "M7 7l10 10M17 7L7 17",
-            Glyph::Play => {
-                "M8.5 5.8v12.4a.6.6 0 0 0 .9.5l9.6-6.2a.6.6 0 0 0 0-1L9.4 5.3a.6.6 0 0 0-.9.5z"
-            }
+            // Lucide (lucide.dev, ISC licence) on the same 24 grid; circles and rounded rects are arcs.
+            Glyph::Close => "M18 6 6 18M6 6l12 12",
+            Glyph::Play => "M6 3L20 12L6 21L6 3z",
             Glyph::Pause => {
-                "M8 5.5h1.8a.7.7 0 0 1 .7.7v11.6a.7.7 0 0 1-.7.7H8a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7zM14.2 5.5H16a.7.7 0 0 1 .7.7v11.6a.7.7 0 0 1-.7.7h-1.8a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7z"
+                "M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1zM7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1z"
             }
-            Glyph::TransportPlay => "M8.1 5.7L18.3 12L8.1 18.3Z",
-            Glyph::TransportPause => "M6.9 5.7H10.5V18.3H6.9ZM13.5 5.7H17.1V18.3H13.5Z",
-            Glyph::Next => "M18.9 5.7V18.3M5.1 5.7L14.7 12L5.1 18.3Z",
-            Glyph::Previous => "M5.1 5.7V18.3M18.9 5.7L9.3 12L18.9 18.3Z",
+            Glyph::TransportPlay => "M6 3L20 12L6 21L6 3z",
+            Glyph::TransportPause => {
+                "M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1zM7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1z"
+            }
+            Glyph::Next => "M5 4L15 12L5 20L5 4zM19 5L19 19",
+            Glyph::Previous => "M19 20L9 12L19 4L19 20zM5 19L5 5",
             Glyph::Speaker => {
-                "M4.5 9.5h2.7L12 5.6v12.8l-4.8-3.9H4.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM15.2 9.2a4 4 0 0 1 0 5.6M18 6.6a8 8 0 0 1 0 10.8"
+                "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0 -12.728"
             }
             Glyph::SpeakerLow => {
-                "M4.5 9.5h2.7L12 5.6v12.8l-4.8-3.9H4.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM15.2 9.2a4 4 0 0 1 0 5.6"
+                "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6"
             }
             Glyph::Muted => {
-                "M4.5 9.5h2.7L12 5.6v12.8l-4.8-3.9H4.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM16 9.6l5 5M21 9.6l-5 5"
+                "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298zM22 9L16 15M16 9L22 15"
             }
             Glyph::Gear => {
-                "M4 7h2M12 7h8M4 17h8M18 17h2M9 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM15 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6z"
+                "M21 4L14 4M10 4L3 4M21 12L12 12M8 12L3 12M21 20L16 20M12 20L3 20M14 2L14 6M8 10L8 14M16 18L16 22"
             }
             Glyph::Cog => {
-                "M12 9.3a2.7 2.7 0 1 0 0 5.4a2.7 2.7 0 1 0 0 -5.4zM18.66 14.7a1.48 1.48 0 0 0 0.3 1.64l0.05 0.05a1.8 1.8 0 0 1 0 2.55a1.8 1.8 0 0 1 -2.55 0l-0.05 -0.05a1.48 1.48 0 0 0 -1.64 -0.3a1.48 1.48 0 0 0 -0.9 1.36V20.1a1.8 1.8 0 0 1 -1.8 1.8a1.8 1.8 0 0 1 -1.8 -1.8v-0.08A1.48 1.48 0 0 0 9.3 18.66a1.48 1.48 0 0 0 -1.64 0.3l-0.05 0.05a1.8 1.8 0 0 1 -2.55 0a1.8 1.8 0 0 1 0 -2.55l0.05 -0.05a1.48 1.48 0 0 0 0.3 -1.64a1.48 1.48 0 0 0 -1.36 -0.9H3.9a1.8 1.8 0 0 1 -1.8 -1.8a1.8 1.8 0 0 1 1.8 -1.8h0.08A1.48 1.48 0 0 0 5.34 9.3a1.48 1.48 0 0 0 -0.3 -1.64l-0.05 -0.05a1.8 1.8 0 0 1 0 -2.55a1.8 1.8 0 0 1 2.55 0l0.05 0.05a1.48 1.48 0 0 0 1.64 0.3H9.3a1.48 1.48 0 0 0 0.9 -1.36V3.9a1.8 1.8 0 0 1 1.8 -1.8a1.8 1.8 0 0 1 1.8 1.8v0.08a1.48 1.48 0 0 0 0.9 1.36a1.48 1.48 0 0 0 1.64 -0.3l0.05 -0.05a1.8 1.8 0 0 1 2.55 0a1.8 1.8 0 0 1 0 2.55l-0.05 0.05a1.48 1.48 0 0 0 -0.3 1.64V9.3a1.48 1.48 0 0 0 1.36 0.9H20.1a1.8 1.8 0 0 1 1.8 1.8a1.8 1.8 0 0 1 -1.8 1.8h-0.08a1.48 1.48 0 0 0 -1.36 0.9z"
+                "M12.22 2h-.44a2 2 0 0 0 -2 2v.18a2 2 0 0 1 -1 1.73l-.43 .25a2 2 0 0 1 -2 0l-.15 -.08a2 2 0 0 0 -2.73 .73l-.22 .38a2 2 0 0 0 .73 2.73l.15 .1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1 -1 1.74l-.15 .09a2 2 0 0 0 -.73 2.73l.22 .38a2 2 0 0 0 2.73 .73l.15 -.08a2 2 0 0 1 2 0l.43 .25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2 -2v-.18a2 2 0 0 1 1 -1.73l.43 -.25a2 2 0 0 1 2 0l.15 .08a2 2 0 0 0 2.73 -.73l.22 -.39a2 2 0 0 0 -.73 -2.73l-.15 -.08a2 2 0 0 1 -1 -1.74v-.5a2 2 0 0 1 1 -1.74l.15 -.09a2 2 0 0 0 .73 -2.73l-.22 -.38a2 2 0 0 0 -2.73 -.73l-.15 .08a2 2 0 0 1 -2 0l-.43 -.25a2 2 0 0 1 -1 -1.73V4a2 2 0 0 0 -2 -2zM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"
             }
-            // The brightness sun and the clear sky are one tracing: rays long enough to read at 16 px.
             Glyph::Sun | Glyph::Clear => {
-                "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"
+                "M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
             }
             Glyph::PartlyCloudy => {
-                "M5.6 11.6A3.4 3.4 0 1 1 11.3 9.2M9.5 20.5h8a3.2 3.2 0 0 0 .5-6.36A4.7 4.7 0 0 0 9.8 13.3 3.6 3.6 0 0 0 9.5 20.5z"
+                "M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.947 12.65a4 4 0 0 0 -5.925 -4.128M13 22H7a5 5 0 1 1 4.9 -6H13a3 3 0 0 1 0 6Z"
             }
-            Glyph::Cloud => {
-                "M7 19h10.5a3.6 3.6 0 0 0 .5-7.15A5.7 5.7 0 0 0 7.2 10.4 4.3 4.3 0 0 0 7 19z"
+            Glyph::Cloud => "M17.5 19H9a7 7 0 1 1 6.71 -9h1.79a4.5 4.5 0 1 1 0 9Z",
+            Glyph::Fog => {
+                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M16 17H7M17 21H9"
             }
-            Glyph::Fog => "M5 7h11M3.5 11h16M6 15h14M3.5 19h9",
             Glyph::Drizzle => {
-                "M7 14.5h9.5a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 8.4 7.9 3.3 3.3 0 0 0 7 14.5zM9.5 17.5l-.6 1.8M14.5 17.5l-.6 1.8"
+                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v1M8 14v1M16 19v1M16 14v1M12 21v1M12 16v1"
             }
             Glyph::Rain => {
-                "M7 14.5h9.5a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 8.4 7.9 3.3 3.3 0 0 0 7 14.5zM8.5 17.5l-1 2.8M12.5 17.5l-1 2.8M16.5 17.5l-1 2.8"
+                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M16 14v6M8 14v6M12 16v6"
             }
             Glyph::Snow => {
-                "M7 14.5h9.5a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 8.4 7.9 3.3 3.3 0 0 0 7 14.5zM8 18.6h.01M12 20.6h.01M16 18.6h.01M10 21h.01"
+                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 15h.01M8 19h.01M12 17h.01M12 21h.01M16 15h.01M16 19h.01"
             }
             Glyph::Storm => {
-                "M7 14.5h9.5a3 3 0 0 0 .4-5.97A4.6 4.6 0 0 0 8.4 7.9 3.3 3.3 0 0 0 7 14.5zM12.8 15.6l-2.6 3.2h3l-2 3.2"
+                "M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973M13 12l-3 5h4l-3 5"
             }
-            Glyph::Prayer => "M3 18h18M6 18a6 6 0 0 1 12 0M12 4v2M4.5 9l1.5 1.5M19.5 9L18 10.5",
-            Glyph::Timer => "M12 6a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15zM12 10v4l3 2M9 2.5h6",
+            Glyph::Timer => "M10 2L14 2M12 14L15 11M4 14a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z",
             Glyph::Shelf => {
-                "M3.5 15h17v4a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5zM12 3v11M7.5 9.5L12 14l4.5-4.5"
+                "M22 12L16 12L14 15L10 15L8 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2 -2v-6l-3.45 -6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0 -1.79 1.11z"
             }
             Glyph::Apps => {
-                "M6 4h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 4h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM6 14h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2zM16 14h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z"
+                "M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z"
             }
-            Glyph::Limits => "M4.64 18.25A8.5 8.5 0 1 1 19.36 18.25M12 14l3.2-3.2",
-            Glyph::Search => "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13zM15.4 15.4L20.5 20.5",
-            Glyph::TaskView => {
-                "M10 9h8a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2zM5 14.5V8a2 2 0 0 1 2-2h8"
+            Glyph::Limits => "M12 14l4 -4M3.34 19a10 10 0 1 1 17.32 0",
+            Glyph::Search => "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0zM21 21l-4.3 -4.3",
+            Glyph::Bell => {
+                "M10.268 21a2 2 0 0 0 3.464 0M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74 -1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499 -1.411 5.956 -2.738 7.326"
             }
-            Glyph::Bell => "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2 2 0 0 0 4 0",
-            Glyph::Clock => "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 7v5l4 2",
-            Glyph::Chevron => "M6 15l6-6 6 6",
-            Glyph::Expand => "M6 9l6 6 6-6",
-            Glyph::Back => "M15 6l-6 6 6 6",
+            Glyph::Clock => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 6L12 12L16 14",
+            Glyph::Chevron => "M18 15l-6 -6 -6 6",
+            Glyph::Expand => "M6 9l6 6 6 -6",
+            Glyph::Back => "M15 18l-6 -6 6 -6",
+            Glyph::Forward => "M9 18l6 -6 -6 -6",
             Glyph::WiFi => {
-                "M3 8a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0M12 20h.01"
+                "M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.859a10 10 0 0 1 14 0M8.5 16.429a5 5 0 0 1 7 0"
             }
-            Glyph::Bluetooth => "M12 3v18l5-5-10-8M7 16l10-8-5-5",
-            Glyph::Airplane => "M12 3v18M4 14l8-5 8 5M9 21l3-2 3 2",
+            Glyph::Bluetooth => "M7 7l10 10 -5 5V2l5 5L7 17",
+            Glyph::Airplane => {
+                "M17.8 19.2 16 11l3.5 -3.5C21 6 21.5 4 21 3c-1 -.5 -3 0 -4.5 1.5L13 8 4.8 6.2c-.5 -.1 -.9 .1 -1.1 .5l-.3 .5c-.2 .5 -.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1 -1v-3l3 -2 3.5 5.3c.3 .4 .8 .5 1.3 .3l.5 -.2c.4 -.3 .6 -.7 .5 -1.2z"
+            }
             Glyph::Hotspot => {
-                "M6 6a9 9 0 0 0 0 12m12-12a9 9 0 0 1 0 12M9 9a4 4 0 0 0 0 6m6-6a4 4 0 0 1 0 6m-3-3h.01"
+                "M4.9 16.1C1 12.2 1 5.8 4.9 1.9M7.8 4.7a6.14 6.14 0 0 0 -.8 7.5M10 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM16.2 4.8c2 2 2.26 5.11 .8 7.47M19.1 1.9a9.96 9.96 0 0 1 0 14.1M9.5 18h5M8 22l4 -11 4 11"
             }
-            Glyph::MoonTheme => "M20 16a8 8 0 0 1-12-11 8 8 0 1 0 12 11z",
-            Glyph::Sliders => "M4 8h16M4 16h16M9 5v6m6 2v6",
+            Glyph::MoonTheme => "M12 3a6 6 0 0 0 9 9 9 9 0 1 1 -9 -9Z",
+            Glyph::Sliders => {
+                "M4 21L4 14M4 10L4 3M12 21L12 12M12 8L12 3M20 21L20 16M20 12L20 3M2 14L6 14M10 8L14 8M18 16L22 16"
+            }
             Glyph::Calendar => {
-                "M5 4.8h14a3 3 0 0 1 3 3v10.2a3 3 0 0 1-3 3h-14a3 3 0 0 1-3-3v-10.2a3 3 0 0 1 3-3zM2 10.2h20M7.8 2.4v4.2M16.2 2.4v4.2"
+                "M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 10h18"
             }
-            Glyph::Glass => "M6.5 4h11l-1.4 14.6a2 2 0 0 1-2 1.8h-4.2a2 2 0 0 1-2-1.8z",
-            Glyph::Gauge => "M4.5 16.5A8 8 0 1 1 19.5 16.5M12 13l3.6-3.6M12 13.5a.6.6 0 1 0 .01 0",
-            Glyph::Refresh => "M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5",
-            Glyph::Download => "M12 4v11M8 11l4 4 4-4M5 15v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2",
-            Glyph::Check => "M5 12.5l4.5 4.5L19 7.5",
+            Glyph::Gauge => {
+                "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1zM15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"
+            }
+            Glyph::Refresh => "M21 12a9 9 0 1 1 -9 -9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
+            Glyph::Download => {
+                "M21 15v4a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2v-4M7 10L12 15L17 10M12 15L12 3"
+            }
+            Glyph::Check => "M20 6 9 17l-5 -5",
             Glyph::Lock => {
                 "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4"
             }
             Glyph::Power => "M12 2v10M18.4 6.6a9 9 0 1 1 -12.77 .04",
-            Glyph::Forward => "M9 6l6 6-6 6",
-            Glyph::Shuffle => "M4 7h3l10 10h3M17 14l3 3l-3 3M4 17h3l3-3M14 10l3-3h3M17 4l3 3l-3 3",
+            Glyph::Shuffle => {
+                "M18 14l4 4 -4 4M18 2l4 4 -4 4M2 18h1.973a4 4 0 0 0 3.3 -1.7l5.454 -8.6a4 4 0 0 1 3.3 -1.7H22M2 6h1.972a4 4 0 0 1 3.6 2.2M22 18h-6.041a4 4 0 0 1 -3.3 -1.8l-.359 -.45"
+            }
             Glyph::Repeat => {
-                "M17 3l3 3l-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3l3-3M4 18h12a4 4 0 0 0 4-4v-1"
+                "M17 2l4 4 -4 4M3 11v-1a4 4 0 0 1 4 -4h14M7 22l-4 -4 4 -4M21 13v1a4 4 0 0 1 -4 4H3"
             }
             Glyph::RepeatOne => {
-                "M17 3l3 3l-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3l3-3M4 18h12a4 4 0 0 0 4-4v-1M11 10.5l1.5-1.2V15"
+                "M17 2l4 4 -4 4M3 11v-1a4 4 0 0 1 4 -4h14M7 22l-4 -4 4 -4M21 13v1a4 4 0 0 1 -4 4H3M11 10h1v4"
             }
             Glyph::Battery => {
-                "M5.5 6.5h9.5a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H5.5a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3zM21.25 10.5v3"
+                "M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zM22 11L22 13"
             }
-            Glyph::Charging => "M13 2L5 13h6l-1 9 9-12h-6z",
-            Glyph::Add => "M12 4v16M4 12h16",
-            Glyph::Share => "M12 15V4M8 8l4-4 4 4M5 13v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
-            Glyph::More => "M5 12h.01M12 12h.01M19 12h.01",
+            Glyph::Charging => {
+                "M4 14a1 1 0 0 1 -.78 -1.63l9.9 -10.2a.5 .5 0 0 1 .86 .46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5 .5 0 0 1 -.86 -.46l1.92 -6.02A1 1 0 0 0 11 14z"
+            }
+            Glyph::Add => "M5 12h14M12 5v14",
+            Glyph::Share => "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-8M16 6L12 2L8 6M12 2L12 15",
+            Glyph::More => {
+                "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0zM18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0zM4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z"
+            }
             Glyph::File => {
-                "M7 3.5h6l5 5v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM13 3.5v5h5"
+                "M15 2H6a2 2 0 0 0 -2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2V7ZM14 2v4a2 2 0 0 0 2 2h4"
             }
             Glyph::Music => {
-                "M7.5 4h9A3.5 3.5 0 0 1 20 7.5v9a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 16.5v-9A3.5 3.5 0 0 1 7.5 4zM10.5 9.2l4.2 2.8-4.2 2.8z"
+                "M9 18V5l12 -2v13M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"
             }
-            Glyph::Notch => {
-                "M3 4.5h18M6.5 4.5V8a5.5 5.5 0 0 0 5.5 5.5 5.5 5.5 0 0 0 5.5-5.5V4.5M10 8.2v.6M14 8.2v.6"
-            }
-            Glyph::Info => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 11v5.5M12 7.8h.01",
+            Glyph::Info => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 16v-4M12 8h.01",
             Glyph::Drive => {
-                "M4 14.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 14.5l2.3-7.6A2 2 0 0 1 8.2 5.5h7.6a2 2 0 0 1 1.9 1.4l2.3 7.6M16.5 16h.01"
+                "M22 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2 -2v-6l-3.45 -6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0 -1.79 1.11zM6 16L6.01 16M10 16L10.01 16"
             }
             Glyph::Keys => {
-                "M6 6.5h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM8 10.2h.01M12 10.2h.01M16 10.2h.01M8.5 14h7"
+                "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z"
             }
             // The 20-grid spec scaled to 24: screen (2,4)-(18,16) r3, chevron, underscore.
             Glyph::Prompt => {
                 "M6 4.8h12a3.6 3.6 0 0 1 3.6 3.6v7.2a3.6 3.6 0 0 1 -3.6 3.6h-12a3.6 3.6 0 0 1 -3.6 -3.6v-7.2a3.6 3.6 0 0 1 3.6 -3.6zM7.2 9.6l2.4 2.4 -2.4 2.4M12 14.4h4.8"
             }
             Glyph::Widgets => {
-                "M5.5 4h3.5a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM15 4h3.5A1.5 1.5 0 0 1 20 5.5V9a1.5 1.5 0 0 1-1.5 1.5H15A1.5 1.5 0 0 1 13.5 9V5.5A1.5 1.5 0 0 1 15 4zM15 13.5h3.5a1.5 1.5 0 0 1 1.5 1.5v3.5a1.5 1.5 0 0 1-1.5 1.5H15a1.5 1.5 0 0 1-1.5-1.5V15a1.5 1.5 0 0 1 1.5-1.5z"
+                "M4 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z"
+            }
+            Glyph::Notch => {
+                "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 9h18M9 16l3 -3 3 3"
+            }
+            Glyph::Prayer => {
+                "M2 21V11l1.5 -3L5 11v10M19 21V11l1.5 -3L22 11v10M8 14a4 4 0 0 1 8 0M8 14v7M16 14v7M12 10V7M10.5 21v-3a1.5 1.5 0 0 1 3 0v3M2 21h20"
+            }
+            Glyph::TaskView => {
+                "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM4 16c-1.1 0 -2 -.9 -2 -2V4c0 -1.1 .9 -2 2 -2h10c1.1 0 2 .9 2 2"
+            }
+            // Lucide glass-water without its wave line: the live water surface is that line.
+            Glyph::Glass => {
+                "M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z"
             }
         }
     }
@@ -363,6 +387,8 @@ enum Seg {
     M(f32, f32),
     L(f32, f32),
     A(f32, bool, bool, f32, f32),
+    /// A cubic curve: two controls, then the end point.
+    C(f32, f32, f32, f32, f32, f32),
     Z,
 }
 
@@ -408,7 +434,7 @@ impl Scan<'_> {
     }
 }
 
-/// Walks SVG path data (the `M L H V A Z` subset our glyphs use, arcs circular) as absolute segments.
+/// Walks SVG path data (the `M L H V A C S Z` subset our glyphs use, arcs circular) as absolute segments.
 fn parse(path: &str, mut emit: impl FnMut(Seg)) {
     let mut scan = Scan {
         text: path.as_bytes(),
@@ -416,6 +442,7 @@ fn parse(path: &str, mut emit: impl FnMut(Seg)) {
     };
     let (mut x, mut y, mut start) = (0.0, 0.0, (0.0, 0.0));
     let mut command = b'M';
+    let mut control = None;
     loop {
         scan.skip();
         let Some(&byte) = scan.text.get(scan.at) else {
@@ -427,6 +454,7 @@ fn parse(path: &str, mut emit: impl FnMut(Seg)) {
         } else if !scan.number_next() {
             return;
         }
+        let reflect = control.take();
         let (dx, dy) = if command.is_ascii_lowercase() {
             (x, y)
         } else {
@@ -440,6 +468,19 @@ fn parse(path: &str, mut emit: impl FnMut(Seg)) {
             }
             b'H' => x = dx + scan.number(),
             b'V' => y = dy + scan.number(),
+            b'C' | b'S' => {
+                let smooth = command.eq_ignore_ascii_case(&b'S');
+                let first = match reflect {
+                    Some((cx, cy)) if smooth => (2.0 * x - cx, 2.0 * y - cy),
+                    _ if smooth => (x, y),
+                    _ => (dx + scan.number(), dy + scan.number()),
+                };
+                let second = (dx + scan.number(), dy + scan.number());
+                (x, y) = (dx + scan.number(), dy + scan.number());
+                control = Some(second);
+                emit(Seg::C(first.0, first.1, second.0, second.1, x, y));
+                continue;
+            }
             b'A' => {
                 let radius = scan.number();
                 scan.number();
@@ -543,7 +584,9 @@ fn place(glyph: Glyph, side: f32) -> Vec<Seg> {
         }
         walk.push((at, segment, start, figure));
         at = match segment {
-            Seg::M(x, y) | Seg::L(x, y) | Seg::A(_, _, _, x, y) => (x, y),
+            Seg::M(x, y) | Seg::L(x, y) | Seg::A(_, _, _, x, y) | Seg::C(_, _, _, _, x, y) => {
+                (x, y)
+            }
             Seg::Z => start,
         };
     });
@@ -556,6 +599,7 @@ fn place(glyph: Glyph, side: f32) -> Vec<Seg> {
                 Seg::A(radius, large, sweep, x, y) => {
                     Seg::A(radius * k, large, sweep, x * k, y * k)
                 }
+                Seg::C(a, b, c, d, x, y) => Seg::C(a * k, b * k, c * k, d * k, x * k, y * k),
                 Seg::Z => Seg::Z,
             })
             .collect();
@@ -639,12 +683,21 @@ fn place(glyph: Glyph, side: f32) -> Vec<Seg> {
                 let (x, y) = point(x, y);
                 Seg::A(radii[index].unwrap_or(r * k), large, sweep, x, y)
             }
+            Seg::C(a, b, c, d, x, y) => {
+                let (x, y) = point(x, y);
+                Seg::C(a * k, b * k, c * k, d * k, x, y)
+            }
             Seg::Z => Seg::Z,
         })
         .collect()
 }
 
-fn build(factory: &ID2D1Factory, glyph: Glyph, side: f32) -> Result<ID2D1PathGeometry> {
+fn build(
+    factory: &ID2D1Factory,
+    glyph: Glyph,
+    side: f32,
+    begin: D2D1_FIGURE_BEGIN,
+) -> Result<ID2D1PathGeometry> {
     // SAFETY: the geometry and sink are local COM objects; the sink is closed before the geometry is used.
     unsafe {
         let shape = factory.CreatePathGeometry()?;
@@ -656,10 +709,15 @@ fn build(factory: &ID2D1Factory, glyph: Glyph, side: f32) -> Result<ID2D1PathGeo
                     if open {
                         sink.EndFigure(D2D1_FIGURE_END_OPEN);
                     }
-                    sink.BeginFigure(Vector2 { X: x, Y: y }, D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.BeginFigure(Vector2 { X: x, Y: y }, begin);
                     open = true;
                 }
                 Seg::L(x, y) => sink.AddLine(Vector2 { X: x, Y: y }),
+                Seg::C(a, b, c, d, x, y) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: Vector2 { X: a, Y: b },
+                    point2: Vector2 { X: c, Y: d },
+                    point3: Vector2 { X: x, Y: y },
+                }),
                 Seg::A(radius, large, sweep, x, y) => sink.AddArc(&D2D1_ARC_SEGMENT {
                     point: Vector2 { X: x, Y: y },
                     size: D2D_SIZE_F {
@@ -690,6 +748,20 @@ fn build(factory: &ID2D1Factory, glyph: Glyph, side: f32) -> Result<ID2D1PathGeo
         sink.Close()?;
         Ok(shape)
     }
+}
+
+/// The Water glass: the clipped water, then the outline in `stroke` over it. `sheen` adds the wall's light strip
+/// (glasses of 28 DIP and up).
+pub(super) fn glass(
+    context: &ID2D1DeviceContext,
+    square: D2D_RECT_F,
+    level: f32,
+    ripple: Ripple,
+    water: (&crate::theme::Palette, bool),
+    stroke: D2D1_COLOR_F,
+) -> Result<()> {
+    glass_fill(context, square, level, ripple, water)?;
+    draw(context, square, Glyph::Glass, stroke)
 }
 
 /// Strokes `glyph` in `square` (physical pixels) in `color`.
@@ -746,7 +818,7 @@ fn draw_with_brush(
             if let Some((_, shape)) = slot.iter().find(|(size, _)| *size == side) {
                 return Ok((shape.clone(), kit.style.clone()));
             }
-            let shape = build(&factory, glyph, side)?;
+            let shape = build(&factory, glyph, side, D2D1_FIGURE_BEGIN_HOLLOW)?;
             if slot.len() == 4 {
                 slot.remove(0);
             }
@@ -756,14 +828,8 @@ fn draw_with_brush(
         brush.SetColor(&color);
         let mut before = Matrix3x2::identity();
         context.GetTransform(&mut before);
-        context.SetTransform(&Matrix3x2 {
-            M11: 1.0,
-            M12: 0.0,
-            M21: 0.0,
-            M22: 1.0,
-            M31: left,
-            M32: top,
-        });
+        // Keep the caller's hover/slide transform when placing the cached glyph geometry.
+        context.SetTransform(&(Matrix3x2::translation(left, top) * before));
         context.DrawGeometry(&shape, brush, glyph.stroke(side), Some(&style));
         context.SetTransform(&before);
     }
@@ -875,53 +941,225 @@ pub(super) fn moon_icon(ink: (u8, u8, u8), body: D2D1_COLOR_F, side: f32) -> Moo
     }
 }
 
-/// The water in the Water tile's glass (`square` physical pixels, the glyph's 24 grid): the share `level` (0 to 1) of
-/// the inside filled from the bottom in `color`, flush with the glass's inner walls. Nothing at 0.
+/// One water ripple: `w` is its eased progress (0 start, 1 the rest wave), `boost` the extra amplitude and `dir`
+/// +1 (a glass added, runs right) or -1 (lowered, runs left). `REST` is the still picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ripple {
+    pub w: f32,
+    pub boost: f32,
+    pub dir: f32,
+}
+
+impl Ripple {
+    #[cfg(test)]
+    pub const REST: Self = Self {
+        w: 1.0,
+        boost: 0.0,
+        dir: 1.0,
+    };
+}
+
+/// The water's surface layers at one instant: (amplitude, phase) of the front and the back layer, and the tilt
+/// of the whole surface (grid units of rise per grid unit of x). A pure function of `(level, ripple)`: nothing is
+/// integrated per frame, and at `w = 1` it is the rest wave (cook/design/water-tile.md).
+pub(super) fn wave(level: f32, ripple: Ripple) -> [f32; 5] {
+    use std::f32::consts::TAU;
+    let Ripple { w, boost, dir } = ripple;
+    let env = (1.0 - w).powi(2);
+    let shallow = (level / 0.3).min(1.0);
+    [
+        (0.030 + 0.075 * boost * env) * GRID * shallow,
+        dir * TAU * 2.0 * w,
+        (0.018 + 0.050 * boost * env) * GRID * shallow,
+        1.1 - dir * TAU * 3.0 * w,
+        dir * 0.16 * boost.min(1.2) * env * (TAU * 2.0 * w).sin() * shallow,
+    ]
+}
+
+/// The surface of one layer on the 24 grid: 13 points, x = 3 to 21 every 1.5 (past the walls, so the glass clips
+/// it). `level` is 0 to 1; the surface stays 0.6 under the rim and above the floor.
+pub(super) fn surface(
+    level: f32,
+    (amp, phase): (f32, f32),
+    lambda: f32,
+    slope: f32,
+) -> [(f32, f32); 13] {
+    let centre = 20.95 - 15.45 * level;
+    std::array::from_fn(|i| {
+        let x = 3.0 + 1.5 * i as f32;
+        let sine = (std::f32::consts::TAU * (x - 5.1) / lambda + phase).sin();
+        (
+            x,
+            (centre - amp * sine + slope * (x - 12.0)).clamp(3.6, 22.5),
+        )
+    })
+}
+
+/// The water's colours for a palette (cook/design/water-tile.md): blue, per theme. Water is the one thing
+/// exempt from the one-accent rule (owner decision 2026-12-06). Returns (top, bottom, crest, wall sheen alpha).
+fn water_colors(p: &crate::theme::Palette) -> ([u8; 3], [u8; 3], [u8; 3], f32) {
+    if p.sheen.is_some() {
+        (
+            [0x6C, 0xCB, 0xFF],
+            [0x2E, 0x8C, 0xF0],
+            [0xCF, 0xEF, 0xFF],
+            0.20,
+        )
+    } else if p.ink.0 < 128 {
+        (
+            [0x2F, 0x7F, 0xE6],
+            [0x1B, 0x5F, 0xC4],
+            [0x7D, 0xB4, 0xFF],
+            0.35,
+        )
+    } else {
+        (
+            [0x5B, 0xB4, 0xFF],
+            [0x24, 0x78, 0xE0],
+            [0xBF, 0xE3, 0xFF],
+            0.20,
+        )
+    }
+}
+
+/// `a` mixed toward white by `t`.
+fn lighten([r, g, b]: [u8; 3], t: f32) -> [u8; 3] {
+    [r, g, b].map(|c| (f32::from(c) + (255.0 - f32::from(c)) * t).round() as u8)
+}
+
+/// The water in the Water glass (`square` physical pixels, placed like the glyph): the shown `level` (0 to 1) and
+/// the `ripple`, in the palette's blue, clipped to the glass outline so the stroke drawn over it hides the edge.
+/// Back layer (half alpha), front layer (vertical gradient), a crest line on the front surface, and for a big
+/// glass (`sheen`) a static light strip on the wall. Nothing at all for an empty glass without the strip.
 pub(super) fn glass_fill(
-    context: &ID2D1RenderTarget,
+    context: &ID2D1DeviceContext,
     square: D2D_RECT_F,
     level: f32,
-    color: D2D1_COLOR_F,
+    ripple: Ripple,
+    (p, sheen): (&crate::theme::Palette, bool),
 ) -> Result<()> {
     let level = level.clamp(0.0, 1.0);
-    if level <= 0.0 {
+    let water = level >= 0.004;
+    if !water && !sheen {
         return Ok(());
     }
-    let k = (square.right - square.left) / GRID;
-    // The inner wall leans 1.4 grid units over 14.6 and sits 1.4 inside the stroke; the floor is 19.4.
-    let (top, floor) = (5.4, 19.4);
-    let y = floor - (floor - top) * level;
-    let wall = |y: f32| {
-        (
-            6.5 + (y - 4.0) * 1.4 / 14.6 + 1.4,
-            17.5 - (y - 4.0) * 1.4 / 14.6 - 1.4,
-        )
+    let (width, height) = (square.right - square.left, square.bottom - square.top);
+    let side = width.round().max(1.0);
+    let left = (square.left + (width - side) / 2.0).round();
+    let top = (square.top + (height - side) / 2.0).round();
+    let k = side / GRID;
+    let (top_c, bottom_c, crest_c, sheen_alpha) = water_colors(p);
+    // The goal's one-time brighten (a boost of 1.8 is the goal add).
+    let lift = if ripple.boost >= 1.79 {
+        (std::f32::consts::PI * ripple.w).sin()
+    } else {
+        0.0
     };
-    let corner = (floor - 3.0).max(y);
-    let (left, right) = (wall(y), wall(y));
-    let (foot_l, foot_r) = (wall(corner), wall(corner));
-    let at = |x: f32, y: f32| Vector2 {
-        X: square.left + x * k,
-        Y: square.top + y * k,
-    };
-    // SAFETY: context is live between BeginDraw/EndDraw; the brush, geometry and sink are local, and the sink
-    // is closed before the geometry is filled.
+    let rgb = |c: [u8; 3], alpha: f32| rgba(c[0], c[1], c[2], alpha);
+    // SAFETY: context is live between BeginDraw/EndDraw; the brushes, geometries and sinks are local, each sink is
+    // closed before its geometry is used, and the layer and transform are restored before returning.
     unsafe {
-        let shape = context.GetFactory()?.CreatePathGeometry()?;
-        let sink = shape.Open()?;
-        sink.BeginFigure(at(left.0, y), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddLine(at(right.1, y));
-        sink.AddLine(at(foot_r.1, corner));
-        if corner < floor {
-            sink.AddLine(at(foot_r.1 - 1.6, floor));
-            sink.AddLine(at(foot_l.0 + 1.6, floor));
-        }
-        sink.AddLine(at(foot_l.0, corner));
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        context.FillGeometry(&shape, &context.CreateSolidColorBrush(&color, None)?, None);
+        let factory = context.GetFactory()?;
+        let mut mask = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: side,
+                bottom: side,
+            },
+            geometricMask: ManuallyDrop::new(Some(
+                build(&factory, Glyph::Glass, side, D2D1_FIGURE_BEGIN_FILLED)?
+                    .cast::<ID2D1Geometry>()?,
+            )),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        let drawn = {
+            // A polygon down to the floor (a layer) or an open polyline (the crest), on the pixel grid.
+            let shape = |points: &[(f32, f32)], closed: bool| -> Result<_> {
+                let geometry = factory.CreatePathGeometry()?;
+                let sink = geometry.Open()?;
+                let at = |(x, y): (f32, f32)| Vector2 { X: x * k, Y: y * k };
+                sink.BeginFigure(
+                    at(points[0]),
+                    if closed {
+                        D2D1_FIGURE_BEGIN_FILLED
+                    } else {
+                        D2D1_FIGURE_BEGIN_HOLLOW
+                    },
+                );
+                for point in &points[1..] {
+                    sink.AddLine(at(*point));
+                }
+                if closed {
+                    sink.AddLine(at((21.0, 23.0)));
+                    sink.AddLine(at((3.0, 23.0)));
+                }
+                sink.EndFigure(if closed {
+                    D2D1_FIGURE_END_CLOSED
+                } else {
+                    D2D1_FIGURE_END_OPEN
+                });
+                sink.Close()?;
+                Ok(geometry)
+            };
+            let mut before = Matrix3x2::identity();
+            context.GetTransform(&mut before);
+            context.SetTransform(&(Matrix3x2::translation(left, top) * before));
+            context.PushLayer(&mask, None);
+            let painted = (|| {
+                if water {
+                    let [af, pf, ab, pb, slope] = wave(level, ripple);
+                    let back = surface(level, (ab, pb), 9.0, slope);
+                    let front = surface(level, (af, pf), 13.0, slope);
+                    let top_c = lighten(top_c, 0.22 * lift);
+                    let bottom_c = lighten(bottom_c, 0.13 * lift);
+                    let high = front.iter().fold(f32::MAX, |m, point| m.min(point.1));
+                    context.FillGeometry(
+                        &shape(&back, true)?,
+                        &context.CreateSolidColorBrush(&rgb(top_c, 0.5), None)?,
+                        None,
+                    );
+                    context.FillGeometry(
+                        &shape(&front, true)?,
+                        &line(
+                            context,
+                            (0.0, high * k),
+                            (0.0, 22.0 * k),
+                            &[(0.0, rgb(top_c, 1.0)), (1.0, rgb(bottom_c, 1.0))],
+                        )?,
+                        None,
+                    );
+                    context.DrawGeometry(
+                        &shape(&front, false)?,
+                        &context.CreateSolidColorBrush(&rgb(crest_c, 0.85), None)?,
+                        (0.9 * k).max(1.0),
+                        &stroke_style(&factory)?,
+                    );
+                }
+                if sheen {
+                    context.FillRectangle(
+                        &D2D_RECT_F {
+                            left: 7.1 * k,
+                            top: 6.0 * k,
+                            right: 8.0 * k,
+                            bottom: 17.0 * k,
+                        },
+                        &context.CreateSolidColorBrush(&rgba(255, 255, 255, sheen_alpha), None)?,
+                    );
+                }
+                Ok(())
+            })();
+            context.PopLayer();
+            context.SetTransform(&before);
+            painted
+        };
+        ManuallyDrop::drop(&mut mask.geometricMask);
+        drawn
     }
-    Ok(())
 }
 
 /// A progress ring: a full circle of `track` and, from the top clockwise, the `share` (0 to 1) of it in `fill`,
@@ -1409,9 +1647,9 @@ mod tests {
                 let cross = sample(side, |dc, rect| draw_gdi(dc, rect, Glyph::Close, 0xffffff));
                 still(&format!("close-{dips}dip-x{scale}"), side, &cross);
                 let (soft, full) = edges(&cross);
-                // Two 10 x 10 grid-unit diagonals: each long edge shows partly covered pixels all along it,
+                // Two 12 x 12 grid-unit diagonals: each long edge shows partly covered pixels all along it,
                 // and no stroke is built only of whole pixels.
-                let length = 2.0 * 10.0 * k * std::f32::consts::SQRT_2;
+                let length = 2.0 * 12.0 * k * std::f32::consts::SQRT_2;
                 assert!(soft as f32 >= length, "{side}: only {soft} soft pixels");
                 // The painted area is the stroke's, to a tenth: coverage is not snapped or thresholded.
                 let area: f32 = cross.iter().map(|p| (p >> 24) as f32 / 255.0).sum();
@@ -1528,6 +1766,59 @@ mod tests {
         assert_eq!(batched, single);
     }
     #[test]
+    fn dock_glyphs_inherit_hover_growth_and_restore_the_transform() {
+        let render = |glyph, hover| {
+            sample(80, |dc, rect| {
+                with_dc(dc, rect, |target| {
+                    let transform =
+                        Matrix3x2::scale_around(1.25, 1.25, Vector2 { X: 40.0, Y: 40.0 })
+                            * Matrix3x2::translation(0.0, -5.0);
+                    let before = if hover {
+                        transform
+                    } else {
+                        Matrix3x2::identity()
+                    };
+                    // SAFETY: this test owns the live render target and restores its transform.
+                    unsafe { target.SetTransform(&before) };
+                    draw(target, pixel_square(27.0, 27.0, 26.0), glyph, bgr(0xffffff))?;
+                    let mut after = Matrix3x2::identity();
+                    // SAFETY: the target remains live through this test draw.
+                    unsafe { target.GetTransform(&mut after) };
+                    assert_eq!(
+                        (after.M11, after.M22, after.M31, after.M32),
+                        (before.M11, before.M22, before.M31, before.M32)
+                    );
+                    // SAFETY: keep the cached render target neutral for subsequent tests.
+                    unsafe { target.SetTransform(&Matrix3x2::identity()) };
+                    Ok(())
+                })
+            })
+        };
+        let bounds = |pixels: &[u32]| {
+            pixels
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| *p >> 24 > 32)
+                .fold((80, 80, 0, 0), |(l, t, r, b), (i, _)| {
+                    let (x, y) = (i % 80, i / 80);
+                    (l.min(x), t.min(y), r.max(x), b.max(y))
+                })
+        };
+        for glyph in [
+            Glyph::Search,
+            Glyph::Cog,
+            Glyph::Glass,
+            Glyph::Calendar,
+            Glyph::Battery,
+        ] {
+            let (l, t, r, b) = bounds(&render(glyph, false));
+            let (hl, ht, hr, hb) = bounds(&render(glyph, true));
+            assert!(hr - hl > r - l && hb - ht > b - t, "{glyph:?} did not grow");
+            assert!(ht + hb < t + b, "{glyph:?} did not lift");
+        }
+    }
+
+    #[test]
     fn a_fractional_square_draws_as_its_whole_pixel_square() {
         // 18 DIP at 125 % is 22.5 px: it snaps to 23 px, centred, so strokes keep their whole-pixel rules.
         let at = |left: f32, top: f32, side: f32| {
@@ -1547,6 +1838,86 @@ mod tests {
     }
 
     #[test]
+    fn the_surface_stays_under_the_rim_and_a_shallow_pool_is_flat() {
+        for level in [0.12, 0.5, 1.0] {
+            for boost in [0.0, 0.6, 1.8] {
+                for w in [0.0, 0.25, 0.5, 0.9, 1.0] {
+                    for dir in [1.0, -1.0] {
+                        let [af, pf, ab, pb, slope] = wave(level, Ripple { w, boost, dir });
+                        for points in [
+                            surface(level, (af, pf), 13.0, slope),
+                            surface(level, (ab, pb), 9.0, slope),
+                        ] {
+                            assert!(points.iter().all(|&(_, y)| (3.6..=22.5).contains(&y)));
+                        }
+                    }
+                }
+            }
+        }
+        let flat = wave(0.12, Ripple::REST);
+        assert!(flat[0] < 0.72 * 0.4 + 1e-3, "a shallow pool is scaled down");
+        assert_eq!(wave(0.0, Ripple::REST)[0], 0.0);
+    }
+
+    #[test]
+    fn the_wave_formulas_start_at_the_splash_and_land_on_the_rest_wave() {
+        use std::f32::consts::TAU;
+        let at = |w| {
+            wave(
+                1.0,
+                Ripple {
+                    w,
+                    boost: 1.0,
+                    dir: 1.0,
+                },
+            )
+        };
+        let start = at(0.0);
+        assert!(
+            (start[0] - 0.105 * 24.0).abs() < 1e-4,
+            "front peak 2.52 at boost 1"
+        );
+        assert!((start[2] - 0.068 * 24.0).abs() < 1e-4);
+        let end = at(1.0);
+        assert!((end[0] - 0.72).abs() < 1e-4 && (end[2] - 0.432).abs() < 1e-4);
+        assert!(end[4].abs() < 1e-6, "no tilt at rest");
+        // The layers run opposite ways: two cycles right, three cycles left, ending on the rest phases.
+        assert!((end[1] - 2.0 * TAU).abs() < 1e-4);
+        assert!((end[3] - (1.1 - 3.0 * TAU)).abs() < 1e-4);
+        let rest = surface(1.0, (end[0], end[1]), 13.0, 0.0);
+        let still = surface(1.0, (0.72, 0.0), 13.0, 0.0);
+        assert!(
+            rest.iter()
+                .zip(still)
+                .all(|(a, b)| (a.1 - b.1).abs() < 1e-3)
+        );
+    }
+
+    #[test]
+    fn the_slosh_swings_both_ways_decays_and_flips_for_an_undo() {
+        let tilt = |w, dir| wave(1.0, Ripple { w, boost: 1.8, dir })[4];
+        assert!(tilt(0.125, 1.0) > 0.0 && tilt(0.375, 1.0) < 0.0);
+        assert!(tilt(0.125, 1.0).abs() > tilt(0.625, 1.0).abs(), "damped");
+        assert_eq!(tilt(0.125, -1.0), -tilt(0.125, 1.0));
+        assert!(
+            tilt(0.125, 1.0) <= 0.16 * 1.2 + 1e-6,
+            "boost is capped at 1.2"
+        );
+    }
+
+    #[test]
+    fn the_water_is_blue_in_every_theme() {
+        for theme in crate::theme::Theme::ALL {
+            let (top, bottom, crest, _) = water_colors(&theme.palette());
+            assert!(top[2] > top[0] && bottom[2] > bottom[0] && crest[2] > crest[0]);
+        }
+        let light = water_colors(&crate::theme::Theme::Light.palette());
+        assert_eq!((light.0, light.3), ([0x2F, 0x7F, 0xE6], 0.35));
+        let liquid = water_colors(&crate::theme::Theme::Liquid.palette());
+        assert_eq!(liquid.0, [0x6C, 0xCB, 0xFF]);
+    }
+
+    #[test]
     fn geometry_bounds_include_arcs_and_strokes_at_every_scale() {
         use windows::Win32::Graphics::Direct2D::{
             D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory,
@@ -1560,7 +1931,7 @@ mod tests {
                 for dips in [16.0, 20.0, 24.0, 32.0] {
                     for scale in [1.0, 1.25, 1.5, 2.0] {
                         let side = (dips * scale as f32).round();
-                        let shape = build(&factory, glyph, side).unwrap();
+                        let shape = build(&factory, glyph, side, D2D1_FIGURE_BEGIN_HOLLOW).unwrap();
                         let bounds = shape
                             .GetWidenedBounds(glyph.stroke(side), Some(&style), None, 0.01)
                             .unwrap();
@@ -1568,11 +1939,12 @@ mod tests {
                             bounds.left <= bounds.right && bounds.top <= bounds.bottom,
                             "{glyph:?}: empty geometry"
                         );
+                        // Half a pixel of slack: the cloud's snapped rails bow its arcs out a hair.
                         assert!(
-                            bounds.left >= -0.1
-                                && bounds.top >= -0.1
-                                && bounds.right <= side + 0.1
-                                && bounds.bottom <= side + 0.1,
+                            bounds.left >= -0.5
+                                && bounds.top >= -0.5
+                                && bounds.right <= side + 0.5
+                                && bounds.bottom <= side + 0.5,
                             "{glyph:?} at {side}: {bounds:?}"
                         );
                     }
@@ -1677,37 +2049,40 @@ mod tests {
                     assert!((edge - edge.round()).abs() < 1e-3, "{side}: {v}");
                 };
                 let end = |s: Seg| match s {
-                    Seg::M(x, y) | Seg::L(x, y) | Seg::A(_, _, _, x, y) => (x, y),
+                    Seg::M(x, y)
+                    | Seg::L(x, y)
+                    | Seg::A(_, _, _, x, y)
+                    | Seg::C(_, _, _, _, x, y) => (x, y),
                     Seg::Z => panic!("no end"),
                 };
                 // Battery: the four body rails and the nub land on whole px; a corner keeps radius and chord.
                 let battery = place(Glyph::Battery, side);
-                for (index, x) in [(3, true), (7, true), (11, true), (0, false), (5, false)] {
+                for (index, x) in [(3, true), (7, true), (10, true), (0, false), (5, false)] {
                     let (px, py) = end(battery[index]);
                     crisp(if x { px } else { py });
                 }
                 let Seg::A(radius, ..) = battery[2] else {
                     panic!("corner")
                 };
-                assert!((radius - 3.0 * k).abs() < 1e-3);
+                assert!((radius - 2.0 * k).abs() < 1e-3);
                 let (a, b) = (end(battery[1]), end(battery[2]));
-                assert!((b.0 - a.0 - 3.0 * k).abs() < 1e-3 && (b.1 - a.1 - 3.0 * k).abs() < 1e-3);
-                // Quick sliders: a knob's centre is on the stroke's phase grid, its radius whole px.
-                let gear = place(Glyph::Gear, side);
-                let (top, Seg::A(radius, ..)) = (end(gear[8]), gear[9]) else {
-                    panic!("knob")
+                assert!((b.0 - a.0 - 2.0 * k).abs() < 1e-3 && (b.1 - a.1 - 2.0 * k).abs() < 1e-3);
+                // A disc: its centre is on the stroke's phase grid, its radius whole px.
+                let info = place(Glyph::Info, side);
+                let (left, Seg::A(radius, ..)) = (end(info[0]), info[1]) else {
+                    panic!("disc")
                 };
-                let bottom = end(gear[9]);
+                let right = end(info[1]);
                 assert_eq!(radius, radius.round());
-                crisp(top.0);
-                crisp((top.1 + bottom.1) / 2.0);
+                crisp((left.0 + right.0) / 2.0);
+                crisp(left.1);
                 // Limits: the needle starts on the dial's centre.
                 let limits = place(Glyph::Limits, side);
-                let Seg::A(radius, large, sweep, ..) = limits[1] else {
+                let Seg::A(radius, large, sweep, ..) = limits[3] else {
                     panic!("dial")
                 };
-                let pivot = centre(end(limits[0]), radius, large, sweep, end(limits[1]));
-                let needle = end(limits[2]);
+                let pivot = centre(end(limits[2]), radius, large, sweep, end(limits[3]));
+                let needle = end(limits[0]);
                 assert!(
                     (pivot.0 - needle.0).abs() < 1e-3 && (pivot.1 - needle.1).abs() < 1e-3,
                     "{side}"

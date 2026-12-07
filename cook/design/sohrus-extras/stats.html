@@ -1,0 +1,75 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>System capsule</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  body { --w: 1240px; }
+  .wing { position: absolute; top: 0; height: 30px; display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+  .wing.l { right: calc(50% + 28px); }
+  .wing.r { left: calc(50% + 28px); }
+  .k { color: rgba(var(--ink), .62); margin-right: 4px; }
+  .v { color: rgba(var(--ink), 1); }
+  .ctr { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); }
+  .arrow { width: 10px; height: 12px; margin-right: 1px; color: rgba(var(--ink), .62); }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 24px; margin-top: 18px; }
+  .num { font-size: 12px; color: #FFB454; font-weight: 500; }
+  table { border-collapse: collapse; font-size: 12px; color: #E8EAEE; }
+  td, th { padding: 5px 14px 5px 0; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+</style></head>
+<body>
+<h1>System capsule</h1>
+<div class="sub">Closed notch only. Off by default. Clock and eyes keep the centre; readings sit either side. Illustrative numbers.</div>
+<div class="grid" id="g"></div>
+<div class="row" style="margin-top:26px">
+  <div class="col">
+    <div class="lab">Settings, Notch page, In the notch card</div>
+    <div class="group">
+      <div class="srow"><div><div class="t">System readings</div><div class="c">Reads every 2 seconds while shown.</div></div><div class="sw on"></div></div>
+    </div>
+    <div class="note" style="width:560px">Network follows the existing "Network speed" units (bytes or bits). No colours for high load, no graphs, no dots.</div>
+  </div>
+  <div class="col">
+    <div class="lab">Cost while shown (measured on this PC, 2026-12-05)</div>
+    <table>
+      <tr><th>Per reading</th><th>Time on the UI thread</th></tr>
+      <tr><td>GetSystemTimes</td><td>0.03 to 0.13 ms</td></tr>
+      <tr><td>GlobalMemoryStatusEx</td><td>0.002 ms</td></tr>
+      <tr><td>GetIfEntry2, per cached adapter</td><td>0.05 ms</td></tr>
+      <tr><td>GetIfTable2 (adapter list, on show and every 60 s)</td><td>0.6 ms</td></tr>
+      <tr><td>Total per reading, 2 adapters</td><td>about 0.25 ms + one small repaint</td></tr>
+      <tr><td>Wakes</td><td>30 a minute; 0 when off, hidden, open or covered</td></tr>
+    </table>
+  </div>
+</div>
+<script>
+const DOWN='<svg class="g arrow" viewBox="0 0 10 12"><path d="M5 1.5v9M1.8 7.4 5 10.5l3.2-3.1"/></svg>';
+const UP='<svg class="g arrow" viewBox="0 0 10 12"><path d="M5 10.5v-9M1.8 4.6 5 1.5l3.2 3.1"/></svg>';
+const W=324;
+function wings(cpu, ram, net){
+  return `<div class="wing l"><span><span class="k">CPU</span><span class="v">${cpu}</span></span><span><span class="k">RAM</span><span class="v">${ram}</span></span></div>
+          <div class="wing r">${net}</div>`;
+}
+const netv=(d,u,unit='MB/s')=>`<span>${DOWN}<span class="v">${d}</span></span><span>${UP}<span class="v">${u}</span></span><span class="k" style="margin:0">${unit}</span>`;
+function pill(theme, w, inner){
+  return `<div class="desk ${theme==='light'?'light':''}" style="width:560px;height:48px">
+    <div class="notch pill ${theme}" style="--nw:${w}px">${inner}</div></div>`;
+}
+const clock='<div class="ctr clock">9:41</div>';
+const eyes='<div class="eye" style="left:calc(50% - 22px);top:6px"></div><div class="eye" style="left:calc(50% + 3px);top:6px"></div>';
+const cells=[
+ ['Off (today), 150', pill('classic',150,clock), 'Nothing changes. No reads, no wakes.'],
+ ['On, Classic, '+W, pill('classic',W,clock+wings('18%','42%',netv('2.4','0.3'))), 'Values change in place, no animation: one repaint only when a shown digit changes.'],
+ ['On, Light', pill('light',W,clock+wings('7%','61%',netv('120','12','KB/s'))), 'Labels secondary 0.62, values primary. Tabular numerals keep the wings still.'],
+ ['Eyes visible', pill('classic',W,eyes+wings('18%','42%',netv('2.4','0.3'))), 'Eyes replace the clock as today; readings stay.'],
+ ['First reading (0 to 2 s)', pill('classic',W,clock+wings('–','42%',netv('–','–'))), 'Rates need two readings 2 s apart. Never a fake zero.'],
+ ['No network', pill('classic',W,clock+wings('23%','44%','<span class="k" style="margin:0">Offline</span>')), 'No connected physical adapter.'],
+];
+document.getElementById('g').innerHTML=cells.map(([t,p,n])=>`<div class="col"><div class="lab">${t}</div>${p}<div class="note">${n}</div></div>`).join('');
+// Size each pill from its wider wing: 28 centre gap + wing + 14 end inset, mirrored.
+let widest=0;
+document.querySelectorAll('.notch').forEach(n=>{const ws=[...n.querySelectorAll('.wing')].map(w=>w.getBoundingClientRect().width);if(ws.length){const m=Math.max(...ws);widest=Math.max(widest,m);}});
+const PW=Math.ceil(2*(28+widest+14));
+document.querySelectorAll('.notch').forEach(n=>{if(n.querySelector('.wing'))n.style.setProperty('--nw',PW+'px');});
+document.querySelectorAll('.lab').forEach(l=>{l.textContent=l.textContent.replace('324',PW+' (from the widest wing)');});
+</script>
+</body></html>

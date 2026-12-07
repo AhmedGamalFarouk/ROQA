@@ -717,7 +717,13 @@ impl Desktop {
                     eprintln!("Settings: {error}");
                 }
             }
-            (button, _) if keeps_glance(button) => self.open_popup(hwnd, button),
+            (button, _) if keeps_glance(button) => {
+                // A click on the Water tile drinks a glass; its card stays open and refreshes.
+                if button == Button::Water {
+                    self.press_widget(dock_menu::WidgetAction::WaterAdd);
+                }
+                self.open_popup(hwnd, button);
+            }
             (Button::Places, _) => self.ask_places(hwnd),
             (Button::Tray, _) => self.open_flyout(hwnd, crate::anchored::Kind::Tray),
             (Button::Start, _) => self.open_flyout(hwnd, crate::anchored::Kind::Start),
