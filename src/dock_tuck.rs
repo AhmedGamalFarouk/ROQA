@@ -3,14 +3,21 @@
 //! catalog's generation feeds `sync` (it hears the foreground window's own move and resize too); the only
 //! waits are the strips' hover deadlines. A strip never keeps a click: it hides and hands the click on.
 use crate::{
-    dock::px, edge::Hover, layout::Bounds, native_window::NativeWindow, topology::Monitor,
+    dock::px,
+    edge::Hover,
+    layout::Bounds,
+    native_window::NativeWindow,
+    shelf_os::{self, Drops},
+    topology::Monitor,
     window_model::WindowKey,
 };
 use std::{
     mem::size_of,
+    rc::Rc,
     time::{Duration, Instant},
 };
 use windows::{
+    Win32::Foundation::HWND,
     Win32::UI::{
         Controls::WM_MOUSELEAVE,
         Input::KeyboardAndMouse::{
@@ -73,6 +80,8 @@ pub struct Tuck {
     /// The monitor whose covered dock is shown again.
     peek: Option<String>,
     strips: Vec<Strip>,
+    /// Where a strip's file-drag hover is reported; strips made before it is set hear no drags.
+    drops: Option<Drops>,
     /// The chosen rows of `REVEAL` and `LEAVE`.
     reveal: usize,
     leave: usize,
@@ -111,6 +120,7 @@ impl Tuck {
         if !on {
             *self = Self {
                 top: self.top,
+                drops: self.drops.take(),
                 ..Self::default()
             };
         } else {
@@ -153,7 +163,9 @@ impl Tuck {
                         }
                     }
                     Some(_) => {}
-                    None => self.strips.extend(Strip::create(monitor, at)),
+                    None => self
+                        .strips
+                        .extend(Strip::create(monitor, at, self.drops.as_ref())),
                 }
             }
         }
@@ -217,6 +229,22 @@ impl Tuck {
         self.peek = Some(device.to_owned());
         true
     }
+    /// Where the strips report a file drag (set once, before the first strip).
+    pub fn set_drops(&mut self, drops: &Drops) {
+        self.drops.get_or_insert_with(|| Rc::clone(drops));
+    }
+    /// A file drag reached strip `hwnd`: shows its surface for `delay`; true when `hwnd` is one of ours.
+    pub fn edge(&mut self, hwnd: HWND, now: Instant, delay: Duration) -> bool {
+        let Some(device) = self
+            .strips
+            .iter()
+            .find(|s| s.window.0 == hwnd)
+            .map(|s| s.monitor.clone())
+        else {
+            return false;
+        };
+        self.alert(&device, now, delay)
+    }
     /// Shows every tucked surface for `delay`, as a show command asks.
     pub fn reveal(&mut self, now: Instant, delay: Duration) {
         let devices: Vec<_> = self.strips.iter().map(|s| s.monitor.clone()).collect();
@@ -241,6 +269,11 @@ impl Tuck {
             .min()
     }
 }
+impl Drop for Strip {
+    fn drop(&mut self) {
+        shelf_os::revoke(self.window.0);
+    }
+}
 impl Strip {
     /// Along the work area's bottom: on the screen edge when the taskbar shows (the work area ends above it, so the
     /// strip never takes the taskbar's clicks) and on the screen's last rows when it hides (the work area is the whole
@@ -258,9 +291,12 @@ impl Strip {
             height,
         }
     }
-    fn create(monitor: &Monitor, at: Bounds) -> Option<Self> {
+    fn create(monitor: &Monitor, at: Bounds, drops: Option<&Drops>) -> Option<Self> {
         let window = NativeWindow::create_hidden(at, w!("ROQA Dock Edge")).ok()?;
         window.show();
+        if let Some(drops) = drops {
+            let _ = shelf_os::register_edge(window.0, drops);
+        }
         Some(Self {
             window,
             monitor: monitor.device.clone(),

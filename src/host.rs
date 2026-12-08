@@ -23,7 +23,7 @@ use crate::{
     clipboard_os, clock,
     dock::{self, Button, Buttons, DockItem, Hit},
     dock_menu::{self, Event, Item},
-    dock_tuck, edge,
+    dock_touch, dock_tuck, edge,
     eyes::{self, Eyes},
     graphics::{
         COVER_DIPS, Canvas, DockScene, DockSlot, Fx, Graphics, Grip, NotchScene, RailScene,
@@ -1353,6 +1353,8 @@ struct Drag {
     at: i32,
     gap: Tween,
     group: Option<usize>,
+    /// A touch or pen press: it scrolls an overflowing dock, and drags only after a hold.
+    touch: Option<dock_touch::Touch>,
 }
 
 impl Drag {
@@ -3337,6 +3339,7 @@ impl Desktop {
                 DropEvent::Shot(_) => {}
                 DropEvent::Dock(hwnd, x, paths) => self.drop_on_dock(hwnd, x, &paths),
                 DropEvent::DockOver(hwnd, x) => self.drag_over_dock(hwnd, x),
+                DropEvent::Edge(hwnd) => self.drag_at_edge(hwnd),
             }
         }
     }
@@ -3667,14 +3670,16 @@ impl Desktop {
             }
             WM_LBUTTONDOWN if matches!(surface.role, Role::Dock { .. }) => {
                 // Only a pinned slot can be dragged; pins are always the first items.
-                let from = surface
-                    .dock_hit(message.lParam, slots)
-                    .and_then(Hit::slot)
-                    .filter(|&index| {
-                        self.dock_items.get(index).is_some_and(|item| {
-                            crate::pins::launch_target(&item.identity).is_some()
-                        })
-                    });
+                // SAFETY: scalar read of the extra info of the message being handled.
+                let touch = dock_touch::is_touch(unsafe { GetMessageExtraInfo() }.0);
+                let slot = surface.dock_hit(message.lParam, slots).and_then(Hit::slot);
+                let pinned = slot.is_some_and(|index| {
+                    self.dock_items
+                        .get(index)
+                        .is_some_and(|item| crate::pins::launch_target(&item.identity).is_some())
+                });
+                // A finger on any app may scroll; only a pin may be dragged, and only after a hold.
+                let from = slot.filter(|_| pinned || touch);
                 let hit = surface.dock_hit(message.lParam, slots);
                 let window = surface.window.0.0 as usize;
                 self.press = Some(dock::Press::new(window, hit, &self.dock_items));
@@ -3690,6 +3695,13 @@ impl Desktop {
                     at: 0,
                     gap: Tween::rest(from as f32),
                     group: None,
+                    touch: touch.then(|| dock_touch::Touch {
+                        since: Instant::now(),
+                        first: surface.dock_buttons.first,
+                        scroll: false,
+                        cancelled: false,
+                        pinned,
+                    }),
                 });
                 if self.drag.is_some() {
                     // SAFETY: captures the pointer for this thread's own live dock window.
@@ -3700,6 +3712,7 @@ impl Desktop {
             }
             WM_MOUSEMOVE => {
                 let entered = surface.track_pointer()?;
+                let mut swipe = None;
                 if let Some(drag) = &mut self.drag {
                     if message.wParam.0 & MK_LBUTTON == 0
                         || !drag.holds(message.hwnd, &self.dock_items)
@@ -3712,7 +3725,21 @@ impl Desktop {
                         surface.live = true;
                     } else {
                         let (x, y) = point(message.lParam);
-                        drag.active |= dock::drag_started(drag.x, x, surface.dpi);
+                        let moved = dock::drag_started(drag.x, x, surface.dpi);
+                        match &mut drag.touch {
+                            None => drag.active |= moved,
+                            Some(touch) => {
+                                let fit = dock_touch::overflows(
+                                    surface.dock_buttons,
+                                    surface.bounds.width,
+                                    surface.dpi,
+                                    slots,
+                                );
+                                let (reorder, to) = touch.step(drag.x, x, moved, fit, surface.dpi);
+                                drag.active |= reorder;
+                                swipe = to;
+                            }
+                        }
                         if drag.active {
                             drag.at = x;
                             let drop = surface.drop_at((x, y), self.dock_items.len(), slots);
@@ -3753,6 +3780,12 @@ impl Desktop {
                     };
                     if entered || cell != hover {
                         surface.hover_dock(cell, true);
+                    }
+                    if let Some(first) = swipe {
+                        // The swipe is a scroll, never a click.
+                        self.press = None;
+                        self.dock_first = first;
+                        self.scroll_docks();
                     }
                 } else {
                     let (x, y) = point(message.lParam);
@@ -4005,10 +4038,9 @@ impl Desktop {
             surface.overlay = false;
             surface.set_visible(visible);
         }
-        Ok(())
         self.sync_pills();
+        Ok(())
     }
-    fn fullscreen_wait(&self) -> u32 {
     /// One return pill per monitor with a dock while the dock is hidden by its button or shortcut.
     fn sync_pills(&mut self) {
         let want: Vec<_> = self
@@ -4028,6 +4060,7 @@ impl Desktop {
             .collect();
         self.pills.sync(&want, &self.palette);
     }
+    fn fullscreen_wait(&self) -> u32 {
         self.fullscreen_due
             .map_or(INFINITE, |due| milliseconds_until(due, Instant::now()))
     }
@@ -4393,6 +4426,9 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
     quick::refresh(None);
     crate::device_battery::start();
     crate::system_os::ensure_start_shortcut();
+    if desktop.settings.autostart {
+        crate::system_os::repair_autostart();
+    }
     crate::error_log::started();
     let result = event_loop(&controls, &mut desktop, &mut catalog);
     desktop.flush_store(true);
@@ -4662,13 +4698,13 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.start_first_guide();
                 continue;
             }
-            if desktop.tuck.message(&message, Instant::now())
             if let Some(click) = desktop.pills.message(&message, &desktop.palette) {
                 if click {
                     desktop.tray_show();
                 }
                 continue;
             }
+            if desktop.tuck.message(&message, Instant::now())
                 || desktop.tuck_notch.message(&message, Instant::now())
             {
                 continue;
@@ -4749,6 +4785,7 @@ mod clock_wait_tests {
                 at: 0,
                 gap: Tween::rest(0.0),
                 group: None,
+                touch: None,
             })
         };
         // A drag begun on another dock never releases this window's capture.

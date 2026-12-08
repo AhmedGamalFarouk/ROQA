@@ -212,7 +212,7 @@ impl Default for Settings {
             water_cfg: water::DEFAULT,
             pomo_cfg: pomo::DEFAULT,
             match_accent: false,
-            hotkeys: [false, false, true, false, false, false],
+            hotkeys: [false, false, true, true, false, false],
             autostart: false,
             hide_capture: false,
             caps_pill: true,
@@ -800,10 +800,10 @@ mod tests {
     #[test]
     fn hotkeys_default_off_round_trip_and_ignore_unknown_groups() {
         let mut settings = Settings::default();
-        assert_eq!(settings.hotkeys, [false, false, true, false, false, false]);
-        assert!(settings.set("hkapps", "1") && settings.set("hktray", "1"));
+        assert_eq!(settings.hotkeys, [false, false, true, true, false, false]);
+        assert!(settings.set("hkapps", "1") && settings.set("hkmic", "1"));
         assert!(!settings.set("hkfuture", "1") && !settings.set("hknotch", "2"));
-        assert_eq!(settings.hotkeys, [false, true, true, true, false, false]);
+        assert_eq!(settings.hotkeys, [false, true, true, true, true, false]);
         let mut text = String::new();
         settings.write_lines(&mut text);
         assert!(text.lines().any(|l| l == "hkapps=1") && text.lines().any(|l| l == "hknotch=0"));

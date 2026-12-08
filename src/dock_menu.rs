@@ -172,6 +172,8 @@ pub enum Quick {
     Lock,
     Sleep,
     Theme,
+    /// A right-click on a tile: open that tile's Windows settings page (`command::settings`).
+    Open(&'static str),
 }
 /// Fixed, ordinary shell launches from the dock Windows button's right-click menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1412,6 +1414,14 @@ impl Menu {
                     } else {
                         Event::Choose(self.items[row])
                     }
+                });
+            }
+            WM_RBUTTONUP if self.hover_popup && command::is(&self.items) => {
+                return at(message).map_or(Event::Consumed, |row| {
+                    command::settings(self.items[row], row_label(&self.items, &self.titles, row))
+                        .map_or(Event::Consumed, |uri| {
+                            Event::Choose(Item::Quick(Quick::Open(uri)))
+                        })
                 });
             }
             WM_RBUTTONUP if self.hover_popup => {

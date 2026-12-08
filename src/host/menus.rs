@@ -546,7 +546,7 @@ impl Desktop {
         }
     }
     /// Applies `dock_first` to every dock, each clamped to its own room, and repaints the ones that moved.
-    fn scroll_docks(&mut self) {
+    pub(super) fn scroll_docks(&mut self) {
         let slots = self.dock_slots();
         // The wheel's own dock sets the bound for all, so the monitors scroll together.
         let first = self.dock_first;
@@ -589,13 +589,12 @@ impl Desktop {
         // Too many pins to fit: the wheel scrolls them (Shift keeps the window stepping).
         let shift = message.wParam.0 & 0x4 != 0; // MK_SHIFT
         let overflow = self.dock_at(message.hwnd).is_some_and(|surface| {
-            let at = surface.dock_buttons;
-            dock::visible_slots(
-                Buttons { first: 0, ..at },
+            dock_touch::overflows(
+                surface.dock_buttons,
                 surface.bounds.width,
                 surface.dpi,
                 slots,
-            ) < slots
+            )
         });
         if overflow && !shift {
             if steps != 0 {

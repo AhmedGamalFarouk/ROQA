@@ -114,6 +114,18 @@ fn needs_write(current: Option<&Path>, exe: &Path) -> bool {
     !current.is_some_and(|path| path.as_os_str().eq_ignore_ascii_case(exe.as_os_str()))
 }
 
+/// Start-up repair: the switch is on but something (an uninstall script, a registry cleaner, a moved exe) dropped
+/// or outdated the Run value, so Windows would not start ROQA. Never from a dev build or a test profile.
+pub fn repair_autostart() {
+    let local = known_folder(&FOLDERID_LocalAppData);
+    let test_profile = local
+        .as_deref()
+        .is_none_or(|real| redirected(std::env::var_os("LOCALAPPDATA").as_deref(), real));
+    if !cfg!(debug_assertions) && !test_profile {
+        let _ = set_autostart(true);
+    }
+}
+
 /// Writes (on) or removes (off) ROQA's value under the user's Run key. Off by default and never touched
 /// unless the switch changes, so a user who never turns it on gets no registry entry. False when the registry
 /// refused, so the switch can say so and go back instead of promising a start that will not happen.

@@ -27,6 +27,22 @@ pub fn inert(item: Item) -> bool {
     matches!(item, Item::QuickTile(Quick::Row(_), ..))
 }
 
+/// The Windows settings page a right-click on a row opens; `None` for a row with no sensible page.
+pub fn settings(item: Item, title: &str) -> Option<&'static str> {
+    Some(match item {
+        Item::QuickTile(Quick::WiFi, ..) => "ms-settings:network-wifi",
+        Item::QuickTile(Quick::Bluetooth, ..) => "ms-settings:bluetooth",
+        Item::QuickTile(Quick::Airplane, ..) => "ms-settings:network-airplanemode",
+        Item::QuickTile(Quick::Hotspot, ..) => "ms-settings:network-mobilehotspot",
+        Item::QuickTile(Quick::KeepAwake, ..) | Item::Quick(Quick::Power | Quick::Sleep) => {
+            "ms-settings:powersleep"
+        }
+        Item::Level(..) if title.starts_with("Brightness") => "ms-settings:display",
+        Item::Level(..) => "ms-settings:sound",
+        _ => return None,
+    })
+}
+
 /// Whether a row takes half the width, its height and its section, in DIPs.
 fn shape(item: Item, page: bool) -> (bool, i32, u8) {
     match item {
@@ -137,6 +153,28 @@ mod tests {
         assert_eq!(rects[3].y, 8 + 48 + 6 + 48 + 10);
         assert_eq!(rects[7].x, rects[6].x + 143 + 6);
         assert_eq!(height(96, &items, false), rects[7].y + 36 + 8);
+    }
+
+    #[test]
+    fn right_click_names_a_settings_page() {
+        assert_eq!(
+            settings(tile(Quick::Bluetooth), "Bluetooth\tOn"),
+            Some("ms-settings:bluetooth")
+        );
+        assert_eq!(
+            settings(tile(Quick::WiFi), "Wi-Fi"),
+            Some("ms-settings:network-wifi")
+        );
+        assert_eq!(
+            settings(Item::Level(40, false), "Brightness"),
+            Some("ms-settings:display")
+        );
+        assert_eq!(
+            settings(Item::Level(40, false), "Volume"),
+            Some("ms-settings:sound")
+        );
+        assert_eq!(settings(Item::Quick(Quick::Lock), "Lock"), None);
+        assert_eq!(settings(tile(Quick::Row(false)), "Mouse"), None);
     }
 
     #[test]

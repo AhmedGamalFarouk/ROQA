@@ -60,6 +60,8 @@ pub enum DropEvent {
     Dock(HWND, i32, Vec<String>),
     /// A file drag is over a dock at this screen column, or (`None`) has left it or dropped.
     DockOver(HWND, Option<i32>),
+    /// A file drag reached a tucked surface's edge strip (it gets no mouse moves during a drag): show the surface.
+    Edge(HWND),
     /// A screenshot from the pill (its id, `shot_os`) dropped on the notch: the Shelf keeps it.
     Shot(u64),
 }
@@ -134,6 +136,8 @@ struct DropTarget {
     drops: Drops,
     /// A dock takes the drop but never opens for the hover (the notch does, for the shelf).
     dock: bool,
+    /// A tucked surface's edge strip: it only asks the surface to show, and takes no drop.
+    edge: bool,
     /// The drag now over the notch carries files; set at enter, so over/drop need not ask again.
     accepts: Cell<bool>,
     /// The screen column last reported over a dock, so a drag resting still adds no events.
@@ -191,6 +195,11 @@ impl IDropTarget_Impl for DropTarget_Impl {
                 .is_some_and(|data| unsafe { data.QueryGetData(&hdrop_format()) }.is_ok());
         self.shot.set(shot);
         self.accepts.set(files);
+        if files && self.edge {
+            self.drops.borrow_mut().push(DropEvent::Edge(self.hwnd));
+            answer(effect, false, false);
+            return Ok(());
+        }
         if files && !self.dock {
             self.drops
                 .borrow_mut()
@@ -273,10 +282,20 @@ impl IDropTarget_Impl for DropTarget_Impl {
 
 /// Makes `hwnd` (a notch, or with `dock` a dock) accept file drops. OLE holds its own reference until `revoke`.
 pub fn register(hwnd: HWND, drops: &Drops, dock: bool) -> Result<()> {
+    register_as(hwnd, drops, dock, false)
+}
+
+/// Makes a tucked surface's edge strip hear a file drag, so the surface can show.
+pub fn register_edge(hwnd: HWND, drops: &Drops) -> Result<()> {
+    register_as(hwnd, drops, false, true)
+}
+
+fn register_as(hwnd: HWND, drops: &Drops, dock: bool, edge: bool) -> Result<()> {
     let target: IDropTarget = DropTarget {
         hwnd,
         drops: Rc::clone(drops),
         dock,
+        edge,
         accepts: Cell::new(false),
         column: Cell::new(i32::MIN),
         shot: Cell::new(false),

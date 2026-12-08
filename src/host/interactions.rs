@@ -243,6 +243,8 @@ impl Desktop {
                 .filter(|s| s.kind() == SurfaceKind::Dock)
                 .map(|s| (s.monitor.clone(), s.bounds))
                 .collect();
+            self.tuck.set_drops(&self.drops);
+            self.tuck_notch.set_drops(&self.drops);
             self.tuck
                 .set_delays(self.settings.reveal_delay, self.settings.hide_delay);
             self.tuck_notch
@@ -298,6 +300,15 @@ impl Desktop {
             self.apply_visibility()?;
         }
         Ok(())
+    }
+    /// A file drag reached a tucked surface's edge strip: the surface shows for a while.
+    pub(super) fn drag_at_edge(&mut self, hwnd: HWND) {
+        let now = Instant::now();
+        if self.tuck.edge(hwnd, now, super::SHOW_COMMAND)
+            || self.tuck_notch.edge(hwnd, now, super::SHOW_COMMAND)
+        {
+            let _ = self.apply_visibility();
+        }
     }
     pub(super) fn tuck_wait(&self) -> u32 {
         self.tuck
@@ -495,6 +506,7 @@ mod tests {
                 at: 0,
                 gap: Tween::rest(0.0),
                 group: None,
+                touch: None,
             });
         };
         let (mut drag, mut press) = (None, None);
@@ -529,6 +541,7 @@ mod tests {
             at: 0,
             gap: Tween::rest(0.0),
             group: None,
+            touch: None,
         };
         let dock = HWND(7 as *mut _);
         assert!(drag.holds(dock, &[item("A"), item("B")]));

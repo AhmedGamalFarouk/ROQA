@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300" font-family="Segoe UI Variable, Segoe UI, sans-serif" font-size="12">
+<defs><filter id="s" x="-50%" y="-80%" width="200%" height="300%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-opacity="0.5"/></filter></defs>
+<rect width="720" height="300" fill="#2B2D33"/>
+<rect x="0" y="150" width="360" height="150" fill="#ECEEF2"/>
+<!-- Classic: rest, hover, press, drag -->
+<g fill="#9A9AA3" font-size="11"><text x="20" y="22">Classic: rest, hover, press, drag</text></g>
+<g stroke="#9A9AA3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<rect x="20" y="40" width="48" height="24" rx="12" fill="#000" stroke="none" filter="url(#s)"/><path d="M38.5 55 L44 49.5 L49.5 55"/>
+<rect x="100" y="40" width="48" height="24" rx="12" fill="#1F1F22" stroke="none" filter="url(#s)"/><path d="M118.5 55 L124 49.5 L129.5 55" stroke="#fff"/>
+<rect x="180" y="40" width="48" height="24" rx="12" fill="#2E2E31" stroke="none" filter="url(#s)"/><path d="M199 54 L204 49.5 L209 54" stroke="#fff"/>
+<g transform="translate(264 52) scale(1.06) translate(-264 -52)"><rect x="240" y="40" width="48" height="24" rx="12" fill="#2E2E31" stroke="none" filter="url(#s)"/><path d="M258.5 55 L264 49.5 L269.5 55" stroke="#fff"/></g>
+</g>
+<!-- Light -->
+<g fill="#14161A" font-size="11"><text x="20" y="172">Light: rest, hover</text></g>
+<g stroke="#14161A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<rect x="20" y="190" width="48" height="24" rx="12" fill="#ECEEF2" stroke="none" filter="url(#s)"/><path d="M38.5 205 L44 199.5 L49.5 205" stroke-opacity=".62"/>
+<rect x="100" y="190" width="48" height="24" rx="12" fill="#DDE0E6" stroke="none" filter="url(#s)"/><path d="M118.5 205 L124 199.5 L129.5 205"/>
+</g>
+<!-- Liquid glass over wallpaper -->
+<rect x="380" y="0" width="340" height="300" fill="#3A5A7A"/>
+<g fill="#fff" font-size="11"><text x="400" y="22">Liquid glass: rest, hover</text></g>
+<g stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<rect x="400" y="40" width="48" height="24" rx="12" fill="#fff" fill-opacity=".18" stroke="none"/><path d="M418.5 55 L424 49.5 L429.5 55" stroke-opacity=".8"/>
+<rect x="480" y="40" width="48" height="24" rx="12" fill="#fff" fill-opacity=".3" stroke="none"/><path d="M498.5 55 L504 49.5 L509.5 55"/>
+</g>
+<!-- default spot -->
+<rect x="400" y="110" width="300" height="170" rx="6" fill="#1B2B3C"/>
+<text x="410" y="128" fill="#fff" font-size="11">Default spot: edge centre, 8 in</text>
+<rect x="526" y="238" width="48" height="24" rx="12" fill="#000" filter="url(#s)"/><path d="M544.5 253 L550 247.5 L555.5 253" stroke="#9A9AA3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<line x1="400" y1="270" x2="700" y2="270" stroke="#fff" stroke-opacity=".3" stroke-dasharray="3 3"/>
+</svg>

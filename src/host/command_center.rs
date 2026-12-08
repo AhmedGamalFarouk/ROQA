@@ -22,7 +22,11 @@ fn page_rows(page: Page, found: Option<&[networks::Row]>, refused: bool) -> Vec<
         if wifi {
             "Wi-Fi	Saved networks in range"
         } else {
-            "Bluetooth	Paired devices"
+            match quick::radio_on(quick::Kind::Bluetooth) {
+                Some(true) => "Bluetooth	On, paired devices",
+                Some(false) => "Bluetooth	Off",
+                None => "Bluetooth	Paired devices",
+            }
         }
         .into(),
     )];
@@ -240,6 +244,7 @@ impl Desktop {
                 }
             }
             Quick::Hotspot => return launch(self, "ms-settings:network-mobilehotspot"),
+            Quick::Open(uri) => return launch(self, uri),
             Quick::WifiSettings => return launch(self, "ms-availablenetworks:"),
             Quick::BluetoothSettings => return launch(self, "ms-settings:bluetooth"),
             Quick::WifiPage | Quick::BluetoothPage => {
