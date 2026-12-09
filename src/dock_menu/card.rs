@@ -47,6 +47,7 @@ fn height(item: Item) -> i32 {
         Item::Pips(..) => 46,
         Item::Ring(..) => 112,
         Item::Sun(_) => 28,
+        Item::CalendarWeek(_, _, band) if band & super::TWO_DATES != 0 => 36,
         Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair => 32,
         Item::Month(_) => 44,
         Item::Meter(_) => 38,

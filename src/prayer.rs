@@ -16,6 +16,16 @@ pub enum Method {
     UmmAlQura,
     /// ISNA: 15 / 15.
     Isna,
+    /// University of Karachi: 18 / 18.
+    Karachi,
+    /// Diyanet (Turkey): 18 / 17.
+    Diyanet,
+    /// Kuwait: 18 / 17.5.
+    Kuwait,
+    /// Qatar: Fajr 18, Isha 90 minutes after Maghrib.
+    Qatar,
+    /// Tehran (Institute of Geophysics): 17.7 / 14, Maghrib at 4.5 degrees.
+    Tehran,
 }
 
 enum Isha {
@@ -24,15 +34,23 @@ enum Isha {
 }
 
 impl Method {
-    pub const ALL: [Method; 4] = [
+    /// Stored by key, so new methods only ever append.
+    pub const ALL: [Method; 9] = [
         Method::Egyptian,
         Method::Mwl,
         Method::UmmAlQura,
         Method::Isna,
+        Method::Karachi,
+        Method::Diyanet,
+        Method::Kuwait,
+        Method::Qatar,
+        Method::Tehran,
     ];
     /// The store value and the Settings list text.
     pub fn key(self) -> &'static str {
-        ["egypt", "mwl", "uaq", "isna"][self as usize]
+        [
+            "egypt", "mwl", "uaq", "isna", "karachi", "diyanet", "kuwait", "qatar", "tehran",
+        ][self as usize]
     }
     pub fn label(self) -> &'static str {
         [
@@ -40,6 +58,11 @@ impl Method {
             "Muslim World League",
             "Umm al-Qura",
             "ISNA (North America)",
+            "University of Karachi",
+            "Diyanet (Turkey)",
+            "Kuwait",
+            "Qatar",
+            "Tehran (Geophysics)",
         ][self as usize]
     }
     pub fn from_key(key: &str) -> Option<Method> {
@@ -52,7 +75,16 @@ impl Method {
             Method::Mwl => (18.0, Isha::Angle(17.0)),
             Method::UmmAlQura => (18.5, Isha::After(90.0)),
             Method::Isna => (15.0, Isha::Angle(15.0)),
+            Method::Karachi => (18.0, Isha::Angle(18.0)),
+            Method::Diyanet => (18.0, Isha::Angle(17.0)),
+            Method::Kuwait => (18.0, Isha::Angle(17.5)),
+            Method::Qatar => (18.0, Isha::After(90.0)),
+            Method::Tehran => (17.7, Isha::Angle(14.0)),
         }
+    }
+    /// Sun depression at Maghrib for the one method that does not use sunset.
+    fn maghrib_angle(self) -> Option<f64> {
+        (self == Method::Tehran).then_some(4.5)
     }
 }
 
@@ -174,7 +206,13 @@ fn day(p: &Params, jd0: f64) -> Option<Times> {
             }
         }
     };
-    let mut times = [fajr, sunrise, dhuhr, event(asr_alt, 1.0), sunset, isha]
+    let maghrib = p
+        .method
+        .maghrib_angle()
+        .map(|angle| event(-angle, 1.0))
+        .filter(|h| !h.is_nan())
+        .unwrap_or(sunset);
+    let mut times = [fajr, sunrise, dhuhr, event(asr_alt, 1.0), maghrib, isha]
         .map(|h| (h * 3600.0).round() as i32);
     for (time, minutes) in times.iter_mut().zip(p.shift) {
         *time += i32::from(minutes) * 60;
@@ -532,5 +570,72 @@ mod tests {
         assert_eq!(hm_of(1), (0, 1));
         assert_eq!(hm_of(3600), (1, 0));
         assert_eq!(hm_of(3661), (1, 2));
+    }
+
+    /// The new methods differ only by their angles, so against Cairo's Muslim World League day (18 / 17) each is
+    /// checked by what its rule must do; no official table was fetched for them.
+    #[test]
+    fn the_added_methods_follow_their_angles() {
+        let with = |method| times(&Params { method, ..CAIRO }, NOV12).unwrap();
+        let (mwl, karachi, diyanet, kuwait, qatar, uaq) = (
+            with(Method::Mwl),
+            with(Method::Karachi),
+            with(Method::Diyanet),
+            with(Method::Kuwait),
+            with(Method::Qatar),
+            with(Method::UmmAlQura),
+        );
+        let isha = Prayer::Isha as usize;
+        assert_eq!(karachi[0], mwl[0], "Fajr 18 like the League");
+        assert_eq!(diyanet, mwl, "18 / 17 is the League's rule");
+        assert!(
+            karachi[isha] > kuwait[isha] && kuwait[isha] > mwl[isha],
+            "Isha 18 > 17.5 > 17"
+        );
+        let maghrib = Prayer::Maghrib as usize;
+        assert_eq!(qatar[isha], qatar[maghrib] + 90 * 60);
+        assert_eq!(qatar[isha], uaq[isha]);
+    }
+
+    /// Tehran, 12 Nov 2026 (UTC+3:30, no DST): Maghrib is 4.5 degrees under the horizon, 14 to 20 minutes
+    /// after sunset in November; the other methods keep Maghrib at sunset.
+    #[test]
+    fn tehran_puts_maghrib_after_sunset() {
+        let tehran = Params {
+            lat: 35.6892,
+            lon: 51.389,
+            utc_offset_min: 210,
+            method: Method::Tehran,
+            ..CAIRO
+        };
+        let t = times(&tehran, NOV12).unwrap();
+        let sunset = times(
+            &Params {
+                method: Method::Mwl,
+                ..tehran
+            },
+            NOV12,
+        )
+        .unwrap()[Prayer::Maghrib as usize];
+        let gap = t[Prayer::Maghrib as usize] - sunset;
+        assert!(
+            (14 * 60..=20 * 60).contains(&gap),
+            "Maghrib is {gap} s after sunset"
+        );
+        assert!(
+            (hm(4, 50)..=hm(5, 30)).contains(&t[0]),
+            "Fajr near 05:10, got {}",
+            t[0]
+        );
+        assert!(t[5] > t[4]);
+    }
+
+    #[test]
+    fn method_keys_round_trip_and_an_unknown_one_is_refused() {
+        for m in Method::ALL {
+            assert_eq!(Method::from_key(m.key()), Some(m));
+        }
+        assert_eq!(Method::ALL.len(), 9);
+        assert_eq!(Method::from_key("nope"), None); // the store then keeps the default, Egyptian
     }
 }

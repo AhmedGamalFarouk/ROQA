@@ -607,7 +607,7 @@ impl Canvas {
             for (index, row) in scene.rows.iter().enumerate() {
                 let cell = surface_rect(rect, row.rect);
                 if let Some(item) = row.card {
-                    let digits = !row.name.chars().any(char::is_alphabetic);
+                    let digits = !card::is_header(row.name);
                     if let Some((slide, dir, old)) = scene.weeks
                         && matches!(item, crate::dock_menu::Item::CalendarWeek(..))
                         && digits

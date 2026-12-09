@@ -563,7 +563,7 @@ pub fn view(
     }
 }
 
-const MONTHS: [&str; 12] = [
+pub(crate) const MONTHS: [&str; 12] = [
     "Muharram",
     "Safar",
     "Rabi I",

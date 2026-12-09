@@ -423,13 +423,29 @@ pub(super) fn draw(
                 )?;
                 title.right = today.left - 6.0 * scale;
             }
+            let two = !value.is_empty();
             draw_text(
                 context,
                 label,
-                &font(DISPLAY_FONT, TITLE * scale, bold, centre),
+                &font(
+                    DISPLAY_FONT,
+                    TITLE * scale,
+                    bold,
+                    if two { leading } else { centre },
+                ),
                 title,
                 text_color(1.0),
             )?;
+            // The other calendar's month; the Today capsule has the room while browsing.
+            if two && !browsing {
+                draw_text(
+                    context,
+                    value,
+                    &font(TEXT_FONT, CAPTION * scale, normal, trailing),
+                    title,
+                    text_color(SECONDARY),
+                )?;
+            }
         }
         Item::Meter(percent) => {
             draw_text(
@@ -614,6 +630,11 @@ fn week_shifts(slide: f32, dir: f32, scale: f32) -> (f32, f32) {
     )
 }
 
+/// The weekday header row: letters and no digit (a week row of the two-date modes has both; a blank one neither).
+pub(super) fn is_header(text: &str) -> bool {
+    text.chars().any(char::is_alphabetic) && !text.chars().any(|c| c.is_ascii_digit())
+}
+
 /// The weekday letters over the weeks; a week that starts mid-row has blank cells, never letters. `fade` scales
 /// every ink, the today circle included (a month change cross-fades two rows). `marks` is today's column, the
 /// ringed columns and the band's columns (`Item::CalendarWeek`); an eighth leading field is the week number.
@@ -626,7 +647,9 @@ fn week(
     scale: f32,
     p: &Palette,
 ) -> Result<()> {
-    let header = text.chars().any(char::is_alphabetic);
+    let header = is_header(text);
+    let two = band & crate::dock_menu::TWO_DATES != 0;
+    let band = band & !crate::dock_menu::TWO_DATES;
     let (size, weight, alpha) = if header {
         (CAPTION, DWRITE_FONT_WEIGHT(500), SECONDARY)
     } else {
@@ -654,7 +677,10 @@ fn week(
         )?;
     }
     let width = (cell.right - cell.left) / 7.0;
-    let (mid_y, half) = ((cell.top + cell.bottom) / 2.0, 13.0 * scale);
+    let (mid_y, half) = (
+        (cell.top + cell.bottom) / 2.0,
+        if two { 15.0 } else { 13.0 } * scale,
+    );
     let centre = |column: u32| cell.left + width * (column as f32 + 0.5);
     // The range's band: one capsule per run of columns; it starts and ends under a ring's circle, else at the
     // cell's edge (the range carries on in the next or the last row).
@@ -689,10 +715,10 @@ fn week(
         if ends & (1 << column) != 0 {
             // A picked day: a Lamp ring, outside today's fill when it is today.
             let radius = if today == Some(column as u8) {
-                16.0
+                half + 3.0 * scale
             } else {
-                13.0
-            } * scale;
+                half
+            };
             let brush = lamp(p);
             // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this call.
             unsafe {
@@ -735,6 +761,55 @@ fn week(
                 },
             )?;
             colour = with_alpha(p.ink_on_accent(), fade).into();
+        }
+        if let Some((_, rest)) = day.split_once(crate::dock_menu::CELL_SEP).filter(|_| two) {
+            // Two numbers: the big one above the small one, a neighbour month's days dim.
+            let (big, small) = rest
+                .split_once(crate::dock_menu::CELL_SEP)
+                .unwrap_or((rest, ""));
+            let outside = day.starts_with(crate::dock_menu::CELL_SEP);
+            let level = |alpha: f32| {
+                if today == Some(column as u8) {
+                    with_alpha(p.ink_on_accent(), fade * alpha).into()
+                } else {
+                    text_ink(p, alpha, fade, crate::theme::TextSurface::Body, false)
+                }
+            };
+            let tag = small.starts_with(char::is_alphabetic);
+            let line = |top: f32, bottom: f32| D2D_RECT_F {
+                top: mid_y + top * scale,
+                bottom: mid_y + bottom * scale,
+                ..day_box
+            };
+            draw_text(
+                context,
+                big,
+                &font(
+                    TEXT_FONT,
+                    BODY * scale,
+                    weight,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                ),
+                line(-15.0, 1.5),
+                level(if outside { 0.3 } else { 0.9 }),
+            )?;
+            draw_text(
+                context,
+                small,
+                &font(
+                    TEXT_FONT,
+                    CAPTION * scale,
+                    DWRITE_FONT_WEIGHT(400),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                ),
+                line(1.0, 15.0),
+                level(match (outside, tag) {
+                    (true, _) => 0.2,
+                    (_, true) => 0.62,
+                    _ => 0.42,
+                }),
+            )?;
+            continue;
         }
         draw_text(
             context,

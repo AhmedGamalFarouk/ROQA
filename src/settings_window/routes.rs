@@ -449,6 +449,7 @@ pub(super) const PAGES: &[Page] = &[
                     r(DISKD, Kind::Combo(160), "Disk tile", ""),
                     r(WEEK1, Kind::Combo(160), "Week starts on", ""),
                     r(WEEKNO, C, "Week numbers", ""),
+                    r(CALDATE, Kind::Combo(170), "Calendar dates", ""),
                     r(LOWAT, Kind::Combo(160), "Low battery at", ""),
                     r(PILLLOW, C, "Low battery bolt in the pill", ""),
                 ],
@@ -576,7 +577,18 @@ pub(super) const PAGES: &[Page] = &[
                         "Prayer reminders",
                         "Worked out here from your Weather location.",
                     ),
-                    r(PMETHOD, Kind::Combo(240), "Prayer method", ""),
+                    r(
+                        PMETHOD,
+                        Kind::Combo(240),
+                        "Prayer method",
+                        "Pick the one your mosque follows.",
+                    ),
+                    r(
+                        HIJRIADJ,
+                        Kind::Combo(170),
+                        "Hijri date",
+                        "Moon sighting differs by country.",
+                    ),
                     r(PLEAD, Kind::Combo(170), "Heads-up before the prayer", ""),
                     r(
                         PPAUSE,
@@ -905,7 +917,7 @@ mod tests {
                     range(TAB, 5),
                     vec![TAB + 6],
                     vec![PAGE_PICK, PAGE_EARLIER, PAGE_LATER],
-                    vec![NETU, DISKD, WEEK1, WEEKNO, LOWAT, PILLLOW],
+                    vec![NETU, DISKD, WEEK1, WEEKNO, CALDATE, LOWAT, PILLLOW],
                 ]),
             ),
             (
@@ -921,7 +933,7 @@ mod tests {
             (
                 "Prayer",
                 cat(&[
-                    vec![PRAYER, PMETHOD, PLEAD, PPAUSE],
+                    vec![PRAYER, PMETHOD, HIJRIADJ, PLEAD, PPAUSE],
                     vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK, PMOON],
                     range(PSHIFT, 5),
                     vec![PSOUND, PBROWSE, PTEST],
@@ -975,8 +987,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 144 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 144);
+        // The map covers all 146 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 146);
     }
 
     #[test]

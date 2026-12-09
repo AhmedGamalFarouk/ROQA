@@ -21,6 +21,30 @@ pub struct WidgetPreferences {
     pub week_numbers: bool,
     /// A bolt in the closed pill while the battery is low.
     pub pill_low: bool,
+    /// Which dates the Calendar and the Today tile put first.
+    pub cal_dates: CalDates,
+}
+
+/// The Calendar's date mode (`caldate=h|g|o`): Hijri first, Gregorian first or Gregorian only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CalDates {
+    #[default]
+    Hijri,
+    Gregorian,
+    Only,
+}
+
+impl CalDates {
+    pub const ALL: [CalDates; 3] = [CalDates::Hijri, CalDates::Gregorian, CalDates::Only];
+    pub fn key(self) -> &'static str {
+        ["h", "g", "o"][self as usize]
+    }
+    pub fn label(self) -> &'static str {
+        ["Hijri first", "Gregorian first", "Gregorian only"][self as usize]
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.key() == key)
+    }
 }
 
 impl Default for WidgetPreferences {
@@ -32,6 +56,7 @@ impl Default for WidgetPreferences {
             week_sunday: false,
             week_numbers: false,
             pill_low: true,
+            cal_dates: CalDates::Hijri,
         }
     }
 }
@@ -360,9 +385,173 @@ fn month_days(year: u16, month: u16) -> u16 {
     }
 }
 
+/// The first letters of each Hijri month, for the small line of a month's first day.
+const HIJRI_TAGS: [&str; 12] = [
+    "Muh", "Saf", "Rab1", "Rab2", "Jum1", "Jum2", "Raj", "Sha", "Ram", "Shw", "DhQ", "DhH",
+];
+
+/// A Hijri date of the Gregorian day number `day`, read through `prayer_os::hijri` (so the adjustment applies).
+pub fn hijri_of(day: i64) -> Option<crate::prayer_tab::Hijri> {
+    crate::prayer_os::hijri(civil(day)).and_then(|text| crate::prayer_tab::hijri_fields(&text))
+}
+
+/// The Calendar's month bar text: `title` and, in the two-date modes, the other calendar's month as a caption after
+/// a tab. The Hijri month is the one of the 15th, so the title does not flip half way through the month.
+pub fn month_title(
+    mode: CalDates,
+    (year, month): (u16, u16),
+    mid: Option<crate::prayer_tab::Hijri>,
+) -> String {
+    let name = MONTHS[usize::from(month) - 1];
+    let Some((_, hijri_month, hijri_year)) = mid.filter(|_| mode != CalDates::Only) else {
+        return format!("{name} {year}");
+    };
+    let hijri = format!(
+        "{} {hijri_year}",
+        crate::prayer_tab::MONTHS[hijri_month as usize - 1]
+    );
+    match mode {
+        CalDates::Hijri => format!("{hijri}\t{} {year}", &name[..3]),
+        _ => format!("{name} {year}\t{hijri}"),
+    }
+}
+
+/// One Calendar cell in a two-date mode: the Gregorian day to click (empty outside the month), the big number and
+/// the small one, joined by `CELL_SEP`. The small line of a Hijri month's first day is that month's tag.
+pub fn dual_cell(
+    mode: CalDates,
+    (day, inside): (u16, bool),
+    hijri: Option<crate::prayer_tab::Hijri>,
+) -> String {
+    let sep = crate::dock_menu::CELL_SEP;
+    let (hijri_day, tag) = match hijri {
+        Some((1, month, _)) => (1.to_string(), HIJRI_TAGS[month as usize - 1].to_owned()),
+        Some((d, ..)) => (d.to_string(), String::new()),
+        None => (String::new(), String::new()),
+    };
+    let (big, small) = match mode {
+        CalDates::Hijri => (hijri_day, day.to_string()),
+        _ => (day.to_string(), hijri_day),
+    };
+    let small = if tag.is_empty() { small } else { tag };
+    format!(
+        "{}{sep}{big}{sep}{small}",
+        if inside {
+            day.to_string()
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// The Hijri date of a picked day or range, for the selection's heading: "5 Rajab", "5 to 8 Rajab".
+pub fn hijri_range(low: i64, high: Option<i64>) -> Option<String> {
+    let (a, b) = (hijri_of(low)?, hijri_of(high.unwrap_or(low))?);
+    let month = |m: u32| crate::prayer_tab::MONTHS[m as usize - 1];
+    Some(match (high, a.1 == b.1) {
+        (None, _) => format!("{} {}", a.0, month(a.1)),
+        (_, true) => format!("{} to {} {}", a.0, b.0, month(a.1)),
+        _ => format!("{} {} to {} {}", a.0, month(a.1), b.0, month(b.1)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hijri month lengths come from the Umm al-Qura table: every month is 29 or 30 days, a month's last day is
+    /// followed by day 1 of the next, and the adjustment (shifting the read day) moves each date by that many.
+    #[test]
+    fn the_hijri_grid_counts_29_or_30_day_months_and_maps_each_day() {
+        let first = crate::prayer_tab::day_number((2026, 12, 1));
+        let days: Vec<_> = (0..120).filter_map(|n| hijri_of(first + n)).collect();
+        assert_eq!(days.len(), 120, "the Saudi calendar is installed");
+        let mut run = 0;
+        for pair in days.windows(2) {
+            if pair[1].0 == 1 {
+                assert!(
+                    (29..=30).contains(&pair[0].0),
+                    "month ended on {}",
+                    pair[0].0
+                );
+                assert_eq!(pair[1].1, pair[0].1 % 12 + 1);
+                run += 1;
+            } else {
+                assert_eq!(pair[1].0, pair[0].0 + 1);
+            }
+        }
+        assert!(run >= 3, "four months in 120 days");
+        // 2026-12-10 is 1 Rajab 1448 (the design's day); a read one day later is day 2.
+        assert_eq!(
+            hijri_of(first + 9).map(|h| (h.0, h.1, h.2)),
+            Some((1, 7, 1448))
+        );
+    }
+
+    #[test]
+    fn a_month_boundary_cell_shows_the_tag_and_the_clickable_day() {
+        let sep = crate::dock_menu::CELL_SEP;
+        let first = Some((1, 7, 1448));
+        assert_eq!(
+            dual_cell(CalDates::Hijri, (10, true), first),
+            format!("10{sep}1{sep}Raj")
+        );
+        assert_eq!(
+            dual_cell(CalDates::Gregorian, (10, true), first),
+            format!("10{sep}10{sep}Raj")
+        );
+        let middle = Some((9, 7, 1448));
+        assert_eq!(
+            dual_cell(CalDates::Hijri, (18, true), middle),
+            format!("18{sep}9{sep}18")
+        );
+        assert_eq!(
+            dual_cell(CalDates::Gregorian, (18, true), middle),
+            format!("18{sep}18{sep}9")
+        );
+        // A neighbour month's day shows but has nothing to click.
+        assert_eq!(
+            dual_cell(CalDates::Hijri, (30, false), middle),
+            format!("{sep}9{sep}30")
+        );
+    }
+
+    #[test]
+    fn the_month_bar_follows_the_mode_and_falls_back_to_gregorian() {
+        let mid = Some((1, 7, 1448));
+        assert_eq!(
+            month_title(CalDates::Hijri, (2026, 12), mid),
+            "Rajab 1448\tDec 2026"
+        );
+        assert_eq!(
+            month_title(CalDates::Gregorian, (2026, 12), mid),
+            "December 2026\tRajab 1448"
+        );
+        assert_eq!(
+            month_title(CalDates::Only, (2026, 12), mid),
+            "December 2026"
+        );
+        assert_eq!(
+            month_title(CalDates::Hijri, (2026, 12), None),
+            "December 2026"
+        );
+    }
+
+    #[test]
+    fn the_selection_heading_names_the_hijri_days() {
+        let day = crate::prayer_tab::day_number((2026, 12, 14));
+        assert_eq!(hijri_range(day, None).as_deref(), Some("5 Rajab"));
+        assert_eq!(
+            hijri_range(day, Some(day + 3)).as_deref(),
+            Some("5 to 8 Rajab")
+        );
+        // Across a month end both months are named.
+        let range = hijri_range(day + 18, Some(day + 30)).unwrap();
+        assert!(
+            range.contains(" to ") && range.matches("Sha").count() >= 1,
+            "{range}"
+        );
+    }
     use crate::prayer_tab::day_number;
 
     #[test]

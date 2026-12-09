@@ -86,19 +86,36 @@ impl Desktop {
         let percent = |usage: &Option<widgets::Usage>| {
             usage.as_ref().map(|usage| usage.percent.min(100) as u8)
         };
-        let today = crate::graphics::Today {
+        let mode = self.settings.widgets.cal_dates;
+        let hijri = match mode {
+            widgets::CalDates::Only => self.pages.hijri.clone(),
+            _ => prayer_os::hijri(date).unwrap_or_default(),
+        };
+        let mut today = crate::graphics::Today {
             drank: self.water_today(),
             goal: self.settings.water_cfg[0],
             day: date.2 as u8,
             weekday: prayer_tab::DAYS[weekday],
             month: widgets::MONTHS[date.1 as usize - 1],
-            hijri: self.pages.hijri.clone(),
+            hijri,
             meters: [
                 system.counters.cpu.map(|cpu| cpu.min(100) as u8),
                 percent(&system.memory),
                 percent(&system.disk),
             ],
         };
+        if mode == widgets::CalDates::Hijri
+            && let Some((day, month, _)) = prayer_tab::hijri_fields(&today.hijri)
+        {
+            // Hijri first: its day and month are the big ones, the Gregorian date is the small line.
+            today.hijri = format!(
+                "{} {} {}",
+                date.2,
+                &widgets::MONTHS[date.1 as usize - 1][..3],
+                date.0
+            );
+            (today.day, today.month) = (day as u8, prayer_tab::MONTHS[month as usize - 1]);
+        }
         if self.pages.today != today {
             self.pages.today = today;
             self.request_notches(Repaint::Full, |_| true);
@@ -448,15 +465,28 @@ impl Desktop {
                 let sunday = self.settings.widgets.week_sunday;
                 let numbers = self.settings.widgets.week_numbers;
                 let selection = self.pages.day;
+                // The Hijri month of the 15th names the bar; without the Saudi calendar the card stays Gregorian.
+                let mid =
+                    widgets::hijri_of(prayer_tab::day_number((year.into(), month.into(), 15)));
+                let mode = if mid.is_some() {
+                    self.settings.widgets.cal_dates
+                } else {
+                    widgets::CalDates::Only
+                };
+                let two = if mode == widgets::CalDates::Only {
+                    0
+                } else {
+                    dock_menu::TWO_DATES
+                };
                 rows.push((
                     Item::Month(
                         (i32::from(year), u32::from(month)) != (today.0, today.1)
                             || selection.is_some(),
                     ),
-                    format!("{} {year}", widgets::MONTHS[usize::from(month - 1)]),
+                    widgets::month_title(mode, (year, month), mid),
                 ));
                 rows.push((
-                    Item::CalendarWeek(None, 0, 0),
+                    Item::CalendarWeek(None, 0, two),
                     format!(
                         "{}{}",
                         if numbers { "\t" } else { "" },
@@ -482,8 +512,15 @@ impl Desktop {
                     let (ends, band) = week_masks(selection, start, week);
                     let mut text = week
                         .iter()
-                        .map(|(day, inside)| {
-                            if *inside {
+                        .enumerate()
+                        .map(|(column, &(day, inside))| {
+                            if two != 0 {
+                                widgets::dual_cell(
+                                    mode,
+                                    (day, inside),
+                                    widgets::hijri_of(start + column as i64),
+                                )
+                            } else if inside {
                                 day.to_string()
                             } else {
                                 String::new()
@@ -496,9 +533,10 @@ impl Desktop {
                         let thursday = start + if sunday { 4 } else { 3 };
                         text.insert_str(0, &format!("{}\t", widgets::iso_week(thursday)));
                     }
-                    rows.push((Item::CalendarWeek(current, ends, band), text));
+                    rows.push((Item::CalendarWeek(current, ends, band | two), text));
                 }
                 if let Some(selection) = selection {
+                    let start = rows.len();
                     rows.extend(day_rows(
                         selection,
                         (prayer_tab::day_number(today), today.0),
@@ -506,6 +544,17 @@ impl Desktop {
                         local.offset_min,
                         &|secs| prayer_os::time_label(secs),
                     ));
+                    // The date row's right side names the Hijri day or days instead of the distance.
+                    if two != 0
+                        && let (Some(caption), Some((_, head))) = (
+                            widgets::hijri_range(selection.0, selection.1),
+                            rows.get_mut(start),
+                        )
+                    {
+                        head.truncate(head.find('\t').unwrap_or(head.len()));
+                        head.push('\t');
+                        head.push_str(&caption);
+                    }
                 }
             }
             Button::Water => {

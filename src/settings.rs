@@ -84,6 +84,8 @@ pub struct Settings {
     pub prayer_remind: bool,
     pub prayer_method: Method,
     pub prayer_lead: u32,
+    /// Days added to the Hijri date everywhere, -2 to 2 (moon sighting differs by country).
+    pub hijri_adjust: i8,
     pub prayer_sound: String,
     /// Ramadan mode (0 only in Ramadan, 1 always, 2 never), the Imsak lead and Suhoor reminder in minutes (one of
     /// `IMSAKS` and `SUHOORS`), Iftar's sound (empty is the prayer sound, else as `prayer_sound`) and the fasting tick.
@@ -193,6 +195,7 @@ impl Default for Settings {
             prayer_remind: true,
             prayer_method: Method::Egyptian,
             prayer_lead: 0,
+            hijri_adjust: 0,
             prayer_sound: String::new(),
             ramadan: 0,
             imsak: 10,
@@ -276,6 +279,7 @@ impl Settings {
             self.prayer_lead = 0;
         }
         self.ramadan = self.ramadan.min(2);
+        self.hijri_adjust = self.hijri_adjust.clamp(-2, 2);
         if !IMSAKS.contains(&self.imsak) {
             self.imsak = 10;
         }
@@ -350,6 +354,7 @@ impl Settings {
         crate::native_window::hide_from_capture(self.hide_capture);
         crate::keys::want_caps(self.caps_pill);
         crate::click_key::choose(self.click_key);
+        crate::prayer_os::set_hijri_adjust(self.hijri_adjust);
     }
 
     pub fn kind_on(&self, kind: SurfaceKind) -> bool {
@@ -450,6 +455,10 @@ impl Settings {
             }
             "limgroup" => value.parse().map(|v| self.limits_group = v).is_ok(),
             "plead" => value.parse().map(|v| self.prayer_lead = v).is_ok(),
+            "hijriadj" => value.parse().map(|v| self.hijri_adjust = v).is_ok(),
+            "caldate" => crate::widgets::CalDates::from_key(value)
+                .map(|v| self.widgets.cal_dates = v)
+                .is_some(),
             "psound" if !value.is_empty() => {
                 self.prayer_sound = value.to_owned();
                 true
@@ -563,12 +572,13 @@ impl Settings {
         ));
         let w = &self.widgets;
         out.push_str(&format!(
-            "netbits={}\nweeksun={}\nweeknum={}\npilllow={}\nlowat={}\n",
+            "netbits={}\nweeksun={}\nweeknum={}\npilllow={}\nlowat={}\ncaldate={}\n",
             u8::from(w.net_bits),
             u8::from(w.week_sunday),
             u8::from(w.week_numbers),
             u8::from(w.pill_low),
-            w.low_at
+            w.low_at,
+            w.cal_dates.key()
         ));
         if let Some(letter) = w.disk_drive {
             out.push_str(&format!("diskdrive={}\n", letter as char));
@@ -622,10 +632,12 @@ impl Settings {
             "premind={}
 pmethod={}
 plead={}
+hijriadj={}
 ",
             u8::from(self.prayer_remind),
             self.prayer_method.key(),
-            self.prayer_lead
+            self.prayer_lead,
+            self.hijri_adjust
         ));
         out.push_str(&format!(
             "ramadan={}\nimsak={}\nsuhoor={}\nfasttick={}\n",
@@ -813,6 +825,37 @@ mod tests {
             }
         }
         assert!(restored.widgets.week_numbers);
+    }
+
+    #[test]
+    fn calendar_dates_and_the_hijri_adjustment_round_trip_and_clamp() {
+        use crate::widgets::CalDates;
+        let mut settings = Settings::default();
+        assert_eq!(
+            (settings.widgets.cal_dates, settings.hijri_adjust),
+            (CalDates::Hijri, 0)
+        );
+        assert!(settings.set("caldate", "g") && settings.set("hijriadj", "-2"));
+        assert!(!settings.set("caldate", "x") && !settings.set("hijriadj", "many"));
+        let mut lines = String::new();
+        settings.write_lines(&mut lines);
+        assert!(lines.contains("caldate=g\n") && lines.contains("hijriadj=-2\n"));
+        let mut restored = Settings::default();
+        for (key, value) in lines.lines().filter_map(|l| l.split_once('=')) {
+            restored.set(key, value);
+        }
+        assert_eq!(
+            (restored.widgets.cal_dates, restored.hijri_adjust),
+            (CalDates::Gregorian, -2)
+        );
+        // A hand-edited store line past the range is clamped on load.
+        restored.set("hijriadj", "9");
+        assert_eq!(restored.clamped().hijri_adjust, 2);
+        // Every new method round-trips through its key.
+        for method in crate::prayer::Method::ALL {
+            let mut s = Settings::default();
+            assert!(s.set("pmethod", method.key()) && s.prayer_method == method);
+        }
     }
 
     #[test]
@@ -1363,6 +1406,7 @@ mod tests {
                 week_sunday: true,
                 week_numbers: true,
                 pill_low: false,
+                cal_dates: crate::widgets::CalDates::Only,
             },
             eyes: false,
             agent_status: true,
@@ -1378,6 +1422,7 @@ mod tests {
             prayer_remind: false,
             prayer_method: Method::Mwl,
             prayer_lead: 10,
+            hijri_adjust: -1,
             prayer_sound: "D:\\a\\x.mp3".into(),
             ramadan: 2,
             imsak: 15,

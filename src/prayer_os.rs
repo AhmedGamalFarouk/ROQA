@@ -3,6 +3,7 @@
 //! on demand: nothing here waits, polls or keeps a handle between plays except the MCI alias while a sound runs.
 
 use crate::prayer_tab::{self, Local};
+use std::sync::atomic::{AtomicI8, Ordering};
 use std::time::Duration;
 use windows::{
     Win32::{
@@ -56,8 +57,25 @@ pub fn time_label(secs: i32) -> String {
     String::from_utf16_lossy(&text[..(length.max(1) as usize - 1).min(text.len())])
 }
 
-/// The Umm al-Qura date of a Gregorian one: Windows formats it with the Saudi locale's own calendar.
+/// The Hijri date adjustment in days (the Prayer page's "Hijri date"), set from the settings.
+static ADJUST: AtomicI8 = AtomicI8::new(0);
+
+pub fn set_hijri_adjust(days: i8) {
+    ADJUST.store(days, Ordering::Relaxed);
+}
+
+/// The Umm al-Qura date of a Gregorian one, moved by the adjustment: the one door every Hijri read goes through.
 pub fn hijri(ymd: (i32, u32, u32)) -> Option<String> {
+    hijri_with(ymd, ADJUST.load(Ordering::Relaxed))
+}
+
+/// `hijri` for an adjustment of `days`: the date is the one `days` later (earlier) on the Gregorian calendar.
+fn hijri_with(ymd: (i32, u32, u32), days: i8) -> Option<String> {
+    let ymd = if days == 0 {
+        ymd
+    } else {
+        crate::widgets::civil(prayer_tab::day_number(ymd) + i64::from(days))
+    };
     let date = SYSTEMTIME {
         wYear: u16::try_from(ymd.0).ok()?,
         wMonth: ymd.1 as u16,
@@ -175,6 +193,16 @@ mod tests {
         assert!(text.ends_with("1448 AH"), "{text}");
         let label = time_label(17 * 3600 + 5 * 60);
         assert!(label.contains(':') || label.contains('.'), "{label}");
+    }
+
+    #[test]
+    fn the_hijri_adjustment_moves_the_date_by_days() {
+        let day = (2026, 12, 10);
+        let next = crate::widgets::civil(prayer_tab::day_number(day) + 1);
+        assert_eq!(hijri_with(day, 1), hijri_with(next, 0));
+        let before = crate::widgets::civil(prayer_tab::day_number(day) - 2);
+        assert_eq!(hijri_with(day, -2), hijri_with(before, 0));
+        assert_ne!(hijri_with(day, 2), hijri_with(day, 0));
     }
 
     #[test]

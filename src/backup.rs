@@ -26,6 +26,7 @@ const KEYS: &[&str] = &[
     "premind",
     "pmethod",
     "plead",
+    "hijriadj",
     "psound",
     "limgroup",
     "fshide",
@@ -59,6 +60,7 @@ const KEYS: &[&str] = &[
     "netbits",
     "weeksun",
     "weeknum",
+    "caldate",
     "pilllow",
     "lowat",
     "diskdrive",
@@ -596,6 +598,18 @@ fn display(key: &str, value: &str) -> String {
                 .map_or(value, |v| v.label())
                 .into();
         }
+        "caldate" => {
+            return crate::widgets::CalDates::from_key(value)
+                .map_or(value, |v| v.label())
+                .into();
+        }
+        "hijriadj" => {
+            return if value == "0" {
+                "As calculated".into()
+            } else {
+                format!("{value} days")
+            };
+        }
         "dockwidgets" => {
             let mask = value.parse::<u8>().unwrap_or_default();
             let names = ["Weather", "Prayer", "Calendar", "Water", "System", "Timer"];
@@ -1040,6 +1054,7 @@ mod tests {
     #[test]
     fn the_calendar_week_numbers_switch_travels() {
         assert!(KEYS.contains(&"weeknum"));
+        assert!(KEYS.contains(&"caldate") && KEYS.contains(&"hijriadj"));
     }
     #[test]
     fn strict_envelope_and_values_reject_junk_without_repair() {

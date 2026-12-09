@@ -336,6 +336,15 @@ impl Desktop {
             self.sync_settings_hotkeys();
         }
         let widgets_changed = old.widgets != self.settings.widgets;
+        if old.hijri_adjust != self.settings.hijri_adjust {
+            // Every cached Hijri date (the clock's, the moon's, Ramadan's, the Prayer page and the reminders) is read again.
+            self.clock_due = Instant::now();
+            self.pages.moon.ymd = (0, 0, 0);
+            (self.prayer.hijri, self.prayer.key, self.pages.prayer_key) = (None, None, None);
+        }
+        if widgets_changed || old.hijri_adjust != self.settings.hijri_adjust {
+            self.refresh_widget_popup(Button::Calendar);
+        }
         self.pages.pill_low = self.settings.widgets.pill_low;
         let tabs_changed =
             old.tabs != self.settings.tabs || old.page_order != self.settings.page_order;

@@ -71,7 +71,8 @@ pub enum Item {
     Pair,
     /// A Calendar row, the weekday header or a week: today's column, the columns ringed as a picked day (bit n
     /// for column n) and the columns under a range's band. Columns count day columns only; a leading week number
-    /// rides as an eighth text field (`Spec::titles`).
+    /// rides as an eighth text field (`Spec::titles`). In the two-date modes the band's bit 7 (`TWO_DATES`) is set
+    /// and a day field is `click CELL_SEP big CELL_SEP small` (`widgets::dual_cell`).
     CalendarWeek(Option<u8>, u8, u8),
     Widget(WidgetAction),
     /// A widget card's header: its title and right-hand caption, "title\tcaption" in `Spec::titles`.
@@ -378,6 +379,9 @@ pub fn place(slot_x: i32, dock: Bounds, work: Bounds, size: (i32, i32)) -> Bound
 
 /// The app menu's actions, offered where no dock app slot was clicked.
 pub const APP_ITEMS: [Item; 2] = [Item::Settings, Item::Quit];
+/// A Calendar week row of the two-date modes: its band's bit 7, and the field separator inside a day cell.
+pub const TWO_DATES: u8 = 0x80;
+pub const CELL_SEP: char = '\u{1f}';
 
 /// Where an app menu opens below the notch: centred on the pointer column, its top on `bottom`, inside the work area.
 fn place_below(x: i32, bottom: i32, work: Bounds, size: (i32, i32)) -> Bounds {
@@ -562,7 +566,13 @@ fn day_click(rect: Bounds, x: i32, text: &str, dpi: u32) -> Option<WidgetAction>
     }
     let width = rect.x + rect.width - left;
     let column = usize::try_from(x - left).ok()? * 7 / usize::try_from(width.max(1)).ok()?;
-    fields.get(column)?.parse().ok().map(WidgetAction::Day)
+    fields
+        .get(column)?
+        .split(CELL_SEP)
+        .next()?
+        .parse()
+        .ok()
+        .map(WidgetAction::Day)
 }
 
 fn point(lparam: windows::Win32::Foundation::LPARAM) -> (i32, i32) {
