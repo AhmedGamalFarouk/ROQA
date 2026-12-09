@@ -197,6 +197,7 @@ struct Pages {
     weather: weather::View,
     weather_key: Option<(u32, String)>,
     days_fx: Tween,
+    fast_fx: prayer_tab::FastFx,
     /// The Prayer page's text, rebuilt by `refresh_prayer` only while that page shows, and what it was built for.
     prayer: prayer_tab::View,
     prayer_key: Option<prayer_tab::PageKey>,
@@ -252,6 +253,7 @@ impl Pages {
             weather: weather::View::default(),
             weather_key: None,
             days_fx: Tween::rest(0.0),
+            fast_fx: prayer_tab::FastFx::default(),
             prayer: prayer_tab::View::default(),
             prayer_key: None,
             limits: limits::View::default(),
@@ -963,6 +965,7 @@ impl Surface {
                 dir: self.page_dir,
                 notice: self.notice_fx.value(now),
                 days: pages.days_fx.value(now),
+                fast: pages.fast_fx.values(now),
             },
             // An alert opening over the strip shows its panel whole.
             slim: slim * (1.0 - progress.clamp(0.0, 1.0)),
@@ -2538,6 +2541,7 @@ impl Desktop {
                     || surface.volume_fill.running(now)
                     || surface.page_fx.running(now)
                     || (surface.kind() == SurfaceKind::Notch && self.pages.days_fx.running(now))
+                    || (surface.kind() == SurfaceKind::Notch && self.pages.fast_fx.running(now))
                     || (surface.kind() == SurfaceKind::Notch
                         && (self.pages.lyrics.running(now) || self.pages.sysbar.fx.running(now)))
                     || (surface.kind() == SurfaceKind::Notch

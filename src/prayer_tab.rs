@@ -2,8 +2,10 @@
 //! the next, the page's ready-made text, the countdown wording, the Hijri text and which audio file plays.
 //! No clock, window or file is touched here; `prayer_os.rs` supplies the facts.
 
+use crate::motion::{self, Tween};
 use crate::prayer::{self, Method, Params, Prayer, Ymd};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// The sound setting that means "no sound"; empty means "the default" (the first `takbeer*` file, if any).
 pub const SILENT: &str = "-";
@@ -289,6 +291,37 @@ pub struct Fasting {
     /// The tick chip: none while hidden, else whether today is ticked; and the days ticked this year.
     pub tick: Option<bool>,
     pub tally: Option<u32>,
+}
+
+/// The fasting strip's motion: the fill eases to each new share (settle) and the tick pops in or out (pop). The
+/// first aim after the strip appears sets both at rest, so opening the page never replays them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FastFx(Option<(Tween, Tween)>);
+
+impl FastFx {
+    pub fn aim(&mut self, fast: Option<&Fasting>) {
+        let Some(fast) = fast else {
+            self.0 = None;
+            return;
+        };
+        let tick = f32::from(fast.tick == Some(true));
+        let Some((fill, ticked)) = self.0.as_mut() else {
+            self.0 = Some((Tween::rest(fast.fill), Tween::rest(tick)));
+            return;
+        };
+        fill.retarget(fast.fill, motion::SETTLE_TIME, motion::SETTLE);
+        ticked.retarget(tick, motion::POP_TIME, motion::POP);
+    }
+    /// The fill share and the tick's pop at `now`.
+    pub fn values(&self, now: Instant) -> (f32, f32) {
+        self.0.map_or((0.0, 0.0), |(fill, tick)| {
+            (fill.value(now), tick.value(now))
+        })
+    }
+    pub fn running(&self, now: Instant) -> bool {
+        self.0
+            .is_some_and(|(fill, tick)| fill.running(now) || tick.running(now))
+    }
 }
 
 /// Today's moon: its phase name, the lit share of the disc (0 to 1), whether the lit limb is on the right, the lit
@@ -1123,6 +1156,37 @@ mod tests {
         assert_eq!((f.tick, f.tally), (None, None));
         // The mode off: the plain page.
         assert!(at(iftar + 1, None).fast.is_none());
+    }
+
+    #[test]
+    fn the_strip_eases_only_after_it_has_appeared() {
+        let strip = |fill, tick| Fasting {
+            fill,
+            tick,
+            ..Fasting::default()
+        };
+        let mut fx = FastFx::default();
+        fx.aim(Some(&strip(0.5, Some(false))));
+        let now = Instant::now();
+        assert!(
+            !fx.running(now) && fx.values(now) == (0.5, 0.0),
+            "first aim is at rest"
+        );
+        fx.aim(Some(&strip(0.5, Some(false))));
+        assert!(!fx.running(now), "an unchanged strip asks for no frames");
+        fx.aim(Some(&strip(0.6, Some(true))));
+        assert!(
+            fx.running(now) && fx.values(now).0 < 0.51,
+            "a new share and the tick start from where they were"
+        );
+        let later = now + std::time::Duration::from_secs(2);
+        assert!(!fx.running(later) && fx.values(later) == (0.6, 1.0));
+        fx.aim(None);
+        fx.aim(Some(&strip(0.9, None)));
+        assert!(
+            !fx.running(later) && fx.values(later) == (0.9, 0.0),
+            "a hidden strip comes back at rest"
+        );
     }
 
     #[test]

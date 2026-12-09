@@ -592,6 +592,7 @@ Reminder",
                 if params.is_none() {
                     self.pages.prayer.action = action;
                 }
+                self.pages.fast_fx.aim(self.pages.prayer.fast.as_ref());
                 self.pages.prayer_key = Some(key);
                 self.request_notches(Repaint::Full, |s| motion::reveal(s.motion.value(now)) > 0.0);
                 self.refresh_widget_popup(Button::Prayer);

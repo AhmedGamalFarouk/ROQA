@@ -1150,7 +1150,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
     )?;
     match &view.fast {
-        Some(fast) => fast_strip(g, scene.dpi, fast)?,
+        Some(fast) => fast_strip(g, scene.dpi, fast, scene.fx.fast)?,
         None => sun_arc(g, view)?,
     }
     for (index, row) in view.rows.iter().enumerate() {
@@ -1205,7 +1205,12 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
 
 /// Ramadan mode's strip in the sun arc's place: the Imsak and Iftar times over a track that fills with the fast
 /// (Lamp, the progress fill), the sun setting at its end in the last minute, and the tick chip under it (ink only).
-fn fast_strip(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting) -> Result<()> {
+fn fast_strip(
+    g: &Page,
+    dpi: u32,
+    fast: &crate::prayer_tab::Fasting,
+    (share, pop): (f32, f32),
+) -> Result<()> {
     let caption = |align, text: &str| {
         g.text(
             text,
@@ -1224,8 +1229,8 @@ fn fast_strip(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting) -> Result<(
         caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
     }
     g.fill(g.at(206.0, 44.0, 130.0, 6.0), None, g.ink(SELECTED))?;
-    if fast.fill > 0.0 {
-        let width = (130.0 * fast.fill).max(6.0);
+    if share > 0.0 {
+        let width = (130.0 * share).max(6.0);
         g.fill(g.at(206.0, 44.0, width, 6.0), None, g.accent(1.0))?;
     }
     if fast.sunset {
@@ -1250,7 +1255,11 @@ fn fast_strip(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting) -> Result<(
         return Ok(());
     };
     let chip = g.slot(layout::fast_tick(dpi));
-    g.fill(chip, None, g.ink(if ticked { SELECTED } else { RAISED }))?;
+    g.fill(
+        chip,
+        None,
+        g.ink(RAISED + (SELECTED - RAISED) * pop.clamp(0.0, 1.0)),
+    )?;
     let (label, weight, alpha) = if ticked {
         ("Fasted today", SEMI, 1.0)
     } else {
@@ -1260,17 +1269,20 @@ fn fast_strip(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting) -> Result<(
         (chip.left + chip.right) / 2.0,
         (chip.top + chip.bottom) / 2.0,
     );
-    // The mark sits left of the centred label: a hollow ring, or the check once ticked.
-    let mark = mid - (if ticked { 33.0 } else { 38.0 }) * g.scale;
+    // The mark sits left of the centred label: a hollow ring that gives way to the check as the tick pops in.
+    let (settled, grown) = (pop.clamp(0.0, 1.0), pop.max(0.0));
+    let mark = mid - (38.0 - 5.0 * settled) * g.scale;
     // SAFETY: brushes and shapes live for this draw on the frame's own device context.
     unsafe {
-        let brush = g.context.CreateSolidColorBrush(&g.ink(alpha), None)?;
-        if ticked {
+        if settled > 0.0 {
+            let brush = g
+                .context
+                .CreateSolidColorBrush(&g.ink(alpha * settled), None)?;
             let factory = g.context.GetFactory()?;
             let style = glyphs::stroke_style(&factory)?;
             let point = |x: f32, y: f32| Vector2 {
-                X: mark + x * g.scale,
-                Y: centre + y * g.scale,
+                X: mark + x * grown * g.scale,
+                Y: centre + y * grown * g.scale,
             };
             for (from, to) in [((-4.0, 0.5), (-1.0, 3.5)), ((-1.0, 3.5), (4.5, -3.0))] {
                 g.context.DrawLine(
@@ -1281,7 +1293,11 @@ fn fast_strip(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting) -> Result<(
                     Some(&style),
                 );
             }
-        } else {
+        }
+        if settled < 1.0 {
+            let brush = g
+                .context
+                .CreateSolidColorBrush(&g.ink(alpha * (1.0 - settled)), None)?;
             g.context.DrawEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 { X: mark, Y: centre },

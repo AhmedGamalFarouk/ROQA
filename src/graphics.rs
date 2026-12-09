@@ -225,6 +225,8 @@ pub struct Fx {
     pub dir: f32,
     pub notice: f32,
     pub days: f32,
+    /// The Ramadan strip's fill share and tick pop (`prayer_tab::FastFx`).
+    pub fast: (f32, f32),
 }
 impl Fx {
     #[cfg(test)]
@@ -233,6 +235,7 @@ impl Fx {
         dir: 1.0,
         notice: 1.0,
         days: 0.0,
+        fast: (0.0, 0.0),
     };
 }
 
