@@ -7,7 +7,7 @@ use crate::{
     layout::{DockStyle, SurfaceKind},
     pomo,
     prayer::Method,
-    prayer_tab::LEADS,
+    prayer_tab::{IMSAKS, LEADS, SUHOORS},
     shelf,
     tabs::{Flags, Tab},
     theme::Theme,
@@ -85,6 +85,13 @@ pub struct Settings {
     pub prayer_method: Method,
     pub prayer_lead: u32,
     pub prayer_sound: String,
+    /// Ramadan mode (0 only in Ramadan, 1 always, 2 never), the Imsak lead and Suhoor reminder in minutes (one of
+    /// `IMSAKS` and `SUHOORS`), Iftar's sound (empty is the prayer sound, else as `prayer_sound`) and the fasting tick.
+    pub ramadan: u8,
+    pub imsak: u32,
+    pub suhoor: u32,
+    pub iftar_sound: String,
+    pub fast_tick: bool,
     /// Limits tab: may ROQA run `codex app-server` on Refresh and `agy` for Antigravity (both off until the
     /// user says so), and which Antigravity group shows (0 Gemini, 1 Claude and GPT).
     pub limits_codex: bool,
@@ -187,6 +194,11 @@ impl Default for Settings {
             prayer_method: Method::Egyptian,
             prayer_lead: 0,
             prayer_sound: String::new(),
+            ramadan: 0,
+            imsak: 10,
+            suhoor: 30,
+            iftar_sound: String::new(),
+            fast_tick: true,
             limits_codex: false,
             limits_agy: false,
             limits_group: 0,
@@ -263,6 +275,13 @@ impl Settings {
         if !LEADS.contains(&self.prayer_lead) {
             self.prayer_lead = 0;
         }
+        self.ramadan = self.ramadan.min(2);
+        if !IMSAKS.contains(&self.imsak) {
+            self.imsak = 10;
+        }
+        if !SUHOORS.contains(&self.suhoor) {
+            self.suhoor = 30;
+        }
         self.limits_group = self.limits_group.min(1);
         self.reveal_delay = self.reveal_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
         self.hide_delay = self.hide_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
@@ -280,6 +299,12 @@ impl Settings {
             || self.prayer_sound.contains(char::is_control)
         {
             self.prayer_sound.clear();
+        }
+        self.iftar_sound = self.iftar_sound.trim().trim_matches('"').trim().to_owned();
+        if self.iftar_sound.chars().count() > MAX_PATH
+            || self.iftar_sound.contains(char::is_control)
+        {
+            self.iftar_sound.clear();
         }
         self.diagnostics = self
             .diagnostics
@@ -427,6 +452,14 @@ impl Settings {
             "plead" => value.parse().map(|v| self.prayer_lead = v).is_ok(),
             "psound" if !value.is_empty() => {
                 self.prayer_sound = value.to_owned();
+                true
+            }
+            "ramadan" => value.parse().map(|v| self.ramadan = v).is_ok(),
+            "imsak" => value.parse().map(|v| self.imsak = v).is_ok(),
+            "suhoor" => value.parse().map(|v| self.suhoor = v).is_ok(),
+            "fasttick" => flag(value).map(|v| self.fast_tick = v).is_some(),
+            "isound" if !value.is_empty() => {
+                self.iftar_sound = value.to_owned();
                 true
             }
             "units" => Units::from_key(value).map(|v| self.units = v).is_some(),
@@ -595,6 +628,13 @@ plead={}
             self.prayer_lead
         ));
         out.push_str(&format!(
+            "ramadan={}\nimsak={}\nsuhoor={}\nfasttick={}\n",
+            self.ramadan,
+            self.imsak,
+            self.suhoor,
+            u8::from(self.fast_tick)
+        ));
+        out.push_str(&format!(
             "limcodex={}
 limagy={}
 limgroup={}
@@ -661,6 +701,9 @@ pcfg={},{},{},{}
 ",
                 self.prayer_sound
             ));
+        }
+        if !self.iftar_sound.is_empty() && one_line(&&self.iftar_sound) {
+            out.push_str(&format!("isound={}\n", self.iftar_sound));
         }
         if !self.city.is_empty() && one_line(&&self.city) {
             out.push_str(&format!("city={}\n", self.city));
@@ -1336,6 +1379,11 @@ mod tests {
             prayer_method: Method::Mwl,
             prayer_lead: 10,
             prayer_sound: "D:\\a\\x.mp3".into(),
+            ramadan: 2,
+            imsak: 15,
+            suhoor: 45,
+            iftar_sound: r"D:\a\iftar.mp3".into(),
+            fast_tick: false,
             limits_codex: true,
             limits_agy: true,
             limits_group: 1,

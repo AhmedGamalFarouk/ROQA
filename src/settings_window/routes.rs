@@ -3,6 +3,28 @@
 
 use super::*;
 
+/// The Prayer page's Ramadan card: mode, Imsak lead, Suhoor reminder, Iftar sound, fasting tick.
+pub(super) const RAMADAN: usize = 260;
+pub(super) const IMSAK: usize = 261;
+pub(super) const SUHOOR: usize = 262;
+pub(super) const ISOUND: usize = 263;
+pub(super) const FASTTICK: usize = 264;
+/// Their lists, one label per `Settings::ramadan` value, `prayer_tab::IMSAKS` and `SUHOORS` entry.
+pub(super) const RAMADAN_ROWS: [&str; 3] = ["Only in Ramadan", "Always", "Never"];
+pub(super) const IMSAK_ROWS: [&str; 4] = [
+    "5 minutes before Fajr",
+    "10 minutes before Fajr",
+    "15 minutes before Fajr",
+    "20 minutes before Fajr",
+];
+pub(super) const SUHOOR_ROWS: [&str; 5] = [
+    "Off",
+    "15 minutes before",
+    "30 minutes before",
+    "45 minutes before",
+    "60 minutes before",
+];
+
 /// How a row's control looks: the title is the checkbox text, or the label before the control.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -565,6 +587,26 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
+                label: "Ramadan",
+                rows: &[
+                    r(
+                        RAMADAN,
+                        Kind::Combo(170),
+                        "Ramadan mode",
+                        "Adds Imsak and Iftar.",
+                    ),
+                    r(IMSAK, Kind::Combo(190), "Imsak", "Before Fajr."),
+                    r(SUHOOR, Kind::Combo(170), "Suhoor reminder", "Before Imsak."),
+                    r(ISOUND, Kind::Combo(230), "Iftar sound", "Plays at Iftar."),
+                    r(
+                        FASTTICK,
+                        C,
+                        "Fasting tick",
+                        "Mark each day on the Prayer tab.",
+                    ),
+                ],
+            },
+            Card {
                 label: "Dock",
                 rows: &[r(PMOON, C, "Moon on the dock", "")],
             },
@@ -879,7 +921,8 @@ mod tests {
             (
                 "Prayer",
                 cat(&[
-                    vec![PRAYER, PMETHOD, PLEAD, PPAUSE, PMOON],
+                    vec![PRAYER, PMETHOD, PLEAD, PPAUSE],
+                    vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK, PMOON],
                     range(PSHIFT, 5),
                     vec![PSOUND, PBROWSE, PTEST],
                 ]),
@@ -932,8 +975,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 139 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 139);
+        // The map covers all 144 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 144);
     }
 
     #[test]

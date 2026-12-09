@@ -149,6 +149,8 @@ pub enum WidgetAction {
     TimerExtend,
     TimerResume,
     TimerCancel,
+    /// The Prayer card's "Mark as fasted" row (Ramadan mode).
+    FastTick,
 }
 
 /// What a quick settings row does when pressed.

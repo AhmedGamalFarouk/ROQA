@@ -199,7 +199,7 @@ struct Pages {
     days_fx: Tween,
     /// The Prayer page's text, rebuilt by `refresh_prayer` only while that page shows, and what it was built for.
     prayer: prayer_tab::View,
-    prayer_key: Option<(String, u32, crate::prayer::Method, [i8; 6])>,
+    prayer_key: Option<prayer_tab::PageKey>,
     /// The Limits page, rebuilt by `refresh_limits` only while that page shows, and what it was built for.
     limits: limits::View,
     limits_key: Option<(u32, bool, String)>,
@@ -1610,15 +1610,11 @@ struct Desktop {
 /// The reminder schedule for the day, the last pass it was checked at, and the MCI sound while one plays.
 #[derive(Default)]
 struct PrayerRun {
-    /// The facts `events` were computed for: date, UTC offset, place, method and heads-up minutes.
-    key: Option<(
-        prayer_tab::Local,
-        i32,
-        i32,
-        crate::prayer::Method,
-        u32,
-        [i8; 6],
-    )>,
+    /// The facts `events` were computed for: date, UTC offset, place, method, heads-up minutes, fine-tune and
+    /// Ramadan mode's (Imsak, Suhoor) minutes.
+    key: Option<prayer_tab::EventsKey>,
+    /// Today's Hijri (day, month, year), read once per date (`Desktop::ramadan`).
+    hijri: Option<(crate::prayer::Ymd, Option<prayer_tab::Hijri>)>,
     events: Vec<prayer_tab::Event>,
     last: Option<((i32, u32, u32), i32)>,
     player: prayer_os::Player,

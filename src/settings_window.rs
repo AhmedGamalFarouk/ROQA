@@ -18,7 +18,7 @@ use crate::{
     pomo,
     prayer::Method,
     prayer_os,
-    prayer_tab::{self, LEADS, SILENT},
+    prayer_tab::{self, IMSAKS, LEADS, SILENT, SUHOORS},
     settings::{MAX_OFF, MAX_PATH, MAX_SHIFT, NOTCH_SIZES, Settings, parse_timer},
     theme::Theme,
     topology::Monitor,
@@ -551,6 +551,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         UPDCHK => &mut s.update_check,
         DETECT => &mut s.detect,
         PRAYER => &mut s.prayer_remind,
+        FASTTICK => &mut s.fast_tick,
         LIMCODEX => &mut s.limits_codex,
         LIMAGY => &mut s.limits_agy,
         AUTOSTART => &mut s.autostart,
@@ -628,6 +629,9 @@ fn fill_combo(h: HWND, id: usize) {
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
+        RAMADAN => &RAMADAN_ROWS,
+        IMSAK => &IMSAK_ROWS,
+        SUHOOR => &SUHOOR_ROWS,
         LIMGROUP => &["Gemini models", "Claude and GPT models"],
         WIDGET_LIMIT => &["1", "2", "3", "4", "5", "6"],
         NETU => &["Bytes per second", "Bits per second"],
@@ -727,6 +731,7 @@ impl SettingsWindow {
         this.set_monitors(monitors);
         this.build()?;
         this.fill_sounds(&current.prayer_sound);
+        this.fill_isound(&current.iftar_sound);
         this.show(current);
         this.refresh_page_order()?;
         this.refresh_extra_visibility();
@@ -1469,6 +1474,10 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => row_of(&Units::ALL, &settings.units),
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
+                        RAMADAN => usize::from(settings.ramadan),
+                        IMSAK => row_of(&IMSAKS, &settings.imsak),
+                        SUHOOR => row_of(&SUHOORS, &settings.suhoor),
+                        ISOUND => self.isound_row(&settings.iftar_sound),
                         LIMGROUP => usize::from(settings.limits_group),
                         WIDGET_LIMIT => settings.widget_limit - 1,
                         NETU => usize::from(settings.widgets.net_bits),
@@ -1549,6 +1558,7 @@ Other hooks stay. A copy of the file is kept.",
         self.current.prayer_sound = setting.to_owned();
         self.fill_sounds(setting);
         select(self.h(PSOUND), Some(self.sound_row(setting)));
+        self.refresh_isound();
     }
 
     /// Quick settings flipped the theme while this window is open: the box and the colours follow, and the
@@ -1601,6 +1611,10 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => pick(&Units::ALL, &mut next.units, row),
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
+                        RAMADAN => next.ramadan = row.map_or(next.ramadan, |r| r.min(2) as u8),
+                        IMSAK => pick(&IMSAKS, &mut next.imsak, row),
+                        SUHOOR => pick(&SUHOORS, &mut next.suhoor, row),
+                        ISOUND => self.pick_isound(&mut next.iftar_sound, row),
                         NSIZE => pick(&NOTCH_SIZES, &mut next.notch_size, row),
                         NOPEN => next.open_click = row.map_or(next.open_click, |r| r == 1),
                         NWAIT => next.open_wait = row.map_or(next.open_wait, |r| r as u8),
@@ -2355,6 +2369,7 @@ fn footer_status(kept_a_kind: bool, monitor_kept: bool, changed: bool) -> Option
 
 mod dependents;
 mod displays;
+mod ramadan;
 mod sohrus;
 use sohrus::*;
 pub use sohrus::{BackupView, ExtraAction};

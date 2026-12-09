@@ -47,6 +47,10 @@ pub struct Store {
     pub report: Option<Report>,
     /// Water progress: the local day (`prayer_tab::day_number`) and the glasses drunk on it.
     pub water: (i64, u8),
+    /// The fasted days of one Hijri year (Ramadan mode's tick): a day and a flag, never any text.
+    pub fasts: crate::prayer_tab::Ticks,
+    /// The Hijri year whose first-day Ramadan nudge was shown (0: none yet).
+    pub nudged: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -291,6 +295,17 @@ fn parse(text: &str) -> Option<Store> {
                     store.water = (day, n);
                 }
             }
+            Some(("fast", value)) => {
+                if let Some((year, mask)) = value.split_once(':')
+                    && let (Ok(year), Ok(mask)) = (year.parse::<u32>(), mask.parse::<u32>())
+                {
+                    store.fasts = crate::prayer_tab::Ticks {
+                        year,
+                        mask: mask & ((1 << 30) - 1),
+                    };
+                }
+            }
+            Some(("fastnudge", value)) => store.nudged = value.parse().unwrap_or(0),
             Some(("wxplace", value)) => store.place = Place::from_line(value),
             Some(("wxdata", value)) => store.report = Report::from_line(value),
             Some((key, value)) if store.settings.set(key, value) => {}
@@ -345,6 +360,12 @@ impl Store {
         out.push_str(&format!("lasttab={}\n", self.last_tab.key()));
         if self.water.1 > 0 {
             out.push_str(&format!("wdrank={},{}\n", self.water.0, self.water.1));
+        }
+        if self.fasts.mask != 0 {
+            out.push_str(&format!("fast={}:{}\n", self.fasts.year, self.fasts.mask));
+        }
+        if self.nudged != 0 {
+            out.push_str(&format!("fastnudge={}\n", self.nudged));
         }
         // A report goes with its place only: a stray one would be shown under the wrong name.
         if let Some(place) = &self.place {
@@ -524,6 +545,11 @@ mod tests {
                 water: true,
                 water_cfg: [6, 300, 8, 20, 45],
                 pomo_cfg: [50, 10, 30, 3],
+                ramadan: 1,
+                imsak: 15,
+                suhoor: 45,
+                iftar_sound: r"D:\a\iftar.mp3".into(),
+                fast_tick: false,
                 ..Settings::default()
             },
             last_tab: Tab::Shelf,
@@ -549,6 +575,11 @@ mod tests {
                 night: false,
             }),
             water: (20_400, 3),
+            fasts: crate::prayer_tab::Ticks {
+                year: 1448,
+                mask: 0b1010_0001,
+            },
+            nudged: 1448,
         }
     }
 
@@ -643,6 +674,8 @@ mod tests {
                 place: None,
                 report: None,
                 water: (0, 0), // junk progress lines are skipped
+                fasts: crate::prayer_tab::Ticks::default(),
+                nudged: 0,
             })
         );
         assert_eq!(

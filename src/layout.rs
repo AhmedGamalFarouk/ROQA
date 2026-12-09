@@ -469,6 +469,19 @@ pub fn prayer_chip(index: usize, dpi: u32) -> Bounds {
     scaled_bounds((PAD + (WIDTH + 6.0) * index as f32, 92.0, WIDTH, 28.0), dpi)
 }
 
+/// The Prayer page's fasting tick chip in Ramadan mode (x, y, width, height in DIPs from the body's corner), under
+/// the strip's track.
+pub const FAST_TICK: (f32, f32, f32, f32) = (206.0, 58.0, 130.0, 22.0);
+pub fn fast_tick(dpi: u32) -> Bounds {
+    scaled_bounds(FAST_TICK, dpi)
+}
+/// Whether a window point is on the fasting tick chip (2 DIPs of slack); false closed.
+pub fn fast_tick_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
+    let (x, y, w, h) = FAST_TICK;
+    let target = scaled_bounds((x - 2.0, y - 2.0, w + 4.0, h + 4.0), dpi);
+    on_slot(target, window, dpi, progress, media, at.0, at.1)
+}
+
 /// The glass themes' content backing runs this far inside the open body's edge (DIPs), so the unoccupied outer
 /// border is all that stays translucent.
 pub const BACKING_INSET: f32 = 2.0;

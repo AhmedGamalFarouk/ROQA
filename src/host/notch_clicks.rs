@@ -594,6 +594,19 @@ impl Desktop {
             self.press_widget(dock_menu::WidgetAction::WaterAdd);
             return true;
         }
+        // Prayer in Ramadan mode: the fasting tick chip (hidden before Imsak) flips today's tick.
+        if page == Tab::Prayer
+            && self
+                .pages
+                .prayer
+                .fast
+                .as_ref()
+                .is_some_and(|f| f.tick.is_some())
+            && layout::fast_tick_at(width, dpi, progress, live, (x, y))
+        {
+            self.toggle_fast();
+            return true;
+        }
         // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
         // "Set city" button opens Settings.
         let view = self.pages.timer_view(&self.timers, now);

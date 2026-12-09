@@ -239,14 +239,42 @@ pub(super) fn prayer_card(prayer: &prayer_tab::View) -> Vec<(Item, String)> {
     rows.push((Item::Head, format!("{head}\t{}", prayer.hijri)));
     rows.push((Item::Sun((prayer.sun * 1000.0) as u16), String::new()));
     let current = prayer.rows.iter().position(|row| row.current).unwrap_or(4);
+    let mut states = slot_states(current, prayer.sun);
+    // Ramadan mode: Imsak is the first slot, and while it is the target Fajr is no longer the next row.
+    if let Some(fast) = &prayer.fast {
+        let imsak = match (fast.to_imsak, fast.began) {
+            (true, _) => 1,
+            (_, true) => 0,
+            _ => 2,
+        };
+        if fast.to_imsak && states[0] == 1 {
+            states[0] = 2;
+        }
+        rows.push((Item::Slot(imsak), format!("Imsak\t{}", fast.imsak)));
+    }
     rows.extend(
         prayer
             .rows
             .iter()
             .take(5)
-            .zip(slot_states(current, prayer.sun))
+            .zip(states)
             .map(|(row, state)| (Item::Slot(state), format!("{}\t{}", row.name, row.time))),
     );
+    if let Some(tally) = prayer.fast.as_ref().and_then(|fast| fast.tally) {
+        rows.push((Item::Note, format!("{tally} of 30 days fasted")));
+        // The chip is hidden before Imsak on the notch (`Fasting::tick`); the card hides its row the same way.
+        if let Some(ticked) = prayer.fast.as_ref().and_then(|fast| fast.tick) {
+            rows.push((
+                Item::Widget(WidgetAction::FastTick),
+                if ticked {
+                    "Fasted today"
+                } else {
+                    "Mark as fasted"
+                }
+                .into(),
+            ));
+        }
+    }
     rows
 }
 
@@ -450,6 +478,26 @@ mod tests {
         );
         let now = View { secs: 30, ..times };
         assert_eq!(prayer_card(&now)[0].1, "Asr is now.\t");
+    }
+
+    #[test]
+    fn the_card_offers_the_fasting_tick_only_when_the_notch_chip_shows() {
+        let card = |tick| {
+            prayer_card(&prayer_tab::View {
+                fast: Some(prayer_tab::Fasting {
+                    tick,
+                    tally: Some(3),
+                    ..Default::default()
+                }),
+                ..prayer_tab::View::default()
+            })
+        };
+        let has = |rows: &[(Item, String)]| {
+            rows.iter()
+                .any(|(item, _)| matches!(item, Item::Widget(WidgetAction::FastTick)))
+        };
+        assert!(!has(&card(None)), "before Imsak there is no chip");
+        assert!(has(&card(Some(false))) && has(&card(Some(true))));
     }
 
     #[test]

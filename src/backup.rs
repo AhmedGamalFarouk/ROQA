@@ -85,6 +85,11 @@ const KEYS: &[&str] = &[
     "hkocr",
     "noticegrace",
     "textcontrast",
+    "ramadan",
+    "imsak",
+    "suhoor",
+    "fasttick",
+    "isound",
 ];
 
 pub type Values = BTreeMap<String, String>;
@@ -100,6 +105,7 @@ pub fn values(settings: &Settings) -> Values {
     // Empty values are real preferences, not omitted keys.
     result.insert("city".into(), settings.city.clone());
     result.insert("psound".into(), settings.prayer_sound.clone());
+    result.insert("isound".into(), settings.iftar_sound.clone());
     result.insert(
         "diskdrive".into(),
         settings
@@ -117,6 +123,10 @@ fn set(settings: &mut Settings, key: &str, value: &str) -> bool {
         }
         ("psound", "") => {
             settings.prayer_sound.clear();
+            true
+        }
+        ("isound", "") => {
+            settings.iftar_sound.clear();
             true
         }
         ("diskdrive", "") => {
@@ -285,7 +295,7 @@ impl Document {
         let mut settings = current.clone();
         let mut notes = Vec::new();
         for (key, value) in &self.settings {
-            if key == "psound" && !facts.sound_ok {
+            if matches!(key.as_str(), "psound" | "isound") && !facts.sound_ok {
                 notes.push("Sound missing. Current sound stays.".into());
             } else {
                 set(&mut settings, key, value);
@@ -375,9 +385,11 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
     }
     let raw = values(&probe);
     let canonical = values(&probe.clamped());
-    if doc.settings.get("psound").is_some_and(|s| {
-        !matches!(s.as_str(), "" | crate::prayer_tab::SILENT)
-            && (!local_path(s) || !crate::prayer_tab::is_audio(Path::new(s)))
+    if ["psound", "isound"].iter().any(|key| {
+        doc.settings.get(*key).is_some_and(|s| {
+            !matches!(s.as_str(), "" | crate::prayer_tab::SILENT)
+                && (!local_path(s) || !crate::prayer_tab::is_audio(Path::new(s)))
+        })
     }) {
         return Err(Error::Invalid);
     }
@@ -402,12 +414,14 @@ pub struct Facts {
 impl Facts {
     /// Worker only. No recursive scans, shell resolution or network probes.
     pub fn check(doc: &Document) -> Self {
-        let sound_ok = doc.settings.get("psound").is_none_or(|p| {
-            matches!(p.as_str(), "" | crate::prayer_tab::SILENT)
-                || (local_path(p)
-                    && crate::prayer_tab::is_audio(Path::new(p))
-                    && !crate::shelf_os::is_network(p)
-                    && Path::new(p).is_file())
+        let sound_ok = ["psound", "isound"].iter().all(|key| {
+            doc.settings.get(*key).is_none_or(|p| {
+                matches!(p.as_str(), "" | crate::prayer_tab::SILENT)
+                    || (local_path(p)
+                        && crate::prayer_tab::is_audio(Path::new(p))
+                        && !crate::shelf_os::is_network(p)
+                        && Path::new(p).is_file())
+            })
         });
         let mut missing = Vec::new();
         if let Some(pins) = &doc.pins {
@@ -645,12 +659,21 @@ fn display(key: &str, value: &str) -> String {
         "notchsize" if value == "0" => return "Auto".into(),
         "lowat" if value == "0" => return "Windows decides".into(),
         "plead" if value == "0" => return "None".into(),
-        "psound" if value == crate::prayer_tab::SILENT => return "Silent".into(),
+        "psound" | "isound" if value == crate::prayer_tab::SILENT => return "Silent".into(),
+        "isound" if value.is_empty() => return "Prayer sound".into(),
+        "ramadan" => {
+            return ["Only in Ramadan", "Always", "Never"]
+                .get(value.parse::<usize>().unwrap_or(usize::MAX))
+                .copied()
+                .unwrap_or(value)
+                .into();
+        }
+        "imsak" | "suhoor" if value != "0" => return format!("{value} min"),
         "notchopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
     }
-    if key == "psound" && !matches!(value, "" | crate::prayer_tab::SILENT) {
+    if matches!(key, "psound" | "isound") && !matches!(value, "" | crate::prayer_tab::SILENT) {
         return isolate(value);
     }
     if key == "pageorder" {
@@ -767,6 +790,14 @@ pub fn setting_name(key: &str) -> String {
         "Tray shortcut",
         "Mic shortcut",
     ];
+    match key {
+        "ramadan" => return "Ramadan mode".into(),
+        "imsak" => return "Imsak lead".into(),
+        "suhoor" => return "Suhoor reminder".into(),
+        "fasttick" => return "Fasting tick".into(),
+        "isound" => return "Iftar sound".into(),
+        _ => {}
+    }
     KEYS.iter()
         .position(|k| *k == key)
         .and_then(|i| names.get(i))
@@ -956,6 +987,55 @@ mod tests {
         assert_eq!(doc.settings["city"], "");
         assert_eq!(doc.settings["psound"], "");
         assert_eq!(doc.settings.len(), KEYS.len());
+    }
+    #[test]
+    fn ramadan_settings_round_trip_through_export_and_restore() {
+        let set = Settings {
+            ramadan: 1,
+            imsak: 15,
+            suhoor: 0,
+            fast_tick: false,
+            iftar_sound: crate::prayer_tab::SILENT.into(),
+            ..Default::default()
+        };
+        let text = Document::export(&set, &Pins::default())
+            .serialize()
+            .unwrap();
+        for line in [
+            "ramadan=1",
+            "imsak=15",
+            "suhoor=0",
+            "fasttick=0",
+            "isound=-",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+        let doc = parse(text.as_bytes()).unwrap();
+        let facts = Facts {
+            sound_ok: true,
+            missing: vec![],
+        };
+        let (back, _) = doc.candidate(&Settings::default(), 0, &facts);
+        assert_eq!(
+            (back.ramadan, back.imsak, back.suhoor, back.fast_tick),
+            (1, 15, 0, false)
+        );
+        assert_eq!(back.iftar_sound, crate::prayer_tab::SILENT);
+        // An empty Iftar sound (the prayer sound) restores as empty over a set one.
+        let had = Settings {
+            iftar_sound: "-".into(),
+            ..Default::default()
+        };
+        let doc = parse(
+            Document::export(&Settings::default(), &Pins::default())
+                .serialize()
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(doc.candidate(&had, 0, &facts).0.iftar_sound, "");
+        // An unsafe Iftar sound path is refused like the prayer sound.
+        assert!(parse(b"roqa-backup=1\n[settings]\nisound=C:\\sound.cmd\nend\n").is_err());
     }
     #[test]
     fn the_calendar_week_numbers_switch_travels() {

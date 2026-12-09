@@ -2,7 +2,7 @@
 //! the next, the page's ready-made text, the countdown wording, the Hijri text and which audio file plays.
 //! No clock, window or file is touched here; `prayer_os.rs` supplies the facts.
 
-use crate::prayer::{self, Params, Prayer, Ymd};
+use crate::prayer::{self, Method, Params, Prayer, Ymd};
 use std::path::{Path, PathBuf};
 
 /// The sound setting that means "no sound"; empty means "the default" (the first `takbeer*` file, if any).
@@ -11,6 +11,12 @@ pub const SILENT: &str = "-";
 const GRACE: i32 = 120;
 /// Minutes before the prayer for the optional heads-up; 0 is off.
 pub const LEADS: [u32; 4] = [0, 5, 10, 15];
+/// Minutes before Fajr that Imsak falls, and the Suhoor reminder's minutes before Imsak (0 is off): the Settings lists.
+pub const IMSAKS: [u32; 4] = [5, 10, 15, 20];
+pub const SUHOORS: [u32; 5] = [0, 15, 30, 45, 60];
+/// The Ramadan mode setting: only while the Hijri month is Ramadan, always, never.
+pub const RAMADAN_ALWAYS: u8 = 1;
+pub const RAMADAN_NEVER: u8 = 2;
 /// The five prayers the page lists (sunrise is only a countdown target).
 const FIVE: [Prayer; 5] = [
     Prayer::Fajr,
@@ -19,6 +25,73 @@ const FIVE: [Prayer; 5] = [
     Prayer::Maghrib,
     Prayer::Isha,
 ];
+
+/// Whether Ramadan mode is on: `mode` is the setting (0 only in Ramadan, 1 always, 2 never), `month` today's Hijri month.
+pub fn ramadan_on(mode: u8, month: Option<u32>) -> bool {
+    match mode {
+        RAMADAN_ALWAYS => true,
+        RAMADAN_NEVER => false,
+        _ => month == Some(9),
+    }
+}
+
+/// The fasted days of one Hijri year: bit `day - 1` for day 1 to 30. A new year starts empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ticks {
+    pub year: u32,
+    pub mask: u32,
+}
+
+impl Ticks {
+    pub fn has(self, year: u32, day: u32) -> bool {
+        self.year == year && (1..=30).contains(&day) && (self.mask >> (day - 1)) & 1 == 1
+    }
+    pub fn count(self, year: u32) -> u32 {
+        if self.year == year {
+            self.mask.count_ones()
+        } else {
+            0
+        }
+    }
+    /// The ticks with `day` of `year` flipped (the last year's are dropped).
+    pub fn toggled(self, year: u32, day: u32) -> Ticks {
+        let mask = if self.year == year { self.mask } else { 0 };
+        Ticks {
+            year,
+            mask: (mask ^ (1 << (day.clamp(1, 30) - 1))) & ((1 << 30) - 1),
+        }
+    }
+}
+
+/// Ramadan mode while it is on: the Imsak lead and the Suhoor reminder in minutes, the fasting tick switch, the
+/// ticks, and today's Hijri (day, year) when it falls in Ramadan (the only days a tick can be made).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ramadan {
+    pub imsak: u32,
+    pub suhoor: u32,
+    pub tick: bool,
+    pub ticks: Ticks,
+    pub date: Option<(u32, u32)>,
+}
+
+/// What a reminder is in Ramadan mode: the Suhoor heads-up, Imsak (Fajr minus the lead) or Iftar (Maghrib).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Meal {
+    #[default]
+    None,
+    Suhoor,
+    Imsak,
+    Iftar,
+}
+
+/// A Hijri date as (day, month number, year).
+pub type Hijri = (u32, u32, u32);
+
+/// What the Prayer page was built for (clock text, weather revision, method, fine-tune, Ramadan mode) and what
+/// the day's reminders were computed for (date, place, method, heads-up minutes, fine-tune, Imsak and Suhoor
+/// minutes): a pass is skipped while its key is unchanged.
+pub type PageKey = (String, u32, Method, [i8; 6], Option<Ramadan>);
+pub type EventsKey = (Local, i32, i32, Method, u32, [i8; 6], Option<(u32, u32)>);
 
 /// Local date, seconds since local midnight and the UTC offset now (DST included), in minutes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,23 +117,40 @@ pub struct Event {
     pub prayer: Prayer,
     /// Minutes before the prayer; 0 is the prayer time itself.
     pub lead: u32,
+    pub meal: Meal,
 }
 
 /// Today's reminders in time order from `prayer::timeline` (yesterday, today and tomorrow, so a shifted prayer
 /// that crossed midnight is on the day it really falls): each of the five prayers, and with `lead` minutes
-/// set, a heads-up before it. Kept: those from `-GRACE` (a reminder just before midnight that a late wake may
-/// still announce) up to the end of today.
-pub fn events(timeline: &[(i32, Prayer)], lead: u32) -> Vec<Event> {
-    let mut all = Vec::with_capacity(20);
+/// set, a heads-up before it. In Ramadan mode Maghrib is Iftar and Fajr gains Imsak and, when set, the Suhoor
+/// reminder before it (a Fajr heads-up that would fall on Imsak is left to it). Kept: those from `-GRACE` (a
+/// reminder just before midnight that a late wake may still announce) up to the end of today.
+pub fn events(timeline: &[(i32, Prayer)], lead: u32, ramadan: Option<Ramadan>) -> Vec<Event> {
+    let mut all = Vec::with_capacity(24);
     for &(time, prayer) in timeline.iter().filter(|e| FIVE.contains(&e.1)) {
-        let mut keep = |at: i32, lead: u32| {
+        let mut keep = |at: i32, lead: u32, meal: Meal| {
             if (-GRACE..86_400).contains(&at) {
-                all.push(Event { at, prayer, lead });
+                all.push(Event {
+                    at,
+                    prayer,
+                    lead,
+                    meal,
+                });
             }
         };
-        keep(time, 0);
-        if lead > 0 {
-            keep(time - lead as i32 * 60, lead);
+        let iftar = ramadan.is_some() && prayer == Prayer::Maghrib;
+        let meal = if iftar { Meal::Iftar } else { Meal::None };
+        keep(time, 0, meal);
+        let imsak = ramadan.filter(|_| prayer == Prayer::Fajr);
+        if lead > 0 && imsak.is_none_or(|r| r.imsak != lead) {
+            keep(time - lead as i32 * 60, lead, meal);
+        }
+        if let Some(r) = imsak {
+            let at = time - r.imsak as i32 * 60;
+            keep(at, 0, Meal::Imsak);
+            if r.suhoor > 0 {
+                keep(at - r.suhoor as i32 * 60, r.suhoor, Meal::Suhoor);
+            }
         }
     }
     crate::sort::by(&mut all, |a, b| a.at.cmp(&b.at));
@@ -98,23 +188,49 @@ pub fn step(
     (fire, wait as u32)
 }
 
-/// Whether a due reminder pauses the media: the switch is on, it is the prayer itself (not the heads-up) and
-/// something is playing.
+/// Whether a due reminder pauses the media: the switch is on, it is the prayer itself (not the heads-up, Suhoor
+/// or Imsak) and something is playing.
 pub fn pauses_media(on: bool, e: Event, playing: bool) -> bool {
-    on && e.lead == 0 && playing
+    on && e.lead == 0 && playing && e.meal != Meal::Imsak
 }
 
-/// The notice text: "Time for Asr." at the time, "Asr in 10 min." for a heads-up.
-pub fn notice(e: Event) -> String {
-    if e.lead == 0 {
-        format!("Time for {}.", e.prayer.name())
+/// The Hijri year to nudge about: today is day 1 of Ramadan (`date` as (day, year)) and that year was not told yet.
+/// The calendar can differ by a day from the local sighting, so the line is soft.
+pub fn first_day(date: Option<(u32, u32)>, told: u32) -> Option<u32> {
+    date.filter(|&(day, year)| day == 1 && year != told)
+        .map(|(_, year)| year)
+}
+
+pub const FIRST_DAY_LINE: &str = "Ramadan may begin today. Mubarak.";
+
+/// The sound setting a due reminder plays: Iftar's own (when one is chosen) at the Iftar moment only; the
+/// heads-up and every other prayer use the prayer sound.
+pub fn sound_for<'a>(e: Event, iftar: &'a str, prayer: &'a str) -> &'a str {
+    if e.meal == Meal::Iftar && e.lead == 0 && !iftar.is_empty() {
+        iftar
     } else {
-        format!("{} in {} min.", e.prayer.name(), e.lead)
+        prayer
+    }
+}
+
+/// The notice text: "Time for Asr." at the time, "Asr in 10 min." for a heads-up; Ramadan's own lines for
+/// Suhoor, Imsak and Iftar.
+pub fn notice(e: Event) -> String {
+    match (e.meal, e.lead) {
+        (Meal::Suhoor, lead) => format!("Suhoor in {lead} min."),
+        (Meal::Imsak, _) => "Imsak now. Fast begins.".into(),
+        (Meal::Iftar, 0) => "Iftar now. Enjoy your meal.".into(),
+        (Meal::Iftar, lead) => format!("Iftar in {lead} min."),
+        (_, 0) => format!("Time for {}.", e.prayer.name()),
+        (_, lead) => format!("{} in {lead} min.", e.prayer.name()),
     }
 }
 
 /// "in 2 h 10 min"; minutes round up, so never "in 0 min" early.
 pub fn countdown(secs_left: u32) -> String {
+    if secs_left == 0 {
+        return "now".into();
+    }
     let minutes = secs_left.div_ceil(60);
     let (h, m) = (minutes / 60, minutes % 60);
     let parts: Vec<String> = [(h, "h"), (m, "min")]
@@ -150,6 +266,29 @@ pub struct View {
     pub rows: Vec<Row>,
     /// Where the sun is on the page's arc, 0 (Fajr) to 1 (Isha), moving through the five stops.
     pub sun: f32,
+    /// The chip (an index into `rows`) the next target sits under: Fajr for Imsak, Maghrib for Iftar.
+    pub chip: Option<usize>,
+    /// Ramadan mode: the fasting strip in place of the sun arc.
+    pub fast: Option<Fasting>,
+}
+
+/// The fasting strip of the Prayer page and card (Ramadan mode).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fasting {
+    /// Today's Imsak and Iftar as times of day.
+    pub imsak: String,
+    pub iftar: String,
+    /// The share of the fast elapsed, 0 to 1.
+    pub fill: f32,
+    /// Imsak has begun today (the Suhoor caption goes, the tick chip may show).
+    pub began: bool,
+    /// The next target is Imsak (not Iftar).
+    pub to_imsak: bool,
+    /// The last minute before Iftar: the track is full and the sun sets at its end.
+    pub sunset: bool,
+    /// The tick chip: none while hidden, else whether today is ticked; and the days ticked this year.
+    pub tick: Option<bool>,
+    pub tally: Option<u32>,
 }
 
 /// Today's moon: its phase name, the lit share of the disc (0 to 1), whether the lit limb is on the right, the lit
@@ -297,6 +436,7 @@ pub fn view(
     local: Local,
     hijri: String,
     label: &dyn Fn(i32) -> String,
+    ramadan: Option<Ramadan>,
 ) -> View {
     let none = |message: &'static str| View {
         message: Some(message),
@@ -322,8 +462,51 @@ pub fn view(
     let Some(&(at, ahead)) = line.iter().find(|e| e.0 > local.secs) else {
         return none("No prayer times for this place today");
     };
+    // Ramadan mode: the hero counts down to the next Imsak or Iftar instead.
+    let (mut at, mut next_name, mut ahead) = (at, ahead.name(), ahead);
+    let mut fast = None;
+    if let Some(r) = ramadan {
+        let imsak = times[Prayer::Fajr as usize] - r.imsak as i32 * 60;
+        let iftar = times[Prayer::Maghrib as usize];
+        let target = line
+            .iter()
+            .filter_map(|&(t, p)| match p {
+                Prayer::Fajr => Some((t - r.imsak as i32 * 60, "Imsak", p)),
+                Prayer::Maghrib => Some((t, "Iftar", p)),
+                _ => None,
+            })
+            // Iftar stays the target at its own second (the sun-set moment) until it has passed.
+            .filter(|e| e.0 > local.secs || (e.0 == local.secs && e.1 == "Iftar"))
+            .min_by_key(|e| e.0);
+        if let Some((t, name, prayer)) = target {
+            (at, next_name, ahead) = (t, name, prayer);
+            let left = t - local.secs;
+            let to_imsak = name == "Imsak";
+            let began = local.secs >= imsak;
+            let sunset = !to_imsak && left < 60;
+            let fill = if to_imsak {
+                0.0
+            } else if sunset {
+                1.0
+            } else {
+                ((local.secs - imsak) as f32 / (t - imsak).max(1) as f32).clamp(0.0, 1.0)
+            };
+            let day = r.tick.then_some(r.date).flatten();
+            let ticked = day.is_some_and(|(day, year)| r.ticks.has(year, day));
+            fast = Some(Fasting {
+                imsak: label(imsak),
+                iftar: label(iftar),
+                fill,
+                began,
+                to_imsak,
+                sunset,
+                tick: day.filter(|_| began || ticked).map(|_| ticked),
+                tally: day.map(|(_, year)| r.ticks.count(year)),
+            });
+        }
+    }
     let left = (at - local.secs) as u32;
-    let (next_name, short) = (ahead.name(), countdown(left));
+    let short = countdown(left);
     View {
         message: None,
         action: crate::weather::Action::None,
@@ -333,6 +516,8 @@ pub fn view(
         at: label(at),
         hijri,
         sun: sun(FIVE.map(|p| times[p as usize]), local.secs),
+        chip: FIVE.iter().position(|&p| p == ahead),
+        fast,
         rows: FIVE
             .iter()
             .enumerate()
@@ -345,22 +530,23 @@ pub fn view(
     }
 }
 
+const MONTHS: [&str; 12] = [
+    "Muharram",
+    "Safar",
+    "Rabi I",
+    "Rabi II",
+    "Jumada I",
+    "Jumada II",
+    "Rajab",
+    "Sha'ban",
+    "Ramadan",
+    "Shawwal",
+    "Dhu al-Qi'dah",
+    "Dhu al-Hijjah",
+];
+
 /// "29 Jumada II 1448 AH" from the `d|M|yyyy` text of the Umm al-Qura calendar, in Latin or Arabic-Indic digits.
 pub fn hijri_text(raw: &str) -> Option<String> {
-    const MONTHS: [&str; 12] = [
-        "Muharram",
-        "Safar",
-        "Rabi I",
-        "Rabi II",
-        "Jumada I",
-        "Jumada II",
-        "Rajab",
-        "Sha'ban",
-        "Ramadan",
-        "Shawwal",
-        "Dhu al-Qi'dah",
-        "Dhu al-Hijjah",
-    ];
     let digits = |part: &str| -> Option<u32> {
         part.chars().try_fold(0u32, |n, c| {
             let d = match c {
@@ -378,6 +564,14 @@ pub fn hijri_text(raw: &str) -> Option<String> {
         return None;
     }
     Some(format!("{day} {} {year} AH", MONTHS[month as usize - 1]))
+}
+
+/// (day, month number, year) of a `hijri_text` line: "9 Ramadan 1448 AH" is (9, 9, 1448).
+pub fn hijri_fields(text: &str) -> Option<Hijri> {
+    let (day, rest) = text.trim_end_matches(" AH").split_once(' ')?;
+    let (month, year) = rest.rsplit_once(' ')?;
+    let month = MONTHS.iter().position(|&m| m == month)? as u32 + 1;
+    Some((day.parse().ok()?, month, year.parse().ok()?))
 }
 
 // ---- the sound ------------------------------------------------------------------------------------------
@@ -473,14 +667,14 @@ mod tests {
 
     #[test]
     fn events_are_ordered_and_a_lead_adds_a_heads_up_before_each() {
-        let plain = events(&line(&TIMES), 0);
+        let plain = events(&line(&TIMES), 0, None);
         assert_eq!(plain.len(), 5);
         assert!(
             plain
                 .iter()
                 .all(|e| e.lead == 0 && e.prayer != Prayer::Sunrise)
         );
-        let with = events(&line(&TIMES), 10);
+        let with = events(&line(&TIMES), 10, None);
         assert_eq!(with.len(), 10);
         assert!(with.windows(2).all(|w| w[0].at <= w[1].at));
         assert_eq!(
@@ -491,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_step_fires_on_time_once_and_waits_for_the_next() {
-        let ev = events(&line(&TIMES), 0);
+        let ev = events(&line(&TIMES), 0, None);
         let mut last = None;
         // The first pass only sets the baseline.
         // Before Fajr: nothing due, wait exactly until it.
@@ -507,7 +701,7 @@ mod tests {
 
     #[test]
     fn a_wake_long_after_an_event_is_stale_and_the_first_pass_announces_nothing() {
-        let ev = events(&line(&TIMES), 0);
+        let ev = events(&line(&TIMES), 0, None);
         let mut last = None;
         // First pass after start, minutes after Dhuhr: no catch-up.
         assert_eq!(step(&ev, (DAY, TIMES[2] + 60), &mut last).0, None);
@@ -525,7 +719,7 @@ mod tests {
 
     #[test]
     fn the_wait_ends_at_midnight_and_the_next_day_starts_fresh() {
-        let ev = events(&line(&TIMES), 0);
+        let ev = events(&line(&TIMES), 0, None);
         let mut last = None;
         let (_, wait) = step(&ev, (DAY, TIMES[4] + 3 * 3600), &mut last);
         assert_eq!(wait, (86_401 - TIMES[4] - 3 * 3600) as u32);
@@ -553,7 +747,7 @@ mod tests {
         let summer = prayer::times(&cairo(180), DAY).unwrap();
         assert_eq!(summer[2] - winter[2], 3600);
         assert_eq!(
-            events(&line(&summer), 0)[1].at - events(&line(&winter), 0)[1].at,
+            events(&line(&summer), 0, None)[1].at - events(&line(&winter), 0, None)[1].at,
             3600
         );
     }
@@ -571,7 +765,7 @@ mod tests {
             (85_200, fajr),
             (86_400 + 20_000, Prayer::Asr),
         ];
-        let ev = events(&tl, 10);
+        let ev = events(&tl, 10, None);
         let at: Vec<(i32, u32)> = ev.iter().map(|e| (e.at, e.lead)).collect();
         // Isha 00:20 (heads-up 00:10), Fajr 04:43, tomorrow's early Fajr 23:40, 23:59; nothing from tomorrow.
         assert_eq!(
@@ -588,16 +782,16 @@ mod tests {
             ]
         );
         // The heads-up of tomorrow's early prayer still falls today.
-        let ev = events(&[(86_400 + 100, fajr)], 5);
+        let ev = events(&[(86_400 + 100, fajr)], 5, None);
         assert_eq!(
             ev.iter().map(|e| (e.at, e.lead)).collect::<Vec<_>>(),
             [(86_200, 5)]
         );
         // A reminder at 23:59:50 fires yesterday and is not repeated by today's list holding it at -10.
         let before = [(-10, fajr)];
-        let ev = events(&before, 0);
+        let ev = events(&before, 0, None);
         let mut last = Some(((2026, 11, 11), 86_380));
-        let yesterday = events(&[(86_390, fajr)], 0);
+        let yesterday = events(&[(86_390, fajr)], 0, None);
         assert_eq!(
             step(&yesterday, ((2026, 11, 11), 86_395), &mut last)
                 .0
@@ -645,9 +839,14 @@ mod tests {
             secs: 0,
             offset_min: 450,
         };
-        let v = view(Some(&night), "x", local, String::new(), &|s| {
-            format!("{}", s.rem_euclid(86_400))
-        });
+        let v = view(
+            Some(&night),
+            "x",
+            local,
+            String::new(),
+            &|s| format!("{}", s.rem_euclid(86_400)),
+            None,
+        );
         assert_eq!(v.rows[4].time, format!("{}", t[5].rem_euclid(86_400)));
     }
 
@@ -665,6 +864,7 @@ mod tests {
             at: 0,
             prayer: Prayer::Asr,
             lead: 0,
+            meal: Meal::None,
         };
         assert!(pauses_media(true, e, true));
         assert!(!pauses_media(true, Event { lead: 10, ..e }, true));
@@ -677,6 +877,7 @@ mod tests {
             at: 0,
             prayer: Prayer::Asr,
             lead: 0,
+            meal: Meal::None,
         };
         assert_eq!(notice(e), "Time for Asr.");
         assert_eq!(notice(Event { lead: 10, ..e }), "Asr in 10 min.");
@@ -698,9 +899,14 @@ mod tests {
             secs: times[3] + 600,
             offset_min: 120,
         };
-        let v = view(Some(&p), "x", local, "1 Rajab 1448 AH".into(), &|s| {
-            format!("{s}")
-        });
+        let v = view(
+            Some(&p),
+            "x",
+            local,
+            "1 Rajab 1448 AH".into(),
+            &|s| format!("{s}"),
+            None,
+        );
         assert_eq!(v.next, "Maghrib");
         assert_eq!(v.rows.len(), 5);
         assert_eq!(
@@ -713,17 +919,31 @@ mod tests {
             secs: times[5] + 60,
             ..local
         };
-        let v = view(Some(&p), "x", late, String::new(), &|s| format!("{s}"));
+        let v = view(
+            Some(&p),
+            "x",
+            late,
+            String::new(),
+            &|s| format!("{s}"),
+            None,
+        );
         assert_eq!(
             (v.next.as_str(), v.rows.iter().position(|r| r.current)),
             ("Fajr", Some(4))
         );
         let early = Local { secs: 60, ..local };
         assert_eq!(
-            view(Some(&p), "x", early, String::new(), &|s| format!("{s}"))
-                .rows
-                .iter()
-                .position(|r| r.current),
+            view(
+                Some(&p),
+                "x",
+                early,
+                String::new(),
+                &|s| format!("{s}"),
+                None
+            )
+            .rows
+            .iter()
+            .position(|r| r.current),
             Some(4)
         );
         let none = view(
@@ -732,8 +952,193 @@ mod tests {
             local,
             String::new(),
             &|s| format!("{s}"),
+            None,
         );
         assert_eq!(none.message, Some("Set your city in Settings"));
+    }
+
+    const FAST: Ramadan = Ramadan {
+        imsak: 10,
+        suhoor: 30,
+        tick: true,
+        ticks: Ticks {
+            year: 1448,
+            mask: 0,
+        },
+        date: Some((9, 1448)),
+    };
+
+    fn cairo() -> Params {
+        Params {
+            lat: 30.0444,
+            lon: 31.2357,
+            utc_offset_min: 120,
+            method: Method::Egyptian,
+            hanafi: false,
+            shift: [0; 6],
+        }
+    }
+
+    #[test]
+    fn imsak_is_the_shifted_fajr_minus_its_lead_and_iftar_is_maghrib_one_event() {
+        let shifted = Params {
+            shift: [7, 0, 0, 0, 0, 0],
+            ..cairo()
+        };
+        let times = prayer::times(&shifted, DAY).unwrap();
+        let line = prayer::timeline(&shifted, DAY).unwrap();
+        let ev = events(&line, 0, Some(FAST));
+        let at = |meal| {
+            ev.iter()
+                .filter(|e| e.meal == meal)
+                .map(|e| e.at)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(Meal::Imsak), [times[0] - 600]);
+        assert_eq!(at(Meal::Suhoor), [times[0] - 600 - 1800]);
+        assert_eq!(at(Meal::Iftar), [times[4]], "Maghrib is Iftar, once");
+        assert!(ev.windows(2).all(|w| w[0].at <= w[1].at));
+        // The mode off: the plain five prayers.
+        assert!(events(&line, 0, None).iter().all(|e| e.meal == Meal::None));
+        // A Fajr heads-up on Imsak's minute is left to Imsak; a different one stays.
+        let same = events(&line, 10, Some(FAST));
+        assert_eq!(same.iter().filter(|e| e.at == times[0] - 600).count(), 1);
+        let other = events(&line, 5, Some(FAST));
+        assert!(other.iter().any(|e| e.at == times[0] - 300 && e.lead == 5));
+        // Iftar's heads-up is Maghrib's.
+        assert!(
+            other
+                .iter()
+                .any(|e| e.meal == Meal::Iftar && e.lead == 5 && e.at == times[4] - 300)
+        );
+        // No Suhoor reminder when it is Off.
+        let no_suhoor = Ramadan { suhoor: 0, ..FAST };
+        assert!(
+            events(&line, 0, Some(no_suhoor))
+                .iter()
+                .all(|e| e.meal != Meal::Suhoor)
+        );
+    }
+
+    #[test]
+    fn ramadan_words_and_media_rules() {
+        let e = |meal, lead| Event {
+            at: 0,
+            prayer: Prayer::Maghrib,
+            lead,
+            meal,
+        };
+        assert_eq!(notice(e(Meal::Suhoor, 30)), "Suhoor in 30 min.");
+        assert_eq!(notice(e(Meal::Imsak, 0)), "Imsak now. Fast begins.");
+        assert_eq!(notice(e(Meal::Iftar, 10)), "Iftar in 10 min.");
+        assert_eq!(notice(e(Meal::Iftar, 0)), "Iftar now. Enjoy your meal.");
+        assert!(pauses_media(true, e(Meal::Iftar, 0), true));
+        assert!(!pauses_media(true, e(Meal::Imsak, 0), true));
+        assert!(!pauses_media(true, e(Meal::Suhoor, 30), true));
+        // Iftar's own sound (Silent too) is for the Iftar moment; the heads-up keeps the prayer sound.
+        // The first-day nudge: day 1 only, once per Hijri year.
+        assert_eq!(first_day(Some((1, 1448)), 1447), Some(1448));
+        assert_eq!(first_day(Some((1, 1448)), 1448), None);
+        assert_eq!(first_day(Some((2, 1448)), 0), None);
+        assert_eq!(first_day(None, 0), None);
+        assert!(FIRST_DAY_LINE.split_whitespace().count() <= 7);
+        assert_eq!(sound_for(e(Meal::Iftar, 0), "-", "p.mp3"), "-");
+        assert_eq!(sound_for(e(Meal::Iftar, 10), "-", "p.mp3"), "p.mp3");
+        assert_eq!(sound_for(e(Meal::Iftar, 0), "", "p.mp3"), "p.mp3");
+        assert_eq!(sound_for(e(Meal::None, 0), "i.mp3", "p.mp3"), "p.mp3");
+    }
+
+    #[test]
+    fn the_mode_gate_follows_the_setting_and_the_hijri_month() {
+        assert!(ramadan_on(0, Some(9)) && !ramadan_on(0, Some(8)) && !ramadan_on(0, None));
+        assert!(ramadan_on(RAMADAN_ALWAYS, Some(3)) && ramadan_on(RAMADAN_ALWAYS, None));
+        assert!(!ramadan_on(RAMADAN_NEVER, Some(9)));
+        assert_eq!(hijri_fields("9 Ramadan 1448 AH"), Some((9, 9, 1448)));
+        assert_eq!(hijri_fields("29 Jumada II 1448 AH"), Some((29, 6, 1448)));
+        assert_eq!(hijri_fields("1 Dhu al-Qi'dah 1448 AH"), Some((1, 11, 1448)));
+        assert_eq!(hijri_fields("x"), None);
+        let month = |raw| hijri_text(raw).and_then(|t| hijri_fields(&t)).map(|f| f.1);
+        assert_eq!(month("9|9|1448"), Some(9));
+        assert_eq!(
+            month("\u{669}|\u{669}|\u{661}\u{664}\u{664}\u{668}"),
+            Some(9)
+        );
+    }
+
+    #[test]
+    fn the_fasting_page_walks_the_day_states() {
+        let p = cairo();
+        let t = prayer::times(&p, DAY).unwrap();
+        let (imsak, iftar) = (t[0] - 600, t[4]);
+        let at = |secs, r: Option<Ramadan>| {
+            let local = Local {
+                ymd: DAY,
+                secs,
+                offset_min: 120,
+            };
+            view(Some(&p), "x", local, String::new(), &|s| format!("{s}"), r)
+        };
+        // Before Imsak: Imsak is next, the track is empty and the tick chip is hidden.
+        let v = at(imsak - 4800, Some(FAST));
+        let f = v.fast.as_ref().unwrap();
+        assert_eq!((v.next.as_str(), v.secs, v.chip), ("Imsak", 4800, Some(0)));
+        assert!(f.to_imsak && !f.began && f.fill == 0.0 && f.tick.is_none());
+        // Fasting: Iftar is next, the fill is the elapsed share and the chip offers the tick.
+        let v = at(imsak + (iftar - imsak) / 2, Some(FAST));
+        let f = v.fast.as_ref().unwrap();
+        assert_eq!((v.next.as_str(), v.chip), ("Iftar", Some(3)));
+        assert!((f.fill - 0.5).abs() < 0.01 && f.began && f.tick == Some(false));
+        // At Imsak itself the fast has begun; the last 59 s before Iftar read as now with a full track.
+        assert!(at(imsak, Some(FAST)).fast.unwrap().began);
+        let v = at(iftar - 59, Some(FAST));
+        assert_eq!((v.secs, v.fast.as_ref().unwrap().fill), (59, 1.0));
+        assert!(v.fast.as_ref().unwrap().sunset);
+        assert!(!at(iftar - 60, Some(FAST)).fast.unwrap().sunset);
+        // At the exact Iftar second the sun-set moment still shows; a second later it is tomorrow's Imsak.
+        let v = at(iftar, Some(FAST));
+        let f = v.fast.as_ref().unwrap();
+        assert_eq!((v.next.as_str(), v.secs, f.fill), ("Iftar", 0, 1.0));
+        assert!(f.sunset && !f.to_imsak);
+        // After Iftar: tomorrow's Imsak, empty track, the chip still shows today's state.
+        let v = at(iftar + 1, Some(FAST));
+        let f = v.fast.as_ref().unwrap();
+        assert_eq!(v.next, "Imsak");
+        assert!(v.secs > 9 * 3600 && f.fill == 0.0 && f.tick == Some(false));
+        // A ticked day shows ticked and counts; the switch off hides the chip and the tally.
+        let ticked = Ramadan {
+            ticks: Ticks::default().toggled(1448, 9),
+            ..FAST
+        };
+        let f = at(iftar + 1, Some(ticked)).fast.unwrap();
+        assert_eq!((f.tick, f.tally), (Some(true), Some(1)));
+        let off = Ramadan {
+            tick: false,
+            ..ticked
+        };
+        let f = at(iftar + 1, Some(off)).fast.unwrap();
+        assert_eq!((f.tick, f.tally), (None, None));
+        // Outside Ramadan (Always mode on another month) there is no day to tick.
+        let other = Ramadan { date: None, ..FAST };
+        let f = at(iftar + 1, Some(other)).fast.unwrap();
+        assert_eq!((f.tick, f.tally), (None, None));
+        // The mode off: the plain page.
+        assert!(at(iftar + 1, None).fast.is_none());
+    }
+
+    #[test]
+    fn ticks_round_trip_and_a_new_year_starts_empty() {
+        let none = Ticks::default();
+        let one = none.toggled(1448, 3).toggled(1448, 30);
+        assert!(one.has(1448, 3) && one.has(1448, 30) && !one.has(1448, 4));
+        assert_eq!(one.count(1448), 2);
+        assert_eq!(
+            one.toggled(1448, 3).count(1448),
+            1,
+            "a second press unticks"
+        );
+        assert!(!one.has(1449, 3) && one.count(1449) == 0);
+        let next = one.toggled(1449, 1);
+        assert_eq!((next.year, next.mask), (1449, 1));
     }
 
     #[test]

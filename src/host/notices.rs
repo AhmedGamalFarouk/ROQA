@@ -12,7 +12,13 @@ impl Desktop {
     /// full-screen app covers it appears over the app (topmost, never activated) and hides again once retracted.
     fn fire_prayer(&mut self, event: prayer_tab::Event, now: Instant) {
         if self.settings.reminder_plays() {
-            self.play_prayer_sound(now);
+            let sound = prayer_tab::sound_for(
+                event,
+                &self.settings.iftar_sound,
+                &self.settings.prayer_sound,
+            )
+            .to_owned();
+            self.play_sound(&sound, now);
         }
         // Pausing is one request at the prayer time (not the heads-up), never undone; nothing happens when
         // nothing plays or the Media tab is off (no session is read then).
@@ -547,6 +553,12 @@ Reminder",
         let local = prayer_os::local_now();
         let method = self.settings.prayer_method;
         let shift = self.settings.shift6();
+        let ramadan = self.ramadan(local.ymd);
+        if let Some(year) = prayer_tab::first_day(ramadan.and_then(|r| r.date), self.store.nudged) {
+            self.store.nudged = year;
+            self.pending.mark(now);
+            self.show_notice(prayer_tab::FIRST_DAY_LINE.into(), now);
+        }
         let params = self
             .weather
             .place
@@ -561,7 +573,7 @@ Reminder",
                 shift,
             });
         if shown {
-            let key = (self.clock.clone(), self.weather.rev, method, shift);
+            let key = (self.clock.clone(), self.weather.rev, method, shift, ramadan);
             if self.pages.prayer_key.as_ref() != Some(&key) {
                 let configured = weather::configured(self.settings.detect, &self.settings.city);
                 let (message, action) = super::weather_feed::prayer_message(
@@ -575,6 +587,7 @@ Reminder",
                     local,
                     prayer_os::hijri(local.ymd).unwrap_or_default(),
                     &prayer_os::time_label,
+                    ramadan,
                 );
                 if params.is_none() {
                     self.pages.prayer.action = action;
@@ -596,11 +609,12 @@ Reminder",
             method,
             lead,
             shift,
+            ramadan.map(|r| (r.imsak, r.suhoor)),
         );
         if self.prayer.key != Some(key) {
             self.prayer.key = Some(key);
             self.prayer.events = crate::prayer::timeline(&params, local.ymd)
-                .map(|line| prayer_tab::events(&line, lead))
+                .map(|line| prayer_tab::events(&line, lead, ramadan))
                 .unwrap_or_default();
         }
         let (due, wait) = prayer_tab::step(
@@ -791,10 +805,51 @@ Reminder",
             window.set_water(&water::text(self.water_today(), &self.settings.water_cfg));
         }
     }
-    /// Plays the chosen sound (none when silent or no default exists); false when nothing played.
+    /// Ramadan mode today: its settings and ticks, or none while it is off. The Hijri date is read once per date.
+    fn ramadan(&mut self, ymd: (i32, u32, u32)) -> Option<prayer_tab::Ramadan> {
+        let mode = self.settings.ramadan;
+        if mode == prayer_tab::RAMADAN_NEVER {
+            return None;
+        }
+        if self.prayer.hijri.is_none_or(|(day, _)| day != ymd) {
+            let fields = prayer_os::hijri(ymd).and_then(|text| prayer_tab::hijri_fields(&text));
+            self.prayer.hijri = Some((ymd, fields));
+        }
+        let fields = self.prayer.hijri.and_then(|(_, fields)| fields);
+        prayer_tab::ramadan_on(mode, fields.map(|(_, month, _)| month)).then_some(
+            prayer_tab::Ramadan {
+                imsak: self.settings.imsak,
+                suhoor: self.settings.suhoor,
+                tick: self.settings.fast_tick,
+                ticks: self.store.fasts,
+                // Only a day of Ramadan can be ticked.
+                date: fields
+                    .filter(|&(_, month, _)| month == 9)
+                    .map(|(day, _, year)| (day, year)),
+            },
+        )
+    }
+    /// The fasting tick chip (notch page or card row): today's Hijri day is ticked or unticked, stored and shown.
+    pub(super) fn toggle_fast(&mut self) {
+        let ymd = prayer_os::local_now().ymd;
+        let Some((day, year)) = self.ramadan(ymd).and_then(|r| r.date) else {
+            return;
+        };
+        self.store.fasts = self.store.fasts.toggled(year, day);
+        self.pending.mark(Instant::now());
+        self.pages.prayer_key = None;
+        self.refresh_prayer();
+        self.request_notches(Repaint::Full, |_| true);
+    }
+    /// Plays the chosen prayer sound (none when silent or no default exists); false when nothing played.
     pub(super) fn play_prayer_sound(&mut self, now: Instant) -> bool {
+        let setting = self.settings.prayer_sound.clone();
+        self.play_sound(&setting, now)
+    }
+    /// Plays the sound a `setting` names (as `prayer_sound`); false when nothing played.
+    fn play_sound(&mut self, setting: &str, now: Instant) -> bool {
         let found = prayer_os::discover();
-        let Some(mut path) = prayer_tab::resolve(&self.settings.prayer_sound, &found) else {
+        let Some(mut path) = prayer_tab::resolve(setting, &found) else {
             return false;
         };
         // A file that is gone or on a share plays the default instead; the stored setting is left as it is.

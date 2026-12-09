@@ -1149,10 +1149,14 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.slot(layout::header_cue(scene.dpi)),
         g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
     )?;
-    sun_arc(g, view)?;
+    match &view.fast {
+        Some(fast) => fast_strip(g, scene.dpi, fast)?,
+        None => sun_arc(g, view)?,
+    }
     for (index, row) in view.rows.iter().enumerate() {
         let chip = g.slot(layout::prayer_chip(index, scene.dpi));
-        let fill = if row.name == view.next {
+        let next = view.chip == Some(index);
+        let fill = if next {
             g.ink(SELECTED)
         } else if row.current {
             g.ink(HOVER)
@@ -1160,7 +1164,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.ink(RAISED)
         };
         g.fill(chip, None, fill)?;
-        if row.name == view.next {
+        if next {
             // The selected indicator: a 14 x 3 Lamp dash under the next chip.
             let middle = (chip.left + chip.right) / 2.0;
             let dash = D2D_RECT_F {
@@ -1171,11 +1175,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             };
             g.fill(dash, None, g.accent(1.0))?;
         }
-        let alpha = if row.current || row.name == view.next {
-            1.0
-        } else {
-            SECONDARY
-        };
+        let alpha = if row.current || next { 1.0 } else { SECONDARY };
         let (left, top) = (chip.left, chip.top);
         let line = |dy: f32, h: f32| D2D_RECT_F {
             left,
@@ -1201,6 +1201,110 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Ramadan mode's strip in the sun arc's place: the Imsak and Iftar times over a track that fills with the fast
+/// (Lamp, the progress fill), the sun setting at its end in the last minute, and the tick chip under it (ink only).
+fn fast_strip(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting) -> Result<()> {
+    let caption = |align, text: &str| {
+        g.text(
+            text,
+            &g.font(10.5, NORMAL, align),
+            g.at(206.0, 33.0, 130.0, 12.0),
+            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+        )
+    };
+    if fast.began {
+        caption(LEAD, &format!("Imsak {}", fast.imsak))?;
+        caption(
+            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+            &format!("Iftar {}", fast.iftar),
+        )?;
+    } else {
+        caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
+    }
+    g.fill(g.at(206.0, 44.0, 130.0, 6.0), None, g.ink(SELECTED))?;
+    if fast.fill > 0.0 {
+        let width = (130.0 * fast.fill).max(6.0);
+        g.fill(g.at(206.0, 44.0, width, 6.0), None, g.accent(1.0))?;
+    }
+    if fast.sunset {
+        // The one moment of the sun: it sets on the track's end at Iftar.
+        // SAFETY: a brush and a shape on the frame's own device context.
+        unsafe {
+            let brush = g.context.CreateSolidColorBrush(&g.accent(1.0), None)?;
+            g.context.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 {
+                        X: g.body.left + 333.0 * g.scale,
+                        Y: g.body.top + 47.0 * g.scale,
+                    },
+                    radiusX: 5.0 * g.scale,
+                    radiusY: 5.0 * g.scale,
+                },
+                &brush,
+            );
+        }
+    }
+    let Some(ticked) = fast.tick else {
+        return Ok(());
+    };
+    let chip = g.slot(layout::fast_tick(dpi));
+    g.fill(chip, None, g.ink(if ticked { SELECTED } else { RAISED }))?;
+    let (label, weight, alpha) = if ticked {
+        ("Fasted today", SEMI, 1.0)
+    } else {
+        ("Mark as fasted", NORMAL, 0.85)
+    };
+    let (mid, centre) = (
+        (chip.left + chip.right) / 2.0,
+        (chip.top + chip.bottom) / 2.0,
+    );
+    // The mark sits left of the centred label: a hollow ring, or the check once ticked.
+    let mark = mid - (if ticked { 33.0 } else { 38.0 }) * g.scale;
+    // SAFETY: brushes and shapes live for this draw on the frame's own device context.
+    unsafe {
+        let brush = g.context.CreateSolidColorBrush(&g.ink(alpha), None)?;
+        if ticked {
+            let factory = g.context.GetFactory()?;
+            let style = glyphs::stroke_style(&factory)?;
+            let point = |x: f32, y: f32| Vector2 {
+                X: mark + x * g.scale,
+                Y: centre + y * g.scale,
+            };
+            for (from, to) in [((-4.0, 0.5), (-1.0, 3.5)), ((-1.0, 3.5), (4.5, -3.0))] {
+                g.context.DrawLine(
+                    point(from.0, from.1),
+                    point(to.0, to.1),
+                    &brush,
+                    1.75 * g.scale,
+                    Some(&style),
+                );
+            }
+        } else {
+            g.context.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: mark, Y: centre },
+                    radiusX: 4.5 * g.scale,
+                    radiusY: 4.5 * g.scale,
+                },
+                &brush,
+                1.5 * g.scale,
+                None,
+            );
+        }
+    }
+    let text = D2D_RECT_F {
+        left: mark + 10.0 * g.scale,
+        right: chip.right,
+        ..chip
+    };
+    g.text(
+        label,
+        &g.font(CAPTION, weight, LEAD),
+        text,
+        g.text_ink(alpha, crate::theme::TextSurface::Selected),
+    )
 }
 
 /// The five prayer stops on a shallow arc beside the hero, with the sun on it: the part it has passed in the

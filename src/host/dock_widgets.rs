@@ -625,6 +625,10 @@ impl Desktop {
         use dock_menu::WidgetAction::*;
         let button = match action {
             SetCity => return self.open_city_settings(),
+            FastTick => {
+                self.toggle_fast();
+                Button::Prayer
+            }
             WaterAdd | WaterRemove => {
                 if action == WaterAdd {
                     self.water_drink();
