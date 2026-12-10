@@ -31,7 +31,13 @@ impl Practice {
         *press = Tween::rest(1.0);
         press.retarget(0.0, motion::POP_TIME, motion::POP);
         fill.retarget(to.share(), motion::SETTLE_TIME, motion::SETTLE);
-        *swap = Tween::rest(0.0);
+        // A tap mid-fade keeps the number on screen at the alpha it has (old = it, so no jump to opaque).
+        let now = Instant::now();
+        *swap = Tween::rest(if swap.running(now) {
+            1.0 - swap.value(now)
+        } else {
+            0.0
+        });
         swap.retarget(1.0, motion::SETTLE_TIME, motion::SETTLE);
         *old = from;
     }
@@ -142,6 +148,20 @@ mod tests {
         assert!(view.swap < 0.5 && view.old_count == "5" && view.count == "6");
         assert!(practice.running(Instant::now()) && !practice.running(later));
         assert_eq!((rest.swap, rest.press), (1.0, 0.0));
+        // A second tap mid-fade: the number shown (6) keeps its alpha and fades out, 7 comes in; no opaque 6.
+        let mut practice = Practice::default();
+        let (a, b) = (Count { phrase: 0, n: 6 }, Count { phrase: 0, n: 7 });
+        practice.count = a;
+        practice.tapped(Count { phrase: 0, n: 5 }, a);
+        let shown = practice.view(Instant::now()).swap;
+        practice.count = b;
+        practice.tapped(a, b);
+        let view = practice.view(Instant::now());
+        assert!(shown < 0.5 && view.old_count == "6" && view.count == "7");
+        assert!(
+            view.swap > 0.5 && (1.0 - view.swap - shown).abs() < 0.1,
+            "6 starts at the alpha it had"
+        );
         // A tracking mark pops on its own chip only, then rests at 1.
         practice.marked(2);
         let (chip, pop) = practice.mark(Instant::now());

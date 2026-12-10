@@ -25,6 +25,9 @@ const QUEUE_MIN: Duration = Duration::from_secs(3);
 
 /// Plain notices that wait for the row at most; a prayer or a notice cut short by a button row always waits.
 const QUEUE: usize = 3;
+/// Prayer notices that may wait behind the one on screen; later ones fold into the last as `PRAYERS_MERGED`.
+const PRAYER_QUEUE: usize = 3;
+const PRAYERS_MERGED: &str = "More prayer times passed.";
 
 /// The notice-worthy power states; a change between them (never a percentage tick) starts a notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,7 +398,15 @@ impl Power {
                     .iter()
                     .take_while(|q| q.2 == Extra::Peek(Mark::Prayer))
                     .count();
-                self.next.insert(at, (text, hold, extra));
+                if at < PRAYER_QUEUE {
+                    self.next.insert(at, (text, hold, extra));
+                } else {
+                    // A pointer left over the row must not grow the line without limit: the prayers past the
+                    // cap fold into the last waiting one, which then reads as a summary (none is silently lost).
+                    let last = &mut self.next[at - 1];
+                    last.0 = PRAYERS_MERGED.to_owned();
+                    last.1 = last.1.max(hold);
+                }
             } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
                 // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
                 || (matches!(extra, Extra::Water | Extra::Eject(_) | Extra::Update(_))
@@ -814,6 +825,19 @@ mod tests {
             ["Dhuhr", "Maghrib", "A", "B", "C"],
             "D is the plain notice dropped"
         );
+    }
+
+    #[test]
+    fn a_prayer_notice_left_under_the_pointer_queues_a_bounded_backlog() {
+        let (now, sec) = (Instant::now(), Duration::from_secs);
+        let mut power = Power::default();
+        assert!(power.announce_prayer("Fajr".into(), now, sec(8)));
+        for i in 0..20 {
+            assert!(!power.announce_prayer(format!("P{i}"), now + sec(1), sec(8)));
+        }
+        assert_eq!(power.text(), Some("Fajr"), "the one on screen stays");
+        let order: Vec<_> = power.next.iter().map(|q| q.0.as_str()).collect();
+        assert_eq!(order, ["P0", "P1", PRAYERS_MERGED], "bounded, in order");
     }
 
     #[test]

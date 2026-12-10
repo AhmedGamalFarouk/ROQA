@@ -291,7 +291,7 @@ pub fn schedule(
             });
         }
     };
-    for &(t, p) in timeline {
+    for (i, &(t, p)) in timeline.iter().enumerate() {
         if x.dhikr && FIVE.contains(&p) {
             put(t + DHIKR_AFTER, p, 0, Kind::Dhikr);
         }
@@ -303,11 +303,12 @@ pub fn schedule(
                 if x.friday && x.kahf {
                     put(t + KAHF_AFTER, p, 0, Kind::Kahf);
                 }
-                // That day's Dhuhr: the nearest one (the list spans three days), even when shifted before sunrise.
+                // That day's own Dhuhr: the list spans three days and a day has one of each, so the n-th Sunrise
+                // pairs with the n-th Dhuhr, even when that Dhuhr is shifted before sunrise.
                 let dhuhr = timeline
                     .iter()
                     .filter(|e| e.1 == Prayer::Dhuhr)
-                    .min_by_key(|e| (e.0 - t).abs());
+                    .nth(timeline[..i].iter().filter(|e| e.1 == p).count());
                 if x.duha && dhuhr.is_some_and(|d| d.0 - (t + DUHA_AFTER) >= DUHA_BEFORE) {
                     put(t + DUHA_AFTER, p, 0, Kind::Duha);
                 }
@@ -2098,6 +2099,16 @@ mod tests {
                 (28_000 + 86_400, Prayer::Dhuhr),
             ]),
             0
+        );
+        // Yesterday's Dhuhr is nearer in time than today's (a far-north day): today still keeps its Duha.
+        assert_eq!(
+            duha(&[
+                (100 - 86_400, Prayer::Sunrise),
+                (50_000 - 86_400, Prayer::Dhuhr),
+                (100, Prayer::Sunrise),
+                (50_000, Prayer::Dhuhr),
+            ]),
+            1
         );
         // A normal day among its neighbours keeps its own.
         assert_eq!(
