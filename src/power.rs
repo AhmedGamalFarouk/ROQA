@@ -398,15 +398,7 @@ impl Power {
                     .iter()
                     .take_while(|q| q.2 == Extra::Peek(Mark::Prayer))
                     .count();
-                if at < PRAYER_QUEUE {
-                    self.next.insert(at, (text, hold, extra));
-                } else {
-                    // A pointer left over the row must not grow the line without limit: the prayers past the
-                    // cap fold into the last waiting one, which then reads as a summary (none is silently lost).
-                    let last = &mut self.next[at - 1];
-                    last.0 = PRAYERS_MERGED.to_owned();
-                    last.1 = last.1.max(hold);
-                }
+                self.queue_prayer(at, text, hold);
             } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
                 // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
                 || (matches!(extra, Extra::Water | Extra::Eject(_) | Extra::Update(_))
@@ -420,7 +412,11 @@ impl Power {
         if let Some((cut, until)) = self.notice.take() {
             let left = until.saturating_duration_since(now);
             if self.extra.plain() && left >= QUEUE_MIN && cut != text {
-                self.next.insert(0, (cut, left, self.extra));
+                if self.extra == Extra::Peek(Mark::Prayer) {
+                    self.queue_prayer(0, cut, left);
+                } else {
+                    self.next.insert(0, (cut, left, self.extra));
+                }
             }
         }
         self.notice = Some((text, now + hold));
@@ -429,6 +425,25 @@ impl Power {
         self.since = Some(now);
         self.hold = hold;
         true
+    }
+
+    /// Queues a prayer at `at` among the waiting prayers. A pointer left over the row must not grow the line
+    /// without limit: the prayers past the cap fold into the last kept one, which then reads as a summary
+    /// (the newcomer is never dropped silently, and an earlier writer keeps its place).
+    fn queue_prayer(&mut self, at: usize, text: String, hold: Duration) {
+        self.next
+            .insert(at, (text, hold, Extra::Peek(Mark::Prayer)));
+        let n = self
+            .next
+            .iter()
+            .take_while(|q| q.2 == Extra::Peek(Mark::Prayer))
+            .count();
+        if n > PRAYER_QUEUE {
+            let longest = self.next.drain(PRAYER_QUEUE..n).map(|q| q.1).max();
+            let last = &mut self.next[PRAYER_QUEUE - 1];
+            last.0 = PRAYERS_MERGED.to_owned();
+            last.1 = last.1.max(longest.unwrap_or_default());
+        }
     }
 
     /// Whether a notice with this `extra` waits for the row.
@@ -838,6 +853,32 @@ mod tests {
         assert_eq!(power.text(), Some("Fajr"), "the one on screen stays");
         let order: Vec<_> = power.next.iter().map(|q| q.0.as_str()).collect();
         assert_eq!(order, ["P0", "P1", PRAYERS_MERGED], "bounded, in order");
+    }
+
+    #[test]
+    fn a_question_cutting_a_prayer_keeps_the_backlog_capped_and_plain_notices_follow() {
+        let (now, sec) = (Instant::now(), Duration::from_secs);
+        let mut power = Power::default();
+        assert!(power.announce_prayer("A".into(), now, sec(8)));
+        assert!(!power.announce("Drive connected".into(), now + sec(1), sec(8), Extra::None));
+        for text in ["B", "C", "D"] {
+            assert!(!power.announce_prayer(text.into(), now + sec(1), sec(8)));
+        }
+        assert!(power.announce("Bash: ls".into(), now + sec(2), sec(8), Extra::Ask(1)));
+        let order: Vec<_> = power.next.iter().map(|q| q.0.as_str()).collect();
+        assert_eq!(
+            order,
+            ["A", "B", PRAYERS_MERGED, "Drive connected"],
+            "the cut prayer returns first, the cap holds"
+        );
+        // A further arrival only merges; the line stays at three prayers.
+        assert!(!power.announce_prayer("E".into(), now + sec(3), sec(8)));
+        assert_eq!(power.next.len(), 4);
+        // The prayers drain in order, then the plain notice is promoted.
+        for text in ["A", "B", PRAYERS_MERGED, "Drive connected"] {
+            assert!(power.clear() && power.promote(now + sec(4)), "{text}");
+            assert_eq!(power.text(), Some(text));
+        }
     }
 
     #[test]
