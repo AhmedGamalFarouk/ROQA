@@ -99,11 +99,14 @@ impl SettingsWindow {
             || self.current.match_accent != settings.match_accent;
         self.current = settings.clone();
         // Imported paths were validated by the worker. Do not repeat a disk probe on the UI thread.
-        if !matches!(settings.prayer_sound.as_str(), "" | SILENT)
-            && !self.sounds.contains(&settings.prayer_sound)
-        {
-            self.sounds.push(settings.prayer_sound.clone());
-            add_row(self.h(PSOUND), prayer_tab::label(&settings.prayer_sound));
+        let known = self.sounds.len();
+        let own = settings.prayer_sounds.iter().map(String::as_str);
+        muslim::keep_paths(
+            &mut self.sounds,
+            std::iter::once(settings.prayer_sound.as_str()).chain(own),
+        );
+        for path in &self.sounds[known..] {
+            add_row(self.h(PSOUND), prayer_tab::label(path));
         }
         self.show(settings);
         self.refresh_page_order()?;

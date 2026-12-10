@@ -643,7 +643,7 @@ pub(super) const PAGES: &[Page] = &[
                         TAHAJJUD,
                         C,
                         "Tahajjud reminder",
-                        "At the start of the last third of the night.",
+                        "Starts the night's last third.",
                     ),
                     r(DUHA, C, "Duha reminder", "Shortly after sunrise."),
                     r(

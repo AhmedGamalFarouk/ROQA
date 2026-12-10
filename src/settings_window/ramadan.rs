@@ -47,7 +47,7 @@ impl SettingsWindow {
     }
 }
 
-fn isound_row(sounds: &[String], setting: &str) -> usize {
+pub(super) fn isound_row(sounds: &[String], setting: &str) -> usize {
     match setting {
         "" => 0,
         SILENT => 1,
@@ -55,7 +55,7 @@ fn isound_row(sounds: &[String], setting: &str) -> usize {
     }
 }
 
-fn pick_isound(sounds: &[String], slot: &mut String, row: Option<usize>) {
+pub(super) fn pick_isound(sounds: &[String], slot: &mut String, row: Option<usize>) {
     match row {
         Some(0) => slot.clear(),
         Some(1) => *slot = SILENT.to_owned(),

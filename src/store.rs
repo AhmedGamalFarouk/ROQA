@@ -375,7 +375,8 @@ impl Store {
         if let Some(line) = self.dhikr.line() {
             out.push_str(&format!("dhikr={line}\n"));
         }
-        if let Some(line) = self.tracked.line() {
+        // Ticks are kept only while tracking is on; turned off, nothing stays on disk.
+        if let Some(line) = self.tracked.line().filter(|_| self.settings.prayer_track) {
             out.push_str(&format!("pdays={line}\n"));
         }
         // A report goes with its place only: a stray one would be shown under the wrong name.
@@ -561,6 +562,7 @@ mod tests {
                 suhoor: 45,
                 iftar_sound: r"D:\a\iftar.mp3".into(),
                 fast_tick: false,
+                prayer_track: true,
                 ..Settings::default()
             },
             last_tab: Tab::Shelf,
@@ -645,6 +647,14 @@ mod tests {
         // Order and an empty store both survive.
         Store::default().save(&dir.file()).unwrap();
         assert_eq!(load(&dir.file()), (Store::default(), Load::Loaded));
+    }
+
+    #[test]
+    fn prayer_ticks_are_written_only_while_tracking_is_on() {
+        let mut store = sample();
+        assert!(store.serialize().contains("pdays="));
+        store.settings.prayer_track = false;
+        assert!(!store.serialize().contains("pdays="));
     }
 
     #[test]

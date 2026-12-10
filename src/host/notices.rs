@@ -640,11 +640,9 @@ Reminder",
             (local.ymd, local.secs),
             &mut self.prayer.last,
         );
-        if let Some(due) = due {
-            // A prayer and an extra due at the same second (Isha) both show, the prayer first.
-            for event in prayer_tab::together(&self.prayer.events, due) {
-                self.fire_prayer(event, now);
-            }
+        // Every due event shows in order (a late wake, or a prayer and an extra at one second): each queues.
+        for event in due {
+            self.fire_prayer(event, now);
         }
         sound_wait.min(wait.saturating_mul(1000))
     }
@@ -854,6 +852,12 @@ Reminder",
             duha: s.duha,
             evening: prayer_tab::evening(weekday, tomorrow, s.sunnah_fast, s.eid),
             morning: prayer_tab::morning(today, s.eid),
+            late: prayer_tab::evening(
+                (prayer_tab::day_number(ymd) + 4).rem_euclid(7) as usize,
+                today,
+                s.sunnah_fast,
+                s.eid,
+            ),
             dhikr: s.dhikr_nudge,
         }
     }

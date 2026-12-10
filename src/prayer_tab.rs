@@ -119,6 +119,8 @@ pub struct Extras {
     /// What Isha announces about tomorrow, and what sunrise announces about today (`evening`, `morning`).
     pub evening: Option<Kind>,
     pub morning: Option<Kind>,
+    /// What an Isha shifted past midnight (it falls on this date's early hours) announces: today's, not tomorrow's.
+    pub late: Option<Kind>,
     /// The dhikr nudge, `DHIKR_AFTER` seconds after each of the five prayers.
     pub dhikr: bool,
 }
@@ -126,6 +128,8 @@ pub struct Extras {
 /// Minutes after sunrise of the Kahf nudge and of Duha.
 const KAHF_AFTER: i32 = 30 * 60;
 const DUHA_AFTER: i32 = 20 * 60;
+/// Duha is dropped unless it lands this long before Dhuhr.
+const DUHA_BEFORE: i32 = 15 * 60;
 const DHIKR_AFTER: i32 = 5 * 60;
 pub const DHIKR_LINE: &str = "Time for a little dhikr.";
 /// Sunnah fasting: Mondays and Thursdays, white days (13 to 15 Hijri).
@@ -268,8 +272,8 @@ pub fn events(timeline: &[(i32, Prayer)], lead: u32, ramadan: Option<Ramadan>) -
 
 /// `events` plus the extras of `x`, in time order. A prayer stays ahead of an extra at the same second (`together`).
 /// Tahajjud is the last third of each night (Maghrib to the next Fajr); a night shifted past midnight, or without
-/// a Fajr in the list, has none. Isha's evening notice is today's only (an Isha after noon).
-// shortcut: an Isha shifted past midnight loses its evening notice; upgrade by reading the day's own Isha.
+/// a Fajr in the list, has none. Duha needs a Dhuhr at least `DUHA_BEFORE` after it (none near the poles).
+/// Isha's evening notice is `evening` for an Isha after noon, `late` for one shifted past midnight.
 pub fn schedule(
     timeline: &[(i32, Prayer)],
     lead: u32,
@@ -299,7 +303,8 @@ pub fn schedule(
                 if x.friday && x.kahf {
                     put(t + KAHF_AFTER, p, 0, Kind::Kahf);
                 }
-                if x.duha {
+                let dhuhr = timeline.iter().find(|e| e.1 == Prayer::Dhuhr && e.0 > t);
+                if x.duha && dhuhr.is_some_and(|d| d.0 - (t + DUHA_AFTER) >= DUHA_BEFORE) {
                     put(t + DUHA_AFTER, p, 0, Kind::Duha);
                 }
                 if let Some(kind) = x.morning {
@@ -311,8 +316,8 @@ pub fn schedule(
                     put(t + (fajr - t) * 2 / 3, Prayer::Fajr, 0, Kind::Tahajjud);
                 }
             }
-            Prayer::Isha if t > 43_200 => {
-                if let Some(kind) = x.evening {
+            Prayer::Isha => {
+                if let Some(kind) = if t > 43_200 { x.evening } else { x.late } {
                     put(t, p, 0, kind);
                 }
             }
@@ -323,31 +328,22 @@ pub fn schedule(
     all
 }
 
-/// Every event at the same second as `due`, prayer first: what one pass announces together (one row queues them).
-pub fn together(events: &[Event], due: Event) -> Vec<Event> {
-    events.iter().filter(|e| e.at == due.at).copied().collect()
-}
-
-/// One pass of the schedule: the reminder to announce now (the newest due one, within `GRACE`, not before the
-/// last pass) and the seconds until the next pass is needed: the next event or a second after midnight, when
+/// One pass of the schedule: the reminders to announce now (every due one within `GRACE` and not before the
+/// last pass, in time order, a prayer ahead of an extra at its second) and the seconds until the next pass is needed: the next event or a second after midnight, when
 /// the date, the UTC offset and so the times are read again. `last` is the previous pass's (date, second); the
 /// first pass (none yet) announces nothing, so starting the app just after a prayer is silent.
-pub fn step(
-    events: &[Event],
-    now: (Ymd, i32),
-    last: &mut Option<(Ymd, i32)>,
-) -> (Option<Event>, u32) {
+pub fn step(events: &[Event], now: (Ymd, i32), last: &mut Option<(Ymd, i32)>) -> (Vec<Event>, u32) {
     let (ymd, secs) = now;
     // Absolute seconds, so an event at -10 (just before today's midnight) that fired yesterday does not fire twice.
     let abs = |ymd: Ymd, secs: i32| day_number(ymd) * 86_400 + i64::from(secs);
     let seen = last.map(|(y, s)| abs(y, s));
     let fire = events
         .iter()
-        .rev()
-        .find(|e| {
+        .filter(|e| {
             seen.is_some_and(|seen| abs(ymd, e.at) > seen) && e.at <= secs && secs - e.at <= GRACE
         })
-        .copied();
+        .copied()
+        .collect();
     if seen.is_none_or(|seen| abs(ymd, secs) > seen) {
         *last = Some((ymd, secs));
     }
@@ -854,12 +850,14 @@ pub fn missing(path: &str) -> bool {
     crate::shelf_os::is_network(path) || !Path::new(path).is_file()
 }
 
-/// The first file named `takbeer*`, in list order, that is not the short takbir (it sorts first, and is a choice).
+/// The first file named `takbeer*` that is not the short takbir; with only the short one installed, that one.
 pub fn default_sound(found: &[String]) -> Option<&str> {
-    found.iter().map(String::as_str).find(|p| {
-        let name = file_name(p);
-        name.to_ascii_lowercase().starts_with("takbeer") && !is_short_takbir(name)
-    })
+    let mut takbeers = found
+        .iter()
+        .map(String::as_str)
+        .filter(|p| file_name(p).to_ascii_lowercase().starts_with("takbeer"));
+    let first = takbeers.clone().next();
+    takbeers.find(|p| !is_short_takbir(file_name(p))).or(first)
 }
 
 /// The file to play for a stored `setting`: none when silent, the default when empty, else that path.
@@ -875,6 +873,12 @@ pub fn resolve<'a>(setting: &'a str, found: &'a [String]) -> Option<&'a str> {
 mod tests {
     use super::*;
     use crate::prayer::Method;
+
+    /// The old one-reminder view of `step`: the newest due event.
+    fn newest(e: &[Event], now: (Ymd, i32), last: &mut Option<(Ymd, i32)>) -> (Option<Event>, u32) {
+        let (due, wait) = step(e, now, last);
+        (due.last().copied(), wait)
+    }
 
     const NO_OWN: [String; 5] = [
         String::new(),
@@ -942,14 +946,14 @@ mod tests {
         let mut last = None;
         // The first pass only sets the baseline.
         // Before Fajr: nothing due, wait exactly until it.
-        let (fire, wait) = step(&ev, (DAY, TIMES[0] - 100), &mut last);
+        let (fire, wait) = newest(&ev, (DAY, TIMES[0] - 100), &mut last);
         assert_eq!((fire, wait), (None, 100));
         // One second late, e.g. a coarse wake: fires.
-        let (fire, wait) = step(&ev, (DAY, TIMES[0] + 1), &mut last);
+        let (fire, wait) = newest(&ev, (DAY, TIMES[0] + 1), &mut last);
         assert_eq!(fire.map(|e| e.prayer), Some(Prayer::Fajr));
         assert_eq!(wait, (TIMES[2] - TIMES[0] - 1) as u32); // Dhuhr is next: sunrise is not a reminder
         // The same time again (a second pass): not twice.
-        assert_eq!(step(&ev, (DAY, TIMES[0] + 2), &mut last).0, None);
+        assert_eq!(newest(&ev, (DAY, TIMES[0] + 2), &mut last).0, None);
     }
 
     #[test]
@@ -957,13 +961,13 @@ mod tests {
         let ev = events(&line(&TIMES), 0, None);
         let mut last = None;
         // First pass after start, minutes after Dhuhr: no catch-up.
-        assert_eq!(step(&ev, (DAY, TIMES[2] + 60), &mut last).0, None);
+        assert_eq!(newest(&ev, (DAY, TIMES[2] + 60), &mut last).0, None);
         // A resume three hours later: Asr passed a long time ago.
-        assert_eq!(step(&ev, (DAY, TIMES[3] + 3600), &mut last).0, None);
+        assert_eq!(newest(&ev, (DAY, TIMES[3] + 3600), &mut last).0, None);
         // Within the grace after a resume it still counts.
         let mut last = Some((DAY, TIMES[3] - 3600));
         assert_eq!(
-            step(&ev, (DAY, TIMES[3] + 90), &mut last)
+            newest(&ev, (DAY, TIMES[3] + 90), &mut last)
                 .0
                 .map(|e| e.prayer),
             Some(Prayer::Asr)
@@ -974,12 +978,12 @@ mod tests {
     fn the_wait_ends_at_midnight_and_the_next_day_starts_fresh() {
         let ev = events(&line(&TIMES), 0, None);
         let mut last = None;
-        let (_, wait) = step(&ev, (DAY, TIMES[4] + 3 * 3600), &mut last);
+        let (_, wait) = newest(&ev, (DAY, TIMES[4] + 3 * 3600), &mut last);
         assert_eq!(wait, (86_401 - TIMES[4] - 3 * 3600) as u32);
         // After midnight the date differs: Fajr of the new day is not blocked by yesterday's pass.
         let tomorrow = (2026, 11, 13);
         assert_eq!(
-            step(&ev, (tomorrow, TIMES[0]), &mut last)
+            newest(&ev, (tomorrow, TIMES[0]), &mut last)
                 .0
                 .map(|e| e.prayer),
             Some(Prayer::Fajr)
@@ -1046,22 +1050,22 @@ mod tests {
         let mut last = Some(((2026, 11, 11), 86_380));
         let yesterday = events(&[(86_390, fajr)], 0, None);
         assert_eq!(
-            step(&yesterday, ((2026, 11, 11), 86_395), &mut last)
+            newest(&yesterday, ((2026, 11, 11), 86_395), &mut last)
                 .0
                 .map(|e| e.at),
             Some(86_390)
         );
-        assert_eq!(step(&ev, ((2026, 11, 12), 5), &mut last).0, None);
+        assert_eq!(newest(&ev, ((2026, 11, 12), 5), &mut last).0, None);
         // Woken after midnight with nothing seen: 15 s late is inside the grace, so it fires once.
         let mut last = Some(((2026, 11, 11), 80_000));
         assert_eq!(
-            step(&ev, ((2026, 11, 12), 5), &mut last).0.map(|e| e.at),
+            newest(&ev, ((2026, 11, 12), 5), &mut last).0.map(|e| e.at),
             Some(-10)
         );
-        assert_eq!(step(&ev, ((2026, 11, 12), 6), &mut last).0, None);
+        assert_eq!(newest(&ev, ((2026, 11, 12), 6), &mut last).0, None);
         // More than two minutes late is stale and skipped.
         let mut last = Some(((2026, 11, 11), 80_000));
-        assert_eq!(step(&ev, ((2026, 11, 12), 200), &mut last).0, None);
+        assert_eq!(newest(&ev, ((2026, 11, 12), 200), &mut last).0, None);
     }
 
     #[test]
@@ -1755,7 +1759,7 @@ mod tests {
     }
 
     #[test]
-    fn the_short_takbir_has_its_own_name_and_is_never_the_default() {
+    fn the_short_takbir_has_its_own_name_and_is_only_the_default_when_alone() {
         let found: Vec<String> = ["a/takbeer-short.mp3", "a/takbeer.mp3", "a/other.wav"]
             .map(String::from)
             .into();
@@ -1764,9 +1768,10 @@ mod tests {
         assert_eq!(default_sound(&found), Some(found[1].as_str()));
         assert_eq!(
             default_sound(&found[..1]),
-            None,
-            "alone it is not the default"
+            Some(found[0].as_str()),
+            "alone it is the fallback"
         );
+        assert_eq!(resolve("", &found[..1]), Some(found[0].as_str()));
         // Absent from the folders it is simply not listed: nothing to resolve, nothing to break.
         assert_eq!(default_sound(&found[2..]), None);
     }
@@ -1961,14 +1966,13 @@ mod tests {
         assert_eq!(at(Kind::Eid), [times[1]], "sunrise");
         // Isha and its notice are due together: one pass announces both, the prayer first.
         let mut last = Some((DAY, times[5] - 5));
-        let (due, _) = step(&ev, (DAY, times[5]), &mut last);
-        let both = together(&ev, due.unwrap());
+        let (both, _) = step(&ev, (DAY, times[5]), &mut last);
         assert_eq!(
             both.iter().map(|e| (e.kind, e.prayer)).collect::<Vec<_>>(),
             [(Kind::None, Prayer::Isha), (Kind::White, Prayer::Isha)]
         );
         // The next pass has nothing.
-        assert_eq!(step(&ev, (DAY, times[5] + 1), &mut last).0, None);
+        assert!(step(&ev, (DAY, times[5] + 1), &mut last).0.is_empty());
         assert_eq!(notice(both[1], false), "White day fast tomorrow.");
         assert_eq!(
             notice(
@@ -2010,5 +2014,76 @@ mod tests {
             ),
             "Tomorrow is a sunnah fast."
         );
+    }
+
+    fn ev(at: i32, prayer: Prayer, kind: Kind) -> Event {
+        Event {
+            at,
+            prayer,
+            lead: 0,
+            kind,
+        }
+    }
+
+    #[test]
+    fn a_late_wake_fires_every_due_event_in_order_and_a_restart_none() {
+        let list = [
+            ev(43_200, Prayer::Dhuhr, Kind::None),
+            ev(43_230, Prayer::Sunrise, Kind::Kahf),
+            ev(43_300, Prayer::Asr, Kind::None),
+        ];
+        let mut last = Some((DAY, 43_100));
+        let (due, wait) = step(&list, (DAY, 43_231), &mut last);
+        assert_eq!(due, list[..2], "Dhuhr then Kahf, nothing replaced");
+        assert_eq!(wait, 69);
+        assert!(step(&list, (DAY, 43_232), &mut last).0.is_empty());
+        // A restart has no baseline: it announces nothing.
+        assert!(step(&list, (DAY, 43_231), &mut None).0.is_empty());
+        // A wake across midnight still gets the pre-midnight event and the new day's first, in order.
+        let across = [
+            ev(-10, Prayer::Isha, Kind::Fast),
+            ev(5, Prayer::Fajr, Kind::None),
+        ];
+        let mut last = Some(((2026, 11, 11), 86_000));
+        let (due, _) = step(&across, ((2026, 11, 12), 20), &mut last);
+        assert_eq!(due, across);
+    }
+
+    #[test]
+    fn duha_needs_a_dhuhr_fifteen_minutes_after_it() {
+        let x = Extras {
+            duha: true,
+            ..Extras::default()
+        };
+        let duha = |line: &[(i32, Prayer)]| {
+            schedule(line, 0, None, &x)
+                .iter()
+                .any(|e| e.kind == Kind::Duha)
+        };
+        // Dhuhr 251 s after Duha (lat 67.35, 2026-12-21): dropped; a normal day keeps it.
+        assert!(!duha(&[(30_000, Prayer::Sunrise), (31_451, Prayer::Dhuhr)]));
+        assert!(!duha(&[(30_000, Prayer::Sunrise), (31_799, Prayer::Dhuhr)]));
+        assert!(duha(&[(30_000, Prayer::Sunrise), (32_100, Prayer::Dhuhr)]));
+        assert!(!duha(&[(30_000, Prayer::Sunrise)]), "no Dhuhr to measure");
+    }
+
+    #[test]
+    fn an_isha_shifted_past_midnight_still_carries_its_evening_notice() {
+        let x = Extras {
+            evening: Some(Kind::Eid),
+            late: Some(Kind::Fast),
+            ..Extras::default()
+        };
+        // Yesterday's Isha 23:50 shifted to 00:20 today: today's list holds it at 1200 with the date's `late`.
+        let kinds = |line: &[(i32, Prayer)]| -> Vec<(i32, Kind)> {
+            schedule(line, 0, None, &x)
+                .iter()
+                .filter(|e| e.kind != Kind::None)
+                .map(|e| (e.at, e.kind))
+                .collect()
+        };
+        assert_eq!(kinds(&[(1200, Prayer::Isha)]), [(1200, Kind::Fast)]);
+        // An evening Isha still announces tomorrow's.
+        assert_eq!(kinds(&[(70_000, Prayer::Isha)]), [(70_000, Kind::Eid)]);
     }
 }

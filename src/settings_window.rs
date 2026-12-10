@@ -1536,9 +1536,8 @@ Other hooks stay. A copy of the file is kept.",
 
     /// Fills the sound list: silent, the files found and, when the chosen file is elsewhere, that one too.
     fn fill_sounds(&mut self, setting: &str) {
-        if !matches!(setting, "" | SILENT) && !self.sounds.iter().any(|s| s == setting) {
-            self.sounds.push(setting.to_owned());
-        }
+        let own = self.current.prayer_sounds.iter().map(String::as_str);
+        muslim::keep_paths(&mut self.sounds, std::iter::once(setting).chain(own));
         self.refill_sounds(self.picked.which.get());
     }
 

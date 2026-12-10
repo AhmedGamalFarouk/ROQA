@@ -932,3 +932,33 @@ fn reset_asks_in_place_and_keep_puts_the_button_back() {
     window.show_route(0).unwrap();
     assert!(!window.extras.reset);
 }
+
+#[test]
+fn moving_sound_for_back_to_all_prayers_never_saves_silent_from_the_old_list() {
+    let mut w = sample(1400, 900);
+    let choose = |w: &mut SettingsWindow, id: usize, row: usize| {
+        // SAFETY: selecting a row of our own combo box and sending the notification its parent would get.
+        unsafe {
+            SendMessageW(w.h(id), CB_SETCURSEL, Some(WPARAM(row)), None);
+            SendMessageW(
+                parent(w.h(id)),
+                WM_COMMAND,
+                Some(WPARAM(id | (CBN_SELCHANGE as usize) << 16)),
+                Some(LPARAM(w.h(id).0 as isize)),
+            );
+        }
+        for msg in drain(w.window) {
+            w.message(&msg).unwrap();
+        }
+    };
+    choose(&mut w, SOUNDFOR, 1);
+    let shown = w.current.clone();
+    w.show(&shown); // the list now starts with "Same as all prayers"
+    assert_eq!(w.picked.listed.get(), 1);
+    choose(&mut w, SOUNDFOR, 0);
+    let saved = w
+        .take_change()
+        .map_or(shown.prayer_sound.clone(), |s| s.prayer_sound);
+    assert_eq!(saved, shown.prayer_sound, "the shared sound is untouched");
+    assert_eq!(w.sound_for(), 0);
+}

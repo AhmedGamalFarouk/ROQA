@@ -76,7 +76,7 @@ pub(super) fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
 #[derive(Default)]
 pub(super) struct Picked {
     pub which: std::cell::Cell<u8>,
-    listed: std::cell::Cell<u8>,
+    pub(super) listed: std::cell::Cell<u8>,
 }
 
 impl SettingsWindow {
@@ -126,6 +126,10 @@ impl SettingsWindow {
     /// Stores the row picked in the Prayer sound list into the prayer "Sound for" names (or the shared sound).
     pub(super) fn pick_psound(&self, next: &mut Settings, row: Option<usize>) {
         let which = self.picked.which.get();
+        // "Sound for" moved this pass: the list on screen is still the old prayer's, so its row means nothing here.
+        if self.picked.listed.get() != which {
+            return;
+        }
         match which {
             0 => {
                 // A row differing from what the stored setting shows is a pick; otherwise "default" stays "default".
@@ -136,9 +140,16 @@ impl SettingsWindow {
                     };
                 }
             }
-            // Choosing another prayer in the same pass leaves the old list's row behind.
-            n if self.picked.listed.get() == n => self.pick_isound(next.sound_of_mut(n), row),
-            _ => {}
+            n => self.pick_isound(next.sound_of_mut(n), row),
+        }
+    }
+}
+
+/// Lists every chosen file that is not in the assets folders (the shared sound and each prayer's own), in order.
+pub(super) fn keep_paths<'a>(sounds: &mut Vec<String>, paths: impl IntoIterator<Item = &'a str>) {
+    for path in paths {
+        if !matches!(path, "" | SILENT) && !sounds.iter().any(|s| s == path) {
+            sounds.push(path.to_owned());
         }
     }
 }
@@ -146,6 +157,25 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_own_sound_outside_assets_is_listed_and_found() {
+        let mut s = Settings::default();
+        s.prayer_sounds[0] = r"D:\mine\fajr.mp3".into();
+        s.prayer_sounds[1] = SILENT.into();
+        let mut sounds = vec![r"C:\a\takbeer.mp3".to_owned()];
+        let paths = s.prayer_sounds.iter().map(String::as_str);
+        keep_paths(
+            &mut sounds,
+            std::iter::once(s.prayer_sound.as_str()).chain(paths),
+        );
+        assert_eq!(sounds, [r"C:\a\takbeer.mp3", r"D:\mine\fajr.mp3"]);
+        // Row 0 is "Same as all prayers", 1 silent, then the files: the external one is row 3, not "Same as".
+        assert_eq!(super::ramadan::isound_row(&sounds, s.sound_of(1)), 3);
+        let mut slot = s.sound_of(1).to_owned();
+        super::ramadan::pick_isound(&sounds, &mut slot, Some(3));
+        assert_eq!(slot, r"D:\mine\fajr.mp3", "an edit keeps the saved path");
+    }
 
     #[test]
     fn the_rows_map_to_settings_and_back() {
