@@ -7,6 +7,7 @@ mod menus;
 mod notch_clicks;
 mod notice_grace;
 mod notices;
+mod practice;
 mod preferences;
 mod rail;
 mod screen_text;
@@ -218,6 +219,7 @@ struct Pages {
     water_peek: Option<Instant>,
     /// The Today page's readings, rebuilt by `refresh_today`.
     today: crate::graphics::Today,
+    practice: practice::Practice,
     /// The Pomodoro's phase rules; its running phase is a tagged timer in `Desktop::timers`.
     pomo: pomo::Pomo,
     /// A paused plain countdown: seconds left and its full length (not stored, like a paused Pomodoro).
@@ -267,6 +269,7 @@ impl Pages {
             widget_readings: Default::default(),
             water_peek: None,
             today: Default::default(),
+            practice: practice::Practice::default(),
             pomo: pomo::Pomo::default(),
             held: None,
             stopwatch: Stopwatch::default(),
@@ -912,6 +915,9 @@ impl Surface {
                 thumb: None,
             });
         }
+        let dhikr = [Some(page), self.page_from]
+            .contains(&Some(Tab::Dhikr))
+            .then(|| pages.practice.view(now));
         let scene = NotchScene {
             time,
             date,
@@ -955,6 +961,7 @@ impl Surface {
                 .iter()
                 .any(|p| matches!(p, Some(Tab::Prayer)))
                 .then_some(&pages.prayer),
+            dhikr: dhikr.as_ref(),
             today: [Some(page), self.page_from]
                 .iter()
                 .any(|p| matches!(p, Some(Tab::Widgets)))
@@ -1672,6 +1679,7 @@ impl Desktop {
         let timers = Timers::restore(&store.timers, timer::wall_now(), now);
         // One that came due while ROQA was not running shows at the first pass.
         pages.reminders = remind::Reminders::from_store(&store);
+        pages.practice.count = store.dhikr;
         // The section now mirrors what is running; stale entries leave the file with its next write.
         timers.write_to(&mut store, &mut Pending::default(), now);
         let effective_accent = if settings.match_accent {
@@ -2545,7 +2553,8 @@ impl Desktop {
                     || surface.volume_fill.running(now)
                     || surface.page_fx.running(now)
                     || (surface.kind() == SurfaceKind::Notch && self.pages.days_fx.running(now))
-                    || (surface.kind() == SurfaceKind::Notch && self.pages.fast_fx.running(now))
+                    || (surface.kind() == SurfaceKind::Notch
+                        && (self.pages.fast_fx.running(now) || self.pages.practice.running(now)))
                     || (surface.kind() == SurfaceKind::Notch
                         && (self.pages.lyrics.running(now) || self.pages.sysbar.fx.running(now)))
                     || (surface.kind() == SurfaceKind::Notch
@@ -5080,9 +5089,9 @@ mod clock_wait_tests {
         assert!(pages.tabs.select(Tab::Shelf, true));
         assert_eq!(rail(&pages, true), Some((4, 2)));
         // One tab: no handle. None: the plain clock panel is the Media page.
-        settings.tabs = [true, false, false, false, false, false, false];
+        settings.tabs = [true, false, false, false, false, false, false, false];
         assert_eq!(rail(&Pages::new(&settings, Tab::Media), true), None);
-        settings.tabs = [false; 7];
+        settings.tabs = [false; 8];
         let none = Pages::new(&settings, Tab::Shelf);
         assert_eq!((rail(&none, true), none.page(true)), (None, Tab::Media));
     }

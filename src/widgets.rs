@@ -447,11 +447,12 @@ pub fn dual_cell(
 /// The Hijri date of a picked day or range, for the selection's heading: "5 Rajab", "5 to 8 Rajab".
 pub fn hijri_range(low: i64, high: Option<i64>) -> Option<String> {
     let (a, b) = (hijri_of(low)?, hijri_of(high.unwrap_or(low))?);
-    let month = |m: u32| crate::prayer_tab::MONTHS[m as usize - 1];
+    // A range takes the short tags: next to "14 Dec to 17 Dec" the long names do not fit the 252 DIP row.
+    let tag = |m: u32| HIJRI_TAGS[m as usize - 1];
     Some(match (high, a.1 == b.1) {
-        (None, _) => format!("{} {}", a.0, month(a.1)),
-        (_, true) => format!("{} to {} {}", a.0, b.0, month(a.1)),
-        _ => format!("{} {} to {} {}", a.0, month(a.1), b.0, month(b.1)),
+        (None, _) => format!("{} {}", a.0, crate::prayer_tab::MONTHS[a.1 as usize - 1]),
+        (_, true) => format!("{} to {} {}", a.0, b.0, tag(a.1)),
+        _ => format!("{} {} to {} {}", a.0, tag(a.1), b.0, tag(b.1)),
     })
 }
 
@@ -517,6 +518,20 @@ mod tests {
     }
 
     #[test]
+    fn a_hijri_year_boundary_in_the_grid_shows_the_muharram_tag() {
+        let start = crate::prayer_tab::day_number((2027, 1, 1));
+        let new_year = (start..start + 400)
+            .find(|&n| matches!(hijri_of(n), Some((1, 1, _))))
+            .unwrap();
+        let (last, first) = (hijri_of(new_year - 1).unwrap(), hijri_of(new_year).unwrap());
+        assert_eq!((last.1, first.2), (12, last.2 + 1));
+        let sep = crate::dock_menu::CELL_SEP;
+        let (_, _, day) = civil(new_year);
+        let cell = dual_cell(CalDates::Hijri, (day as u16, true), Some(first));
+        assert_eq!(cell, format!("{day}{sep}1{sep}Muh"));
+    }
+
+    #[test]
     fn the_month_bar_follows_the_mode_and_falls_back_to_gregorian() {
         let mid = Some((1, 7, 1448));
         assert_eq!(
@@ -543,14 +558,11 @@ mod tests {
         assert_eq!(hijri_range(day, None).as_deref(), Some("5 Rajab"));
         assert_eq!(
             hijri_range(day, Some(day + 3)).as_deref(),
-            Some("5 to 8 Rajab")
+            Some("5 to 8 Raj")
         );
         // Across a month end both months are named.
         let range = hijri_range(day + 18, Some(day + 30)).unwrap();
-        assert!(
-            range.contains(" to ") && range.matches("Sha").count() >= 1,
-            "{range}"
-        );
+        assert!(range.contains(" to ") && range.contains("Sha"), "{range}");
     }
     use crate::prayer_tab::day_number;
 

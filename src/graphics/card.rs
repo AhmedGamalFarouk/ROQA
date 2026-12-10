@@ -424,25 +424,48 @@ pub(super) fn draw(
                 title.right = today.left - 6.0 * scale;
             }
             let two = !value.is_empty();
+            let captioned = two && !browsing;
+            // Both texts share the box: split it by their rough widths and shrink both when it is too narrow.
+            let (long, short) = (
+                label.chars().count() as f32 * TITLE_CHAR,
+                value.chars().count() as f32 * CAPTION_CHAR,
+            );
+            let room = (title.right - title.left) / scale;
+            let fit = if captioned {
+                (room / (long + short)).min(1.0)
+            } else {
+                1.0
+            };
+            let split = D2D_RECT_F {
+                right: if captioned {
+                    title.left + long * fit * scale
+                } else {
+                    title.right
+                },
+                ..title
+            };
             draw_text(
                 context,
                 label,
                 &font(
                     DISPLAY_FONT,
-                    TITLE * scale,
+                    TITLE * scale * fit,
                     bold,
                     if two { leading } else { centre },
                 ),
-                title,
+                split,
                 text_color(1.0),
             )?;
             // The other calendar's month; the Today capsule has the room while browsing.
-            if two && !browsing {
+            if captioned {
                 draw_text(
                     context,
                     value,
-                    &font(TEXT_FONT, CAPTION * scale, normal, trailing),
-                    title,
+                    &font(TEXT_FONT, CAPTION * scale * fit, normal, trailing),
+                    D2D_RECT_F {
+                        left: split.right,
+                        ..title
+                    },
                     text_color(SECONDARY),
                 )?;
             }
@@ -827,9 +850,43 @@ fn week(
     Ok(())
 }
 
+/// A generous width per character (DIPs) of the month bar's title and caption: the title and caption split the bar
+/// by it, and both shrink when the sum is wider than the bar.
+const TITLE_CHAR: f32 = 8.4;
+const CAPTION_CHAR: f32 = 6.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The estimate that splits the month bar is never below the real width of any month name and year, in either
+    /// order, so the longest ones ("Dhu al-Hijjah 1448", "September 2027") shrink to fit instead of overlapping.
+    #[test]
+    fn the_month_bar_estimate_covers_every_month_name() {
+        let (leading, trailing) = (
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_TEXT_ALIGNMENT_TRAILING,
+        );
+        let title = font(DISPLAY_FONT, TITLE, DWRITE_FONT_WEIGHT_SEMI_BOLD, leading);
+        let caption = font(TEXT_FONT, CAPTION, DWRITE_FONT_WEIGHT_NORMAL, trailing);
+        let names: Vec<String> = crate::prayer_tab::MONTHS
+            .iter()
+            .map(|m| format!("{m} 1448"))
+            .chain(crate::widgets::MONTHS.iter().map(|m| format!("{m} 2027")))
+            .collect();
+        for name in &names {
+            let chars = name.chars().count() as f32;
+            assert!(
+                text_width(name, &title).unwrap() <= chars * TITLE_CHAR,
+                "{name} title {}",
+                text_width(name, &title).unwrap()
+            );
+            assert!(
+                text_width(name, &caption).unwrap() <= chars * CAPTION_CHAR,
+                "{name} caption"
+            );
+        }
+    }
 
     /// A pressed tile springs back whenever the press ends, even when no button-up reaches the dock.
     #[test]

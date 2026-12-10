@@ -506,6 +506,7 @@ pub(super) fn page(
         Tab::Weather => weather_page(&g, scene),
         Tab::Prayer => prayer_page(&g, scene),
         Tab::Widgets => today_page(&g, scene),
+        Tab::Dhikr => dhikr_page(&g, scene),
         _ => Ok(()),
     }
 }
@@ -1199,6 +1200,191 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 crate::theme::TextSurface::Selected,
             ),
         )?;
+        if let Some(mark) = row.mark {
+            // Left of the centred time, on its line (the name above stays clear).
+            let (x, y) = (
+                (chip.left + chip.right) / 2.0 - 22.0 * g.scale,
+                top + 19.5 * g.scale,
+            );
+            track_mark(
+                g,
+                mark,
+                (x, y),
+                if row.current || next { 1.0 } else { STRONG },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Prayer tracking's mark, ink only, about 7 DIPs: a hollow ring while the window is open, a check when done (with
+/// a dot when late), a short dash when missed; nothing before its window.
+fn track_mark(g: &Page, mark: crate::tracking::Mark, (x, y): (f32, f32), alpha: f32) -> Result<()> {
+    use crate::tracking::Mark;
+    if mark == Mark::Later {
+        return Ok(());
+    }
+    let alpha = if mark == Mark::Missed { 0.42 } else { alpha };
+    let point = |dx: f32, dy: f32| Vector2 {
+        X: x + dx * g.scale,
+        Y: y + dy * g.scale,
+    };
+    // SAFETY: brushes and shapes live for this draw on the frame's own device context.
+    unsafe {
+        let brush = g.context.CreateSolidColorBrush(&g.ink(alpha), None)?;
+        let factory = g.context.GetFactory()?;
+        let style = glyphs::stroke_style(&factory)?;
+        let width = 1.5 * g.scale;
+        match mark {
+            Mark::Open => g.context.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: point(0.0, 0.0),
+                    radiusX: 3.0 * g.scale,
+                    radiusY: 3.0 * g.scale,
+                },
+                &brush,
+                width,
+                None,
+            ),
+            Mark::Done | Mark::Late => {
+                for (from, to) in [((-3.5, 0.5), (-1.0, 3.0)), ((-1.0, 3.0), (3.5, -2.5))] {
+                    g.context.DrawLine(
+                        point(from.0, from.1),
+                        point(to.0, to.1),
+                        &brush,
+                        width,
+                        Some(&style),
+                    );
+                }
+                if mark == Mark::Late {
+                    g.context.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: point(4.5, 3.0),
+                            radiusX: 1.2 * g.scale,
+                            radiusY: 1.2 * g.scale,
+                        },
+                        &brush,
+                    );
+                }
+            }
+            _ => g.context.DrawLine(
+                point(-3.0, 0.0),
+                point(3.0, 0.0),
+                &brush,
+                width,
+                Some(&style),
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// The Dhikr page: the count and its target at the left, one bead capsule (a tap counts; its fill lightens on the
+/// press and a Lamp track inside its foot shows the target), Reset once counting, and the four phrase chips.
+fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
+    use crate::layout::dhikr::{BEAD, RESET, chip};
+    let Some(view) = scene.dhikr else {
+        return Ok(());
+    };
+    let on = crate::theme::TextSurface::Body;
+    g.text(
+        &view.count,
+        &g.display(34.0, SEMI, LEAD),
+        g.at(layout::PAD, 30.0, 112.0, 42.0),
+        g.text_ink(1.0, on),
+    )?;
+    g.text(
+        &view.caption,
+        &g.font(CAPTION, NORMAL, LEAD),
+        g.at(layout::PAD, 72.0, 112.0, 14.0),
+        g.text_ink(SECONDARY, on),
+    )?;
+    let bead = g.at(BEAD.0, BEAD.1, BEAD.2, BEAD.3);
+    g.fill(
+        bead,
+        None,
+        g.ink(RAISED + (SELECTED - RAISED) * view.press.clamp(0.0, 1.0)),
+    )?;
+    let raised = crate::theme::TextSurface::Raised;
+    g.text(
+        view.name,
+        &g.font(LABEL, SEMI, MIDDLE),
+        g.at(BEAD.0, BEAD.1 + 8.0, BEAD.2, 18.0),
+        g.text_ink(1.0, raised),
+    )?;
+    g.text(
+        view.helper,
+        &g.font(CAPTION, NORMAL, MIDDLE),
+        g.at(BEAD.0, BEAD.1 + 26.0, BEAD.2, 14.0),
+        g.text_ink(SECONDARY, raised),
+    )?;
+    if view.track {
+        let track = g.at(BEAD.0 + 36.0, BEAD.1 + BEAD.3 - 14.0, BEAD.2 - 72.0, 3.0);
+        g.fill(track, None, g.ink(SELECTED))?;
+        let width = (track.right - track.left) * view.fill.clamp(0.0, 1.0);
+        if width > 0.0 {
+            g.fill(
+                D2D_RECT_F {
+                    right: track.left + width.max(3.0 * g.scale),
+                    ..track
+                },
+                None,
+                g.accent(1.0),
+            )?;
+        }
+    }
+    if view.counting {
+        let reset = g.at(RESET.0, RESET.1, RESET.2, RESET.3);
+        g.fill(reset, None, g.ink(RAISED))?;
+        g.text(
+            "Reset",
+            &g.font(CAPTION, NORMAL, MIDDLE),
+            reset,
+            g.text_ink(STRONG, raised),
+        )?;
+    }
+    for (index, (name, target)) in crate::dhikr::PHRASES.iter().enumerate() {
+        let rect = g.at(chip(index).0, chip(index).1, chip(index).2, chip(index).3);
+        let chosen = index == view.chosen;
+        g.fill(rect, None, g.ink(if chosen { SELECTED } else { RAISED }))?;
+        if chosen {
+            // The selected indicator: the 14 x 3 Lamp dash under the chip.
+            let middle = (rect.left + rect.right) / 2.0;
+            g.fill(
+                D2D_RECT_F {
+                    left: middle - 7.0 * g.scale,
+                    top: rect.bottom + 1.0 * g.scale,
+                    right: middle + 7.0 * g.scale,
+                    bottom: rect.bottom + 4.0 * g.scale,
+                },
+                None,
+                g.accent(1.0),
+            )?;
+        }
+        let alpha = if chosen { 1.0 } else { SECONDARY };
+        let line = |dy: f32, h: f32| D2D_RECT_F {
+            top: rect.top + dy * g.scale,
+            bottom: rect.top + (dy + h) * g.scale,
+            ..rect
+        };
+        let selected = crate::theme::TextSurface::Selected;
+        g.text(
+            name,
+            &g.font(CAPTION, NORMAL, MIDDLE),
+            line(3.0, 12.0),
+            g.text_ink(alpha, selected),
+        )?;
+        let target = if *target == 0 {
+            "any".to_owned()
+        } else {
+            target.to_string()
+        };
+        g.text(
+            &target,
+            &g.font(CAPTION, NORMAL, MIDDLE),
+            line(13.0, 13.0),
+            g.text_ink(alpha, selected),
+        )?;
     }
     Ok(())
 }
@@ -1786,13 +1972,13 @@ mod tests {
     fn seven_rail_labels_fit_at_enlarged_effective_dpi() {
         for dpi in [96, 144, 192, 240, 288, 336, 432] {
             let mut rail = layout::Rail {
-                count: Tab::ALL.len(),
+                count: crate::tabs::DEFAULT_ORDER.len(),
                 active: 0,
                 expansion: [0.0; 7],
             };
             let window = (layout::NOTCH_WINDOW.0 as f32 * dpi as f32 / 96.0).round() as i32;
             let font = rail_font(dpi as f32 / 96.0);
-            for (index, tab) in Tab::ALL.into_iter().enumerate() {
+            for (index, tab) in crate::tabs::DEFAULT_ORDER.into_iter().enumerate() {
                 rail.expansion.fill(0.0);
                 rail.expansion[index] = 1.0;
                 let bounds = layout::rail_bounds(window, dpi, 1.0, false, rail).unwrap();

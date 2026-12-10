@@ -211,7 +211,8 @@ fn day(p: &Params, jd0: f64) -> Option<Times> {
         .maghrib_angle()
         .map(|angle| event(-angle, 1.0))
         .filter(|h| !h.is_nan())
-        .unwrap_or(sunset);
+        .unwrap_or(sunset)
+        .min(isha); // at high latitudes the angle can land past the capped Isha
     let mut times = [fajr, sunrise, dhuhr, event(asr_alt, 1.0), maghrib, isha]
         .map(|h| (h * 3600.0).round() as i32);
     for (time, minutes) in times.iter_mut().zip(p.shift) {
@@ -628,6 +629,19 @@ mod tests {
             t[0]
         );
         assert!(t[5] > t[4]);
+    }
+
+    #[test]
+    fn tehran_maghrib_never_passes_isha_at_high_latitude() {
+        let north = Params {
+            lat: 62.0,
+            lon: 10.0,
+            utc_offset_min: 120,
+            method: Method::Tehran,
+            ..CAIRO
+        };
+        let t = times(&north, (2026, 6, 21)).unwrap();
+        assert!(t[Prayer::Maghrib as usize] <= t[Prayer::Isha as usize]);
     }
 
     #[test]

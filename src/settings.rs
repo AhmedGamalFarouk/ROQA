@@ -103,6 +103,11 @@ pub struct Settings {
     pub duha: bool,
     pub sunnah_fast: u8,
     pub eid: bool,
+    /// Dhikr after prayer (a nudge five minutes after each prayer), Prayer tracking, one sound per prayer in
+    /// `Prayer::ALL` order without Sunrise (empty is the prayer sound).
+    pub dhikr_nudge: bool,
+    pub prayer_track: bool,
+    pub prayer_sounds: [String; 5],
     /// Limits tab: may ROQA run `codex app-server` on Refresh and `agy` for Antigravity (both off until the
     /// user says so), and which Antigravity group shows (0 Gemini, 1 Claude and GPT).
     pub limits_codex: bool,
@@ -217,6 +222,9 @@ impl Default for Settings {
             duha: false,
             sunnah_fast: 0,
             eid: true,
+            dhikr_nudge: false,
+            prayer_track: false,
+            prayer_sounds: Default::default(),
             limits_codex: false,
             limits_agy: false,
             limits_group: 0,
@@ -323,6 +331,12 @@ impl Settings {
         {
             self.prayer_sound.clear();
         }
+        for sound in &mut self.prayer_sounds {
+            *sound = sound.trim().trim_matches('"').trim().to_owned();
+            if sound.chars().count() > MAX_PATH || sound.contains(char::is_control) {
+                sound.clear();
+            }
+        }
         self.iftar_sound = self.iftar_sound.trim().trim_matches('"').trim().to_owned();
         if self.iftar_sound.chars().count() > MAX_PATH
             || self.iftar_sound.contains(char::is_control)
@@ -356,6 +370,26 @@ impl Settings {
     /// explicit action and does not ask (its caption says so).
     pub fn reminder_plays(&self) -> bool {
         self.reminder_sounds
+    }
+    /// The sound setting of the prayer `which` picked in "Sound for" (0 is the shared one, 1 to 5 Fajr to Isha).
+    pub fn sound_of(&self, which: u8) -> &str {
+        match usize::from(which.min(5)) {
+            0 => &self.prayer_sound,
+            n => &self.prayer_sounds[n - 1],
+        }
+    }
+    pub fn sound_of_mut(&mut self, which: u8) -> &mut String {
+        match usize::from(which.min(5)) {
+            0 => &mut self.prayer_sound,
+            n => &mut self.prayer_sounds[n - 1],
+        }
+    }
+    /// What Test plays for `which`: its own sound, or the shared one while it has none.
+    pub fn heard_sound(&self, which: u8) -> &str {
+        match self.sound_of(which) {
+            "" => &self.prayer_sound,
+            own => own,
+        }
     }
     pub fn timer_beeps(&self) -> bool {
         self.timer_sound && self.reminder_sounds
@@ -492,6 +526,12 @@ impl Settings {
             "duha" => flag(value).map(|v| self.duha = v).is_some(),
             "sfast" => value.parse().map(|v| self.sunnah_fast = v).is_ok(),
             "eid" => flag(value).map(|v| self.eid = v).is_some(),
+            "dhikrnudge" => flag(value).map(|v| self.dhikr_nudge = v).is_some(),
+            "ptrack" => flag(value).map(|v| self.prayer_track = v).is_some(),
+            "psound1" | "psound2" | "psound3" | "psound4" | "psound5" if !value.is_empty() => {
+                self.prayer_sounds[usize::from(key.as_bytes()[6] - b'1')] = value.to_owned();
+                true
+            }
             "isound" if !value.is_empty() => {
                 self.iftar_sound = value.to_owned();
                 true
@@ -686,6 +726,22 @@ eid={}
             self.sunnah_fast,
             u8::from(self.eid)
         ));
+        out.push_str(&format!(
+            "dhikrnudge={}
+ptrack={}
+",
+            u8::from(self.dhikr_nudge),
+            u8::from(self.prayer_track)
+        ));
+        for (n, sound) in self.prayer_sounds.iter().enumerate() {
+            if !sound.is_empty() && one_line(&sound) {
+                out.push_str(&format!(
+                    "psound{}={sound}
+",
+                    n + 1
+                ));
+            }
+        }
         out.push_str(&format!(
             "limcodex={}
 limagy={}
@@ -1414,7 +1470,7 @@ mod tests {
             dock_buttons: Buttons::of([false, true, true, true, true, false, true]),
             desktop_only: true,
             edge_volume: true,
-            tabs: [false, true, false, true, false, true, true],
+            tabs: [false, true, false, true, false, true, true, false],
             limits_codex: true,
             limits_agy: true,
             limits_group: 1,
@@ -1478,7 +1534,7 @@ mod tests {
             desktop_only: true,
             edge_volume: true,
             edge_brightness: true,
-            tabs: [false, true, false, true, false, true, true],
+            tabs: [false, true, false, true, false, true, true, false],
             page_order: [
                 Tab::Shelf,
                 Tab::Timer,
@@ -1486,6 +1542,7 @@ mod tests {
                 Tab::Weather,
                 Tab::Media,
                 Tab::Widgets,
+                Tab::Dhikr,
             ],
             widget_limit: 5,
             widgets: WidgetPreferences {
@@ -1524,6 +1581,15 @@ mod tests {
             duha: true,
             sunnah_fast: 3,
             eid: false,
+            dhikr_nudge: true,
+            prayer_track: true,
+            prayer_sounds: [
+                "".into(),
+                r"D:\snd\dhuhr.mp3".into(),
+                "".into(),
+                "-".into(),
+                "".into(),
+            ],
             limits_codex: true,
             limits_agy: true,
             limits_group: 1,
@@ -1634,7 +1700,10 @@ mod tests {
         // Each switch is its own line, so one tab can be off without touching the others.
         let mut off = Settings::default();
         assert!(off.set("tabtimer", "0") && off.set("tabweather", "0"));
-        assert_eq!(off.tabs, [true, false, true, false, true, false, true]);
+        assert_eq!(
+            off.tabs,
+            [true, false, true, false, true, false, true, false]
+        );
         let mut text = String::new();
         off.write_lines(&mut text);
         for line in [
@@ -1661,6 +1730,44 @@ mod tests {
             assert!(!read.set(key, value), "{key}={value}");
         }
         assert_eq!(read, off);
+    }
+
+    #[test]
+    fn the_practice_settings_default_off_round_trip_and_pick_a_prayer_sound() {
+        let mut s = Settings::default();
+        assert!(!s.dhikr_nudge && !s.prayer_track && !s.tabs[Tab::Dhikr.index()]);
+        assert!(s.prayer_sounds.iter().all(String::is_empty));
+        assert!(s.set("dhikrnudge", "1") && s.set("ptrack", "1") && s.set("tabdhikr", "1"));
+        assert!(s.set("psound2", r"C:\snd\dhuhr.mp3") && s.set("psound5", "-"));
+        assert!(!s.set("psound3", "") && !s.set("psound6", "x") && !s.set("ptrack", "yes"));
+        let mut text = String::new();
+        s.write_lines(&mut text);
+        assert!(
+            !text.contains("soundfor"),
+            "the picked prayer is never stored"
+        );
+        let mut back = Settings::default();
+        for line in text.lines() {
+            let (key, value) = line.split_once('=').unwrap();
+            back.set(key, value);
+        }
+        assert_eq!(back, s);
+        assert!(back.dhikr_nudge && back.prayer_track && back.tabs[Tab::Dhikr.index()]);
+        // The list's pick selects which setting Browse and the row edit, and what Test plays.
+        assert_eq!(
+            (back.sound_of(0), back.sound_of(2)),
+            ("", r"C:\snd\dhuhr.mp3")
+        );
+        *back.sound_of_mut(2) = "x.mp3".into();
+        assert_eq!(back.prayer_sounds[1], "x.mp3");
+        back.prayer_sound = "all.mp3".into();
+        assert_eq!(
+            back.heard_sound(3),
+            "all.mp3",
+            "no own sound: the shared one plays"
+        );
+        assert_eq!(back.heard_sound(2), "x.mp3");
+        assert_eq!(back.heard_sound(9), "-", "past Isha is Isha, here silent");
     }
 
     #[test]

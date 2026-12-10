@@ -98,6 +98,18 @@ const KEYS: &[&str] = &[
     "duha",
     "sfast",
     "eid",
+    "dhikrnudge",
+    "ptrack",
+    "psound1",
+    "psound2",
+    "psound3",
+    "psound4",
+    "psound5",
+    "tabdhikr",
+];
+/// The settings that name an audio file.
+const SOUND_KEYS: [&str; 7] = [
+    "psound", "isound", "psound1", "psound2", "psound3", "psound4", "psound5",
 ];
 
 pub type Values = BTreeMap<String, String>;
@@ -114,6 +126,9 @@ pub fn values(settings: &Settings) -> Values {
     result.insert("city".into(), settings.city.clone());
     result.insert("psound".into(), settings.prayer_sound.clone());
     result.insert("isound".into(), settings.iftar_sound.clone());
+    for (n, sound) in settings.prayer_sounds.iter().enumerate() {
+        result.insert(format!("psound{}", n + 1), sound.clone());
+    }
     result.insert(
         "diskdrive".into(),
         settings
@@ -135,6 +150,10 @@ fn set(settings: &mut Settings, key: &str, value: &str) -> bool {
         }
         ("isound", "") => {
             settings.iftar_sound.clear();
+            true
+        }
+        ("psound1" | "psound2" | "psound3" | "psound4" | "psound5", "") => {
+            settings.prayer_sounds[usize::from(key.as_bytes()[6] - b'1')].clear();
             true
         }
         ("diskdrive", "") => {
@@ -303,7 +322,7 @@ impl Document {
         let mut settings = current.clone();
         let mut notes = Vec::new();
         for (key, value) in &self.settings {
-            if matches!(key.as_str(), "psound" | "isound") && !facts.sound_ok {
+            if SOUND_KEYS.contains(&key.as_str()) && !facts.sound_ok {
                 notes.push("Sound missing. Current sound stays.".into());
             } else {
                 set(&mut settings, key, value);
@@ -393,7 +412,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
     }
     let raw = values(&probe);
     let canonical = values(&probe.clamped());
-    if ["psound", "isound"].iter().any(|key| {
+    if SOUND_KEYS.iter().any(|key| {
         doc.settings.get(*key).is_some_and(|s| {
             !matches!(s.as_str(), "" | crate::prayer_tab::SILENT)
                 && (!local_path(s) || !crate::prayer_tab::is_audio(Path::new(s)))
@@ -422,7 +441,7 @@ pub struct Facts {
 impl Facts {
     /// Worker only. No recursive scans, shell resolution or network probes.
     pub fn check(doc: &Document) -> Self {
-        let sound_ok = ["psound", "isound"].iter().all(|key| {
+        let sound_ok = SOUND_KEYS.iter().all(|key| {
             doc.settings.get(*key).is_none_or(|p| {
                 matches!(p.as_str(), "" | crate::prayer_tab::SILENT)
                     || (local_path(p)
@@ -679,8 +698,15 @@ fn display(key: &str, value: &str) -> String {
         "notchsize" if value == "0" => return "Auto".into(),
         "lowat" if value == "0" => return "Windows decides".into(),
         "plead" if value == "0" => return "None".into(),
-        "psound" | "isound" if value == crate::prayer_tab::SILENT => return "Silent".into(),
+        "psound" | "isound" | "psound1" | "psound2" | "psound3" | "psound4" | "psound5"
+            if value == crate::prayer_tab::SILENT =>
+        {
+            return "Silent".into();
+        }
         "isound" if value.is_empty() => return "Prayer sound".into(),
+        "psound1" | "psound2" | "psound3" | "psound4" | "psound5" if value.is_empty() => {
+            return "Same as all prayers".into();
+        }
         "ramadan" => {
             return ["Only in Ramadan", "Always", "Never"]
                 .get(value.parse::<usize>().unwrap_or(usize::MAX))
@@ -701,7 +727,7 @@ fn display(key: &str, value: &str) -> String {
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
     }
-    if matches!(key, "psound" | "isound") && !matches!(value, "" | crate::prayer_tab::SILENT) {
+    if SOUND_KEYS.contains(&key) && !matches!(value, "" | crate::prayer_tab::SILENT) {
         return isolate(value);
     }
     if key == "pageorder" {
@@ -830,6 +856,15 @@ pub fn setting_name(key: &str) -> String {
         "duha" => return "Duha reminder".into(),
         "sfast" => return "Sunnah fasting".into(),
         "eid" => return "Eid and Arafah notices".into(),
+        "dhikrnudge" => return "Dhikr after prayer".into(),
+        "ptrack" => return "Prayer tracking".into(),
+        "tabdhikr" => return "Dhikr tab".into(),
+        "psound1" | "psound2" | "psound3" | "psound4" | "psound5" => {
+            return format!(
+                "{} sound",
+                ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"][usize::from(key.as_bytes()[6] - b'1')]
+            );
+        }
         _ => {}
     }
     KEYS.iter()
@@ -1122,6 +1157,40 @@ mod tests {
         );
         assert_eq!(display("jumuah", "45"), "45 min");
         assert_eq!(display("sfast", "1"), "Mondays and Thursdays");
+    }
+    #[test]
+    fn the_muslim_practice_keys_are_in_the_backup_and_round_trip() {
+        let set = Settings {
+            dhikr_nudge: true,
+            prayer_track: true,
+            prayer_sounds: [
+                String::new(),
+                crate::prayer_tab::SILENT.into(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+            ..Default::default()
+        };
+        let text = Document::export(&set, &Pins::default())
+            .serialize()
+            .unwrap();
+        for line in ["dhikrnudge=1", "ptrack=1", "psound1=", "psound2=-"] {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+        for key in ["dhikrnudge", "ptrack", "psound1", "psound5", "tabdhikr"] {
+            assert!(KEYS.contains(&key), "{key}");
+        }
+        let doc = parse(text.as_bytes()).unwrap();
+        let facts = Facts {
+            sound_ok: true,
+            missing: vec![],
+        };
+        let (back, _) = doc.candidate(&Settings::default(), 0, &facts);
+        assert!(back.dhikr_nudge && back.prayer_track);
+        assert_eq!(back.prayer_sounds[1], crate::prayer_tab::SILENT);
+        assert_eq!(display("psound3", ""), "Same as all prayers");
+        assert_eq!(display("psound2", "-"), "Silent");
     }
     #[test]
     fn strict_envelope_and_values_reject_junk_without_repair() {

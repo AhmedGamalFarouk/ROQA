@@ -426,6 +426,7 @@ pub(super) const PAGES: &[Page] = &[
                     r(TAB + 3, C, "Timer tab", ""),
                     r(TAB + 4, C, "Shelf tab", ""),
                     r(TAB + 6, C, "Today tab", ""),
+                    r(TAB + 7, C, "Dhikr tab", ""),
                 ],
             },
             Card {
@@ -660,6 +661,23 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
+                label: "Daily practice",
+                rows: &[
+                    r(
+                        DHIKRNUDGE,
+                        C,
+                        "Dhikr after prayer",
+                        "A short nudge, 5 min after each prayer.",
+                    ),
+                    r(
+                        PTRACK,
+                        C,
+                        "Prayer tracking",
+                        "Tap a prayer to mark it. Kept on this PC.",
+                    ),
+                ],
+            },
+            Card {
                 label: "Dock",
                 rows: &[r(PMOON, C, "Moon on the dock", "")],
             },
@@ -696,6 +714,12 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Sound",
                 rows: &[
+                    r(
+                        SOUNDFOR,
+                        Kind::Combo(170),
+                        "Sound for",
+                        "Pick a prayer, then its sound.",
+                    ),
                     r(PSOUND, Kind::Combo(230), "Prayer sound", ""),
                     r(PBROWSE, Kind::Btn, "Browse...", "Choose a sound file."),
                     r(
@@ -956,7 +980,7 @@ mod tests {
                         LYRICS, CAPS_PILL, DOWNLOADS, CLIP, SHELF,
                     ],
                     range(TAB, 5),
-                    vec![TAB + 6],
+                    vec![TAB + 6, TAB + 7],
                     vec![PAGE_PICK, PAGE_EARLIER, PAGE_LATER],
                     vec![NETU, DISKD, WEEK1, WEEKNO, CALDATE, LOWAT, PILLLOW],
                 ]),
@@ -976,9 +1000,11 @@ mod tests {
                 cat(&[
                     vec![PRAYER, PMETHOD, HIJRIADJ, PLEAD, PPAUSE],
                     vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
-                    vec![JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, PMOON],
+                    vec![
+                        JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, DHIKRNUDGE, PTRACK, PMOON,
+                    ],
                     range(PSHIFT, 5),
-                    vec![PSOUND, PBROWSE, PTEST],
+                    vec![SOUNDFOR, PSOUND, PBROWSE, PTEST],
                 ]),
             ),
             (
@@ -1029,8 +1055,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 152 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 152);
+        // The map covers all 156 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 156);
     }
 
     #[test]

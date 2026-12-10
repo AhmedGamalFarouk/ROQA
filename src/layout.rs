@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
 #[cfg(test)]
 mod days_tests;
+pub mod dhikr;
 mod notice_footer;
 mod room;
 pub use room::{LYRIC_BAND, lyric_room, set_lyric, set_sysbar, set_sysbar_width};

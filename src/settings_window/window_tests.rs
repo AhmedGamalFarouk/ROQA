@@ -97,7 +97,7 @@ fn page_order_picker_never_edits_and_move_keeps_the_selected_identity() {
 fn zero_pages_disable_movement_and_passive_refresh_keeps_saved_order() {
     let mut window = sample(1400, 900);
     let current = Settings {
-        tabs: [false; 7],
+        tabs: [false; 8],
         page_order: crate::tabs::normalize_order("shelf,timer"),
         ..Default::default()
     };

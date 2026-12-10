@@ -7,7 +7,9 @@ impl SettingsWindow {
     /// to the switch that greyed it.
     pub(super) fn grey_dependents(&self, settings: &Settings) {
         let hover = "Only when opening by hover.";
-        let sound = prayer_tab::resolve(&settings.prayer_sound, &self.sounds).is_some();
+        let sound =
+            prayer_tab::resolve(settings.heard_sound(self.picked.which.get()), &self.sounds)
+                .is_some();
         for (id, live, source, reason) in [
             (
                 CLICK_KEY,

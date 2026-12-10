@@ -13,12 +13,14 @@ pub enum Tab {
     Limits,
     /// The Today page: water, the date and the system, three tiles on the plain panel.
     Widgets,
+    /// The tasbih counter; off until the user switches it on.
+    Dhikr,
 }
 
 /// One user switch per tab, in `Tab::ALL` order.
-pub type Flags = [bool; 7];
+pub type Flags = [bool; 8];
 /// Presentation order only; flags and Tab::ALL keep stable identities.
-pub type Order = [Tab; 6];
+pub type Order = [Tab; 7];
 pub const DEFAULT_ORDER: Order = [
     Tab::Media,
     Tab::Weather,
@@ -26,6 +28,7 @@ pub const DEFAULT_ORDER: Order = [
     Tab::Timer,
     Tab::Shelf,
     Tab::Widgets,
+    Tab::Dhikr,
 ];
 pub fn normalize_order(text: &str) -> Order {
     let mut result = DEFAULT_ORDER;
@@ -68,7 +71,7 @@ pub fn move_page(order: &mut Order, flags: Flags, selected: Tab, later: bool) ->
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Media,
         Tab::Weather,
         Tab::Prayer,
@@ -76,9 +79,11 @@ impl Tab {
         Tab::Shelf,
         Tab::Limits,
         Tab::Widgets,
+        Tab::Dhikr,
     ];
-    /// Every tab is on by default except Limits, which reads other tools' files and runs nothing until asked.
-    pub const DEFAULT: Flags = [true, true, true, true, true, false, true];
+    /// Every tab is on by default except Limits, which reads other tools' files and runs nothing until asked, and
+    /// Dhikr, an optional counter.
+    pub const DEFAULT: Flags = [true, true, true, true, true, false, true, false];
 
     /// Every tab but Limits shows in the notch, hidden only by its Settings switch. Limits lives in the dock
     /// now; its switch shows the dock button.
@@ -90,13 +95,13 @@ impl Tab {
     }
     pub fn name(self) -> &'static str {
         [
-            "Media", "Weather", "Prayer", "Timer", "Shelf", "Limits", "Today",
+            "Media", "Weather", "Prayer", "Timer", "Shelf", "Limits", "Today", "Dhikr",
         ][self.index()]
     }
     /// The store key suffix: `tab<key>=0|1`.
     pub fn key(self) -> &'static str {
         [
-            "media", "weather", "prayer", "timer", "shelf", "limits", "widgets",
+            "media", "weather", "prayer", "timer", "shelf", "limits", "widgets", "dhikr",
         ][self.index()]
     }
     pub fn from_key(key: &str) -> Option<Tab> {
@@ -107,7 +112,7 @@ impl Tab {
 /// The tabs the bar shows, in order: available and switched on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Visible {
-    tabs: [Tab; 7],
+    tabs: [Tab; 8],
     len: usize,
 }
 
@@ -248,7 +253,8 @@ mod tests {
                 Tab::Shelf,
                 Tab::Timer,
                 Tab::Prayer,
-                Tab::Widgets
+                Tab::Widgets,
+                Tab::Dhikr
             ]
         );
         let tabs = Tabs {
@@ -269,7 +275,10 @@ mod tests {
     }
     #[test]
     fn zero_one_and_boundary_moves_are_inert_without_enabling_any_page() {
-        for flags in [[false; 7], [false, false, false, false, true, false, false]] {
+        for flags in [
+            [false; 8],
+            [false, false, false, false, true, false, false, false],
+        ] {
             let mut order = DEFAULT_ORDER;
             assert!(!move_page(&mut order, flags, Tab::Shelf, false));
             assert!(!move_page(&mut order, flags, Tab::Shelf, true));
@@ -291,7 +300,8 @@ mod tests {
                 Tab::Widgets,
                 Tab::Media,
                 Tab::Weather,
-                Tab::Prayer
+                Tab::Prayer,
+                Tab::Dhikr
             ]
         );
         assert_eq!(normalize_order(&order_line(order)), order);
@@ -312,6 +322,7 @@ mod tests {
                 name: "Maghrib",
                 time: "5:01 pm".into(),
                 current: false,
+                mark: None,
             }],
             ..Default::default()
         };
@@ -321,7 +332,7 @@ mod tests {
             ..Default::default()
         };
         let timer = crate::timer::View::paused(1050, 1500, String::new(), None);
-        let all = Tabs::new([true; 7], Tab::Media);
+        let all = Tabs::new(Tab::DEFAULT, Tab::Media);
         let text = |tabs: &Tabs, timer, prayer: &_| glance(tabs, timer, prayer, &weather);
         assert_eq!(
             text(&all, Some(&timer), &prayer),
@@ -334,7 +345,7 @@ mod tests {
         prayer.left = "in 2 h 10 min".into();
         assert_eq!(text(&all, None, &prayer).unwrap().0, "Maghrib at 5:01 pm");
         // A switched-off tab never speaks; with none left the page keeps "Nothing playing".
-        let mut flags = [true; 7];
+        let mut flags = Tab::DEFAULT;
         flags[Tab::Timer.index()] = false;
         flags[Tab::Prayer.index()] = false;
         let quiet = Tabs::new(flags, Tab::Media);
@@ -348,11 +359,11 @@ mod tests {
 
     #[test]
     fn weather_and_prayer_switch_independently() {
-        let mut flags = [true; 7];
+        let mut flags = Tab::DEFAULT;
         flags[Tab::Prayer.index()] = false;
         let tabs = Tabs::new(flags, Tab::Media);
         assert!(tabs.on(Tab::Weather) && !tabs.on(Tab::Prayer));
-        flags = [true; 7];
+        flags = Tab::DEFAULT;
         flags[Tab::Weather.index()] = false;
         let tabs = Tabs::new(flags, Tab::Media);
         assert!(tabs.on(Tab::Prayer) && !tabs.on(Tab::Weather));
@@ -360,7 +371,7 @@ mod tests {
 
     #[test]
     fn tabs_keep_their_order_and_dock_features_stay_out_of_the_notch() {
-        let all = Visible::new([true; 7]);
+        let all = Visible::new(Tab::DEFAULT);
         assert_eq!(
             all.as_slice(),
             [
@@ -379,7 +390,7 @@ mod tests {
                 && Tab::Widgets.available()
         );
         assert_eq!(
-            Visible::new([false, true, true, true, true, false, false]).as_slice(),
+            Visible::new([false, true, true, true, true, false, false, false]).as_slice(),
             [Tab::Weather, Tab::Prayer, Tab::Timer, Tab::Shelf]
         );
         assert_eq!(all.position(Tab::Shelf), Some(4));
@@ -392,16 +403,16 @@ mod tests {
 
     #[test]
     fn the_handle_needs_two_tabs() {
-        assert!(Visible::new([true; 7]).handle());
-        assert!(Visible::new([true, true, false, false, false, false, false]).handle());
-        assert!(!Visible::new([false; 7]).handle());
+        assert!(Visible::new(Tab::DEFAULT).handle());
+        assert!(Visible::new([true, true, false, false, false, false, false, false]).handle());
+        assert!(!Visible::new([false; 8]).handle());
         // Prayer counts like any other tab.
-        assert!(Visible::new([true, false, true, false, false, false, false]).handle());
+        assert!(Visible::new([true, false, true, false, false, false, false, false]).handle());
     }
 
     #[test]
     fn the_live_tab_wins_then_the_last_used_one() {
-        let visible = Visible::new([true; 7]);
+        let visible = Visible::new(Tab::DEFAULT);
         assert_eq!(pick(&visible, None, true, Tab::Shelf), Some(Tab::Media));
         assert_eq!(pick(&visible, None, false, Tab::Shelf), Some(Tab::Shelf));
         // An explicit pick during this open beats both.
@@ -410,9 +421,9 @@ mod tests {
             Some(Tab::Timer)
         );
         // A hidden tab is never shown: fall back.
-        let no_media = Visible::new([false, true, true, true, true, false, false]);
+        let no_media = Visible::new([false, true, true, true, true, false, false, false]);
         assert_eq!(pick(&no_media, None, true, Tab::Timer), Some(Tab::Timer));
-        let no_prayer = Visible::new([false, true, false, true, true, false, false]);
+        let no_prayer = Visible::new([false, true, false, true, true, false, false, false]);
         assert_eq!(
             pick(&no_prayer, None, false, Tab::Prayer),
             Some(Tab::Weather)
@@ -422,14 +433,14 @@ mod tests {
             Some(Tab::Shelf)
         );
         assert_eq!(
-            pick(&Visible::new([false; 7]), None, true, Tab::Media),
+            pick(&Visible::new([false; 8]), None, true, Tab::Media),
             None
         );
     }
 
     #[test]
     fn selecting_remembers_the_tab_and_reports_a_change() {
-        let mut tabs = Tabs::new([true; 7], Tab::Media);
+        let mut tabs = Tabs::new(Tab::DEFAULT, Tab::Media);
         assert_eq!(tabs.active(false), Some(Tab::Media));
         assert!(tabs.select(Tab::Shelf, false));
         assert_eq!(
@@ -453,11 +464,11 @@ mod tests {
 
     #[test]
     fn a_file_dropped_on_the_notch_selects_shelf_unless_the_tab_is_off() {
-        let mut tabs = Tabs::new([true; 7], Tab::Media);
+        let mut tabs = Tabs::new(Tab::DEFAULT, Tab::Media);
         assert!(tabs.select(Tab::Shelf, true), "was Media, now Shelf");
         assert_eq!(tabs.active(true), Some(Tab::Shelf));
         assert!(!tabs.select(Tab::Shelf, true), "already there");
-        let mut flags: Flags = [true; 7];
+        let mut flags: Flags = Tab::DEFAULT;
         flags[Tab::ALL.iter().position(|&t| t == Tab::Shelf).unwrap()] = false;
         let mut off = Tabs::new(flags, Tab::Media);
         assert!(

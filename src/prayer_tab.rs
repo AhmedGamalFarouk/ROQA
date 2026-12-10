@@ -80,7 +80,7 @@ pub struct Ramadan {
 
 /// What a reminder is: a prayer (`None`), Ramadan's Suhoor heads-up, Imsak (Fajr minus the lead) and Iftar
 /// (Maghrib), or one of the silent extras (`Extras`): Friday's reminder and Kahf nudge, Tahajjud, Duha, the
-/// sunnah and white-day fast, Arafah and Eid (the evening before, and the morning).
+/// sunnah and white-day fast, Arafah and Eid (the evening before, and the morning) and the dhikr nudge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
     #[default]
@@ -97,6 +97,7 @@ pub enum Kind {
     Arafah,
     EidEve,
     Eid,
+    Dhikr,
 }
 
 impl Kind {
@@ -118,11 +119,15 @@ pub struct Extras {
     /// What Isha announces about tomorrow, and what sunrise announces about today (`evening`, `morning`).
     pub evening: Option<Kind>,
     pub morning: Option<Kind>,
+    /// The dhikr nudge, `DHIKR_AFTER` seconds after each of the five prayers.
+    pub dhikr: bool,
 }
 
 /// Minutes after sunrise of the Kahf nudge and of Duha.
 const KAHF_AFTER: i32 = 30 * 60;
 const DUHA_AFTER: i32 = 20 * 60;
+const DHIKR_AFTER: i32 = 5 * 60;
+pub const DHIKR_LINE: &str = "Time for a little dhikr.";
 /// Sunnah fasting: Mondays and Thursdays, white days (13 to 15 Hijri).
 pub const FAST_DAYS: u8 = 1;
 pub const FAST_WHITE: u8 = 2;
@@ -178,7 +183,14 @@ pub type Hijri = (u32, u32, u32);
 /// What the Prayer page was built for (clock text, weather revision, method, fine-tune, Ramadan mode) and what
 /// the day's reminders were computed for (date, place, method, heads-up minutes, fine-tune, Imsak and Suhoor
 /// minutes): a pass is skipped while its key is unchanged.
-pub type PageKey = (String, u32, Method, [i8; 6], Option<Ramadan>);
+pub type PageKey = (
+    String,
+    u32,
+    Method,
+    [i8; 6],
+    Option<Ramadan>,
+    Option<crate::tracking::Days>,
+);
 pub type EventsKey = (
     Local,
     i32,
@@ -276,6 +288,9 @@ pub fn schedule(
         }
     };
     for &(t, p) in timeline {
+        if x.dhikr && FIVE.contains(&p) {
+            put(t + DHIKR_AFTER, p, 0, Kind::Dhikr);
+        }
         match p {
             Prayer::Dhuhr if x.friday && x.jumuah > 0 && x.jumuah != lead => {
                 put(t - x.jumuah as i32 * 60, p, x.jumuah, Kind::Jumuah);
@@ -359,15 +374,21 @@ pub fn first_day(date: Option<(u32, u32)>, told: u32) -> Option<u32> {
 
 pub const FIRST_DAY_LINE: &str = "Ramadan may begin today. Mubarak.";
 
-/// The sound setting a due reminder plays: Iftar's own (when one is chosen) at the Iftar moment only; the
-/// heads-up and every other prayer use the prayer sound.
-pub fn sound_for<'a>(e: Event, iftar: &'a str, prayer: &'a str) -> &'a str {
+/// The sound setting a due reminder plays: Iftar's own (when one is chosen) at the Iftar moment only, else the
+/// prayer's own (`own`, in Fajr to Isha order; empty is the prayer sound); the heads-up and the rest use `prayer`.
+pub fn sound_for<'a>(e: Event, iftar: &'a str, own: &'a [String; 5], prayer: &'a str) -> &'a str {
     if e.kind.quiet() {
         SILENT
     } else if e.kind == Kind::Iftar && e.lead == 0 && !iftar.is_empty() {
         iftar
     } else {
-        prayer
+        let mine = FIVE
+            .iter()
+            .position(|&p| p == e.prayer)
+            .filter(|_| e.lead == 0);
+        mine.map(|i| own[i].as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(prayer)
     }
 }
 
@@ -385,6 +406,7 @@ pub fn notice(e: Event, friday: bool) -> String {
         (Kind::Arafah, _) => "Arafah is tomorrow. Fast if able.".into(),
         (Kind::EidEve, _) => "Eid tomorrow, insha'Allah.".into(),
         (Kind::Eid, _) => "Eid mubarak. Prayer after sunrise.".into(),
+        (Kind::Dhikr, _) => DHIKR_LINE.into(),
         (Kind::None, 0) if name == "Jumu'ah" => "Jumu'ah now.".into(),
         (Kind::Suhoor, lead) => format!("Suhoor in {lead} min."),
         (Kind::Imsak, _) => "Imsak now. Fast begins.".into(),
@@ -417,6 +439,8 @@ pub struct Row {
     pub name: &'static str,
     pub time: String,
     pub current: bool,
+    /// Prayer tracking's mark for the chip; none with tracking off.
+    pub mark: Option<crate::tracking::Mark>,
 }
 
 /// Everything the Prayer page draws and says, as ready strings.
@@ -439,6 +463,8 @@ pub struct View {
     pub chip: Option<usize>,
     /// Ramadan mode: the fasting strip in place of the sun arc.
     pub fast: Option<Fasting>,
+    /// Prayer tracking (on): the five windows, today's day number and this week's tally. Off: none.
+    pub tracking: Option<(crate::tracking::Windows, i64, (u32, u32))>,
 }
 
 /// The fasting strip of the Prayer page and card (Ramadan mode).
@@ -637,6 +663,7 @@ pub fn view(
     hijri: String,
     label: &dyn Fn(i32) -> String,
     ramadan: Option<Ramadan>,
+    track: Option<crate::tracking::Days>,
 ) -> View {
     let none = |message: &'static str| View {
         message: Some(message),
@@ -706,6 +733,8 @@ pub fn view(
             });
         }
     }
+    let today = day_number(local.ymd);
+    let windows = track.and_then(|days| Some((days, crate::tracking::slots(&line, local.secs)?)));
     let left = (at - local.secs) as u32;
     let short = countdown(left);
     View {
@@ -719,6 +748,7 @@ pub fn view(
         sun: sun(FIVE.map(|p| times[p as usize]), local.secs),
         chip: FIVE.iter().position(|&p| p == ahead),
         fast,
+        tracking: windows.map(|(days, slots)| (slots, today, days.week(today))),
         rows: FIVE
             .iter()
             .enumerate()
@@ -726,6 +756,10 @@ pub fn view(
                 name: prayer_name(p, friday),
                 time: label(times[p as usize]),
                 current: i == current,
+                mark: windows.map(|(days, slots)| {
+                    let slot = slots[i];
+                    crate::tracking::mark(slot, local.secs, days.get(today + slot.day, i))
+                }),
             })
             .collect(),
     }
@@ -799,9 +833,19 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-/// The list text of a file: its name.
+/// The short takbir the owner or a release adds as `takbeer-short.*` in the assets folder.
+fn is_short_takbir(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("takbeer-short")
+}
+
+/// The list text of a file: its name, or "Takbeer (short)" for the short takbir.
 pub fn label(path: &str) -> &str {
-    file_name(path)
+    let name = file_name(path);
+    if is_short_takbir(name) {
+        "Takbeer (short)"
+    } else {
+        name
+    }
 }
 
 /// Whether a chosen sound is not used: its file is gone, or it is on a network share (a stat or a play there can
@@ -810,12 +854,12 @@ pub fn missing(path: &str) -> bool {
     crate::shelf_os::is_network(path) || !Path::new(path).is_file()
 }
 
-/// The first file named `takbeer*`, in list order.
+/// The first file named `takbeer*`, in list order, that is not the short takbir (it sorts first, and is a choice).
 pub fn default_sound(found: &[String]) -> Option<&str> {
-    found
-        .iter()
-        .map(String::as_str)
-        .find(|p| file_name(p).to_ascii_lowercase().starts_with("takbeer"))
+    found.iter().map(String::as_str).find(|p| {
+        let name = file_name(p);
+        name.to_ascii_lowercase().starts_with("takbeer") && !is_short_takbir(name)
+    })
 }
 
 /// The file to play for a stored `setting`: none when silent, the default when empty, else that path.
@@ -831,6 +875,14 @@ pub fn resolve<'a>(setting: &'a str, found: &'a [String]) -> Option<&'a str> {
 mod tests {
     use super::*;
     use crate::prayer::Method;
+
+    const NO_OWN: [String; 5] = [
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ];
 
     const DAY: Ymd = (2026, 11, 12);
 
@@ -1047,6 +1099,7 @@ mod tests {
             String::new(),
             &|s| format!("{}", s.rem_euclid(86_400)),
             None,
+            None,
         );
         assert_eq!(v.rows[4].time, format!("{}", t[5].rem_euclid(86_400)));
     }
@@ -1107,6 +1160,7 @@ mod tests {
             "1 Rajab 1448 AH".into(),
             &|s| format!("{s}"),
             None,
+            None,
         );
         assert_eq!(v.next, "Maghrib");
         assert_eq!(v.rows.len(), 5);
@@ -1127,6 +1181,7 @@ mod tests {
             String::new(),
             &|s| format!("{s}"),
             None,
+            None,
         );
         assert_eq!(
             (v.next.as_str(), v.rows.iter().position(|r| r.current)),
@@ -1140,6 +1195,7 @@ mod tests {
                 early,
                 String::new(),
                 &|s| format!("{s}"),
+                None,
                 None
             )
             .rows
@@ -1153,6 +1209,7 @@ mod tests {
             local,
             String::new(),
             &|s| format!("{s}"),
+            None,
             None,
         );
         assert_eq!(none.message, Some("Set your city in Settings"));
@@ -1246,10 +1303,16 @@ mod tests {
         assert_eq!(first_day(Some((2, 1448)), 0), None);
         assert_eq!(first_day(None, 0), None);
         assert!(FIRST_DAY_LINE.split_whitespace().count() <= 7);
-        assert_eq!(sound_for(e(Kind::Iftar, 0), "-", "p.mp3"), "-");
-        assert_eq!(sound_for(e(Kind::Iftar, 10), "-", "p.mp3"), "p.mp3");
-        assert_eq!(sound_for(e(Kind::Iftar, 0), "", "p.mp3"), "p.mp3");
-        assert_eq!(sound_for(e(Kind::None, 0), "i.mp3", "p.mp3"), "p.mp3");
+        assert_eq!(sound_for(e(Kind::Iftar, 0), "-", &NO_OWN, "p.mp3"), "-");
+        assert_eq!(
+            sound_for(e(Kind::Iftar, 10), "-", &NO_OWN, "p.mp3"),
+            "p.mp3"
+        );
+        assert_eq!(sound_for(e(Kind::Iftar, 0), "", &NO_OWN, "p.mp3"), "p.mp3");
+        assert_eq!(
+            sound_for(e(Kind::None, 0), "i.mp3", &NO_OWN, "p.mp3"),
+            "p.mp3"
+        );
     }
 
     #[test]
@@ -1280,7 +1343,15 @@ mod tests {
                 secs,
                 offset_min: 120,
             };
-            view(Some(&p), "x", local, String::new(), &|s| format!("{s}"), r)
+            view(
+                Some(&p),
+                "x",
+                local,
+                String::new(),
+                &|s| format!("{s}"),
+                r,
+                None,
+            )
         };
         // Before Imsak: Imsak is next, the track is empty and the tick chip is hidden.
         let v = at(imsak - 4800, Some(FAST));
@@ -1529,6 +1600,7 @@ mod tests {
                 String::new(),
                 &|s| s.to_string(),
                 None,
+                None,
             ),
             view(
                 Some(&cairo()),
@@ -1540,6 +1612,7 @@ mod tests {
                 },
                 String::new(),
                 &|s| s.to_string(),
+                None,
                 None,
             ),
         );
@@ -1597,9 +1670,148 @@ mod tests {
         assert_eq!(same.iter().filter(|e| e.at == times[2] - 900).count(), 1);
         // Silent, and it never pauses media.
         let jumuah = ev.iter().find(|e| e.kind == Kind::Jumuah).copied().unwrap();
-        assert_eq!(sound_for(jumuah, "i.mp3", "p.mp3"), SILENT);
+        assert_eq!(sound_for(jumuah, "i.mp3", &NO_OWN, "p.mp3"), SILENT);
         assert!(!pauses_media(true, Event { lead: 0, ..jumuah }, true));
         assert_eq!(notice(jumuah, true), "Jumu'ah in 45 min.");
+    }
+
+    #[test]
+    fn the_dhikr_nudge_follows_each_prayer_by_five_minutes_and_never_sunrise() {
+        let line = prayer::timeline(&cairo(), DAY).unwrap();
+        let on = Extras {
+            dhikr: true,
+            ..Extras::default()
+        };
+        let nudges: Vec<_> = schedule(&line, 0, None, &on)
+            .into_iter()
+            .filter(|e| e.kind == Kind::Dhikr)
+            .collect();
+        assert_eq!(nudges.len(), 5, "five a day");
+        let times = prayer::times(&cairo(), DAY).unwrap();
+        for p in FIVE {
+            let want = times[p as usize] + 300;
+            assert!(
+                nudges.iter().any(|e| e.at == want && e.prayer == p),
+                "{p:?}"
+            );
+        }
+        assert!(
+            nudges
+                .iter()
+                .all(|e| e.prayer != Prayer::Sunrise && e.kind.quiet())
+        );
+        assert_eq!(sound_for(nudges[0], "i.mp3", &NO_OWN, "p.mp3"), SILENT);
+        assert_eq!(notice(nudges[0], false), DHIKR_LINE);
+        assert!(
+            schedule(&line, 0, None, &Extras::default())
+                .iter()
+                .all(|e| e.kind != Kind::Dhikr)
+        );
+    }
+
+    #[test]
+    fn each_prayer_plays_its_own_sound_then_the_shared_one_and_iftar_wins() {
+        let mut own = NO_OWN;
+        own[1] = "dhuhr.mp3".into();
+        own[3] = SILENT.into();
+        let at = |prayer, lead, kind| Event {
+            at: 0,
+            prayer,
+            lead,
+            kind,
+        };
+        assert_eq!(
+            sound_for(at(Prayer::Dhuhr, 0, Kind::None), "", &own, "all.mp3"),
+            "dhuhr.mp3"
+        );
+        assert_eq!(
+            sound_for(at(Prayer::Fajr, 0, Kind::None), "", &own, "all.mp3"),
+            "all.mp3",
+            "no own sound"
+        );
+        assert_eq!(
+            sound_for(at(Prayer::Dhuhr, 10, Kind::None), "", &own, "all.mp3"),
+            "all.mp3",
+            "heads-up"
+        );
+        assert_eq!(
+            sound_for(at(Prayer::Maghrib, 0, Kind::None), "", &own, "all.mp3"),
+            SILENT
+        );
+        assert_eq!(
+            sound_for(
+                at(Prayer::Maghrib, 0, Kind::Iftar),
+                "i.mp3",
+                &own,
+                "all.mp3"
+            ),
+            "i.mp3"
+        );
+        assert_eq!(
+            sound_for(at(Prayer::Maghrib, 0, Kind::Iftar), "", &own, "all.mp3"),
+            SILENT,
+            "own beats shared"
+        );
+    }
+
+    #[test]
+    fn the_short_takbir_has_its_own_name_and_is_never_the_default() {
+        let found: Vec<String> = ["a/takbeer-short.mp3", "a/takbeer.mp3", "a/other.wav"]
+            .map(String::from)
+            .into();
+        assert_eq!(label(&found[0]), "Takbeer (short)");
+        assert_eq!(label(&found[1]), "takbeer.mp3");
+        assert_eq!(default_sound(&found), Some(found[1].as_str()));
+        assert_eq!(
+            default_sound(&found[..1]),
+            None,
+            "alone it is not the default"
+        );
+        // Absent from the folders it is simply not listed: nothing to resolve, nothing to break.
+        assert_eq!(default_sound(&found[2..]), None);
+    }
+
+    #[test]
+    fn tracking_marks_ride_on_the_chips_only_while_it_is_on() {
+        let local = |secs| Local {
+            ymd: DAY,
+            secs,
+            offset_min: 120,
+        };
+        let times = prayer::times(&cairo(), DAY).unwrap();
+        let today = day_number(DAY);
+        let days = crate::tracking::Days::default().set(today, 0, crate::tracking::DONE);
+        let build = |secs, track| {
+            view(
+                Some(&cairo()),
+                "x",
+                local(secs),
+                String::new(),
+                &|s| s.to_string(),
+                None,
+                track,
+            )
+        };
+        let off = build(times[2] + 60, None);
+        assert!(off.rows.iter().all(|r| r.mark.is_none()) && off.tracking.is_none());
+        use crate::tracking::Mark;
+        let v = build(times[2] + 60, Some(days));
+        let marks: Vec<_> = v.rows.iter().map(|r| r.mark.unwrap()).collect();
+        assert_eq!(
+            marks,
+            [
+                Mark::Done,
+                Mark::Open,
+                Mark::Later,
+                Mark::Later,
+                Mark::Later
+            ]
+        );
+        assert_eq!(v.tracking.unwrap().2, (1, 35));
+        // Dhuhr's window ended with no tick: missed, derived and not stored.
+        let later = build(times[3] + 60, Some(days));
+        assert_eq!(later.rows[1].mark, Some(Mark::Missed));
+        assert_eq!(later.rows[2].mark, Some(Mark::Open));
     }
 
     #[test]

@@ -290,6 +290,13 @@ impl Desktop {
                 if let Some((_, extra, _)) =
                     action.filter(|_| captured && pressed == action && began == part)
                 {
+                    // The dhikr nudge opens the counter when its tab is on.
+                    if self.power.text() == Some(prayer_tab::DHIKR_LINE)
+                        && self.pages.tabs.on(Tab::Dhikr)
+                        && self.power.settled(now)
+                    {
+                        self.select_tab(Tab::Dhikr);
+                    }
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
                     }
@@ -607,6 +614,20 @@ impl Desktop {
             self.toggle_fast();
             return true;
         }
+        // Prayer with tracking on: a chip marks its prayer (or clears the mark).
+        if page == Tab::Prayer
+            && let Some(index) = layout::dhikr::prayer_chip_at(width, dpi, progress, live, (x, y))
+            && self.track_tap(index)
+        {
+            return true;
+        }
+        if page == Tab::Dhikr
+            && let Some(hit) =
+                layout::dhikr::hit_at(width, dpi, progress, live, (x, y), self.store.dhikr.n > 0)
+        {
+            self.dhikr_click(hit);
+            return true;
+        }
         // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
         // "Set city" button opens Settings.
         let view = self.pages.timer_view(&self.timers, now);
@@ -722,7 +743,7 @@ impl Desktop {
                 self.remove_shelf_entry(&path);
                 return true;
             }
-            if surface.hovered
+            if self.surfaces[notch].hovered
                 && let Some(index) = layout::shelf_remove_at(width, dpi, progress, true, x, y)
                 && let Some(entry) = self
                     .shelf
@@ -733,7 +754,7 @@ impl Desktop {
                         entry.check != crate::shelf::Check::Missing && entry.shot.is_none()
                     })
             {
-                if let Err(error) = shelf_os::share(surface.window.0, &entry.path) {
+                if let Err(error) = shelf_os::share(self.surfaces[notch].window.0, &entry.path) {
                     eprintln!("Share: {error}");
                     self.show_open_failed();
                 }

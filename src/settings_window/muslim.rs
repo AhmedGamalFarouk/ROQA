@@ -1,11 +1,11 @@
-//! The Muslim-user rows (`cook/design/muslim-features.md`): "Calendar dates" on the Widgets page, "Hijri date" and the
-//! Friday and Sunnah cards on the Prayer page. `settings_window.rs` only dispatches here.
+//! The Muslim-user rows (`cook/design/muslim-features.md`): "Calendar dates" on the Widgets page, "Hijri date", the
+//! Friday, Sunnah and Daily practice cards and "Sound for" on the Prayer page. `settings_window.rs` only dispatches here.
 
 use super::*;
 use crate::prayer_tab::JUMUAHS;
 use crate::widgets::CalDates;
 
-/// The combos (`CALDATE..=SFAST`) and then the switches (`KAHF..=EID`), each contiguous so the dispatch is one range.
+/// The combos (`CALDATE..=SFAST`) and then the switches (`KAHF..=PTRACK`), each contiguous so the dispatch is one range.
 pub(super) const CALDATE: usize = 340;
 pub(super) const HIJRIADJ: usize = 341;
 pub(super) const JUMUAH: usize = 342;
@@ -14,6 +14,11 @@ pub(super) const KAHF: usize = 344;
 pub(super) const TAHAJJUD: usize = 345;
 pub(super) const DUHA: usize = 346;
 pub(super) const EID: usize = 347;
+pub(super) const DHIKRNUDGE: usize = 348;
+pub(super) const PTRACK: usize = 349;
+/// "Sound for": a combo that is not a setting but the prayer the Prayer sound list shows.
+pub(super) const SOUNDFOR: usize = 351;
+const SOUND_ROWS: [&str; 6] = ["All prayers", "Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"];
 const JUMUAH_ROWS: [&str; 5] = ["Off", "30 min", "45 min", "60 min", "90 min"];
 const SFAST_ROWS: [&str; 4] = ["Off", "Mondays and Thursdays", "White days", "Both"];
 /// The Hijri date list, one entry per row.
@@ -31,6 +36,7 @@ pub(super) fn rows(id: usize) -> &'static [&'static str] {
         CALDATE => &["Hijri first", "Gregorian first", "Gregorian only"],
         JUMUAH => &JUMUAH_ROWS,
         SFAST => &SFAST_ROWS,
+        SOUNDFOR => &SOUND_ROWS,
         _ => &ADJUST_ROWS,
     }
 }
@@ -60,7 +66,80 @@ pub(super) fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         TAHAJJUD => Some(&mut s.tahajjud),
         DUHA => Some(&mut s.duha),
         EID => Some(&mut s.eid),
+        DHIKRNUDGE => Some(&mut s.dhikr_nudge),
+        PTRACK => Some(&mut s.prayer_track),
         _ => None,
+    }
+}
+
+/// The prayer "Sound for" picked (0 all, 1 to 5 Fajr to Isha) and the one the Prayer sound list was filled for.
+#[derive(Default)]
+pub(super) struct Picked {
+    pub which: std::cell::Cell<u8>,
+    listed: std::cell::Cell<u8>,
+}
+
+impl SettingsWindow {
+    /// The prayer picked in "Sound for", for Browse and Test.
+    pub fn sound_for(&self) -> u8 {
+        self.picked.which.get()
+    }
+
+    /// Fills the Prayer sound list for the prayer `which`: all prayers list silent then the files; one prayer lists
+    /// "Same as all prayers" first (the Iftar sound's rows), so its row is `isound_row`.
+    pub(super) fn refill_sounds(&self, which: u8) {
+        self.picked.listed.set(which);
+        let combo = self.h(PSOUND);
+        // SAFETY: our own combo box.
+        unsafe {
+            SendMessageW(combo, CB_RESETCONTENT, None, None);
+        }
+        if which > 0 {
+            add_row(combo, "Same as all prayers");
+        }
+        add_row(combo, "None (silent)");
+        for sound in &self.sounds {
+            let label = prayer_tab::label(sound);
+            add_row(
+                combo,
+                &if prayer_tab::missing(sound) {
+                    format!("{label} (file missing)")
+                } else {
+                    label.to_owned()
+                },
+            );
+        }
+    }
+
+    /// The Prayer sound row for `settings`; the list is refilled first when "Sound for" moved to another prayer.
+    pub(super) fn psound_row(&self, settings: &Settings) -> usize {
+        let which = self.picked.which.get();
+        if self.picked.listed.get() != which {
+            self.refill_sounds(which);
+        }
+        match which {
+            0 => self.sound_row(&settings.prayer_sound),
+            n => self.isound_row(settings.sound_of(n)),
+        }
+    }
+
+    /// Stores the row picked in the Prayer sound list into the prayer "Sound for" names (or the shared sound).
+    pub(super) fn pick_psound(&self, next: &mut Settings, row: Option<usize>) {
+        let which = self.picked.which.get();
+        match which {
+            0 => {
+                // A row differing from what the stored setting shows is a pick; otherwise "default" stays "default".
+                if let Some(row) = row.filter(|&r| r != self.sound_row(&next.prayer_sound)) {
+                    next.prayer_sound = match row {
+                        0 => SILENT.to_owned(),
+                        n => self.sounds.get(n - 1).cloned().unwrap_or_default(),
+                    };
+                }
+            }
+            // Choosing another prayer in the same pass leaves the old list's row behind.
+            n if self.picked.listed.get() == n => self.pick_isound(next.sound_of_mut(n), row),
+            _ => {}
+        }
     }
 }
 
@@ -97,13 +176,14 @@ mod tests {
             "out of range or nothing keeps it"
         );
         assert_eq!((rows(JUMUAH).len(), rows(SFAST).len()), (JUMUAHS.len(), 4));
-        for id in KAHF..=EID {
+        for id in KAHF..=PTRACK {
             *flag(&mut s, id).unwrap() ^= true;
         }
         assert_eq!(
             (s.kahf, s.tahajjud, s.duha, s.eid),
             (false, true, true, false)
         );
+        assert!(s.dhikr_nudge && s.prayer_track);
         assert!(flag(&mut s, CALDATE).is_none());
     }
 }

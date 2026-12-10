@@ -65,6 +65,8 @@ pub enum Glyph {
     Music,
     /// The Widgets tab: a tall and two small tiles.
     Widgets,
+    /// The Dhikr tab: a ring of six beads.
+    Dhikr,
     Close,
     /// A Shelf file's Share button: an arrow rising out of a tray.
     Share,
@@ -109,7 +111,7 @@ pub enum Glyph {
     Lock,
     Power,
 }
-const ALL: [Glyph; 65] = [
+const ALL: [Glyph; 66] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -147,6 +149,7 @@ const ALL: [Glyph; 65] = [
     Glyph::File,
     Glyph::Music,
     Glyph::Widgets,
+    Glyph::Dhikr,
     Glyph::Close,
     Glyph::Share,
     Glyph::Notch,
@@ -202,6 +205,7 @@ impl Glyph {
             Tab::Shelf => Glyph::Shelf,
             Tab::Limits => Glyph::Limits,
             Tab::Widgets => Glyph::Widgets,
+            Tab::Dhikr => Glyph::Dhikr,
         }
     }
     pub(super) fn weather(icon: Icon) -> Glyph {
@@ -367,6 +371,9 @@ impl Glyph {
             }
             Glyph::Widgets => {
                 "M4 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z"
+            }
+            Glyph::Dhikr => {
+                "M17.9 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM14.15 18.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM6.65 18.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM2.9 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM6.65 5.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM14.15 5.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0z"
             }
             Glyph::Notch => {
                 "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 9h18M9 16l3 -3 3 3"

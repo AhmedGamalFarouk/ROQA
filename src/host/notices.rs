@@ -22,6 +22,7 @@ impl Desktop {
             let sound = prayer_tab::sound_for(
                 event,
                 &self.settings.iftar_sound,
+                &self.settings.prayer_sounds,
                 &self.settings.prayer_sound,
             )
             .to_owned();
@@ -578,7 +579,15 @@ Reminder",
                 shift,
             });
         if shown {
-            let key = (self.clock.clone(), self.weather.rev, method, shift, ramadan);
+            let track = self.settings.prayer_track.then_some(self.store.tracked);
+            let key = (
+                self.clock.clone(),
+                self.weather.rev,
+                method,
+                shift,
+                ramadan,
+                track,
+            );
             if self.pages.prayer_key.as_ref() != Some(&key) {
                 let configured = weather::configured(self.settings.detect, &self.settings.city);
                 let (message, action) = super::weather_feed::prayer_message(
@@ -593,6 +602,7 @@ Reminder",
                     prayer_os::hijri(local.ymd).unwrap_or_default(),
                     &prayer_os::time_label,
                     ramadan,
+                    track,
                 );
                 if params.is_none() {
                     self.pages.prayer.action = action;
@@ -844,6 +854,7 @@ Reminder",
             duha: s.duha,
             evening: prayer_tab::evening(weekday, tomorrow, s.sunnah_fast, s.eid),
             morning: prayer_tab::morning(today, s.eid),
+            dhikr: s.dhikr_nudge,
         }
     }
     /// Ramadan mode today: its settings and ticks, or none while it is off. The Hijri date is read once per date.
@@ -880,7 +891,11 @@ Reminder",
     }
     /// Plays the chosen prayer sound (none when silent or no default exists); false when nothing played.
     pub(super) fn play_prayer_sound(&mut self, now: Instant) -> bool {
-        let setting = self.settings.prayer_sound.clone();
+        let which = self
+            .settings_window
+            .as_ref()
+            .map_or(0, SettingsWindow::sound_for);
+        let setting = self.settings.heard_sound(which).to_owned();
         self.play_sound(&setting, now)
     }
     /// Plays the sound a `setting` names (as `prayer_sound`); false when nothing played.

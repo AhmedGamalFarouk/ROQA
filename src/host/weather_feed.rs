@@ -260,6 +260,9 @@ pub(super) fn prayer_card(prayer: &prayer_tab::View) -> Vec<(Item, String)> {
             .zip(states)
             .map(|(row, state)| (Item::Slot(state), format!("{}\t{}", row.name, row.time))),
     );
+    if let Some((_, _, (marked, total))) = prayer.tracking {
+        rows.push((Item::Note, format!("This week {marked} of {total}")));
+    }
     if let Some(tally) = prayer.fast.as_ref().and_then(|fast| fast.tally) {
         rows.push((Item::Note, format!("{tally} of 30 days fasted")));
         // The chip is hidden before Imsak on the notch (`Fasting::tick`); the card hides its row the same way.
@@ -464,6 +467,7 @@ mod tests {
                     name: "Fajr",
                     time: "5:00".into(),
                     current: false,
+                    mark: None,
                 })
                 .collect(),
             ..View::default()

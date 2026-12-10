@@ -51,6 +51,9 @@ pub struct Store {
     pub fasts: crate::prayer_tab::Ticks,
     /// The Hijri year whose first-day Ramadan nudge was shown (0: none yet).
     pub nudged: u32,
+    /// The Dhikr counter's phrase and count, and the last seven days of prayer ticks: numbers only.
+    pub dhikr: crate::dhikr::Count,
+    pub tracked: crate::tracking::Days,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -306,6 +309,8 @@ fn parse(text: &str) -> Option<Store> {
                 }
             }
             Some(("fastnudge", value)) => store.nudged = value.parse().unwrap_or(0),
+            Some(("dhikr", value)) => store.dhikr = crate::dhikr::Count::from_line(value),
+            Some(("pdays", value)) => store.tracked = crate::tracking::Days::from_line(value),
             Some(("wxplace", value)) => store.place = Place::from_line(value),
             Some(("wxdata", value)) => store.report = Report::from_line(value),
             Some((key, value)) if store.settings.set(key, value) => {}
@@ -366,6 +371,12 @@ impl Store {
         }
         if self.nudged != 0 {
             out.push_str(&format!("fastnudge={}\n", self.nudged));
+        }
+        if let Some(line) = self.dhikr.line() {
+            out.push_str(&format!("dhikr={line}\n"));
+        }
+        if let Some(line) = self.tracked.line() {
+            out.push_str(&format!("pdays={line}\n"));
         }
         // A report goes with its place only: a stray one would be shown under the wrong name.
         if let Some(place) = &self.place {
@@ -540,7 +551,7 @@ mod tests {
                 shelf_cap: 6,
                 diagnostics: Some(r"C:\logs\run=1.json".into()),
                 // A tab switched off and the mascot off survive a restart.
-                tabs: [true, true, true, false, true, true, true],
+                tabs: [true, true, true, false, true, true, true, false],
                 eyes: false,
                 water: true,
                 water_cfg: [6, 300, 8, 20, 45],
@@ -580,6 +591,10 @@ mod tests {
                 mask: 0b1010_0001,
             },
             nudged: 1448,
+            dhikr: crate::dhikr::Count { phrase: 2, n: 17 },
+            tracked: crate::tracking::Days::default()
+                .set(20_797, 0, 1)
+                .set(20_796, 4, 2),
         }
     }
 
@@ -676,6 +691,8 @@ mod tests {
                 water: (0, 0), // junk progress lines are skipped
                 fasts: crate::prayer_tab::Ticks::default(),
                 nudged: 0,
+                dhikr: crate::dhikr::Count::default(),
+                tracked: crate::tracking::Days::default(),
             })
         );
         assert_eq!(

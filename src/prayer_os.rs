@@ -213,6 +213,31 @@ mod tests {
     }
 
     #[test]
+    fn the_adjustment_moves_the_ramadan_gate_and_the_year_boundary() {
+        let start = prayer_tab::day_number((2027, 1, 1));
+        let ramadan = (start..start + 400).find(|&n| fields(n, 0) == (1, 9, fields(n, 0).2));
+        let n = ramadan.expect("a 1 Ramadan within the year");
+        assert_eq!(
+            fields(n - 1, 1).1,
+            9,
+            "a day later on the clock: Ramadan starts a day sooner"
+        );
+        assert_eq!(fields(n - 1, 0).1, 8);
+        assert_eq!(fields(n + 1, -1), fields(n, 0));
+        // The Hijri new year: day 1 of Muharram follows the last day of Dhu al-Hijjah of the year before.
+        let year = (start..start + 400)
+            .find(|&n| fields(n, 0).0 == 1 && fields(n, 0).1 == 1)
+            .unwrap();
+        let (last, first) = (fields(year - 1, 0), fields(year, 0));
+        assert_eq!((last.1, first.2), (12, last.2 + 1));
+        assert_eq!(
+            fields(year - 1, 1),
+            first,
+            "the adjusted date crosses the boundary one day sooner"
+        );
+    }
+
+    #[test]
     fn white_days_and_eid_follow_the_adjusted_date() {
         use prayer_tab::{FAST_WHITE, Kind, evening, morning};
         let start = prayer_tab::day_number((2026, 12, 10));

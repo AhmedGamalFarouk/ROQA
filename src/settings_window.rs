@@ -82,8 +82,8 @@ const DISPLAYS_CARD: usize = 1;
 const DBTN: usize = 130;
 /// One checkbox per notch tab (`Tab::ALL` order), then the mascot eyes and the privacy dots.
 const TAB: usize = 150;
-const EYES: usize = TAB + 7;
-const PRIVACY: usize = TAB + 8;
+const EYES: usize = TAB + 8;
+const PRIVACY: usize = TAB + 9;
 const PRAYER: usize = 160;
 const PMETHOD: usize = 161;
 const PSOUND: usize = 162;
@@ -240,6 +240,7 @@ pub struct SettingsWindow {
     /// The audio files found (and the chosen one if it is elsewhere), full paths.
     sounds: Vec<String>,
     sound_action: Option<SoundAction>,
+    picked: muslim::Picked,
     font: Option<PickerFont>,
     pal: Pal,
     factor: f64,
@@ -563,7 +564,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         RSOUNDS => &mut s.reminder_sounds,
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,
-        KAHF..=EID => muslim::flag(s, id)?,
+        KAHF..=PTRACK => muslim::flag(s, id)?,
         WATER => &mut s.water,
         MATCH_ACCENT => &mut s.match_accent,
         NGRACE => &mut s.notice_grace,
@@ -578,7 +579,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         WEEKNO => &mut s.widgets.week_numbers,
         AGENT_ON => &mut s.agent_status,
         HOTKEY..=227 => &mut s.hotkeys[id - HOTKEY],
-        TAB..=159 if id - TAB < 7 => &mut s.tabs[id - TAB],
+        TAB..=159 if id - TAB < 8 => &mut s.tabs[id - TAB],
         DBTN..=136 => &mut s.dock_buttons.shown[id - DBTN],
         _ => return None,
     })
@@ -630,7 +631,7 @@ fn fill_combo(h: HWND, id: usize) {
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
-        CALDATE..=SFAST => muslim::rows(id),
+        CALDATE..=SFAST | SOUNDFOR => muslim::rows(id),
         RAMADAN => &RAMADAN_ROWS,
         IMSAK => &IMSAK_ROWS,
         SUHOOR => &SUHOOR_ROWS,
@@ -714,6 +715,7 @@ impl SettingsWindow {
             monitors: Vec::new(),
             sounds: prayer_os::discover(),
             sound_action: None,
+            picked: Default::default(),
             font: None,
             pal: palette(current),
             factor,
@@ -1477,6 +1479,7 @@ Other hooks stay. A copy of the file is kept.",
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
                         CALDATE..=SFAST => muslim::show(item.id, settings),
+                        SOUNDFOR => usize::from(self.picked.which.get()),
                         RAMADAN => usize::from(settings.ramadan),
                         IMSAK => row_of(&IMSAKS, &settings.imsak),
                         SUHOOR => row_of(&SUHOORS, &settings.suhoor),
@@ -1495,7 +1498,7 @@ Other hooks stay. A copy of the file is kept.",
                         REVEAL => usize::from(settings.reveal_delay),
                         HIDE => usize::from(settings.hide_delay),
                         CLICK_KEY => row_of(&crate::click_key::Key::ALL, &settings.click_key),
-                        PSOUND => self.sound_row(&settings.prayer_sound),
+                        PSOUND => self.psound_row(settings),
                         _ => continue,
                     };
                     select(h, Some(row));
@@ -1536,31 +1539,14 @@ Other hooks stay. A copy of the file is kept.",
         if !matches!(setting, "" | SILENT) && !self.sounds.iter().any(|s| s == setting) {
             self.sounds.push(setting.to_owned());
         }
-        let combo = self.h(PSOUND);
-        // SAFETY: our own combo box.
-        unsafe {
-            SendMessageW(combo, CB_RESETCONTENT, None, None);
-        }
-        add_row(combo, "None (silent)");
-        for sound in &self.sounds {
-            let missing = prayer_tab::missing(sound);
-            let label = prayer_tab::label(sound);
-            add_row(
-                combo,
-                &if missing {
-                    format!("{label} (file missing)")
-                } else {
-                    label.to_owned()
-                },
-            );
-        }
+        self.refill_sounds(self.picked.which.get());
     }
 
     /// The host stored a file the user browsed to: list it and select it.
     pub fn set_sound(&mut self, setting: &str) {
-        self.current.prayer_sound = setting.to_owned();
+        *self.current.sound_of_mut(self.picked.which.get()) = setting.to_owned();
         self.fill_sounds(setting);
-        select(self.h(PSOUND), Some(self.sound_row(setting)));
+        select(self.h(PSOUND), Some(self.psound_row(&self.current)));
         self.refresh_isound();
     }
 
@@ -1615,6 +1601,10 @@ Other hooks stay. A copy of the file is kept.",
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
                         CALDATE..=SFAST => muslim::choose(item.id, &mut next, row),
+                        SOUNDFOR => self
+                            .picked
+                            .which
+                            .set(row.map_or(self.picked.which.get(), |r| r.min(5) as u8)),
                         RAMADAN => next.ramadan = row.map_or(next.ramadan, |r| r.min(2) as u8),
                         IMSAK => pick(&IMSAKS, &mut next.imsak, row),
                         SUHOOR => pick(&SUHOORS, &mut next.suhoor, row),
@@ -1634,17 +1624,7 @@ Other hooks stay. A copy of the file is kept.",
                         LIMGROUP => {
                             next.limits_group = row.map_or(next.limits_group, |r| r.min(1) as u8)
                         }
-                        // A row differing from what the stored setting shows is a pick; otherwise "default" stays "default".
-                        PSOUND => {
-                            if let Some(row) =
-                                row.filter(|&r| r != self.sound_row(&next.prayer_sound))
-                            {
-                                next.prayer_sound = match row {
-                                    0 => SILENT.to_owned(),
-                                    n => self.sounds.get(n - 1).cloned().unwrap_or_default(),
-                                };
-                            }
-                        }
+                        PSOUND => self.pick_psound(&mut next, row),
                         _ => {}
                     }
                 }
@@ -2473,7 +2453,7 @@ mod tests {
         for row in rows().iter().filter(|r| r.kind == Kind::Check) {
             assert!(flag(&mut s, row.id).is_some(), "{}", row.title);
         }
-        assert!(flag(&mut s, TAB + 9).is_none() && flag(&mut s, MONITOR).is_none());
+        assert!(flag(&mut s, DBTN + 7).is_none() && flag(&mut s, MONITOR).is_none());
     }
 
     #[test]

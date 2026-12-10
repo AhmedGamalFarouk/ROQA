@@ -294,6 +294,8 @@ pub struct NotchScene<'a> {
     pub prayer: Option<&'a crate::prayer_tab::View>,
     /// The Today page's readings; `Some` only while that page shows.
     pub today: Option<&'a Today>,
+    /// The Dhikr page; `Some` only while it is the page.
+    pub dhikr: Option<&'a crate::dhikr::View>,
     /// The page a switch is leaving, drawn fading out beside the new one while `fx.page` runs.
     pub leaving: Option<Tab>,
     pub fx: Fx,

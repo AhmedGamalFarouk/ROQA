@@ -153,7 +153,11 @@ impl Desktop {
                 }
             }
             Some(SoundAction::Test) => {
-                let missing = prayer_tab::resolve(&self.settings.prayer_sound, &[])
+                let which = self
+                    .settings_window
+                    .as_ref()
+                    .map_or(0, SettingsWindow::sound_for);
+                let missing = prayer_tab::resolve(self.settings.heard_sound(which), &[])
                     .is_some_and(prayer_tab::missing);
                 let status = if !self.play_prayer_sound(Instant::now()) {
                     "No sound to play. Pick another file."
@@ -233,12 +237,14 @@ impl Desktop {
             }
             return;
         }
-        let next = Settings {
-            prayer_sound: path,
-            ..self.settings.clone()
-        }
-        .clamped();
-        if next.prayer_sound == self.settings.prayer_sound {
+        let which = self
+            .settings_window
+            .as_ref()
+            .map_or(0, SettingsWindow::sound_for);
+        let mut next = self.settings.clone();
+        *next.sound_of_mut(which) = path;
+        let next = next.clamped();
+        if next.sound_of(which) == self.settings.sound_of(which) {
             return;
         }
         self.preferences.changed();
@@ -246,7 +252,7 @@ impl Desktop {
         self.store.settings = self.settings.clone();
         self.pending.mark(Instant::now());
         if let Some(window) = &mut self.settings_window {
-            window.set_sound(&self.settings.prayer_sound);
+            window.set_sound(self.settings.sound_of(which));
         }
     }
     /// Applies new settings live: creates and destroys exactly the surfaces `settings::surface_diff` names,

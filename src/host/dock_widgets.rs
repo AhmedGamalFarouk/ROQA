@@ -1,6 +1,22 @@
 use super::*;
 use crate::{weather::Icon, widgets};
 
+/// The Hijri text kept for `key` (the day and the adjustment); `read` runs only when the key changes.
+fn cached_hijri(
+    cache: &mut Option<(crate::prayer::Ymd, i8, String)>,
+    key: (crate::prayer::Ymd, i8),
+    read: impl FnOnce() -> Option<String>,
+) -> String {
+    match cache {
+        Some((day, adjust, text)) if (*day, *adjust) == key => text.clone(),
+        _ => {
+            let text = read().unwrap_or_default();
+            *cache = Some((key.0, key.1, text.clone()));
+            text
+        }
+    }
+}
+
 impl Desktop {
     /// Opens every visible notch `wait` from now (at once for zero); a notch hidden by a full-screen app stays hidden.
     pub(super) fn open_notches_in(&mut self, wait: Duration) {
@@ -89,7 +105,12 @@ impl Desktop {
         let mode = self.settings.widgets.cal_dates;
         let hijri = match mode {
             widgets::CalDates::Only => self.pages.hijri.clone(),
-            _ => prayer_os::hijri(date).unwrap_or_default(),
+            // The Windows calendar formatter runs once per day (and per adjustment), not on every pass.
+            _ => cached_hijri(
+                &mut self.pages.practice.today_hijri,
+                (date, self.settings.hijri_adjust),
+                || prayer_os::hijri(date),
+            ),
         };
         let mut today = crate::graphics::Today {
             drank: self.water_today(),
@@ -994,6 +1015,24 @@ fn timer_rows(view: &timer::View) -> [(Item, String); 4] {
 mod tests {
     use super::*;
     use prayer_tab::day_number;
+
+    #[test]
+    fn the_today_hijri_is_read_once_per_day_and_adjustment() {
+        let mut cache = None;
+        let mut reads = 0;
+        let mut ask = |key, text: &str| {
+            cached_hijri(&mut cache, key, || {
+                reads += 1;
+                Some(text.to_owned())
+            })
+        };
+        let day = (2026, 12, 10);
+        assert_eq!(ask((day, 0), "a"), "a");
+        assert_eq!(ask((day, 0), "b"), "a", "same key: no second read");
+        assert_eq!(ask((day, 1), "c"), "c", "a new adjustment reads again");
+        assert_eq!(ask(((2026, 12, 11), 1), "d"), "d", "a new day reads again");
+        assert_eq!(reads, 3);
+    }
 
     #[test]
     fn calendar_clicks_pick_a_day_clear_it_or_make_a_range() {
