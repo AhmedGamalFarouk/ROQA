@@ -1211,6 +1211,11 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 mark,
                 (x, y),
                 if row.current || next { 1.0 } else { STRONG },
+                if scene.fx.mark.0 == index {
+                    scene.fx.mark.1
+                } else {
+                    1.0
+                },
             )?;
         }
     }
@@ -1219,15 +1224,23 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
 
 /// Prayer tracking's mark, ink only, about 7 DIPs: a hollow ring while the window is open, a check when done (with
 /// a dot when late), a short dash when missed; nothing before its window.
-fn track_mark(g: &Page, mark: crate::tracking::Mark, (x, y): (f32, f32), alpha: f32) -> Result<()> {
+fn track_mark(
+    g: &Page,
+    mark: crate::tracking::Mark,
+    (x, y): (f32, f32),
+    alpha: f32,
+    pop: f32,
+) -> Result<()> {
     use crate::tracking::Mark;
     if mark == Mark::Later {
         return Ok(());
     }
-    let alpha = if mark == Mark::Missed { 0.42 } else { alpha };
+    // A changed mark grows in on the pop curve (1 at rest); the overshoot scales it, never its opacity.
+    let alpha = (if mark == Mark::Missed { 0.42 } else { alpha }) * pop.clamp(0.0, 1.0);
+    let grown = g.scale * pop.max(0.0);
     let point = |dx: f32, dy: f32| Vector2 {
-        X: x + dx * g.scale,
-        Y: y + dy * g.scale,
+        X: x + dx * grown,
+        Y: y + dy * grown,
     };
     // SAFETY: brushes and shapes live for this draw on the frame's own device context.
     unsafe {
@@ -1239,8 +1252,8 @@ fn track_mark(g: &Page, mark: crate::tracking::Mark, (x, y): (f32, f32), alpha: 
             Mark::Open => g.context.DrawEllipse(
                 &D2D1_ELLIPSE {
                     point: point(0.0, 0.0),
-                    radiusX: 3.0 * g.scale,
-                    radiusY: 3.0 * g.scale,
+                    radiusX: 3.0 * grown,
+                    radiusY: 3.0 * grown,
                 },
                 &brush,
                 width,
@@ -1260,8 +1273,8 @@ fn track_mark(g: &Page, mark: crate::tracking::Mark, (x, y): (f32, f32), alpha: 
                     g.context.FillEllipse(
                         &D2D1_ELLIPSE {
                             point: point(4.5, 3.0),
-                            radiusX: 1.2 * g.scale,
-                            radiusY: 1.2 * g.scale,
+                            radiusX: 1.2 * grown,
+                            radiusY: 1.2 * grown,
                         },
                         &brush,
                     );
@@ -1287,12 +1300,23 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return Ok(());
     };
     let on = crate::theme::TextSurface::Body;
-    g.text(
-        &view.count,
-        &g.display(34.0, SEMI, LEAD),
-        g.at(layout::PAD, 30.0, 112.0, 42.0),
-        g.text_ink(1.0, on),
-    )?;
+    // The count and the helper cross-fade on settle; at rest, or when the text did not change, only one is drawn.
+    let swap = view.swap.clamp(0.0, 1.0);
+    let fade = |old: &str, new: &str| {
+        if swap >= 1.0 || old == new {
+            vec![(new.to_owned(), 1.0)]
+        } else {
+            vec![(old.to_owned(), 1.0 - swap), (new.to_owned(), swap)]
+        }
+    };
+    for (text, alpha) in fade(&view.old_count, &view.count) {
+        g.text(
+            &text,
+            &g.display(34.0, SEMI, LEAD),
+            g.at(layout::PAD, 30.0, 112.0, 42.0),
+            g.text_ink(alpha, on),
+        )?;
+    }
     g.text(
         &view.caption,
         &g.font(CAPTION, NORMAL, LEAD),
@@ -1312,12 +1336,14 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.at(BEAD.0, BEAD.1 + 8.0, BEAD.2, 18.0),
         g.text_ink(1.0, raised),
     )?;
-    g.text(
-        view.helper,
-        &g.font(CAPTION, NORMAL, MIDDLE),
-        g.at(BEAD.0, BEAD.1 + 26.0, BEAD.2, 14.0),
-        g.text_ink(SECONDARY, raised),
-    )?;
+    for (text, alpha) in fade(view.old_helper, view.helper) {
+        g.text(
+            &text,
+            &g.font(CAPTION, NORMAL, MIDDLE),
+            g.at(BEAD.0, BEAD.1 + 26.0, BEAD.2, 14.0),
+            g.text_ink(SECONDARY * alpha, raised),
+        )?;
+    }
     if view.track {
         let track = g.at(BEAD.0 + 36.0, BEAD.1 + BEAD.3 - 14.0, BEAD.2 - 72.0, 3.0);
         g.fill(track, None, g.ink(SELECTED))?;

@@ -973,6 +973,7 @@ impl Surface {
                 notice: self.notice_fx.value(now),
                 days: pages.days_fx.value(now),
                 fast: pages.fast_fx.values(now),
+                mark: pages.practice.mark(now),
             },
             // An alert opening over the strip shows its panel whole.
             slim: slim * (1.0 - progress.clamp(0.0, 1.0)),

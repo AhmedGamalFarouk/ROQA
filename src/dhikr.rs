@@ -96,11 +96,18 @@ pub struct View {
     pub track: bool,
     pub press: f32,
     pub fill: f32,
+    /// The count and helper this one replaces, fading out as `swap` goes 0 to 1 (1 at rest).
+    pub old_count: String,
+    pub old_helper: &'static str,
+    pub swap: f32,
 }
 
 impl Count {
-    pub fn view(self, press: f32, fill: f32) -> View {
+    pub fn view(self, press: f32, fill: f32, old: Count, swap: f32) -> View {
         View {
+            old_count: old.n.to_string(),
+            old_helper: old.helper(),
+            swap,
             count: self.n.to_string(),
             caption: self.caption(),
             name: self.name(),

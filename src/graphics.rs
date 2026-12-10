@@ -227,6 +227,8 @@ pub struct Fx {
     pub days: f32,
     /// The Ramadan strip's fill share and tick pop (`prayer_tab::FastFx`).
     pub fast: (f32, f32),
+    /// The Prayer chip whose tracking mark just changed and that mark's pop (1 at rest).
+    pub mark: (usize, f32),
 }
 impl Fx {
     #[cfg(test)]
@@ -236,6 +238,7 @@ impl Fx {
         notice: 1.0,
         days: 0.0,
         fast: (0.0, 0.0),
+        mark: (usize::MAX, 1.0),
     };
 }
 
