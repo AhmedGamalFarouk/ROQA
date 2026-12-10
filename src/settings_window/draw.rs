@@ -4,7 +4,7 @@
 use super::*;
 
 /// A rail row: a 40 high capsule (12 in from each side) with the destination's glyph and name; the selected one
-/// is a lighter fill with the accent dot at its end and its glyph in the accent.
+/// is a lighter fill with its glyph in the accent.
 fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
     let px = |v: i32| (v as f64 * p.scale).round() as i32;
     let Some(route) = ROUTES.get(item.itemID as usize) else {
@@ -24,12 +24,6 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
         right: cell.left + px(30),
         bottom: middle + px(10),
     };
-    let dot = RECT {
-        left: cell.right - px(12),
-        top: middle - px(3),
-        right: cell.right - px(6),
-        bottom: middle + px(3),
-    };
     let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
     let focused = selected && focus_ring(item.hwndItem);
     let ink = if selected { p.pal.accent } else { p.pal.text };
@@ -39,18 +33,13 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
         batch_gdi(dc, row, |b| {
             if selected {
                 ringed_in(b, cell, (cell.bottom - cell.top) / 2, p.pal.sel, focused, p);
-                b.round(dot, px(3), swap(p.pal.accent), swap(p.pal.accent));
             }
             b.glyph(tile, route.glyph, swap(ink));
         });
         SelectObject(dc, p.font.into());
         let name = RECT {
             left: tile.right + px(10),
-            right: if selected {
-                dot.left - px(4)
-            } else {
-                cell.right - px(6)
-            },
+            right: cell.right - px(6),
             ..cell
         };
         let colour = if selected { p.pal.seltext } else { p.pal.text };
@@ -286,7 +275,7 @@ fn is_tab(h: HWND) -> bool {
 }
 
 /// A local tab (a native push-like radio underneath, for arrows, focus and its one Tab stop): a 32 high capsule
-/// in a neutral fill, the current one lighter with the accent dot after its name.
+/// in a neutral fill, the current one lighter.
 fn draw_tab(note: &NMCUSTOMDRAW, p: &Paint) {
     let px = |v: i32| (v as f64 * p.scale).round() as i32;
     let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
@@ -298,12 +287,6 @@ fn draw_tab(note: &NMCUSTOMDRAW, p: &Paint) {
     } else {
         p.pal.card
     };
-    let dot = RECT {
-        left: r.right - px(18),
-        top: (r.top + r.bottom) / 2 - px(3),
-        right: r.right - px(12),
-        bottom: (r.top + r.bottom) / 2 + px(3),
-    };
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
         fill(dc, r, p.pal.content);
@@ -313,19 +296,12 @@ fn draw_tab(note: &NMCUSTOMDRAW, p: &Paint) {
                 // High contrast: the chip is the window's colour, so it gets the text colour's outline.
                 b.round(r, (r.bottom - r.top) / 2, u32::MAX, swap(p.pal.line));
             }
-            if on {
-                b.round(dot, px(3), swap(p.pal.accent), swap(p.pal.accent));
-            }
         });
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, p.font.into());
         let name = RECT {
             left: r.left + px(14),
-            right: if on {
-                dot.left - px(4)
-            } else {
-                r.right - px(14)
-            },
+            right: r.right - px(14),
             ..r
         };
         write(

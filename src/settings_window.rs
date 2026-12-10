@@ -2105,7 +2105,7 @@ Other hooks stay. A copy of the file is kept.",
                 Some(WPARAM(0)),
                 Some(LPARAM(px(44) as isize)),
             );
-            // The local tabs, side by side: the text and 28 DIPs of padding, 12 more for the selected dot.
+            // The local tabs, side by side: the text and 28 DIPs of padding.
             let dc = GetDC(Some(self.window));
             SelectObject(dc, handle.into());
             let strip = frame.tabs.bottom > frame.tabs.top;
@@ -2116,7 +2116,7 @@ Other hooks stay. A copy of the file is kept.",
                     let mut words: Vec<u16> = PAGES[index].name.encode_utf16().collect();
                     let mut measured = RECT::default();
                     DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE);
-                    measured.right + px(40)
+                    measured.right + px(28)
                 })
                 .collect();
             ReleaseDC(Some(self.window), dc);
