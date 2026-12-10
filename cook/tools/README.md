@@ -12,13 +12,25 @@ powershell -File cook\tools\run-capture.ps1 -Round rNN -Only matrix,eyes
 powershell -File cook\tools\run-capture.ps1 -Round rNN -DryRun
 ```
 
-The available passes are `matrix`, `dock`, `eyes`, and `extra`. The matrix pass includes all seven tabs, Settings samples, and five themes. A real capture quits ROQA with `--quit`, closes Nusa, shows the gray backdrop, and captures the same filenames as the r10 scripts. Its `finally` block closes the backdrop and restarts ROQA with `scripts\run.ps1 start` and Nusa.
+The available passes are `matrix`, `dock`, `eyes`, and `extra`. The matrix pass includes the six notch tabs, a Dhikr and reordered rail, Settings samples, and seven themes (Classic, Midnight, Light, Ember, Moss, Frosted tint, Liquid glass). The extra pass holds all 12 Settings pages (and their scrolled stills) plus two compact ones. A real capture quits ROQA with `--quit`, closes Nusa, shows the gray backdrop, and captures the same filenames as the r10 scripts. Its `finally` block closes the backdrop and restarts ROQA with `scripts\run.ps1 start` and Nusa.
 
-`-DryRun` validates the round and pass selection and reports the current exe size, SHA256, and git HEAD. It does not stop or start applications. A real capture reuses an existing round only when git HEAD, exe SHA256 and all requested phases match. Older records without phases are not reused. Use a new round number to capture missing phases without overwriting an earlier round. New rounds receive an `INDEX.md` and `provenance.json` with git HEAD, exe SHA256, byte size, UTC capture time, and the completed phases.
+`-DryRun` validates the round and pass selection and reports the current exe size, SHA256, and git HEAD. It does not stop or start applications. A real capture reuses an existing round only when git HEAD, exe SHA256, the hash of the tool scripts, `Cap.cs` and `NativeProbe.cs`, the DPI, monitor geometry, high-contrast state, fixture and all requested phases match, the round's `manifestPassed` is true and its files still hold their recorded digests. Older records without these are not reused. Use a new round number to capture missing phases without overwriting an earlier round. New rounds receive an `INDEX.md` and `provenance.json` with git HEAD, exe SHA256, byte size, UTC capture time, and the completed phases.
 
 Captures use the second (non-primary) monitor when available; `scripts\monitor.ps1` picks it. With one monitor the tools warn and use the primary. Pass and tool coordinates are local to that monitor (1920x1080 at its origin), the backdrop covers only it, Settings is centred on it, and ROQA is kept off the other monitors with `off=` lines in the capture store.
 
-A still that is only the gray backdrop (ROQA was not on screen) fails the pass at once.
+A still that is only the gray backdrop (ROQA was not on screen), only black, outside the test monitor or from a failed screen copy fails the pass at once. `Cap.cs` copies from the virtual desktop in the same pixels as the probe and the mouse (so a monitor left of the primary works) and validates before it saves.
+
+### What makes a still count
+
+Each still is a manifest entry (page, state, layout, theme) with a visible cue, checked before the still is kept (three tries, then the run stops):
+
+- Settings pages are opened by name: the rail is a list box, so the tool reads its rows and their measured pitch (it fails if they disagree with the 12 routes in `src/settings_window/routes.rs`) and clicks the row by label; compact Settings is picked by the picker's text. A page counts when the selection, a control only that page has, and the page title read off the pixels (Windows OCR, English pack) all agree, plus the scroll state (a real wheel turn) and the theme's brightness.
+- Notch tabs are chosen by name from the shown order (`pageorder=`, `tabdhikr=1` and `tab<key>=0` in the store), 26 px apart around the centre. A tab counts when its rail glyph is the only warm one in its slot and its fixed text is readable.
+- Two copies 150 ms apart must match (the Media clock is excluded) before a still is saved; stills that cannot settle in 4 s fail.
+- A phase ends with `Complete-Phase`: every expected still exists and was verified, no two stills of one theme are the same picture (a short allow list in `capture-lib.ps1`), and the 12 Settings title crops differ. It writes `manifest-<phase>.json`. `run-capture.ps1` writes `provenance.json` last, with `manifestPassed`, and `INDEX.md` lists a SHA-256 per file.
+- `run-capture.ps1 -Round rNN -SelfCheck` lies on purpose (swapped page, scrolled or light state claimed wrongly, wrong tab) and fails unless every lie is caught; the result is `selfcheck.txt`.
+- The fixture store sets `clipcopy=0`, so text the owner copies during a run never reaches disk; the Shelf's Copied still shows its empty state.
+- The tool refuses a monitor that is not at 100% scale. Windows high contrast is a by-hand check, recorded as unverified.
 
 Each capture starts ROQA from its own private store, which sets `notchauto=0` and `dockauto=0` (notch and dock never tuck, or the notch cannot be found). It is thrown away with the run; the owner's real store is never changed, so nothing needs restoring.
 

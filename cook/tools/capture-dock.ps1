@@ -16,3 +16,5 @@ foreach ($style in 'floating','attached') {
         Stop-Roqa $process
     }
 }
+
+Complete-Phase 'dock'

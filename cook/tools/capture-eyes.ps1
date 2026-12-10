@@ -22,3 +22,5 @@ try {
     Stop-Roqa $process
 }
 Build-WakeContactSheet "$out\eyes" "$out\50-wake-contact.png"
+Add-Record '50-wake-contact' '' 'wake' 'notch' 'contact sheet of the wake frames'
+Complete-Phase 'eyes'
