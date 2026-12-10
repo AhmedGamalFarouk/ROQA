@@ -303,7 +303,11 @@ pub fn schedule(
                 if x.friday && x.kahf {
                     put(t + KAHF_AFTER, p, 0, Kind::Kahf);
                 }
-                let dhuhr = timeline.iter().find(|e| e.1 == Prayer::Dhuhr && e.0 > t);
+                // That day's Dhuhr: the nearest one (the list spans three days), even when shifted before sunrise.
+                let dhuhr = timeline
+                    .iter()
+                    .filter(|e| e.1 == Prayer::Dhuhr)
+                    .min_by_key(|e| (e.0 - t).abs());
                 if x.duha && dhuhr.is_some_and(|d| d.0 - (t + DUHA_AFTER) >= DUHA_BEFORE) {
                     put(t + DUHA_AFTER, p, 0, Kind::Duha);
                 }
@@ -392,15 +396,22 @@ pub fn sound_for<'a>(e: Event, iftar: &'a str, own: &'a [String; 5], prayer: &'a
 /// `friday`); Ramadan's own lines for Suhoor, Imsak and Iftar, and one line for each extra.
 pub fn notice(e: Event, friday: bool) -> String {
     let name = prayer_name(e.prayer, friday);
+    // An Isha shifted past midnight belongs to the date it now lands on: its "tomorrow" is today.
+    let day = if e.prayer == Prayer::Isha && e.at <= 43_200 {
+        "today"
+    } else {
+        "tomorrow"
+    };
     match (e.kind, e.lead) {
         (Kind::Jumuah, lead) => format!("Jumu'ah in {lead} min."),
         (Kind::Kahf, _) => "Friday. Surah al-Kahf today.".into(),
         (Kind::Tahajjud, _) => "Last third of the night.".into(),
         (Kind::Duha, _) => "Duha time has begun.".into(),
+        (Kind::Fast, _) if day == "today" => "Today is a sunnah fast.".into(),
         (Kind::Fast, _) => "Tomorrow is a sunnah fast.".into(),
-        (Kind::White, _) => "White day fast tomorrow.".into(),
-        (Kind::Arafah, _) => "Arafah is tomorrow. Fast if able.".into(),
-        (Kind::EidEve, _) => "Eid tomorrow, insha'Allah.".into(),
+        (Kind::White, _) => format!("White day fast {day}."),
+        (Kind::Arafah, _) => format!("Arafah is {day}. Fast if able."),
+        (Kind::EidEve, _) => format!("Eid {day}, insha'Allah."),
         (Kind::Eid, _) => "Eid mubarak. Prayer after sunrise.".into(),
         (Kind::Dhikr, _) => DHIKR_LINE.into(),
         (Kind::None, 0) if name == "Jumu'ah" => "Jumu'ah now.".into(),
@@ -2065,6 +2076,50 @@ mod tests {
         assert!(!duha(&[(30_000, Prayer::Sunrise), (31_799, Prayer::Dhuhr)]));
         assert!(duha(&[(30_000, Prayer::Sunrise), (32_100, Prayer::Dhuhr)]));
         assert!(!duha(&[(30_000, Prayer::Sunrise)]), "no Dhuhr to measure");
+    }
+
+    #[test]
+    fn duha_binds_to_its_own_days_dhuhr() {
+        let x = Extras {
+            duha: true,
+            ..Extras::default()
+        };
+        let duha = |line: &[(i32, Prayer)]| {
+            schedule(line, 0, None, &x)
+                .iter()
+                .filter(|e| e.kind == Kind::Duha)
+                .count()
+        };
+        // Today's Dhuhr shifted before sunrise; tomorrow's is a day later: no Duha today.
+        assert_eq!(
+            duha(&[
+                (28_000, Prayer::Dhuhr),
+                (30_000, Prayer::Sunrise),
+                (28_000 + 86_400, Prayer::Dhuhr),
+            ]),
+            0
+        );
+        // A normal day among its neighbours keeps its own.
+        assert_eq!(
+            duha(&[
+                (30_000 - 86_400, Prayer::Sunrise),
+                (43_000 - 86_400, Prayer::Dhuhr),
+                (30_000, Prayer::Sunrise),
+                (43_000, Prayer::Dhuhr),
+                (43_000 + 86_400, Prayer::Dhuhr),
+            ]),
+            1
+        );
+    }
+
+    #[test]
+    fn a_late_isha_names_today_not_tomorrow() {
+        let at = |at, kind| notice(ev(at, Prayer::Isha, kind), false);
+        assert_eq!(at(1200, Kind::Fast), "Today is a sunnah fast.");
+        assert_eq!(at(70_000, Kind::Fast), "Tomorrow is a sunnah fast.");
+        assert_eq!(at(1200, Kind::White), "White day fast today.");
+        assert_eq!(at(1200, Kind::Arafah), "Arafah is today. Fast if able.");
+        assert_eq!(at(1200, Kind::EidEve), "Eid today, insha'Allah.");
     }
 
     #[test]

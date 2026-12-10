@@ -349,6 +349,10 @@ impl Power {
             return false;
         }
         let live = self.holding() || self.notice.as_ref().is_some_and(|(_, until)| now < *until);
+        // A showing prayer is never cut by a later one: that one queues behind it.
+        if prayer && live && self.extra == Extra::Peek(Mark::Prayer) {
+            return false;
+        }
         // A readable notice keeps the row to its end unless the newcomer has priority.
         if live && self.extra.plain() && self.hold >= QUEUE_MIN {
             return prayer || !extra.plain();
@@ -385,7 +389,13 @@ impl Power {
         if !self.takes(now, hold, extra, prayer) {
             let known = self.text() == Some(text.as_str()) || self.next.iter().any(|q| q.0 == text);
             if prayer {
-                self.next.insert(0, (text, hold, extra));
+                // First in line, but behind the prayers already waiting; a prayer is never dropped (the cap is for plain notices).
+                let at = self
+                    .next
+                    .iter()
+                    .take_while(|q| q.2 == Extra::Peek(Mark::Prayer))
+                    .count();
+                self.next.insert(at, (text, hold, extra));
             } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
                 // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
                 || (matches!(extra, Extra::Water | Extra::Eject(_) | Extra::Update(_))
@@ -773,6 +783,36 @@ mod tests {
         assert_eq!(
             (power.text(), power.extra()),
             (Some("Mail: Hi"), Extra::Bell)
+        );
+    }
+
+    #[test]
+    fn two_prayers_close_together_show_in_order_and_none_is_dropped() {
+        let (now, sec) = (Instant::now(), Duration::from_secs);
+        let mut power = Power::default();
+        assert!(power.announce_prayer("Dhuhr".into(), now, sec(8)));
+        // 47 s later is still inside the first hold only when it is long; here the first still shows.
+        assert!(!power.announce_prayer("Maghrib".into(), now + sec(2), sec(8)));
+        assert_eq!(
+            power.text(),
+            Some("Dhuhr"),
+            "the earlier one is not replaced"
+        );
+        assert!(power.clear() && power.promote(now + sec(3)));
+        assert_eq!(power.text(), Some("Maghrib"));
+        // Full queue: plain notices fill it, two prayers still wait, ahead of them and in order.
+        let mut power = Power::default();
+        assert!(power.announce("Asr in 5 min".into(), now, sec(8), Extra::Ask(1)));
+        for text in ["A", "B", "C", "D"] {
+            power.announce(text.into(), now, sec(8), Extra::None);
+        }
+        assert!(!power.announce_prayer("Dhuhr".into(), now, sec(8)));
+        assert!(!power.announce_prayer("Maghrib".into(), now, sec(8)));
+        let order: Vec<_> = power.next.iter().map(|q| q.0.as_str()).collect();
+        assert_eq!(
+            order,
+            ["Dhuhr", "Maghrib", "A", "B", "C"],
+            "D is the plain notice dropped"
         );
     }
 
