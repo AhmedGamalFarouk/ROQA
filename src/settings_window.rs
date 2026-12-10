@@ -563,6 +563,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         RSOUNDS => &mut s.reminder_sounds,
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,
+        KAHF..=EID => muslim::flag(s, id)?,
         WATER => &mut s.water,
         MATCH_ACCENT => &mut s.match_accent,
         NGRACE => &mut s.notice_grace,
@@ -629,7 +630,7 @@ fn fill_combo(h: HWND, id: usize) {
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
-        CALDATE | HIJRIADJ => muslim::rows(id),
+        CALDATE..=SFAST => muslim::rows(id),
         RAMADAN => &RAMADAN_ROWS,
         IMSAK => &IMSAK_ROWS,
         SUHOOR => &SUHOOR_ROWS,
@@ -1475,7 +1476,7 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => row_of(&Units::ALL, &settings.units),
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
-                        CALDATE | HIJRIADJ => muslim::show(item.id, settings),
+                        CALDATE..=SFAST => muslim::show(item.id, settings),
                         RAMADAN => usize::from(settings.ramadan),
                         IMSAK => row_of(&IMSAKS, &settings.imsak),
                         SUHOOR => row_of(&SUHOORS, &settings.suhoor),
@@ -1613,7 +1614,7 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => pick(&Units::ALL, &mut next.units, row),
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
-                        CALDATE | HIJRIADJ => muslim::choose(item.id, &mut next, row),
+                        CALDATE..=SFAST => muslim::choose(item.id, &mut next, row),
                         RAMADAN => next.ramadan = row.map_or(next.ramadan, |r| r.min(2) as u8),
                         IMSAK => pick(&IMSAKS, &mut next.imsak, row),
                         SUHOOR => pick(&SUHOORS, &mut next.suhoor, row),
@@ -2375,7 +2376,7 @@ mod displays;
 mod muslim;
 mod ramadan;
 mod sohrus;
-use muslim::{CALDATE, HIJRIADJ};
+use muslim::*;
 use sohrus::*;
 pub use sohrus::{BackupView, ExtraAction};
 mod draw;

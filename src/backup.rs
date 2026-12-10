@@ -92,6 +92,12 @@ const KEYS: &[&str] = &[
     "suhoor",
     "fasttick",
     "isound",
+    "jumuah",
+    "kahf",
+    "tahajjud",
+    "duha",
+    "sfast",
+    "eid",
 ];
 
 pub type Values = BTreeMap<String, String>;
@@ -682,7 +688,15 @@ fn display(key: &str, value: &str) -> String {
                 .unwrap_or(value)
                 .into();
         }
-        "imsak" | "suhoor" if value != "0" => return format!("{value} min"),
+        "imsak" | "suhoor" | "jumuah" if value != "0" => return format!("{value} min"),
+        "jumuah" => return "Off".into(),
+        "sfast" => {
+            return ["Off", "Mondays and Thursdays", "White days", "Both"]
+                .get(value.parse::<usize>().unwrap_or(usize::MAX))
+                .copied()
+                .unwrap_or(value)
+                .into();
+        }
         "notchopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
@@ -810,6 +824,12 @@ pub fn setting_name(key: &str) -> String {
         "suhoor" => return "Suhoor reminder".into(),
         "fasttick" => return "Fasting tick".into(),
         "isound" => return "Iftar sound".into(),
+        "jumuah" => return "Jumu'ah reminder".into(),
+        "kahf" => return "Surah al-Kahf nudge".into(),
+        "tahajjud" => return "Tahajjud reminder".into(),
+        "duha" => return "Duha reminder".into(),
+        "sfast" => return "Sunnah fasting".into(),
+        "eid" => return "Eid and Arafah notices".into(),
         _ => {}
     }
     KEYS.iter()
@@ -1055,6 +1075,53 @@ mod tests {
     fn the_calendar_week_numbers_switch_travels() {
         assert!(KEYS.contains(&"weeknum"));
         assert!(KEYS.contains(&"caldate") && KEYS.contains(&"hijriadj"));
+    }
+    #[test]
+    fn the_friday_and_sunnah_settings_round_trip_through_export_and_restore() {
+        let set = Settings {
+            jumuah: 0,
+            kahf: false,
+            tahajjud: true,
+            duha: true,
+            sunnah_fast: 3,
+            eid: false,
+            ..Default::default()
+        };
+        let text = Document::export(&set, &Pins::default())
+            .serialize()
+            .unwrap();
+        for line in [
+            "jumuah=0",
+            "kahf=0",
+            "tahajjud=1",
+            "duha=1",
+            "sfast=3",
+            "eid=0",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+        for key in ["jumuah", "kahf", "tahajjud", "duha", "sfast", "eid"] {
+            assert!(KEYS.contains(&key), "{key}");
+        }
+        let doc = parse(text.as_bytes()).unwrap();
+        let facts = Facts {
+            sound_ok: true,
+            missing: vec![],
+        };
+        let (back, _) = doc.candidate(&Settings::default(), 0, &facts);
+        assert_eq!(
+            (
+                back.jumuah,
+                back.kahf,
+                back.tahajjud,
+                back.duha,
+                back.sunnah_fast,
+                back.eid
+            ),
+            (0, false, true, true, 3, false)
+        );
+        assert_eq!(display("jumuah", "45"), "45 min");
+        assert_eq!(display("sfast", "1"), "Mondays and Thursdays");
     }
     #[test]
     fn strict_envelope_and_values_reject_junk_without_repair() {

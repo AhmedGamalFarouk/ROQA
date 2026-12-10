@@ -7,7 +7,7 @@ use crate::{
     layout::{DockStyle, SurfaceKind},
     pomo,
     prayer::Method,
-    prayer_tab::{IMSAKS, LEADS, SUHOORS},
+    prayer_tab::{IMSAKS, JUMUAHS, LEADS, SUHOORS},
     shelf,
     tabs::{Flags, Tab},
     theme::Theme,
@@ -94,6 +94,15 @@ pub struct Settings {
     pub suhoor: u32,
     pub iftar_sound: String,
     pub fast_tick: bool,
+    /// Friday: the Jumu'ah reminder in minutes before Dhuhr (one of `JUMUAHS`, 0 is off) and the Kahf nudge. Sunnah:
+    /// the Tahajjud and Duha reminders, the fasting notices (`prayer_tab::FAST_DAYS` and `FAST_WHITE` bits) and the
+    /// Eid and Arafah notices. All wait on Prayer reminders.
+    pub jumuah: u32,
+    pub kahf: bool,
+    pub tahajjud: bool,
+    pub duha: bool,
+    pub sunnah_fast: u8,
+    pub eid: bool,
     /// Limits tab: may ROQA run `codex app-server` on Refresh and `agy` for Antigravity (both off until the
     /// user says so), and which Antigravity group shows (0 Gemini, 1 Claude and GPT).
     pub limits_codex: bool,
@@ -202,6 +211,12 @@ impl Default for Settings {
             suhoor: 30,
             iftar_sound: String::new(),
             fast_tick: true,
+            jumuah: 45,
+            kahf: true,
+            tahajjud: false,
+            duha: false,
+            sunnah_fast: 0,
+            eid: true,
             limits_codex: false,
             limits_agy: false,
             limits_group: 0,
@@ -286,6 +301,10 @@ impl Settings {
         if !SUHOORS.contains(&self.suhoor) {
             self.suhoor = 30;
         }
+        if !JUMUAHS.contains(&self.jumuah) {
+            self.jumuah = 45;
+        }
+        self.sunnah_fast = self.sunnah_fast.min(3);
         self.limits_group = self.limits_group.min(1);
         self.reveal_delay = self.reveal_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
         self.hide_delay = self.hide_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
@@ -467,6 +486,12 @@ impl Settings {
             "imsak" => value.parse().map(|v| self.imsak = v).is_ok(),
             "suhoor" => value.parse().map(|v| self.suhoor = v).is_ok(),
             "fasttick" => flag(value).map(|v| self.fast_tick = v).is_some(),
+            "jumuah" => value.parse().map(|v| self.jumuah = v).is_ok(),
+            "kahf" => flag(value).map(|v| self.kahf = v).is_some(),
+            "tahajjud" => flag(value).map(|v| self.tahajjud = v).is_some(),
+            "duha" => flag(value).map(|v| self.duha = v).is_some(),
+            "sfast" => value.parse().map(|v| self.sunnah_fast = v).is_ok(),
+            "eid" => flag(value).map(|v| self.eid = v).is_some(),
             "isound" if !value.is_empty() => {
                 self.iftar_sound = value.to_owned();
                 true
@@ -647,6 +672,21 @@ hijriadj={}
             u8::from(self.fast_tick)
         ));
         out.push_str(&format!(
+            "jumuah={}
+kahf={}
+tahajjud={}
+duha={}
+sfast={}
+eid={}
+",
+            self.jumuah,
+            u8::from(self.kahf),
+            u8::from(self.tahajjud),
+            u8::from(self.duha),
+            self.sunnah_fast,
+            u8::from(self.eid)
+        ));
+        out.push_str(&format!(
             "limcodex={}
 limagy={}
 limgroup={}
@@ -825,6 +865,55 @@ mod tests {
             }
         }
         assert!(restored.widgets.week_numbers);
+    }
+
+    #[test]
+    fn the_friday_and_sunnah_settings_default_round_trip_and_clamp() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            (
+                settings.jumuah,
+                settings.kahf,
+                settings.eid,
+                settings.sunnah_fast
+            ),
+            (45, true, true, 0)
+        );
+        assert!(!settings.tahajjud && !settings.duha);
+        assert!(
+            settings.set("jumuah", "60")
+                && settings.set("sfast", "2")
+                && settings.set("tahajjud", "1")
+        );
+        assert!(!settings.set("jumuah", "soon") && !settings.set("kahf", "maybe"));
+        let mut lines = String::new();
+        settings.write_lines(&mut lines);
+        assert!(
+            lines.contains(
+                "jumuah=60
+"
+            ) && lines.contains(
+                "sfast=2
+"
+            ) && lines.contains(
+                "tahajjud=1
+"
+            )
+        );
+        let mut restored = Settings::default();
+        for line in lines.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                restored.set(key, value);
+            }
+        }
+        assert_eq!(
+            (restored.jumuah, restored.sunnah_fast, restored.tahajjud),
+            (60, 2, true)
+        );
+        restored.set("jumuah", "7");
+        restored.set("sfast", "9");
+        let restored = restored.clamped();
+        assert_eq!((restored.jumuah, restored.sunnah_fast), (45, 3));
     }
 
     #[test]
@@ -1429,6 +1518,12 @@ mod tests {
             suhoor: 45,
             iftar_sound: r"D:\a\iftar.mp3".into(),
             fast_tick: false,
+            jumuah: 90,
+            kahf: false,
+            tahajjud: true,
+            duha: true,
+            sunnah_fast: 3,
+            eid: false,
             limits_codex: true,
             limits_agy: true,
             limits_group: 1,

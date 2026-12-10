@@ -205,6 +205,50 @@ mod tests {
         assert_ne!(hijri_with(day, 2), hijri_with(day, 0));
     }
 
+    /// The Hijri (day, month, year) of day number `n` under an adjustment, from the real calendar.
+    fn fields(n: i64, adjust: i8) -> prayer_tab::Hijri {
+        let text =
+            hijri_with(crate::widgets::civil(n), adjust).expect("the Saudi locale's calendar");
+        prayer_tab::hijri_fields(&text).unwrap()
+    }
+
+    #[test]
+    fn white_days_and_eid_follow_the_adjusted_date() {
+        use prayer_tab::{FAST_WHITE, Kind, evening, morning};
+        let start = prayer_tab::day_number((2026, 12, 10));
+        // The evening of a day whose tomorrow is 13 Hijri: a white day fast; one day of adjustment moves it.
+        let eve = (start..start + 40)
+            .find(|&n| fields(n + 1, 0).0 == 13)
+            .unwrap();
+        let weekday = |n: i64| (n + 5).rem_euclid(7) as usize;
+        let notice =
+            |n: i64, adjust| evening(weekday(n), Some(fields(n + 1, adjust)), FAST_WHITE, true);
+        assert_eq!(notice(eve, 0), Some(Kind::White));
+        assert_eq!(
+            notice(eve, -1),
+            None,
+            "tomorrow is 12 with the date a day back"
+        );
+        assert_eq!(
+            notice(eve - 1, 1),
+            Some(Kind::White),
+            "and a day on, the evening before it"
+        );
+        // Eid al-Fitr: the evening before and the morning, once each, and a day earlier with +1.
+        let day_one = (prayer_tab::day_number((2027, 3, 1))..)
+            .take(60)
+            .find(|&n| fields(n, 0).1 == 10 && fields(n, 0).0 == 1)
+            .expect("1 Shawwal 1448");
+        let on = |n: i64, adjust| morning(Some(fields(n, adjust)), true);
+        assert_eq!(on(day_one, 0), Some(Kind::Eid));
+        assert_eq!(on(day_one - 1, 0), None);
+        assert_eq!(on(day_one - 1, 1), Some(Kind::Eid));
+        assert_eq!(
+            evening(weekday(day_one - 1), Some(fields(day_one, 0)), 0, true),
+            Some(Kind::EidEve)
+        );
+    }
+
     #[test]
     fn a_missing_file_does_not_play() {
         assert!(Player::default().play(r"C:\no\such\file.mp3").is_none());

@@ -619,6 +619,47 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
+                label: "Friday",
+                rows: &[
+                    r(
+                        JUMUAH,
+                        Kind::Combo(170),
+                        "Jumu'ah reminder",
+                        "Before the prayer, on Fridays.",
+                    ),
+                    r(
+                        KAHF,
+                        C,
+                        "Surah al-Kahf nudge",
+                        "A quiet line on Friday morning.",
+                    ),
+                ],
+            },
+            Card {
+                label: "Sunnah",
+                rows: &[
+                    r(
+                        TAHAJJUD,
+                        C,
+                        "Tahajjud reminder",
+                        "At the start of the last third of the night.",
+                    ),
+                    r(DUHA, C, "Duha reminder", "Shortly after sunrise."),
+                    r(
+                        SFAST,
+                        Kind::Combo(170),
+                        "Sunnah fasting",
+                        "The evening before.",
+                    ),
+                    r(
+                        EID,
+                        C,
+                        "Eid and Arafah notices",
+                        "Follows the Hijri date above.",
+                    ),
+                ],
+            },
+            Card {
                 label: "Dock",
                 rows: &[r(PMOON, C, "Moon on the dock", "")],
             },
@@ -934,7 +975,8 @@ mod tests {
                 "Prayer",
                 cat(&[
                     vec![PRAYER, PMETHOD, HIJRIADJ, PLEAD, PPAUSE],
-                    vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK, PMOON],
+                    vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
+                    vec![JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, PMOON],
                     range(PSHIFT, 5),
                     vec![PSOUND, PBROWSE, PTEST],
                 ]),
@@ -987,8 +1029,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 146 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 146);
+        // The map covers all 152 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 152);
     }
 
     #[test]

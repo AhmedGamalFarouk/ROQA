@@ -16,6 +16,8 @@ pub const LEADS: [u32; 4] = [0, 5, 10, 15];
 /// Minutes before Fajr that Imsak falls, and the Suhoor reminder's minutes before Imsak (0 is off): the Settings lists.
 pub const IMSAKS: [u32; 4] = [5, 10, 15, 20];
 pub const SUHOORS: [u32; 5] = [0, 15, 30, 45, 60];
+/// The Friday reminder's minutes before Dhuhr (0 is off): the Settings list.
+pub const JUMUAHS: [u32; 5] = [0, 30, 45, 60, 90];
 /// The Ramadan mode setting: only while the Hijri month is Ramadan, always, never.
 pub const RAMADAN_ALWAYS: u8 = 1;
 pub const RAMADAN_NEVER: u8 = 2;
@@ -76,14 +78,98 @@ pub struct Ramadan {
     pub date: Option<(u32, u32)>,
 }
 
-/// What a reminder is in Ramadan mode: the Suhoor heads-up, Imsak (Fajr minus the lead) or Iftar (Maghrib).
+/// What a reminder is: a prayer (`None`), Ramadan's Suhoor heads-up, Imsak (Fajr minus the lead) and Iftar
+/// (Maghrib), or one of the silent extras (`Extras`): Friday's reminder and Kahf nudge, Tahajjud, Duha, the
+/// sunnah and white-day fast, Arafah and Eid (the evening before, and the morning).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Meal {
+pub enum Kind {
     #[default]
     None,
     Suhoor,
     Imsak,
     Iftar,
+    Jumuah,
+    Kahf,
+    Tahajjud,
+    Duha,
+    Fast,
+    White,
+    Arafah,
+    EidEve,
+    Eid,
+}
+
+impl Kind {
+    /// The extras: no sound, never a media pause, no mascot adhan, and a plain notice that waits its turn.
+    pub fn quiet(self) -> bool {
+        !matches!(self, Kind::None | Kind::Suhoor | Kind::Imsak | Kind::Iftar)
+    }
+}
+
+/// The Friday and Sunnah schedule of the day (`cook/design/muslim-features.md` B and D), read once per date.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    pub friday: bool,
+    /// Minutes before Dhuhr of the Friday reminder; 0 is off.
+    pub jumuah: u32,
+    pub kahf: bool,
+    pub tahajjud: bool,
+    pub duha: bool,
+    /// What Isha announces about tomorrow, and what sunrise announces about today (`evening`, `morning`).
+    pub evening: Option<Kind>,
+    pub morning: Option<Kind>,
+}
+
+/// Minutes after sunrise of the Kahf nudge and of Duha.
+const KAHF_AFTER: i32 = 30 * 60;
+const DUHA_AFTER: i32 = 20 * 60;
+/// Sunnah fasting: Mondays and Thursdays, white days (13 to 15 Hijri).
+pub const FAST_DAYS: u8 = 1;
+pub const FAST_WHITE: u8 = 2;
+
+/// Whether `ymd` is a Friday (1970-01-01 was a Thursday).
+pub fn friday(ymd: Ymd) -> bool {
+    (day_number(ymd) + 4).rem_euclid(7) == 5
+}
+
+/// A prayer's name: Dhuhr is Jumu'ah on Friday.
+pub fn prayer_name(prayer: Prayer, friday: bool) -> &'static str {
+    if friday && prayer == Prayer::Dhuhr {
+        "Jumu'ah"
+    } else {
+        prayer.name()
+    }
+}
+
+/// Eid al-Fitr and Eid al-Adha.
+fn is_eid((_, month, _): Hijri, day: u32) -> bool {
+    (month == 10 && day == 1) || (month == 12 && day == 10)
+}
+
+/// What Isha announces for tomorrow (`hijri` is tomorrow's date, `weekday` from Sunday = 0): Arafah or Eid with
+/// `eid`, else a sunnah fast per the `fast` switches, never in Ramadan, on Eid or on 11 to 13 Dhu al-Hijjah.
+pub fn evening(weekday: usize, hijri: Option<Hijri>, fast: u8, eid: bool) -> Option<Kind> {
+    let hijri = hijri?;
+    let (day, month, _) = hijri;
+    if eid && month == 12 && day == 9 {
+        return Some(Kind::Arafah);
+    }
+    if is_eid(hijri, day) {
+        return eid.then_some(Kind::EidEve);
+    }
+    if month == 9 || (month == 12 && (11..=13).contains(&day)) {
+        return None;
+    }
+    if fast & FAST_WHITE != 0 && (13..=15).contains(&day) {
+        Some(Kind::White)
+    } else {
+        (fast & FAST_DAYS != 0 && matches!(weekday, 1 | 4)).then_some(Kind::Fast)
+    }
+}
+
+/// What sunrise announces today: Eid.
+pub fn morning(hijri: Option<Hijri>, eid: bool) -> Option<Kind> {
+    hijri.filter(|&h| eid && is_eid(h, h.0)).map(|_| Kind::Eid)
 }
 
 /// A Hijri date as (day, month number, year).
@@ -93,7 +179,16 @@ pub type Hijri = (u32, u32, u32);
 /// the day's reminders were computed for (date, place, method, heads-up minutes, fine-tune, Imsak and Suhoor
 /// minutes): a pass is skipped while its key is unchanged.
 pub type PageKey = (String, u32, Method, [i8; 6], Option<Ramadan>);
-pub type EventsKey = (Local, i32, i32, Method, u32, [i8; 6], Option<(u32, u32)>);
+pub type EventsKey = (
+    Local,
+    i32,
+    i32,
+    Method,
+    u32,
+    [i8; 6],
+    Option<(u32, u32)>,
+    Extras,
+);
 
 /// Local date, seconds since local midnight and the UTC offset now (DST included), in minutes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +214,7 @@ pub struct Event {
     pub prayer: Prayer,
     /// Minutes before the prayer; 0 is the prayer time itself.
     pub lead: u32,
-    pub meal: Meal,
+    pub kind: Kind,
 }
 
 /// Today's reminders in time order from `prayer::timeline` (yesterday, today and tomorrow, so a shifted prayer
@@ -130,33 +225,92 @@ pub struct Event {
 pub fn events(timeline: &[(i32, Prayer)], lead: u32, ramadan: Option<Ramadan>) -> Vec<Event> {
     let mut all = Vec::with_capacity(24);
     for &(time, prayer) in timeline.iter().filter(|e| FIVE.contains(&e.1)) {
-        let mut keep = |at: i32, lead: u32, meal: Meal| {
+        let mut keep = |at: i32, lead: u32, kind: Kind| {
             if (-GRACE..86_400).contains(&at) {
                 all.push(Event {
                     at,
                     prayer,
                     lead,
-                    meal,
+                    kind,
                 });
             }
         };
         let iftar = ramadan.is_some() && prayer == Prayer::Maghrib;
-        let meal = if iftar { Meal::Iftar } else { Meal::None };
-        keep(time, 0, meal);
+        let kind = if iftar { Kind::Iftar } else { Kind::None };
+        keep(time, 0, kind);
         let imsak = ramadan.filter(|_| prayer == Prayer::Fajr);
         if lead > 0 && imsak.is_none_or(|r| r.imsak != lead) {
-            keep(time - lead as i32 * 60, lead, meal);
+            keep(time - lead as i32 * 60, lead, kind);
         }
         if let Some(r) = imsak {
             let at = time - r.imsak as i32 * 60;
-            keep(at, 0, Meal::Imsak);
+            keep(at, 0, Kind::Imsak);
             if r.suhoor > 0 {
-                keep(at - r.suhoor as i32 * 60, r.suhoor, Meal::Suhoor);
+                keep(at - r.suhoor as i32 * 60, r.suhoor, Kind::Suhoor);
             }
         }
     }
     crate::sort::by(&mut all, |a, b| a.at.cmp(&b.at));
     all
+}
+
+/// `events` plus the extras of `x`, in time order. A prayer stays ahead of an extra at the same second (`together`).
+/// Tahajjud is the last third of each night (Maghrib to the next Fajr); a night shifted past midnight, or without
+/// a Fajr in the list, has none. Isha's evening notice is today's only (an Isha after noon).
+// shortcut: an Isha shifted past midnight loses its evening notice; upgrade by reading the day's own Isha.
+pub fn schedule(
+    timeline: &[(i32, Prayer)],
+    lead: u32,
+    ramadan: Option<Ramadan>,
+    x: &Extras,
+) -> Vec<Event> {
+    let mut all = events(timeline, lead, ramadan);
+    let mut put = |at: i32, prayer, lead, kind| {
+        if (-GRACE..86_400).contains(&at) {
+            all.push(Event {
+                at,
+                prayer,
+                lead,
+                kind,
+            });
+        }
+    };
+    for &(t, p) in timeline {
+        match p {
+            Prayer::Dhuhr if x.friday && x.jumuah > 0 && x.jumuah != lead => {
+                put(t - x.jumuah as i32 * 60, p, x.jumuah, Kind::Jumuah);
+            }
+            Prayer::Sunrise => {
+                if x.friday && x.kahf {
+                    put(t + KAHF_AFTER, p, 0, Kind::Kahf);
+                }
+                if x.duha {
+                    put(t + DUHA_AFTER, p, 0, Kind::Duha);
+                }
+                if let Some(kind) = x.morning {
+                    put(t, p, 0, kind);
+                }
+            }
+            Prayer::Maghrib if x.tahajjud => {
+                if let Some(&(fajr, _)) = timeline.iter().find(|e| e.1 == Prayer::Fajr && e.0 > t) {
+                    put(t + (fajr - t) * 2 / 3, Prayer::Fajr, 0, Kind::Tahajjud);
+                }
+            }
+            Prayer::Isha if t > 43_200 => {
+                if let Some(kind) = x.evening {
+                    put(t, p, 0, kind);
+                }
+            }
+            _ => {}
+        }
+    }
+    crate::sort::by(&mut all, |a, b| a.at.cmp(&b.at));
+    all
+}
+
+/// Every event at the same second as `due`, prayer first: what one pass announces together (one row queues them).
+pub fn together(events: &[Event], due: Event) -> Vec<Event> {
+    events.iter().filter(|e| e.at == due.at).copied().collect()
 }
 
 /// One pass of the schedule: the reminder to announce now (the newest due one, within `GRACE`, not before the
@@ -190,10 +344,10 @@ pub fn step(
     (fire, wait as u32)
 }
 
-/// Whether a due reminder pauses the media: the switch is on, it is the prayer itself (not the heads-up, Suhoor
-/// or Imsak) and something is playing.
+/// Whether a due reminder pauses the media: the switch is on, it is the prayer itself (not the heads-up, Suhoor,
+/// Imsak or an extra) and something is playing.
 pub fn pauses_media(on: bool, e: Event, playing: bool) -> bool {
-    on && e.lead == 0 && playing && e.meal != Meal::Imsak
+    on && e.lead == 0 && playing && e.kind != Kind::Imsak && !e.kind.quiet()
 }
 
 /// The Hijri year to nudge about: today is day 1 of Ramadan (`date` as (day, year)) and that year was not told yet.
@@ -208,23 +362,36 @@ pub const FIRST_DAY_LINE: &str = "Ramadan may begin today. Mubarak.";
 /// The sound setting a due reminder plays: Iftar's own (when one is chosen) at the Iftar moment only; the
 /// heads-up and every other prayer use the prayer sound.
 pub fn sound_for<'a>(e: Event, iftar: &'a str, prayer: &'a str) -> &'a str {
-    if e.meal == Meal::Iftar && e.lead == 0 && !iftar.is_empty() {
+    if e.kind.quiet() {
+        SILENT
+    } else if e.kind == Kind::Iftar && e.lead == 0 && !iftar.is_empty() {
         iftar
     } else {
         prayer
     }
 }
 
-/// The notice text: "Time for Asr." at the time, "Asr in 10 min." for a heads-up; Ramadan's own lines for
-/// Suhoor, Imsak and Iftar.
-pub fn notice(e: Event) -> String {
-    match (e.meal, e.lead) {
-        (Meal::Suhoor, lead) => format!("Suhoor in {lead} min."),
-        (Meal::Imsak, _) => "Imsak now. Fast begins.".into(),
-        (Meal::Iftar, 0) => "Iftar now. Enjoy your meal.".into(),
-        (Meal::Iftar, lead) => format!("Iftar in {lead} min."),
-        (_, 0) => format!("Time for {}.", e.prayer.name()),
-        (_, lead) => format!("{} in {lead} min.", e.prayer.name()),
+/// The notice text: "Time for Asr." at the time, "Asr in 10 min." for a heads-up (Dhuhr is Jumu'ah on a
+/// `friday`); Ramadan's own lines for Suhoor, Imsak and Iftar, and one line for each extra.
+pub fn notice(e: Event, friday: bool) -> String {
+    let name = prayer_name(e.prayer, friday);
+    match (e.kind, e.lead) {
+        (Kind::Jumuah, lead) => format!("Jumu'ah in {lead} min."),
+        (Kind::Kahf, _) => "Friday. Surah al-Kahf today.".into(),
+        (Kind::Tahajjud, _) => "Last third of the night.".into(),
+        (Kind::Duha, _) => "Duha time has begun.".into(),
+        (Kind::Fast, _) => "Tomorrow is a sunnah fast.".into(),
+        (Kind::White, _) => "White day fast tomorrow.".into(),
+        (Kind::Arafah, _) => "Arafah is tomorrow. Fast if able.".into(),
+        (Kind::EidEve, _) => "Eid tomorrow, insha'Allah.".into(),
+        (Kind::Eid, _) => "Eid mubarak. Prayer after sunrise.".into(),
+        (Kind::None, 0) if name == "Jumu'ah" => "Jumu'ah now.".into(),
+        (Kind::Suhoor, lead) => format!("Suhoor in {lead} min."),
+        (Kind::Imsak, _) => "Imsak now. Fast begins.".into(),
+        (Kind::Iftar, 0) => "Iftar now. Enjoy your meal.".into(),
+        (Kind::Iftar, lead) => format!("Iftar in {lead} min."),
+        (_, 0) => format!("Time for {name}."),
+        (_, lead) => format!("{name} in {lead} min."),
     }
 }
 
@@ -496,7 +663,8 @@ pub fn view(
         return none("No prayer times for this place today");
     };
     // Ramadan mode: the hero counts down to the next Imsak or Iftar instead.
-    let (mut at, mut next_name, mut ahead) = (at, ahead.name(), ahead);
+    let friday = friday(local.ymd);
+    let (mut at, mut next_name, mut ahead) = (at, prayer_name(ahead, friday), ahead);
     let mut fast = None;
     if let Some(r) = ramadan {
         let imsak = times[Prayer::Fajr as usize] - r.imsak as i32 * 60;
@@ -555,7 +723,7 @@ pub fn view(
             .iter()
             .enumerate()
             .map(|(i, &p)| Row {
-                name: p.name(),
+                name: prayer_name(p, friday),
                 time: label(times[p as usize]),
                 current: i == current,
             })
@@ -897,7 +1065,7 @@ mod tests {
             at: 0,
             prayer: Prayer::Asr,
             lead: 0,
-            meal: Meal::None,
+            kind: Kind::None,
         };
         assert!(pauses_media(true, e, true));
         assert!(!pauses_media(true, Event { lead: 10, ..e }, true));
@@ -910,10 +1078,10 @@ mod tests {
             at: 0,
             prayer: Prayer::Asr,
             lead: 0,
-            meal: Meal::None,
+            kind: Kind::None,
         };
-        assert_eq!(notice(e), "Time for Asr.");
-        assert_eq!(notice(Event { lead: 10, ..e }), "Asr in 10 min.");
+        assert_eq!(notice(e, false), "Time for Asr.");
+        assert_eq!(notice(Event { lead: 10, ..e }, false), "Asr in 10 min.");
     }
 
     #[test]
@@ -1021,18 +1189,18 @@ mod tests {
         let times = prayer::times(&shifted, DAY).unwrap();
         let line = prayer::timeline(&shifted, DAY).unwrap();
         let ev = events(&line, 0, Some(FAST));
-        let at = |meal| {
+        let at = |kind| {
             ev.iter()
-                .filter(|e| e.meal == meal)
+                .filter(|e| e.kind == kind)
                 .map(|e| e.at)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(at(Meal::Imsak), [times[0] - 600]);
-        assert_eq!(at(Meal::Suhoor), [times[0] - 600 - 1800]);
-        assert_eq!(at(Meal::Iftar), [times[4]], "Maghrib is Iftar, once");
+        assert_eq!(at(Kind::Imsak), [times[0] - 600]);
+        assert_eq!(at(Kind::Suhoor), [times[0] - 600 - 1800]);
+        assert_eq!(at(Kind::Iftar), [times[4]], "Maghrib is Iftar, once");
         assert!(ev.windows(2).all(|w| w[0].at <= w[1].at));
         // The mode off: the plain five prayers.
-        assert!(events(&line, 0, None).iter().all(|e| e.meal == Meal::None));
+        assert!(events(&line, 0, None).iter().all(|e| e.kind == Kind::None));
         // A Fajr heads-up on Imsak's minute is left to Imsak; a different one stays.
         let same = events(&line, 10, Some(FAST));
         assert_eq!(same.iter().filter(|e| e.at == times[0] - 600).count(), 1);
@@ -1042,32 +1210,35 @@ mod tests {
         assert!(
             other
                 .iter()
-                .any(|e| e.meal == Meal::Iftar && e.lead == 5 && e.at == times[4] - 300)
+                .any(|e| e.kind == Kind::Iftar && e.lead == 5 && e.at == times[4] - 300)
         );
         // No Suhoor reminder when it is Off.
         let no_suhoor = Ramadan { suhoor: 0, ..FAST };
         assert!(
             events(&line, 0, Some(no_suhoor))
                 .iter()
-                .all(|e| e.meal != Meal::Suhoor)
+                .all(|e| e.kind != Kind::Suhoor)
         );
     }
 
     #[test]
     fn ramadan_words_and_media_rules() {
-        let e = |meal, lead| Event {
+        let e = |kind, lead| Event {
             at: 0,
             prayer: Prayer::Maghrib,
             lead,
-            meal,
+            kind,
         };
-        assert_eq!(notice(e(Meal::Suhoor, 30)), "Suhoor in 30 min.");
-        assert_eq!(notice(e(Meal::Imsak, 0)), "Imsak now. Fast begins.");
-        assert_eq!(notice(e(Meal::Iftar, 10)), "Iftar in 10 min.");
-        assert_eq!(notice(e(Meal::Iftar, 0)), "Iftar now. Enjoy your meal.");
-        assert!(pauses_media(true, e(Meal::Iftar, 0), true));
-        assert!(!pauses_media(true, e(Meal::Imsak, 0), true));
-        assert!(!pauses_media(true, e(Meal::Suhoor, 30), true));
+        assert_eq!(notice(e(Kind::Suhoor, 30), false), "Suhoor in 30 min.");
+        assert_eq!(notice(e(Kind::Imsak, 0), false), "Imsak now. Fast begins.");
+        assert_eq!(notice(e(Kind::Iftar, 10), false), "Iftar in 10 min.");
+        assert_eq!(
+            notice(e(Kind::Iftar, 0), false),
+            "Iftar now. Enjoy your meal."
+        );
+        assert!(pauses_media(true, e(Kind::Iftar, 0), true));
+        assert!(!pauses_media(true, e(Kind::Imsak, 0), true));
+        assert!(!pauses_media(true, e(Kind::Suhoor, 30), true));
         // Iftar's own sound (Silent too) is for the Iftar moment; the heads-up keeps the prayer sound.
         // The first-day nudge: day 1 only, once per Hijri year.
         assert_eq!(first_day(Some((1, 1448)), 1447), Some(1448));
@@ -1075,10 +1246,10 @@ mod tests {
         assert_eq!(first_day(Some((2, 1448)), 0), None);
         assert_eq!(first_day(None, 0), None);
         assert!(FIRST_DAY_LINE.split_whitespace().count() <= 7);
-        assert_eq!(sound_for(e(Meal::Iftar, 0), "-", "p.mp3"), "-");
-        assert_eq!(sound_for(e(Meal::Iftar, 10), "-", "p.mp3"), "p.mp3");
-        assert_eq!(sound_for(e(Meal::Iftar, 0), "", "p.mp3"), "p.mp3");
-        assert_eq!(sound_for(e(Meal::None, 0), "i.mp3", "p.mp3"), "p.mp3");
+        assert_eq!(sound_for(e(Kind::Iftar, 0), "-", "p.mp3"), "-");
+        assert_eq!(sound_for(e(Kind::Iftar, 10), "-", "p.mp3"), "p.mp3");
+        assert_eq!(sound_for(e(Kind::Iftar, 0), "", "p.mp3"), "p.mp3");
+        assert_eq!(sound_for(e(Kind::None, 0), "i.mp3", "p.mp3"), "p.mp3");
     }
 
     #[test]
@@ -1317,5 +1488,315 @@ mod tests {
             "no takbeer: a silent expansion"
         );
         assert_eq!(label(&found[0]), "adhan.mp3");
+    }
+
+    const FRIDAY: Ymd = (2026, 11, 13);
+
+    fn extras() -> Extras {
+        Extras {
+            friday: true,
+            jumuah: 45,
+            kahf: true,
+            ..Extras::default()
+        }
+    }
+
+    #[test]
+    fn friday_is_found_from_the_date_and_names_dhuhr_jumuah() {
+        assert!(friday(FRIDAY) && !friday(DAY) && !friday((2026, 11, 14)));
+        assert_eq!(prayer_name(Prayer::Dhuhr, true), "Jumu'ah");
+        assert_eq!(prayer_name(Prayer::Dhuhr, false), "Dhuhr");
+        assert_eq!(prayer_name(Prayer::Asr, true), "Asr");
+        let e = Event {
+            at: 0,
+            prayer: Prayer::Dhuhr,
+            lead: 0,
+            kind: Kind::None,
+        };
+        assert_eq!(notice(e, true), "Jumu'ah now.");
+        assert_eq!(notice(e, false), "Time for Dhuhr.");
+        assert_eq!(notice(Event { lead: 10, ..e }, true), "Jumu'ah in 10 min.");
+        // The page: the row and the countdown say Jumu'ah only on a Friday.
+        let (v_fri, v_thu) = (
+            view(
+                Some(&cairo()),
+                "",
+                Local {
+                    ymd: FRIDAY,
+                    secs: 3600,
+                    offset_min: 120,
+                },
+                String::new(),
+                &|s| s.to_string(),
+                None,
+            ),
+            view(
+                Some(&cairo()),
+                "",
+                Local {
+                    ymd: DAY,
+                    secs: 3600,
+                    offset_min: 120,
+                },
+                String::new(),
+                &|s| s.to_string(),
+                None,
+            ),
+        );
+        assert_eq!(v_fri.rows[1].name, "Jumu'ah");
+        assert_eq!(v_thu.rows[1].name, "Dhuhr");
+    }
+
+    #[test]
+    fn the_friday_reminder_and_kahf_nudge_exist_once_on_fridays_only() {
+        let times = prayer::times(&cairo(), FRIDAY).unwrap();
+        let line = prayer::timeline(&cairo(), FRIDAY).unwrap();
+        let at = |ev: &[Event], kind| {
+            ev.iter()
+                .filter(|e| e.kind == kind)
+                .map(|e| e.at)
+                .collect::<Vec<_>>()
+        };
+        let ev = schedule(&line, 0, None, &extras());
+        assert_eq!(at(&ev, Kind::Jumuah), [times[2] - 45 * 60]);
+        assert_eq!(at(&ev, Kind::Kahf), [times[1] + 1800]);
+        assert!(ev.windows(2).all(|w| w[0].at <= w[1].at));
+        // Another day: neither.
+        let thu = schedule(
+            &line,
+            0,
+            None,
+            &Extras {
+                friday: false,
+                ..extras()
+            },
+        );
+        assert!(at(&thu, Kind::Jumuah).is_empty() && at(&thu, Kind::Kahf).is_empty());
+        // Off: neither; the Kahf nudge has its own switch.
+        let off = schedule(
+            &line,
+            0,
+            None,
+            &Extras {
+                jumuah: 0,
+                kahf: false,
+                ..extras()
+            },
+        );
+        assert!(off.iter().all(|e| e.kind == Kind::None));
+        // A heads-up of the same lead is the one event, not two.
+        let same = schedule(
+            &line,
+            15,
+            None,
+            &Extras {
+                jumuah: 15,
+                ..extras()
+            },
+        );
+        assert_eq!(same.iter().filter(|e| e.at == times[2] - 900).count(), 1);
+        // Silent, and it never pauses media.
+        let jumuah = ev.iter().find(|e| e.kind == Kind::Jumuah).copied().unwrap();
+        assert_eq!(sound_for(jumuah, "i.mp3", "p.mp3"), SILENT);
+        assert!(!pauses_media(true, Event { lead: 0, ..jumuah }, true));
+        assert_eq!(notice(jumuah, true), "Jumu'ah in 45 min.");
+    }
+
+    #[test]
+    fn tahajjud_is_the_last_third_of_the_night_and_duha_follows_sunrise() {
+        let line = prayer::timeline(&cairo(), DAY).unwrap();
+        let x = Extras {
+            tahajjud: true,
+            duha: true,
+            ..Extras::default()
+        };
+        let ev = schedule(&line, 0, None, &x);
+        let night = |p| {
+            line.iter()
+                .filter(|e| e.1 == p)
+                .map(|e| e.0)
+                .collect::<Vec<_>>()
+        };
+        let (maghrib, fajr) = (night(Prayer::Maghrib), night(Prayer::Fajr));
+        // Last night (yesterday's Maghrib to today's Fajr): two thirds in, which falls early today.
+        let want = maghrib[0] + (fajr[1] - maghrib[0]) * 2 / 3;
+        let tahajjud: Vec<_> = ev.iter().filter(|e| e.kind == Kind::Tahajjud).collect();
+        assert_eq!(tahajjud.len(), 1, "tonight's third falls after midnight");
+        assert_eq!(tahajjud[0].at, want);
+        assert!((0..fajr[1]).contains(&want));
+        let times = prayer::times(&cairo(), DAY).unwrap();
+        let duha: Vec<_> = ev
+            .iter()
+            .filter(|e| e.kind == Kind::Duha)
+            .map(|e| e.at)
+            .collect();
+        assert_eq!(duha, [times[1] + 1200]);
+        // Off by default.
+        assert!(
+            schedule(&line, 0, None, &Extras::default())
+                .iter()
+                .all(|e| e.kind == Kind::None)
+        );
+        // No Fajr after a Maghrib (a polar line): no Tahajjud, no panic.
+        let only: Vec<_> = line
+            .iter()
+            .copied()
+            .filter(|e| e.1 != Prayer::Fajr)
+            .collect();
+        assert!(
+            schedule(&only, 0, None, &x)
+                .iter()
+                .all(|e| e.kind != Kind::Tahajjud)
+        );
+        assert_eq!(notice(*tahajjud[0], false), "Last third of the night.");
+        assert_eq!(
+            notice(
+                Event {
+                    kind: Kind::Duha,
+                    ..*tahajjud[0]
+                },
+                false
+            ),
+            "Duha time has begun."
+        );
+    }
+
+    #[test]
+    fn the_evening_notice_follows_tomorrows_weekday_and_hijri_date() {
+        const MON: usize = 1;
+        const TUE: usize = 2;
+        const THU: usize = 4;
+        let both = FAST_DAYS | FAST_WHITE;
+        // Monday and Thursday; White days win when both fit; each switch is its own.
+        assert_eq!(
+            evening(MON, Some((10, 7, 1448)), FAST_DAYS, true),
+            Some(Kind::Fast)
+        );
+        assert_eq!(
+            evening(THU, Some((10, 7, 1448)), both, true),
+            Some(Kind::Fast)
+        );
+        assert_eq!(evening(TUE, Some((10, 7, 1448)), both, true), None);
+        assert_eq!(
+            evening(MON, Some((14, 7, 1448)), both, true),
+            Some(Kind::White)
+        );
+        assert_eq!(
+            evening(TUE, Some((13, 7, 1448)), FAST_WHITE, true),
+            Some(Kind::White)
+        );
+        assert_eq!(evening(TUE, Some((12, 7, 1448)), FAST_WHITE, true), None);
+        assert_eq!(evening(TUE, Some((16, 7, 1448)), FAST_WHITE, true), None);
+        assert_eq!(
+            evening(MON, Some((14, 7, 1448)), FAST_DAYS, true),
+            Some(Kind::Fast)
+        );
+        assert_eq!(evening(MON, Some((10, 7, 1448)), 0, true), None);
+        // Never in Ramadan, on Eid or on 11 to 13 Dhu al-Hijjah.
+        assert_eq!(evening(MON, Some((10, 9, 1448)), both, true), None);
+        assert_eq!(evening(MON, Some((1, 10, 1448)), both, false), None);
+        assert_eq!(evening(MON, Some((10, 12, 1448)), both, false), None);
+        for day in 11..=13 {
+            assert_eq!(
+                evening(MON, Some((day, 12, 1448)), both, true),
+                None,
+                "{day}"
+            );
+        }
+        // Eid and Arafah notices: month ends of 29 and 30 days both give 1 Shawwal; they follow their switch.
+        assert_eq!(
+            evening(MON, Some((1, 10, 1448)), both, true),
+            Some(Kind::EidEve)
+        );
+        assert_eq!(
+            evening(TUE, Some((10, 12, 1448)), 0, true),
+            Some(Kind::EidEve)
+        );
+        assert_eq!(
+            evening(MON, Some((9, 12, 1448)), both, true),
+            Some(Kind::Arafah)
+        );
+        assert_eq!(evening(MON, Some((9, 12, 1448)), 0, false), None);
+        assert_eq!(
+            evening(MON, None, both, true),
+            None,
+            "no Hijri date, no notice"
+        );
+        // The morning of Eid.
+        assert_eq!(morning(Some((1, 10, 1448)), true), Some(Kind::Eid));
+        assert_eq!(morning(Some((10, 12, 1448)), true), Some(Kind::Eid));
+        assert_eq!(morning(Some((10, 12, 1448)), false), None);
+        assert_eq!(morning(Some((9, 12, 1448)), true), None);
+    }
+
+    #[test]
+    fn evening_and_morning_notices_fire_once_a_day_and_wait_for_the_prayer_at_isha() {
+        let times = prayer::times(&cairo(), DAY).unwrap();
+        let line = prayer::timeline(&cairo(), DAY).unwrap();
+        let x = Extras {
+            evening: Some(Kind::White),
+            morning: Some(Kind::Eid),
+            ..Extras::default()
+        };
+        let ev = schedule(&line, 0, None, &x);
+        let at = |kind| {
+            ev.iter()
+                .filter(|e| e.kind == kind)
+                .map(|e| e.at)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(Kind::White), [times[5]], "Isha, today's only");
+        assert_eq!(at(Kind::Eid), [times[1]], "sunrise");
+        // Isha and its notice are due together: one pass announces both, the prayer first.
+        let mut last = Some((DAY, times[5] - 5));
+        let (due, _) = step(&ev, (DAY, times[5]), &mut last);
+        let both = together(&ev, due.unwrap());
+        assert_eq!(
+            both.iter().map(|e| (e.kind, e.prayer)).collect::<Vec<_>>(),
+            [(Kind::None, Prayer::Isha), (Kind::White, Prayer::Isha)]
+        );
+        // The next pass has nothing.
+        assert_eq!(step(&ev, (DAY, times[5] + 1), &mut last).0, None);
+        assert_eq!(notice(both[1], false), "White day fast tomorrow.");
+        assert_eq!(
+            notice(
+                Event {
+                    kind: Kind::Eid,
+                    ..both[1]
+                },
+                false
+            ),
+            "Eid mubarak. Prayer after sunrise."
+        );
+        assert_eq!(
+            notice(
+                Event {
+                    kind: Kind::EidEve,
+                    ..both[1]
+                },
+                false
+            ),
+            "Eid tomorrow, insha'Allah."
+        );
+        assert_eq!(
+            notice(
+                Event {
+                    kind: Kind::Arafah,
+                    ..both[1]
+                },
+                false
+            ),
+            "Arafah is tomorrow. Fast if able."
+        );
+        assert_eq!(
+            notice(
+                Event {
+                    kind: Kind::Fast,
+                    ..both[1]
+                },
+                false
+            ),
+            "Tomorrow is a sunnah fast."
+        );
     }
 }

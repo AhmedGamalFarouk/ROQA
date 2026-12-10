@@ -11,6 +11,13 @@ impl Desktop {
     /// A reminder is due: the sound plays unless Reminder sounds is off. The notch expands with the prayer's name; on a monitor a
     /// full-screen app covers it appears over the app (topmost, never activated) and hides again once retracted.
     fn fire_prayer(&mut self, event: prayer_tab::Event, now: Instant) {
+        let friday = prayer_tab::friday(prayer_os::local_now().ymd);
+        let text = prayer_tab::notice(event, friday);
+        // The extras (Friday, Sunnah) are plain, silent notices that queue behind whatever shows.
+        if event.kind.quiet() {
+            self.show_notice(text, now);
+            return;
+        }
         if self.settings.reminder_plays() {
             let sound = prayer_tab::sound_for(
                 event,
@@ -31,9 +38,7 @@ impl Desktop {
         }
         self.prayer.adhan_until = Some(now + PRAYER_NOTICE);
         // A prayer takes the row from a plain notice or a screenshot pill, which return after it.
-        let admitted = self
-            .power
-            .announce_prayer(prayer_tab::notice(event), now, PRAYER_NOTICE);
+        let admitted = self.power.announce_prayer(text, now, PRAYER_NOTICE);
         if admitted {
             self.present_notice();
         }
@@ -603,6 +608,7 @@ Reminder",
             return sound_wait;
         };
         let lead = self.settings.prayer_lead;
+        let extras = self.extras(local.ymd);
         let key = (
             prayer_tab::Local { secs: 0, ..local },
             (params.lat * 1e4) as i32,
@@ -611,11 +617,12 @@ Reminder",
             lead,
             shift,
             ramadan.map(|r| (r.imsak, r.suhoor)),
+            extras,
         );
         if self.prayer.key != Some(key) {
             self.prayer.key = Some(key);
             self.prayer.events = crate::prayer::timeline(&params, local.ymd)
-                .map(|line| prayer_tab::events(&line, lead, ramadan))
+                .map(|line| prayer_tab::schedule(&line, lead, ramadan, &extras))
                 .unwrap_or_default();
         }
         let (due, wait) = prayer_tab::step(
@@ -623,8 +630,11 @@ Reminder",
             (local.ymd, local.secs),
             &mut self.prayer.last,
         );
-        if let Some(event) = due {
-            self.fire_prayer(event, now);
+        if let Some(due) = due {
+            // A prayer and an extra due at the same second (Isha) both show, the prayer first.
+            for event in prayer_tab::together(&self.prayer.events, due) {
+                self.fire_prayer(event, now);
+            }
         }
         sound_wait.min(wait.saturating_mul(1000))
     }
@@ -806,17 +816,43 @@ Reminder",
             window.set_water(&water::text(self.water_today(), &self.settings.water_cfg));
         }
     }
+    /// Today's and tomorrow's Hijri date (with the adjustment), read once per date.
+    fn hijri_pair(
+        &mut self,
+        ymd: (i32, u32, u32),
+    ) -> (Option<prayer_tab::Hijri>, Option<prayer_tab::Hijri>) {
+        if self.prayer.hijri.is_none_or(|(day, ..)| day != ymd) {
+            let read = |ymd| prayer_os::hijri(ymd).and_then(|text| prayer_tab::hijri_fields(&text));
+            let tomorrow = crate::widgets::civil(prayer_tab::day_number(ymd) + 1);
+            self.prayer.hijri = Some((ymd, read(ymd), read(tomorrow)));
+        }
+        self.prayer
+            .hijri
+            .map_or((None, None), |(_, today, tomorrow)| (today, tomorrow))
+    }
+    /// The Friday and Sunnah extras of the day (Prayer reminders being on is the caller's gate).
+    fn extras(&mut self, ymd: (i32, u32, u32)) -> prayer_tab::Extras {
+        let (today, tomorrow) = self.hijri_pair(ymd);
+        let s = &self.settings;
+        // Tomorrow's weekday, Sunday as 0 (1970-01-01 was a Thursday).
+        let weekday = (prayer_tab::day_number(ymd) + 5).rem_euclid(7) as usize;
+        prayer_tab::Extras {
+            friday: prayer_tab::friday(ymd),
+            jumuah: s.jumuah,
+            kahf: s.kahf,
+            tahajjud: s.tahajjud,
+            duha: s.duha,
+            evening: prayer_tab::evening(weekday, tomorrow, s.sunnah_fast, s.eid),
+            morning: prayer_tab::morning(today, s.eid),
+        }
+    }
     /// Ramadan mode today: its settings and ticks, or none while it is off. The Hijri date is read once per date.
     fn ramadan(&mut self, ymd: (i32, u32, u32)) -> Option<prayer_tab::Ramadan> {
         let mode = self.settings.ramadan;
         if mode == prayer_tab::RAMADAN_NEVER {
             return None;
         }
-        if self.prayer.hijri.is_none_or(|(day, _)| day != ymd) {
-            let fields = prayer_os::hijri(ymd).and_then(|text| prayer_tab::hijri_fields(&text));
-            self.prayer.hijri = Some((ymd, fields));
-        }
-        let fields = self.prayer.hijri.and_then(|(_, fields)| fields);
+        let fields = self.hijri_pair(ymd).0;
         prayer_tab::ramadan_on(mode, fields.map(|(_, month, _)| month)).then_some(
             prayer_tab::Ramadan {
                 imsak: self.settings.imsak,
