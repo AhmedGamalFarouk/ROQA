@@ -150,6 +150,36 @@ public static class Cap {
         return counts;
     }
 
+    // Mean x, count and mean y of the pixels within tol (per channel) of a colour in a band of a saved still: where a
+    // solid-coloured icon sits. The centres are -1 when none match.
+    public static int[] ColorCentre(string path, int y, int h, int r, int g, int b, int tol) {
+        long sx = 0, sy = 0; int n = 0;
+        using (Bitmap bmp = new Bitmap(path))
+            for (int yy = Math.Max(0, y); yy < Math.Min(bmp.Height, y + h); yy++)
+                for (int xx = 0; xx < bmp.Width; xx++) {
+                    Color c = bmp.GetPixel(xx, yy);
+                    if (Math.Abs(c.R - r) <= tol && Math.Abs(c.G - g) <= tol && Math.Abs(c.B - b) <= tol) { sx += xx; sy += yy; n++; }
+                }
+        return n == 0 ? new int[] { -1, 0, -1 } : new int[] { (int)(sx / n), n, (int)(sy / n) };
+    }
+
+    // Pixels that differ (any channel by more than thr) between two stills of equal size inside a box: count, then the
+    // bounding box left, top, right, bottom (all -1 when none): what a hover painted.
+    public static int[] DiffBox(string a, string b, int x, int y, int w, int h, int thr) {
+        int n = 0, l = int.MaxValue, t = int.MaxValue, rr = -1, bb = -1;
+        using (Bitmap p = new Bitmap(a)) using (Bitmap q = new Bitmap(b)) {
+            if (p.Width != q.Width || p.Height != q.Height) throw new ArgumentException("Stills differ in size: " + a + " and " + b);
+            for (int yy = Math.Max(0, y); yy < Math.Min(p.Height, y + h); yy++)
+                for (int xx = Math.Max(0, x); xx < Math.Min(p.Width, x + w); xx++) {
+                    Color c = p.GetPixel(xx, yy), d = q.GetPixel(xx, yy);
+                    if (Math.Abs(c.R - d.R) > thr || Math.Abs(c.G - d.G) > thr || Math.Abs(c.B - d.B) > thr) {
+                        n++; l = Math.Min(l, xx); t = Math.Min(t, yy); rr = Math.Max(rr, xx); bb = Math.Max(bb, yy);
+                    }
+                }
+        }
+        return n == 0 ? new int[] { 0, -1, -1, -1, -1 } : new int[] { n, l, t, rr, bb };
+    }
+
     // Mean luma (0..255) of a region of a saved still: tells a light theme from a dark one.
     public static double MeanLuma(string path, int x, int y, int w, int h) {
         using (Bitmap bmp = new Bitmap(path)) {

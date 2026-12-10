@@ -50,6 +50,14 @@ $pageCue = @{ General='Show the dock'; Appearance='Improve text contrast'; Dock=
     Limits='Show AI limits in the dock'; Agents='Show agent status'; Hotkeys='Open or close the notch'; About='Check for updates' }
 # Text that must be readable on a notch tab (OCR); null when the tab has none that is fixed. The rail glyph is checked too.
 $tabCue = @{ media='media|\d:\d\d'; weather='cairo'; prayer='fajr|dhuhr|asr|maghrib|isha'; timer='how long|stopwatch|focus|remind'; shelf='files'; widgets='today'; dhikr='dhikr|subhan|tap to count' }
+# The dock context menus of the dock phase: which slot (after the folder, the fixture's own pinned apps), what its menu must
+# and must not say, and the row the pointer rests on in the hover still.
+$dockMenus = @(
+    @{ No = 44; Name = 'folder';  Slot = 0; Expect = @('open together', 'rename', 'split folder'); Forbid = 'close'; Hover = 'rename' }
+    @{ No = 45; Name = 'stopped'; Slot = 1; Expect = @('new instance', 'unpin from dock'); Forbid = 'close'; Hover = 'unpin from dock' }
+    @{ No = 46; Name = 'one';     Slot = 2; Expect = @('unpin from dock', 'close window'); Forbid = 'close all'; Hover = 'close window' }
+    @{ No = 47; Name = 'two';     Slot = 3; Expect = @('unpin from dock', 'close all windows'); Forbid = $null; Hover = 'close all windows' }
+)
 function Page-File($name) { 'settings-' + $name.ToLowerInvariant() }
 
 # Names of every still a phase must produce. Scrolled Settings pages that fit their window are recorded as skipped instead.
@@ -62,7 +70,10 @@ function Get-Expected($which) {
             $names += '20-settings-general', '21-settings-combo-open', '22-settings-scrolled', '23-settings-live-light-appearance', '24-settings-live-light-general', '25-settings-live-classic-general'
             foreach ($th in $captureThemes) { $names += "30-$th-collapsed", "31-$th-dock", "32-$th-prayer", "33-$th-settings" }
         }
-        'dock' { foreach ($s in 'floating','attached') { $names += "40-$s-folder-closed", "41-$s-folder-hover", "42-$s-folder-popover", "43-$s-hover-label", "44-$s-context-menu" } }
+        'dock' { foreach ($s in 'floating','attached') {
+            $names += "40-$s-folder-closed", "41-$s-folder-hover", "42-$s-folder-popover", "43-$s-hover-label"
+            foreach ($v in $dockMenus) { $names += "$($v.No)-$s-menu-$($v.Name)-rest", "$($v.No)-$s-menu-$($v.Name)-hover" }
+        } }
         'eyes' { $names += '50-wake-contact' }
         'extra' {
             foreach ($r in $routeNames) { $names += ('70-' + (Page-File $r)); $names += ('71-' + (Page-File $r) + '-scrolled') }
@@ -211,8 +222,8 @@ function Init-Ocr {
     $script:OcrReady = $true
 }
 function Wait-Op($op, $type) { $t = $script:AsTask.MakeGenericMethod($type).Invoke($null, @($op)); [void]$t.Wait(-1); $t.Result }
-# Lower-case text found in a region of a saved still ("" when none).
-function Read-Ocr($path, $x, $y, $w, $h) {
+# The OCR result for a region of a saved still, with the clamped region origin (the crop is read at 3x).
+function Get-OcrResult($path, $x, $y, $w, $h) {
     Init-Ocr
     $src = New-Object Drawing.Bitmap $path
     $x = [Math]::Max(0, $x); $y = [Math]::Max(0, $y); $w = [Math]::Min($w, $src.Width - $x); $h = [Math]::Min($h, $src.Height - $y)
@@ -229,8 +240,24 @@ function Read-Ocr($path, $x, $y, $w, $h) {
         $bmp = Wait-Op ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
         $res = Wait-Op ($script:Engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
         $stream.Dispose()
-        return $res.Text.ToLowerInvariant()
+        return [pscustomobject]@{ Result = $res; X = $x; Y = $y }
     } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+}
+# Lower-case text found in a region of a saved still ("" when none).
+function Read-Ocr($path, $x, $y, $w, $h) { (Get-OcrResult $path $x $y $w $h).Result.Text.ToLowerInvariant() }
+# The first line of text in a region that matches $regex: its centre and box in still pixels, or $null.
+function Find-OcrLine($path, $x, $y, $w, $h, $regex) {
+    $o = Get-OcrResult $path $x $y $w $h
+    foreach ($line in $o.Result.Lines) {
+        if ($line.Text.ToLowerInvariant() -notmatch $regex) { continue }
+        $l = [double]::MaxValue; $t = [double]::MaxValue; $r = 0.0; $b = 0.0
+        foreach ($word in $line.Words) {
+            $rc = $word.BoundingRect
+            $l = [Math]::Min($l, $rc.X); $t = [Math]::Min($t, $rc.Y); $r = [Math]::Max($r, $rc.X + $rc.Width); $b = [Math]::Max($b, $rc.Y + $rc.Height)
+        }
+        return [pscustomobject]@{ Text = $line.Text; X = [int]($o.X + ($l + $r) / 6); Y = [int]($o.Y + ($t + $b) / 6); L = [int]($o.X + $l / 3); T = [int]($o.Y + $t / 3); R = [int]($o.X + $r / 3); B = [int]($o.Y + $b / 3) }
+    }
+    return $null
 }
 
 # ---- Notch tabs: by name -----------------------------------------------------------------------------------------
