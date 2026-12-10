@@ -179,8 +179,8 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     }
 }
 
-/// A drop-down row, owner-drawn: the closed field and the list rows on the card, the row under the pointer a
-/// solid accent capsule with dark ink.
+/// A drop-down row, owner-drawn: the list rows on the raised tone (its own surface, as the list has no border),
+/// the row under the pointer a solid accent capsule with dark ink.
 fn draw_combo(item: &DRAWITEMSTRUCT, p: &Paint) {
     let px = |v: i32| (v as f64 * p.scale).round() as i32;
     let (dc, row) = (item.hDC, item.rcItem);
@@ -205,7 +205,7 @@ fn draw_combo(item: &DRAWITEMSTRUCT, p: &Paint) {
     };
     // SAFETY: the DC and rectangle come from this owner-draw message.
     unsafe {
-        fill(dc, row, p.pal.card);
+        fill(dc, row, list_fill(p));
         if lit {
             let cell = RECT {
                 left: row.left + px(3),
@@ -370,6 +370,7 @@ pub(super) unsafe extern "system" fn settings_proc(
                         CAPTION => (p.pal.dim, p.pal.card),
                         // An edit sits in its box, which is the control fill.
                         _ if edit => (p.pal.text, p.pal.well),
+                        _ if message == WM_CTLCOLORLISTBOX => (p.pal.text, list_fill(p)),
                         _ => (p.pal.text, p.pal.card),
                     };
                     SetTextColor(dc, rgb(text));
@@ -444,6 +445,62 @@ pub(super) unsafe extern "system" fn settings_proc(
         Some(result) => result,
         // SAFETY: forwards the same arguments to the shared dialog procedure.
         None => unsafe { dialog_proc(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// The open list's surface: the raised tone, so a borderless list reads against the card (high contrast keeps the window colour).
+fn list_fill(p: &Paint) -> u32 {
+    if p.pal.contrast {
+        p.pal.card
+    } else {
+        p.pal.sel
+    }
+}
+
+/// Subclasses a native drop-down to paint its closed face, and rounds its open list and drops the list's border
+/// (Windows 11; older Windows ignores both attributes; high contrast keeps the system list).
+pub(super) fn subclass_combo(combo: HWND) {
+    use windows::Win32::Graphics::Dwm::{
+        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    // SAFETY: owned native control, the subclass lasts exactly as long as the HWND; the attributes are scalars
+    // set on its own live list window, read back through a local struct of the size it declares.
+    unsafe {
+        let _ = SetWindowSubclass(combo, Some(combo_proc), 1, 0);
+        let mut info = COMBOBOXINFO {
+            cbSize: size_of::<COMBOBOXINFO>() as u32,
+            ..Default::default()
+        };
+        if high_contrast() || GetComboBoxInfo(combo, &mut info).is_err() {
+            return;
+        }
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            info.hwndList,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            size_of_val(&corner) as u32,
+        );
+        let none = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            info.hwndList,
+            DWMWA_BORDER_COLOR,
+            (&none as *const u32).cast(),
+            size_of::<u32>() as u32,
+        );
+        // The thin blue line is the list's own frame: take it off and let the frame recompute.
+        let style = GetWindowLongPtrW(info.hwndList, GWL_STYLE);
+        SetWindowLongPtrW(info.hwndList, GWL_STYLE, style & !(WS_BORDER.0 as isize));
+        let _ = SetWindowPos(
+            info.hwndList,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
 }
 

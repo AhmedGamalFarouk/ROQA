@@ -760,6 +760,35 @@ fn a_closed_drop_down_is_the_box_high_and_its_list_shows_at_most_eight_rows() {
 }
 
 #[test]
+fn a_drop_down_list_is_rounded_off_high_contrast() {
+    use windows::Win32::Graphics::Dwm::{
+        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmGetWindowAttribute,
+    };
+    let mut w = sample(1400, 900);
+    w.show_route(1).unwrap();
+    let mut info = COMBOBOXINFO {
+        cbSize: size_of::<COMBOBOXINFO>() as u32,
+        ..Default::default()
+    };
+    let mut corner = DWMWCP_ROUND;
+    // SAFETY: our own live combo box, a struct of the size it declares, and a scalar read of its list window.
+    let read = unsafe {
+        GetComboBoxInfo(w.h(ANIM), &mut info).unwrap();
+        DwmGetWindowAttribute(
+            info.hwndList,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&mut corner as *mut DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            4,
+        )
+    };
+    // Windows 10 and high contrast keep the system list.
+    if !high_contrast() && read.is_ok() {
+        assert_eq!(corner, DWMWCP_ROUND);
+    }
+}
+
+#[test]
 fn reset_restores_the_notch_page_order_in_the_change_it_hands_over() {
     let mut window = sample(1400, 900);
     let custom = Settings {

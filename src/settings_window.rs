@@ -468,7 +468,7 @@ unsafe fn write(dc: HDC, text: &str, mut r: RECT, colour: u32, flags: DRAW_TEXT_
     }
 }
 
-use draw::{Ink, combo_proc, settings_proc};
+use draw::{Ink, settings_proc};
 use paint::paint;
 use place::Geometry;
 use routes::*;
@@ -1049,10 +1049,7 @@ Other hooks stay. A copy of the file is kept.",
                         | clip,
                     flat,
                 )?;
-                // SAFETY: owned native control, subclass lasts exactly as long as the HWND.
-                unsafe {
-                    let _ = SetWindowSubclass(combo, Some(combo_proc), 1, 0);
-                }
+                draw::subclass_combo(combo);
                 combo
             }
             Kind::Edit(_) => {
@@ -1241,10 +1238,7 @@ Other hooks stay. A copy of the file is kept.",
                 | WS_GROUP.0,
             flat,
         )?;
-        // SAFETY: owned native control, subclass lasts exactly as long as the HWND.
-        unsafe {
-            let _ = SetWindowSubclass(self.nav, Some(combo_proc), 1, 0);
-        }
+        draw::subclass_combo(self.nav);
         for route in &ROUTES {
             let name = wide(route.name);
             // SAFETY: the list box and the combo copy the terminated string synchronously.
@@ -1286,10 +1280,7 @@ Other hooks stay. A copy of the file is kept.",
                 | WS_GROUP.0,
             flat,
         )?;
-        // SAFETY: owned native control, subclass lasts exactly as long as the HWND.
-        unsafe {
-            let _ = SetWindowSubclass(self.pick, Some(combo_proc), 1, 0);
-        }
+        draw::subclass_combo(self.pick);
         self.viewport = view::viewport(window)?;
         self.search.body = view::page(self.viewport)?;
         for _ in PAGES {
