@@ -2048,15 +2048,7 @@ fn draw_slot(
                 }
             }
         } else if let Some(pixels) = slot.icon {
-            // shortcut: bitmaps are rebuilt per paint (catalog/icon/hover changes and the frames of a ~0.2 s hover animation); cache per device if profiling shows cost.
-            context.DrawBitmap(
-                &upload(context, pixels)?,
-                Some(&frame),
-                if slot.faded { 0.5 } else { 1.0 },
-                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                None,
-                None,
-            );
+            dock_art::app_icon(context, frame, pixels, slot.faded, p)?;
         } else {
             // A real group whose icon is unavailable or still loading: neutral tile, never a fake app icon.
             let brush = context.CreateSolidColorBrush(&color(p.tile), None)?;

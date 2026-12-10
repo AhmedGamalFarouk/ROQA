@@ -9,6 +9,7 @@ fn art_uploads_once_per_entry_and_no_art_or_a_failed_upload_releases_it() {
         width: 1,
         height: 1,
         pixels: vec![0; 4],
+        mono: None,
     };
     let mut slot = None;
     let mut uploads = 0;
@@ -154,6 +155,7 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
         width: 72,
         height: 72,
         pixels: vec![0; 72 * 72 * 4],
+        mono: None,
     };
     let planned = |progress| {
         let scene = NotchScene {

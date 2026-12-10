@@ -241,6 +241,7 @@ pub fn thumb(data: &[u8], dib: &Dib) -> IconPixels {
         width: THUMB.0,
         height: THUMB.1,
         pixels,
+        mono: None,
     }
 }
 
@@ -274,6 +275,7 @@ mod tests {
                 width: 0,
                 height: 0,
                 pixels: Vec::new(),
+                mono: None,
             },
             time: String::new(),
         })

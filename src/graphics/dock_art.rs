@@ -14,6 +14,47 @@ fn capsule(
     Ok(())
 }
 
+/// Whether a one-tone app icon would vanish on the dock bar: white on a light body, black on a dark one.
+fn needs_plate(mono: Option<crate::icons::Mono>, p: &Palette) -> bool {
+    use crate::icons::Mono;
+    let crate::theme::Rgba(r, g, b, _) = p.body;
+    let luma = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0;
+    p.high_contrast.is_none()
+        && match mono {
+            Some(Mono::Light) => luma > 0.6,
+            Some(Mono::Dark) => luma < 0.35,
+            None => false,
+        }
+}
+
+/// A dock app icon in `frame`, on a neutral capsule disc when its one tone would vanish on the bar. The plate
+/// shares the frame, so hover growth, lift, pixel snap and the faded opacity move both as one.
+pub(super) fn app_icon(
+    context: &ID2D1DeviceContext,
+    frame: D2D_RECT_F,
+    pixels: &IconPixels,
+    faded: bool,
+    p: &Palette,
+) -> Result<()> {
+    let opacity = if faded { 0.5 } else { 1.0 };
+    // SAFETY: the live Direct2D context copies the brush and bitmap values; the bitmap is scoped to this draw.
+    unsafe {
+        if needs_plate(pixels.mono, p) {
+            capsule(context, frame, (p.ink, 0.85 * opacity))?;
+        }
+        // shortcut: bitmaps are rebuilt per paint (catalog/icon/hover changes and the frames of a ~0.2 s hover animation); cache per device if profiling shows cost.
+        context.DrawBitmap(
+            &upload(context, pixels)?,
+            Some(&frame),
+            opacity,
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+            None,
+            None,
+        );
+    }
+    Ok(())
+}
+
 /// A round disc of `size` DIPs at `left`, centred on `middle`, with a `glyph` of `inner` DIPs in it.
 fn disc(
     context: &ID2D1DeviceContext,
@@ -442,4 +483,43 @@ pub(super) fn calendar_week(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{icons::Mono, theme::Theme};
+
+    #[test]
+    fn a_white_icon_is_plated_only_on_a_light_bar() {
+        let light = Theme::Light.palette();
+        let classic = Theme::Classic.palette();
+        assert!(needs_plate(Some(Mono::Light), &light));
+        assert!(!needs_plate(Some(Mono::Light), &classic));
+        assert!(!needs_plate(Some(Mono::Dark), &light));
+        assert!(needs_plate(Some(Mono::Dark), &classic));
+        assert!(!needs_plate(None, &light));
+    }
+
+    #[test]
+    fn high_contrast_never_plates() {
+        let mut light = Theme::Light.palette();
+        light.high_contrast = Some(((0, 0, 0), (128, 128, 128)));
+        assert!(!needs_plate(Some(Mono::Light), &light));
+    }
+
+    #[test]
+    fn every_dark_theme_plates_black_icons_only() {
+        for theme in [
+            Theme::Midnight,
+            Theme::Ember,
+            Theme::Moss,
+            Theme::Frosted,
+            Theme::Liquid,
+        ] {
+            let p = theme.palette();
+            assert!(needs_plate(Some(Mono::Dark), &p));
+            assert!(!needs_plate(Some(Mono::Light), &p));
+        }
+    }
 }

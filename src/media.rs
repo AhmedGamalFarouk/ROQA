@@ -2251,6 +2251,7 @@ mod tests {
             width: 1,
             height: 1,
             pixels: vec![0; 4],
+            mono: None,
         }
     }
 

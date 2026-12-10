@@ -56,6 +56,43 @@ pub struct IconPixels {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    /// Set once at load for a near-white or near-black app glyph, which can vanish on the dock.
+    pub mono: Option<Mono>,
+}
+
+/// The one tone of a monochrome app icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mono {
+    Light,
+    Dark,
+}
+
+/// Whether premultiplied BGRA `pixels` are a glyph of one near-white or near-black tone: at least 90%
+/// of the visible pixels (alpha 32 or more) share it, and they cover 5% to 80% of the bitmap (an empty
+/// bitmap has no tone; a full square tile needs no plate).
+fn mono_tone(pixels: &[u8]) -> Option<Mono> {
+    let (mut seen, mut light, mut dark) = (0, 0, 0);
+    for p in pixels.chunks_exact(4).filter(|p| p[3] >= 32) {
+        let alpha = u32::from(p[3]);
+        let [blue, green, red] = [p[0], p[1], p[2]].map(|c| (u32::from(c) * 255 / alpha).min(255));
+        seen += 1;
+        if red.max(green).max(blue) - red.min(green).min(blue) < 24 {
+            let luma = (red + green + blue) / 3;
+            light += usize::from(luma > 215);
+            dark += usize::from(luma < 40);
+        }
+    }
+    let total = pixels.len() / 4;
+    if seen * 20 < total || seen * 5 >= total * 4 {
+        return None;
+    }
+    if light * 10 >= seen * 9 {
+        Some(Mono::Light)
+    } else if dark * 10 >= seen * 9 {
+        Some(Mono::Dark)
+    } else {
+        None
+    }
 }
 
 type Extracted = (Identity, u32, Option<Arc<IconPixels>>);
@@ -311,6 +348,7 @@ fn decode_art(stream: &IRandomAccessStream, side: u32) -> Result<IconPixels> {
             width: side,
             height: side,
             pixels,
+            mono: None,
         })
     }
 }
@@ -383,10 +421,12 @@ fn bitmap_pixels(bitmap: HBITMAP) -> Result<IconPixels> {
         return Err(Error::new(E_FAIL, "Cannot read icon pixels."));
     }
     premultiply(&mut pixels);
+    let mono = mono_tone(&pixels);
     Ok(IconPixels {
         width,
         height,
         pixels,
+        mono,
     })
 }
 
@@ -665,6 +705,35 @@ mod tests {
         let mut opaque = vec![10, 20, 30, 0, 40, 50, 60, 0];
         premultiply(&mut opaque);
         assert_eq!(opaque, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+    }
+
+    /// A 10 x 10 premultiplied bitmap whose first `count` pixels are `bgr` at full alpha.
+    fn bitmap(count: usize, bgr: [u8; 3]) -> Vec<u8> {
+        let mut pixels = vec![0; 400];
+        for p in pixels.chunks_exact_mut(4).take(count) {
+            p[..3].copy_from_slice(&bgr);
+            p[3] = 255;
+        }
+        pixels
+    }
+
+    #[test]
+    fn a_white_or_black_glyph_has_a_tone() {
+        assert_eq!(mono_tone(&bitmap(40, [250, 250, 250])), Some(Mono::Light));
+        assert_eq!(mono_tone(&bitmap(40, [10, 10, 10])), Some(Mono::Dark));
+    }
+
+    #[test]
+    fn a_coloured_or_grey_glyph_has_no_tone() {
+        assert_eq!(mono_tone(&bitmap(40, [20, 120, 240])), None);
+        assert_eq!(mono_tone(&bitmap(40, [128, 128, 128])), None);
+    }
+
+    #[test]
+    fn a_full_tile_or_an_almost_empty_bitmap_has_no_tone() {
+        assert_eq!(mono_tone(&bitmap(100, [250, 250, 250])), None);
+        assert_eq!(mono_tone(&bitmap(85, [250, 250, 250])), None);
+        assert_eq!(mono_tone(&bitmap(2, [250, 250, 250])), None);
     }
 
     #[test]
