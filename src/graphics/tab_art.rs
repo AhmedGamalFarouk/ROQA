@@ -159,16 +159,27 @@ fn items(
         let cell = rect(layout::rail_item(hang, scene.dpi, handle.layout, index));
         let expansion = handle.layout.expansion[index].clamp(0.0, 1.0);
         let active = index == handle.layout.active;
+        // High contrast: ink alone cannot tell the selected tab from the rest, so it keeps the solid capsule at rest too.
+        let marked = p.high_contrast.is_some() && active;
         capsule(
             cell,
-            with_alpha(p.ink, p.ink_alpha(HOVER * expansion * reveal)),
+            with_alpha(
+                p.ink,
+                p.ink_alpha(if marked {
+                    reveal
+                } else {
+                    HOVER * expansion * reveal
+                }),
+            ),
         )?;
         // High contrast fills the open cell solid ink, so ink on it vanishes: flip to the body colour there.
-        let flipped = p.high_contrast.is_some() && expansion >= 0.5;
+        let flipped = marked || p.high_contrast.is_some() && expansion >= 0.5;
         if expansion <= 0.65 {
             // At rest the tab is its glyph, fading as the cell opens into glyph and name.
             let fade = 1.0 - motion::smooth(expansion / 0.65);
-            let (rest_ink, strength) = if active {
+            let (rest_ink, strength) = if marked {
+                (p.on_ink, 1.0)
+            } else if active {
                 (p.rail_selected_ink(), 1.0)
             } else {
                 (p.ink, TERTIARY)
