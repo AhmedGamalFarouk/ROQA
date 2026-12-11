@@ -284,6 +284,15 @@ impl Desktop {
                 .hide_taskbar
                 .then(crate::taskbar::Taskbar::hide);
         }
+        if old.dock_reserve != self.settings.dock_reserve
+            || (self.settings.dock_reserve
+                && (old.dock != self.settings.dock
+                    || old.dock_style != self.settings.dock_style
+                    || old.off_monitors != self.settings.off_monitors
+                    || old.hide_taskbar != self.settings.hide_taskbar))
+        {
+            self.request_topology();
+        }
         // A new theme, pill size or accent mode is fixed when a surface is created, so they rebuild the surfaces.
         let restyle = old.theme != self.settings.theme
             || old.notch_size != self.settings.notch_size

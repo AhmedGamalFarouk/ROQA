@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="494" viewBox="0 0 520 494" role="img" aria-labelledby="title description">
+  <title id="title">Dock Layout settings with Reserve space for the dock off</title>
+  <desc id="description">The new switch is the last row in Dock layout, below Hide behind windows. The Windows card follows.</desc>
+  <defs>
+    <g id="switch-off">
+      <rect width="42" height="24" rx="12" fill="#3A3A40"/>
+      <circle cx="12" cy="12" r="8" fill="#FFFFFF"/>
+    </g>
+    <g id="switch-on">
+      <rect width="42" height="24" rx="12" fill="#FFB454"/>
+      <circle cx="30" cy="12" r="8" fill="#FFFFFF"/>
+    </g>
+  </defs>
+  <rect width="520" height="494" fill="#000000"/>
+  <g font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="14" fill="#FFFFFF">
+    <text x="16" y="25" font-weight="600">Dock layout</text>
+    <rect x="16" y="36" width="488" height="300" rx="16" fill="#141414"/>
+
+    <text x="32" y="66">Dock style</text>
+    <rect x="272" y="45" width="216" height="32" rx="16" fill="#3A3A40"/>
+    <text x="286" y="66">Floating</text>
+    <path d="m464 59 4 4 4-4" fill="none" stroke="#DCE1E8" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="32" y="107">Icons at the start</text>
+    <text x="32" y="126" fill="#DCE1E8">For a full-width dock.</text>
+    <use href="#switch-off" x="446" y="90"/>
+
+    <text x="32" y="162">Magnify icons under the pointer</text>
+    <use href="#switch-on" x="446" y="145"/>
+
+    <text x="32" y="201">Show estimated notification badges</text>
+    <text x="32" y="220" fill="#DCE1E8">Counts are inferred from window titles.</text>
+    <use href="#switch-off" x="446" y="184"/>
+
+    <text x="32" y="253">Hide behind windows</text>
+    <text x="32" y="272" fill="#DCE1E8">The bottom edge brings it back.</text>
+    <use href="#switch-off" x="446" y="236"/>
+
+    <text x="32" y="305">Reserve space for the dock</text>
+    <text x="32" y="324" fill="#DCE1E8">Maximized windows stop above the dock.</text>
+    <use href="#switch-off" x="446" y="288"/>
+
+    <text x="16" y="369" font-weight="600">Windows</text>
+    <rect x="16" y="380" width="488" height="102" rx="16" fill="#141414"/>
+    <text x="32" y="410">Show only windows on this desktop</text>
+    <use href="#switch-off" x="446" y="393"/>
+
+    <text x="32" y="451">Hide Windows taskbar</text>
+    <text x="32" y="470" fill="#DCE1E8">Closing ROQA puts your taskbar back.</text>
+    <use href="#switch-on" x="446" y="434"/>
+  </g>
+</svg>

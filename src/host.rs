@@ -1,5 +1,6 @@
 mod adhkar;
 mod command_center;
+mod dock_space;
 mod dock_widgets;
 mod interactions;
 mod levels;
@@ -1464,6 +1465,7 @@ struct Desktop {
     shown: Vec<SurfaceKind>,
     /// When the next topology read is due, and how many transient reads this change has retried.
     topology_due: Option<Instant>,
+    dock_reservations: Vec<dock_space::Reservation>,
     topology_retries: u32,
     /// At most one validated full-screen window per settled monitor.
     fullscreen: Vec<(WindowKey, String)>,
@@ -1679,7 +1681,7 @@ fn chime() {
 }
 impl Desktop {
     fn create(_probe: &Probe) -> Result<Self> {
-        let monitors = topology::settle(native_window::monitors()?)
+        let monitors = topology::settle(native_window::monitors(|_, work, _| work)?)
             .ok_or_else(|| Error::new(E_FAIL, "No usable display monitor."))?;
         let text = TextSettings::create()?;
         let text_factor = text.factor()?;
@@ -1722,6 +1724,7 @@ impl Desktop {
             monitors,
             shown: Vec::new(),
             topology_due: None,
+            dock_reservations: Vec::new(),
             topology_retries: 0,
             fullscreen: native_window::fullscreen_candidate()
                 .filter(|(key, _)| {
@@ -1883,6 +1886,9 @@ impl Desktop {
     fn show(&mut self, kind: SurfaceKind) -> Result<()> {
         if !self.shown.contains(&kind) {
             self.shown.push(kind);
+            if kind == SurfaceKind::Dock {
+                self.dock_space_visibility_changed();
+            }
         }
         for monitor in self.monitors.clone() {
             self.place(&monitor, kind)?;
@@ -2630,6 +2636,9 @@ impl Desktop {
     fn close(&mut self, kind: SurfaceKind) {
         self.shown.retain(|shown| *shown != kind);
         self.surfaces.retain(|surface| surface.kind() != kind);
+        if kind == SurfaceKind::Dock {
+            self.dock_space_visibility_changed();
+        }
     }
     fn is_notch(&self, hwnd: HWND) -> bool {
         self.surfaces
@@ -3283,6 +3292,7 @@ impl Desktop {
             1 => self.activate(HWND::default(), Some(Hit::Slot(index)))?,
             2 => {
                 self.dock_away = !self.dock_away;
+                self.dock_space_visibility_changed();
                 self.apply_visibility()?;
             }
             4 => self.toggle_mic(),
@@ -3652,6 +3662,9 @@ impl Desktop {
             return Ok(());
         }
         if message.message == native_window::REPOSITION {
+            if self.dock_space_event(message.lParam.0 as u32) {
+                return Ok(());
+            }
             if matches!(
                 message.lParam.0 as u32,
                 WM_SETTINGCHANGE | WM_SYSCOLORCHANGE
@@ -4101,73 +4114,6 @@ impl Desktop {
     fn fullscreen_wait(&self) -> u32 {
         self.fullscreen_due
             .map_or(INFINITE, |due| milliseconds_until(due, Instant::now()))
-    }
-    /// Milliseconds until the pending topology read, or `INFINITE` without one.
-    fn topology_wait(&self) -> u32 {
-        self.topology_due
-            .map_or(INFINITE, |due| milliseconds_until(due, Instant::now()))
-    }
-    /// Applies a due topology read: releases surfaces of removed or changed monitors and places the
-    /// shown kinds on added or changed ones. Unchanged monitors keep their surfaces and motion state.
-    /// Transient reads and failed placements retry on a bounded schedule; existing surfaces stay.
-    fn refresh_topology(&mut self) -> Result<()> {
-        if self.topology_due.is_none_or(|due| due > Instant::now()) {
-            return Ok(());
-        }
-        self.topology_due = None;
-        let observed = native_window::monitors().and_then(|monitors| {
-            topology::settle(monitors)
-                .ok_or_else(|| Error::new(E_FAIL, "Display topology is changing."))
-        });
-        let next = match observed {
-            Ok(next) => next,
-            Err(error) => return self.retry_topology(error),
-        };
-        let (release, place) = topology::diff(&self.monitors, &next);
-        if !release.is_empty() || !place.is_empty() {
-            // A monitor change can move or end a full-screen app; re-check on the next pass.
-            self.fullscreen_generation = None;
-        }
-        self.surfaces
-            .retain(|surface| !release.contains(&surface.monitor));
-        self.monitors = next;
-        let mut failure = None;
-        for monitor in place {
-            for kind in self.shown.clone() {
-                if let Err(error) = self.place(&monitor, kind) {
-                    // Forget the monitor so a later read places all of its surfaces again.
-                    self.surfaces.retain(|s| s.monitor != monitor.device);
-                    self.monitors.retain(|m| m.device != monitor.device);
-                    failure = Some(error);
-                    break;
-                }
-            }
-        }
-        // After placement, and contained: a settings failure closes that window and never ends the host.
-        let broken = self.settings_window.as_mut().is_some_and(|window| {
-            window
-                .refresh_monitors(&self.monitors)
-                .map_err(|error| eprintln!("Settings monitors: {error}"))
-                .is_err()
-        });
-        if broken {
-            self.settings_window.take();
-        }
-        failure.map_or(Ok(()), |error| self.retry_topology(error))
-    }
-    /// Schedules a bounded re-read. Once retries run out with no surface left, `error` ends the host
-    /// through the normal failure path instead of leaving it running invisibly.
-    fn retry_topology(&mut self, error: Error) -> Result<()> {
-        if self.topology_retries < TOPOLOGY_RETRIES {
-            self.topology_retries += 1;
-            self.topology_due = Some(Instant::now() + TOPOLOGY_RETRY);
-        } else if self.surfaces.is_empty() {
-            return Err(error);
-        } else {
-            // Remaining surfaces still forward the next display change, and Show commands re-read.
-            eprintln!("Display topology: {error}");
-        }
-        Ok(())
     }
     /// The wake flags of the native windows and the keyboard watcher, read on every pass: Windows drops thread
     /// posts while a message box or a drag loop runs, and a flag left set would silence its feature for good.

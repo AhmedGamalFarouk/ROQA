@@ -257,6 +257,12 @@ pub(super) const PAGES: &[Page] = &[
                         "Hide behind windows",
                         "The bottom edge brings it back.",
                     ),
+                    r(
+                        DOCK_RESERVE,
+                        C,
+                        "Reserve space for the dock",
+                        "Maximized windows stop above the dock.",
+                    ),
                 ],
             },
             Card {
@@ -986,6 +992,7 @@ mod tests {
                         DOCK_MAG,
                         DOCK_BADGES,
                         DOCK_HIDE,
+                        DOCK_RESERVE,
                         DESKTOP,
                         HIDE_TASKBAR,
                     ],
@@ -1079,8 +1086,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 159 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 159);
+        // Monitor controls are added at runtime, one per display.
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 160);
     }
 
     #[test]

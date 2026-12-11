@@ -40,6 +40,7 @@ impl Desktop {
         }
         self.hidden = false;
         self.dock_away = false;
+        self.dock_space_visibility_changed();
         self.notch_away = None;
         let now = Instant::now();
         self.tuck.reveal(now, SHOW_COMMAND);
@@ -61,6 +62,7 @@ impl Desktop {
             Choice::Settings => self.open_settings()?,
             Choice::Hide => {
                 self.hidden = !self.hidden;
+                self.dock_space_visibility_changed();
                 self.apply_visibility()?;
             }
             Choice::HideNotch => {
@@ -766,6 +768,7 @@ impl Desktop {
             }
             (Button::Hide, _) => {
                 self.dock_away = true;
+                self.dock_space_visibility_changed();
                 if let Err(error) = self.apply_visibility() {
                     eprintln!("Hide dock: {error}");
                 }

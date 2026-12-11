@@ -36,8 +36,8 @@ use windows::Win32::{
     UI::{
         HiDpi::GetDpiForWindow,
         Shell::{
-            ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA, QUNS_BUSY,
-            QUNS_RUNNING_D3D_FULL_SCREEN, SHAppBarMessage, SHQueryUserNotificationState,
+            ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABN_POSCHANGED, ABS_AUTOHIDE, APPBARDATA,
+            QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHAppBarMessage, SHQueryUserNotificationState,
         },
         WindowsAndMessaging::*,
     },
@@ -45,6 +45,7 @@ use windows::Win32::{
 use windows::core::{BOOL, Error, GUID, HSTRING, Result, w};
 
 pub const REPOSITION: u32 = WM_APP + 1;
+pub const DOCK_SPACE_CHANGED: u32 = WM_APP + 141;
 pub const CLOSE_SURFACE: u32 = WM_APP + 2;
 #[cfg(debug_assertions)]
 pub const PANIC_PROBE: u32 = WM_APP + 3;
@@ -577,7 +578,7 @@ const MAX_MONITORS: usize = 16;
 
 /// One enumeration pass: device name, work area and current DPI of each monitor. HMONITORs are used
 /// only inside this call. A monitor that disappears mid-pass fails the pass; the caller retries.
-pub fn monitors() -> Result<Vec<Monitor>> {
+pub fn monitors(unreserved_work: impl Fn(&str, Bounds, Bounds) -> Bounds) -> Result<Vec<Monitor>> {
     let mut handles = Vec::<HMONITOR>::with_capacity(MAX_MONITORS);
     // SAFETY: synchronous enumeration; the callback writes only into `handles`, which outlives it.
     unsafe {
@@ -594,11 +595,12 @@ pub fn monitors() -> Result<Vec<Monitor>> {
         .into_iter()
         .map(|handle| {
             let info = monitor_info(handle)?;
-            let work = bounds(info.monitorInfo.rcWork);
+            let device = device_name(&info);
             let rect = bounds(info.monitorInfo.rcMonitor);
+            let work = unreserved_work(&device, bounds(info.monitorInfo.rcWork), rect);
             let dpi = dpi_at(work)?;
             Ok(Monitor {
-                device: device_name(&info),
+                device,
                 work,
                 rect,
                 dpi,
@@ -611,6 +613,10 @@ pub fn monitors() -> Result<Vec<Monitor>> {
             })
         })
         .collect()
+}
+
+pub fn taskbar_created(message: u32) -> bool {
+    message != 0 && message == TASKBAR_CREATED.load(Ordering::Relaxed)
 }
 
 /// True when the taskbar is set to hide and sits at the bottom edge.
@@ -970,7 +976,9 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
         if let Some(reconnect) =
             repositions(message, wparam, TASKBAR_CREATED.load(Ordering::Relaxed))
         {
-            crate::click_key::clear(); // a display change can lose a key-up too
+            if message != DOCK_SPACE_CHANGED {
+                crate::click_key::clear(); // a display change can lose a key-up too
+            }
             let _ = PostMessageW(
                 Some(hwnd),
                 REPOSITION,
@@ -1037,6 +1045,7 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
 /// media and audio may have missed events and reconnect.
 fn repositions(message: u32, wparam: WPARAM, taskbar_created: u32) -> Option<bool> {
     match message {
+        DOCK_SPACE_CHANGED => (wparam.0 == ABN_POSCHANGED as usize).then_some(false),
         WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_TIMECHANGE => {
             Some(false)
         }

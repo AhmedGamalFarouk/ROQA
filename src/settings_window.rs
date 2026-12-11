@@ -154,6 +154,7 @@ const DOWNLOADS: usize = 243;
 const NWAIT: usize = 244;
 const NGRACE: usize = 249;
 const TEXT_CONTRAST: usize = 250;
+const DOCK_RESERVE: usize = 251;
 /// Dock "Magnify icons under the pointer".
 const DOCK_MAG: usize = 245;
 /// Notch "Synced lyrics" (`lyrics.rs`).
@@ -571,6 +572,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         TEXT_CONTRAST => &mut s.text_contrast,
         DOCK_BADGES => &mut s.dock_badges,
         DOCK_HIDE => &mut s.dock_hide,
+        DOCK_RESERVE => &mut s.dock_reserve,
         NOTCH_HIDE => &mut s.notch_hide,
         DOCK_LEFT => &mut s.dock_left,
         DOCK_MAG => &mut s.dock_magnify,

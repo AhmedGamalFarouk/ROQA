@@ -44,6 +44,8 @@ pub struct Settings {
     pub dark_theme: Theme,
     /// Floating (default) or attached to the bottom edge.
     pub dock_style: DockStyle,
+    /// Keep maximized and snapped windows above the dock.
+    pub dock_reserve: bool,
     /// Show notification indicators inferred from window titles.
     pub dock_badges: bool,
     /// Which taskbar-style buttons the dock shows (`dock::Buttons`).
@@ -189,6 +191,7 @@ impl Default for Settings {
             theme: Theme::Classic,
             dark_theme: Theme::Classic,
             dock_style: DockStyle::Floating,
+            dock_reserve: false,
             dock_badges: false,
             dock_buttons: Buttons::default(),
             desktop_only: false,
@@ -471,6 +474,7 @@ impl Settings {
             "openwait" => value.parse().map(|v| self.open_wait = v).is_ok(),
             "dockleft" => flag(value).map(|v| self.dock_left = v).is_some(),
             "dockmag" => flag(value).map(|v| self.dock_magnify = v).is_some(),
+            "dockreserve" => flag(value).map(|v| self.dock_reserve = v).is_some(),
             "fshide" => flag(value).map(|v| self.hide_fullscreen = v).is_some(),
             "fsstrip" => flag(value).map(|v| self.fullscreen_strip = v).is_some(),
             "autostart" => flag(value).map(|v| self.autostart = v).is_some(),
@@ -698,13 +702,14 @@ impl Settings {
             u8::from(self.edge_brightness)
         ));
         out.push_str(&format!(
-            "eyes={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\n",
+            "eyes={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\ndockreserve={}\n",
             u8::from(self.eyes),
             u8::from(self.agent_status),
             u8::from(self.privacy),
             u8::from(self.detect),
             self.units.key(),
-            self.dock_style.key()
+            self.dock_style.key(),
+            u8::from(self.dock_reserve)
         ));
         out.push_str(&format!(
             "premind={}
@@ -1623,6 +1628,7 @@ mod tests {
             hide_delay: 1,
             dock_left: true,
             dock_magnify: false,
+            dock_reserve: true,
             open_click: true,
             open_wait: 3,
             notice_grace: false,
