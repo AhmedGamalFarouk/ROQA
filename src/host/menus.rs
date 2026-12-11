@@ -1324,7 +1324,7 @@ impl Desktop {
             | Item::Note
             | Item::Hero(_)
             | Item::Hours
-            | Item::Pips(..)
+            | Item::Glass(..)
             | Item::Ring(..)
             | Item::Sun(_)
             | Item::Slot(_)

@@ -5,7 +5,7 @@
 use crate::{
     dock::{self, DockItem},
     edge::{ListRow, ROW_H, list_layout, mix_percent, row_rect},
-    graphics::{Canvas, Graphics, ListScene},
+    graphics::{Canvas, Graphics, ListScene, Readings},
     icons::IconPixels,
     layout::Bounds,
     motion::{self, Tween},
@@ -84,8 +84,9 @@ pub enum Item {
     /// The Weather card's forecast band: one "label\ttemp\ticon" line per hour in `Spec::titles`, `icon` an
     /// index into `Icon::ALL`.
     Hours,
-    /// The Water card's glasses drunk and daily goal: a pip per glass, a bar past twelve.
-    Pips(u8, u8),
+    /// The Water card's hero: the live glass, glasses drunk and the daily goal (a pip per glass, a bar past twelve);
+    /// the next reminder line is in `Spec::titles`.
+    Glass(u8, u8),
     /// The Timer card's ring: elapsed thousandths and whether it is paused; the time is in `Spec::titles`.
     Ring(u16, bool),
     /// The Prayer card's day line: the sun's place in thousandths.
@@ -241,7 +242,7 @@ impl Item {
             | Item::Note
             | Item::Hero(_)
             | Item::Hours
-            | Item::Pips(..)
+            | Item::Glass(..)
             | Item::Ring(..)
             | Item::Sun(_)
             | Item::Slot(_)
@@ -522,6 +523,10 @@ pub struct Menu {
     /// same enabled one (`recovery`).
     armed: Option<(usize, Item)>,
     reveal: Tween,
+    /// The Water card's glass: its level and ripple follow the rows (the dock tile's maths), and `wake` is the
+    /// one gentle ripple it runs once the reveal has ended.
+    water: Readings,
+    wake: bool,
     /// The calendar's month slide (see `slide_weeks`).
     weeks: WeekSlide,
     visible_rows: usize,
@@ -534,6 +539,13 @@ pub struct Menu {
     palette: Palette,
     edit_brush: Option<HBRUSH>,
     edit_font: Option<PickerFont>,
+}
+/// The glasses drunk and the goal of a Water card's hero row, when the rows have one.
+fn glass_of(items: &[Item]) -> Option<(u8, u8)> {
+    items.iter().find_map(|item| match *item {
+        Item::Glass(drank, goal) => Some((drank, goal)),
+        _ => None,
+    })
 }
 /// A row's text: its window title when it has one, else the action's fixed label.
 fn row_label<'a>(items: &'a [Item], titles: &'a [String], index: usize) -> &'a str {
@@ -731,6 +743,7 @@ impl Menu {
             height: size.1,
         };
         let canvas = Canvas::create(graphics, window.0, surface, palette)?;
+        let glass = glass_of(&spec.items);
         let mut menu = Self {
             targets: Vec::new(),
             canvas,
@@ -756,6 +769,10 @@ impl Menu {
             ended: false,
             armed: None,
             reveal: Tween::rest(1.0),
+            water: glass.map_or_else(Readings::default, |(drank, goal)| {
+                Readings::resting(drank, goal)
+            }),
+            wake: glass.is_some(),
             weeks: WeekSlide::rest(),
             visible_rows,
             offset: 0,
@@ -817,6 +834,7 @@ impl Menu {
         self.titles = titles;
         self.icons = icons;
         self.armed = None;
+        self.follow_glass();
         let (x, dock, below) = self.anchor;
         let room = room(self.work, dock, below);
         if self.levels.is_some() {
@@ -850,7 +868,18 @@ impl Menu {
         self.paint()
     }
     pub fn running(&self, now: Instant) -> bool {
-        self.reveal.running(now) || self.weeks.tween.running(now)
+        self.reveal.running(now)
+            || self.weeks.tween.running(now)
+            || self.wake
+            || self.water.water_running(now)
+    }
+    /// The rows' glass moved: the level eases to it and the ripple runs (a woken glass has no ripple left to wait for).
+    fn follow_glass(&mut self) {
+        if let Some((drank, goal)) = glass_of(&self.items)
+            && self.water.replace(Readings::glass(drank, goal))
+        {
+            self.wake = false;
+        }
     }
     /// The calendar moves a month (`dir` +1 next, -1 back): the rows shown now slide out while the next rows
     /// (`update_rows`) slide in, 8 DIPs and a cross-fade (the slide curve).
@@ -1003,6 +1032,7 @@ impl Menu {
                     .filter(|&(row, item)| items.get(row) == Some(&item));
                 self.items = items;
                 self.titles = titles;
+                self.follow_glass();
                 self.drawn = None;
             }
             return Ok(());
@@ -1044,6 +1074,10 @@ impl Menu {
 
     pub fn paint(&mut self) -> Result<()> {
         let now = Instant::now();
+        if self.wake && !self.reveal.running(now) {
+            self.wake = false;
+            self.water.start_ripple((0.6, 1.0));
+        }
         if self.drawn == Some(self.selected) && !self.running(now) {
             return Ok(());
         }
@@ -1142,6 +1176,7 @@ impl Menu {
             panel,
             rows: &rows,
             hover: self.selected.map(|selected| selected - self.offset),
+            water: (self.water.level_now(now), self.water.wave(now)),
             weeks: self.weeks.tween.running(now).then(|| {
                 (
                     self.weeks.tween.value(now).clamp(0.0, 1.0),
@@ -1833,7 +1868,7 @@ mod tests {
         let prayer = [vec![Item::Head, Item::Sun(500)], vec![Item::Slot(1); 5]].concat();
         let water = vec![
             Item::Head,
-            Item::Pips(3, 8),
+            Item::Glass(3, 8),
             Item::Note,
             Item::Widget(WidgetAction::WaterAdd),
             Item::Widget(WidgetAction::WaterRemove),

@@ -1,3 +1,4 @@
+mod adhkar;
 mod command_center;
 mod dock_widgets;
 mod interactions;
@@ -342,6 +343,10 @@ impl Pages {
     }
     /// The page the open panel shows. With every tab off the panel is the plain clock (the Media page).
     fn page(&self, media_live: bool) -> Tab {
+        // The adhkar reading page is the Dhikr page's own, even with that tab off.
+        if self.practice.reading.is_some() {
+            return Tab::Dhikr;
+        }
         self.tabs.active(media_live).unwrap_or(Tab::Media)
     }
     /// The handle's layout; `None` with fewer than two tabs.
@@ -722,7 +727,11 @@ impl Surface {
         } else {
             Vec::new()
         };
-        layout::set_page_height(layout::reminders_height(reminders.len()));
+        layout::set_page_height(if pages.practice.reading.is_some() {
+            layout::dhikr::READ_HEIGHT
+        } else {
+            layout::reminders_height(reminders.len())
+        });
         layout::set_lyric(pages.lyrics.band.value(now));
         layout::set_sysbar(pages.sysbar.fx.value(now));
         let progress = self.motion.value(now);
@@ -785,6 +794,9 @@ impl Surface {
             extra
         };
         let shown = self.notice_fx.value(now);
+        layout::set_notice_tall(
+            extra.mark() == power::Mark::Beads && notice.is_some_and(|text| text.contains('\n')),
+        );
         layout::set_notice_footer(
             page,
             track.is_some(),
@@ -917,7 +929,11 @@ impl Surface {
         }
         let dhikr = [Some(page), self.page_from]
             .contains(&Some(Tab::Dhikr))
-            .then(|| pages.practice.view(now));
+            .then(|| crate::dhikr::View {
+                entry: crate::dhikr::Entry::of(&pages.prayer),
+                ..pages.practice.view(now)
+            });
+        let reading = pages.practice.read_view(now);
         let scene = NotchScene {
             time,
             date,
@@ -962,6 +978,7 @@ impl Surface {
                 .any(|p| matches!(p, Some(Tab::Prayer)))
                 .then_some(&pages.prayer),
             dhikr: dhikr.as_ref(),
+            reading: reading.as_ref(),
             today: [Some(page), self.page_from]
                 .iter()
                 .any(|p| matches!(p, Some(Tab::Widgets)))
@@ -1617,6 +1634,7 @@ struct Desktop {
     pills: crate::dock_pill::Pills,
     /// When the next water reminder is due; `None` until `refresh_water` computes it.
     water_due: Option<Instant>,
+    adhkar: adhkar::Adhkar,
 }
 /// The reminder schedule for the day, the last pass it was checked at, and the MCI sound while one plays.
 #[derive(Default)]
@@ -1814,6 +1832,7 @@ impl Desktop {
             dock_first: 0,
             pills: Default::default(),
             water_due: None,
+            adhkar: Default::default(),
         };
         desktop.hotkeys.sync(desktop.settings.hotkeys);
         if desktop.settings.notch {
@@ -2157,6 +2176,10 @@ impl Desktop {
     /// The user (or UI Automation, or a finished timer) picked `tab`: it shows now, becomes the last used
     /// tab (kept in the store) and retires older UI Automation elements.
     fn select_tab(&mut self, tab: Tab) {
+        // Another page ends the adhkar reading page.
+        if self.pages.practice.reading.take().is_some() {
+            self.request_notches(Repaint::Full, |_| true);
+        }
         let live = self.pages.track(&self.media).is_some();
         if !self.pages.tabs.select(tab, live) {
             return;
@@ -3648,6 +3671,7 @@ impl Desktop {
             self.clock_due = Instant::now();
             self.prayer.key = None; // the day's times are computed again
             self.water_due = None;
+            self.adhkar.due = None;
             self.pages.prayer_key = None;
             // Countdowns keep their remaining time; only their stored wall-clock expiry moves.
             let now = Instant::now();
@@ -4216,8 +4240,8 @@ impl Desktop {
         if self.text.take_changed() {
             self.rescale_text()?;
         }
-        // A temporary tab choice ends once every notch has closed.
-        if self.pages.tabs.choice.is_some() {
+        // A temporary tab choice, and the adhkar reading page, end once every notch has closed.
+        if self.pages.tabs.choice.is_some() || self.pages.practice.reading.is_some() {
             let now = Instant::now();
             if self
                 .surfaces
@@ -4226,6 +4250,7 @@ impl Desktop {
                 .all(|s| s.collapsed(now))
             {
                 self.pages.tabs.choice = None;
+                self.pages.practice.reading = None;
             }
         }
         let media_on = self.pages.tabs.on(Tab::Media);
@@ -4308,6 +4333,7 @@ impl Desktop {
             .min(self.refresh_privacy())
             .min(self.refresh_prayer())
             .min(self.refresh_water())
+            .min(self.refresh_dhikr())
             .min(self.refresh_reminders())
             .min(close_wait)
             .min(notice_wait)

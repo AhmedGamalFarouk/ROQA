@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="290" viewBox="0 0 640 290" font-family="Segoe UI Variable Text, Segoe UI, sans-serif"><rect width="640" height="290" fill="#6b6b72"/>
+<g transform="translate(10,20)">
+<rect width="304" height="238" rx="40" fill="#0E163C"/>
+<text x="26" y="43" font-size="15" font-weight="600" fill="#FFFFFF">Water</text>
+<text x="278" y="42" font-size="12" text-anchor="end" fill="#A9B0CC">250 ml</text>
+<clipPath id="l0"><path d="M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z" transform="translate(26,60) scale(2.8333)"/></clipPath>
+<linearGradient id="gl0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CCBFF"/><stop offset="1" stop-color="#2E8CF0"/></linearGradient>
+<g clip-path="url(#l0)"><path d="M3,23 L3.00,11.21 L4.50,10.80 L6.00,10.30 L7.50,9.94 L9.00,9.91 L10.50,10.23 L12.00,10.74 L13.50,11.17 L15.00,11.32 L16.50,11.10 L18.00,10.63 L19.50,10.15 L21.00,9.89 L21,23 Z" transform="translate(26,60) scale(2.8333)" fill="url(#gl0)"/>
+<path d="M3.00,11.21 L4.50,10.80 L6.00,10.30 L7.50,9.94 L9.00,9.91 L10.50,10.23 L12.00,10.74 L13.50,11.17 L15.00,11.32 L16.50,11.10 L18.00,10.63 L19.50,10.15 L21.00,9.89" transform="translate(26,60) scale(2.8333)" fill="none" stroke="#CFEFFF" stroke-opacity=".85" stroke-width=".9" stroke-linecap="round"/></g>
+<rect x="46.1" y="77.0" width="2.6" height="31.2" rx="1.5" fill="#fff" fill-opacity="0.2" clip-path="url(#l0)"/>
+<path d="M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z" transform="translate(26,60) scale(2.8333)" fill="none" stroke="#DCE1E8" stroke-width="0.618" stroke-linejoin="round"/>
+<text x="110" y="92" font-size="34" font-weight="600" fill="#FFFFFF">5</text>
+<text x="138" y="91" font-size="12" fill="#A9B0CC">of 8 glasses</text>
+<rect x="110.0" y="104" width="17.5" height="8" rx="4" fill="#6CCBFF" opacity="1"/>
+<rect x="131.5" y="104" width="17.5" height="8" rx="4" fill="#6CCBFF" opacity="1"/>
+<rect x="153.0" y="104" width="17.5" height="8" rx="4" fill="#6CCBFF" opacity="1"/>
+<rect x="174.5" y="104" width="17.5" height="8" rx="4" fill="#6CCBFF" opacity="1"/>
+<rect x="196.0" y="104" width="17.5" height="8" rx="4" fill="#6CCBFF" opacity="1"/>
+<rect x="217.5" y="104" width="17.5" height="8" rx="4" fill="#2E3860" opacity="1"/>
+<rect x="239.0" y="104" width="17.5" height="8" rx="4" fill="#2E3860" opacity="0.6"/>
+<rect x="260.5" y="104" width="17.5" height="8" rx="4" fill="#2E3860" opacity="0.6"/>
+<text x="110" y="132" font-size="10.5" fill="#A9B0CC">Next at 3:30 pm</text>
+<text x="26" y="166" font-size="12" fill="#A9B0CC">Off to a calm start.</text>
+<rect x="26" y="178" width="200" height="44" rx="22" fill="#FFB454" opacity=".92"/><text x="126.0" y="205" text-anchor="middle" font-size="13" font-weight="600" fill="#14161A">Add a glass</text>
+<rect x="242" y="178" width="44" height="44" rx="22" fill="#1D2650"/><rect x="258" y="199" width="12" height="2" rx="1" fill="#A9B0CC"/>
+<text x="26" y="-6" font-size="11" fill="#888">Liquid glass: 3 of 8</text></g>
+<g transform="translate(330,20)">
+<rect width="304" height="238" rx="40" fill="#ECEEF2"/>
+<text x="26" y="43" font-size="15" font-weight="600" fill="#14161A">Water</text>
+<text x="278" y="42" font-size="12" text-anchor="end" fill="#5F6168">250 ml</text>
+<clipPath id="l1"><path d="M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z" transform="translate(26,60) scale(2.8333)"/></clipPath>
+<linearGradient id="gl1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2F7FE6"/><stop offset="1" stop-color="#1B5FC4"/></linearGradient>
+<g clip-path="url(#l1)"><path d="M3,23 L3.00,6.11 L4.50,5.71 L6.00,5.20 L7.50,4.84 L9.00,4.82 L10.50,5.13 L12.00,5.64 L13.50,6.07 L15.00,6.22 L16.50,6.00 L18.00,5.53 L19.50,5.05 L21.00,4.79 L21,23 Z" transform="translate(26,60) scale(2.8333)" fill="url(#gl1)"/>
+<path d="M3.00,6.11 L4.50,5.71 L6.00,5.20 L7.50,4.84 L9.00,4.82 L10.50,5.13 L12.00,5.64 L13.50,6.07 L15.00,6.22 L16.50,6.00 L18.00,5.53 L19.50,5.05 L21.00,4.79" transform="translate(26,60) scale(2.8333)" fill="none" stroke="#7DB4FF" stroke-opacity=".85" stroke-width=".9" stroke-linecap="round"/></g>
+<rect x="46.1" y="77.0" width="2.6" height="31.2" rx="1.5" fill="#fff" fill-opacity="0.35" clip-path="url(#l1)"/>
+<path d="M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z" transform="translate(26,60) scale(2.8333)" fill="none" stroke="#14161A" stroke-width="0.618" stroke-linejoin="round"/>
+<text x="110" y="92" font-size="34" font-weight="600" fill="#14161A">8</text>
+<text x="138" y="91" font-size="12" fill="#5F6168">of 8 glasses</text>
+<rect x="110.0" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="131.5" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="153.0" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="174.5" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="196.0" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="217.5" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="239.0" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<rect x="260.5" y="104" width="17.5" height="8" rx="4" fill="#2F7FE6" opacity="1"/>
+<text x="26" y="166" font-size="12" fill="#5F6168">Goal reached. Nice work today.</text>
+<rect x="26" y="178" width="200" height="44" rx="22" fill="#9A5200" opacity=".92"/><text x="126.0" y="205" text-anchor="middle" font-size="13" font-weight="600" fill="#FFFFFF">One more</text>
+<rect x="242" y="178" width="44" height="44" rx="22" fill="#DDE0E6"/><rect x="258" y="199" width="12" height="2" rx="1" fill="#5F6168"/>
+<text x="26" y="-6" font-size="11" fill="#888">Light: goal reached</text></g>
+</svg>

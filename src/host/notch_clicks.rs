@@ -240,7 +240,15 @@ impl Desktop {
         if matches!(message.message, WM_MOUSEMOVE | WM_MOUSELEAVE)
             && (footer.is_some() || self.power.extra().footer())
         {
-            let hover = part.filter(|_| message.message == WM_MOUSEMOVE && current.is_some());
+            // A dhikr notice's whole row lights while a click on it opens something: the reading page for the
+            // adhkar, the Dhikr tab (when it is on) for a random one.
+            let opens = self.pages.tabs.on(Tab::Dhikr)
+                || self.power.text().and_then(prayer_tab::adhkar_of).is_some();
+            let beads = current
+                .is_some_and(|footer| footer.extra == power::Extra::Peek(power::Mark::Beads));
+            let hover = part
+                .or_else(|| (row && beads && opens).then_some(layout::Part::Row))
+                .filter(|_| message.message == WM_MOUSEMOVE && current.is_some());
             if std::mem::replace(&mut surface.notice_input.hover, hover) != hover {
                 surface.request(Repaint::Full);
             }
@@ -290,12 +298,9 @@ impl Desktop {
                 if let Some((_, extra, _)) =
                     action.filter(|_| captured && pressed == action && began == part)
                 {
-                    // The dhikr nudge opens the counter when its tab is on.
-                    if self.power.text() == Some(prayer_tab::DHIKR_LINE)
-                        && self.pages.tabs.on(Tab::Dhikr)
-                        && self.power.settled(now)
-                    {
-                        self.select_tab(Tab::Dhikr);
+                    // The dhikr nudges: the adhkar open their reading page, the rest the Dhikr tab when it is on.
+                    if extra == power::Extra::Peek(power::Mark::Beads) && self.power.settled(now) {
+                        self.adhkar_clicked();
                     }
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
@@ -621,12 +626,38 @@ impl Desktop {
         {
             return true;
         }
-        if page == Tab::Dhikr
-            && let Some(hit) =
-                layout::dhikr::hit_at(width, dpi, progress, live, (x, y), self.store.dhikr.n > 0)
-        {
-            self.dhikr_click(hit);
-            return true;
+        if self.pages.practice.reading.is_some() {
+            if let Some(hit) = layout::dhikr::read_hit_at(
+                width,
+                dpi,
+                progress,
+                live,
+                (x, y),
+                self.reading_counting(),
+            ) {
+                self.reading_click(hit);
+                return true;
+            }
+        } else if page == Tab::Dhikr {
+            // The header capsule: a reading list, or the Prayer tab's own message when it is a live action.
+            let entry = match crate::dhikr::Entry::of(&self.pages.prayer) {
+                crate::dhikr::Entry::Open(_) => Some(false),
+                crate::dhikr::Entry::Message(_, Action::SetCity | Action::Refresh(false)) => {
+                    Some(true)
+                }
+                _ => None,
+            };
+            if let Some(hit) = layout::dhikr::hit_at(
+                width,
+                dpi,
+                progress,
+                live,
+                (x, y),
+                (self.store.dhikr.n > 0, entry),
+            ) {
+                self.dhikr_click(hit);
+                return true;
+            }
         }
         // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
         // "Set city" button opens Settings.

@@ -678,6 +678,29 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
+                label: "Adhkar",
+                rows: &[
+                    r(
+                        ADHKARM,
+                        C,
+                        "Morning adhkar",
+                        "20 min after Fajr. Needs a place.",
+                    ),
+                    r(
+                        ADHKARE,
+                        C,
+                        "Evening adhkar",
+                        "20 min after Asr. Needs a place.",
+                    ),
+                    r(
+                        DHIKRRAND,
+                        Kind::Combo(216),
+                        "Random dhikr",
+                        "A quiet phrase, between 9 and 21.",
+                    ),
+                ],
+            },
+            Card {
                 label: "Dock",
                 rows: &[r(PMOON, C, "Moon on the dock", "")],
             },
@@ -1001,7 +1024,8 @@ mod tests {
                     vec![PRAYER, PMETHOD, HIJRIADJ, PLEAD, PPAUSE],
                     vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
                     vec![
-                        JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, DHIKRNUDGE, PTRACK, PMOON,
+                        JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, DHIKRNUDGE, PTRACK, ADHKARM,
+                        ADHKARE, DHIKRRAND, PMOON,
                     ],
                     range(PSHIFT, 5),
                     vec![SOUNDFOR, PSOUND, PBROWSE, PTEST],
@@ -1055,8 +1079,8 @@ mod tests {
             assert_eq!(ROUTES[route].name, *name);
             assert_eq!(&ids_of(route), ids, "{name}");
         }
-        // The map covers all 156 mapped controls (the monitors are runtime rows, one per display).
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 156);
+        // The map covers all 159 mapped controls (the monitors are runtime rows, one per display).
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 159);
     }
 
     #[test]

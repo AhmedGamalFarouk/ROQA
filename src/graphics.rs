@@ -83,6 +83,7 @@ mod glyphs;
 mod moon;
 mod qr;
 pub use glyphs::{GdiBatch, batch_gdi, draw_gdi as draw_settings_glyph, round_gdi};
+mod arabic;
 mod ask;
 pub(crate) mod levels;
 mod limit_row;
@@ -299,6 +300,8 @@ pub struct NotchScene<'a> {
     pub today: Option<&'a Today>,
     /// The Dhikr page; `Some` only while it is the page.
     pub dhikr: Option<&'a crate::dhikr::View>,
+    /// The adhkar reading page; `Some` only while it is open (it replaces the Dhikr page's content).
+    pub reading: Option<&'a crate::dhikr::ReadView>,
     /// The page a switch is leaving, drawn fading out beside the new one while `fx.page` runs.
     pub leaving: Option<Tab>,
     pub fx: Fx,
@@ -377,6 +380,8 @@ pub struct ListScene<'a> {
     pub panel: Bounds,
     pub rows: &'a [ListRow<'a>],
     pub hover: Option<usize>,
+    /// The Water card's glass: its shown level (0 to 1) and ripple.
+    pub water: (f32, glyphs::Ripple),
     /// A month change in flight (the calendar card): how far it slid (0 to 1), its direction (+1 next, -1 back) and
     /// the rows it replaced, item and text per row. The weekday header and the month bar stay put.
     pub weeks: Option<(f32, f32, &'a [WeekRow])>,
@@ -625,9 +630,9 @@ impl Canvas {
                     card::draw(
                         context,
                         cell,
-                        item,
-                        row.name,
+                        (item, row.name),
                         scene.hover == Some(index),
+                        scene.water,
                         scale,
                         &p,
                     )?;
@@ -1478,8 +1483,19 @@ fn text_width(text: &str, font: &Font) -> Result<f32> {
 
 /// One vertically centred line that ends in an ellipsis when it does not fit.
 fn text_layout(text: &str, font: &Font, width: f32, height: f32) -> Result<IDWriteTextLayout> {
-    let mut locale = [0u16; 85];
     let rtl = font.align == DWRITE_TEXT_ALIGNMENT_LEADING && right_to_left(text);
+    layout_with(text, font, width, height, rtl)
+}
+
+/// `text_layout` with the reading direction given (the Arabic lines read right to left whatever their alignment).
+fn layout_with(
+    text: &str,
+    font: &Font,
+    width: f32,
+    height: f32,
+    rtl: bool,
+) -> Result<IDWriteTextLayout> {
+    let mut locale = [0u16; 85];
     let text: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: shared system factory; locale buffer is NUL-terminated by the API (zeroed on failure).
     // Formats and layouts are built per paint. Every paint is a full one (a collapsed pill's bars

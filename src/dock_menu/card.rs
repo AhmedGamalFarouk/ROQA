@@ -13,6 +13,7 @@ pub const ARROW: i32 = 32;
 /// A button's height, and the gap a button row keeps above itself and between two buttons.
 const BUTTON: i32 = 36;
 const GAP: i32 = 8;
+const WATER_ADD: i32 = 44;
 
 /// A card opens with its header, the weather hero or the month bar; every other list is a plain list of rows.
 pub fn is_card(items: &[Item]) -> bool {
@@ -30,12 +31,21 @@ pub fn inert(item: Item) -> bool {
             | Item::Note
             | Item::Hero(_)
             | Item::Hours
-            | Item::Pips(..)
+            | Item::Glass(..)
             | Item::Ring(..)
             | Item::Sun(_)
             | Item::Slot(_)
             | Item::Meter(_)
     )
+}
+
+/// A button's height in DIPs: the Water card's Add is taller than the rest.
+fn button(item: Item) -> i32 {
+    if item == Item::Widget(WidgetAction::WaterAdd) {
+        WATER_ADD
+    } else {
+        BUTTON
+    }
 }
 
 /// A block's height in DIPs.
@@ -44,24 +54,24 @@ fn height(item: Item) -> i32 {
         Item::Head => 30,
         Item::Hero(_) => 56,
         Item::Hours => 74,
-        Item::Pips(..) => 46,
+        Item::Glass(..) => 92,
         Item::Ring(..) => 112,
         Item::Sun(_) => 28,
         Item::CalendarWeek(_, _, band) if band & super::TWO_DATES != 0 => 36,
         Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair => 32,
         Item::Month(_) => 44,
         Item::Meter(_) => 38,
-        Item::Widget(_) | Item::Refresh(_) => BUTTON + GAP,
+        Item::Widget(_) | Item::Refresh(_) => button(item) + GAP,
         _ => 26,
     }
 }
 
-/// The widths of a row of two buttons in `width` pixels: the Water minus is a round 36 DIPs beside its wide
+/// The widths of a row of two buttons in `width` pixels: the Water minus is a round 44 DIPs beside its wide
 /// button, any other two share the width.
 fn split(second: Item, width: i32, dpi: u32) -> (i32, i32) {
     let gap = px(GAP, dpi);
     if matches!(second, Item::Widget(WidgetAction::WaterRemove)) {
-        (width - px(BUTTON, dpi) - gap, px(BUTTON, dpi))
+        (width - px(WATER_ADD, dpi) - gap, px(WATER_ADD, dpi))
     } else {
         ((width - gap) / 2, (width - gap) - (width - gap) / 2)
     }
@@ -83,7 +93,7 @@ pub fn layout(dpi: u32, items: &[Item]) -> ((i32, i32), Bounds, Vec<Bounds>) {
                 x: left,
                 y: top,
                 width,
-                height: px(BUTTON, dpi),
+                height: px(button(item), dpi),
             };
             if let Some(&next @ Item::Widget(_)) = items.get(at + 1) {
                 let (first, second) = split(next, width, dpi);
@@ -121,7 +131,7 @@ mod tests {
     fn a_card_stacks_its_blocks_inside_one_panel() {
         let items = [
             Item::Head,
-            Item::Pips(3, 8),
+            Item::Glass(3, 8),
             Item::Note,
             Item::Widget(WidgetAction::WaterAdd),
             Item::Widget(WidgetAction::WaterRemove),
@@ -130,16 +140,33 @@ mod tests {
         let (size, panel, rects) = layout(96, &items);
         assert_eq!(rects.len(), items.len());
         assert_eq!(panel.width, 304);
-        // The head, pips and note sit one under the other; both buttons share one row.
+        // The head, glass and note sit one under the other; both buttons share one row.
         assert!(rects[0].y + rects[0].height <= rects[1].y);
         assert!(rects[1].y + rects[1].height <= rects[2].y);
         assert_eq!(rects[3].y, rects[4].y);
         assert!(rects[3].x + rects[3].width < rects[4].x);
-        // The minus is a 36 DIP circle at the right edge of the content; the panel closes under the buttons.
-        assert_eq!((rects[4].width, rects[4].height), (36, 36));
+        // The minus is a 44 DIP circle at the right edge of the content; the panel closes under the buttons.
+        assert_eq!((rects[4].width, rects[4].height), (44, 44));
+        assert_eq!(rects[3].height, 44);
         assert_eq!(rects[4].x + rects[4].width, panel.x + 304 - 26);
         assert!(rects[4].y + rects[4].height < panel.y + panel.height);
         assert_eq!(size.0, panel.width + 2 * panel.x);
+    }
+
+    /// The Water card is 238 DIPs tall: 18 + head 30 + glass 92 + note 26 + 8 and a 44 button row + 20.
+    #[test]
+    fn the_water_card_is_238_dips_tall() {
+        for glass in [Item::Glass(0, 8), Item::Glass(9, 8), Item::Glass(3, 30)] {
+            let items = [
+                Item::Head,
+                glass,
+                Item::Note,
+                Item::Widget(WidgetAction::WaterAdd),
+            ];
+            let (_, panel, rects) = layout(96, &items);
+            assert_eq!((rects[1].height, rects[3].height), (92, 44));
+            assert_eq!(panel.height, 238);
+        }
     }
 
     #[test]
@@ -176,7 +203,7 @@ mod tests {
 
     #[test]
     fn only_the_list_rows_that_do_something_are_pressable() {
-        assert!(inert(Item::Pips(8, 8)) && inert(Item::Slot(1)) && inert(Item::Head));
+        assert!(inert(Item::Glass(8, 8)) && inert(Item::Slot(1)) && inert(Item::Head));
         assert!(!inert(Item::Widget(WidgetAction::WaterAdd)) && !inert(Item::Month(false)));
         assert!(!is_card(&[Item::Label, Item::Pair]));
         assert!(!is_card(&[]));

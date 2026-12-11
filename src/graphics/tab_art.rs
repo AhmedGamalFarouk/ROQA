@@ -462,6 +462,11 @@ pub(super) fn page(
         unsafe { context.SetTransform(&Matrix3x2::translation(offset, 0.0)) };
     };
     slide(0.0);
+    if tab == Tab::Dhikr
+        && let Some(read) = scene.reading
+    {
+        return reading_page(&g, read);
+    }
     let cue = focus_cue(scene.timer).filter(|_| tab == Tab::Timer);
     let title = match scene.weather.filter(|_| tab == Tab::Weather) {
         Some(view) => view.title.as_str(),
@@ -484,7 +489,12 @@ pub(super) fn page(
         )?;
     }
     // The mascot keeps a small watch in the header's middle, leaning to a running countdown.
-    if let Some(frame) = scene.eyes {
+    // Without prayer times the Dhikr header's message takes the eyes' place (`dhikr_entry`).
+    let said = tab == Tab::Dhikr
+        && scene
+            .dhikr
+            .is_some_and(|view| matches!(view.entry, crate::dhikr::Entry::Message(..)));
+    if let Some(frame) = scene.eyes.filter(|_| !said) {
         let toward =
             if tab == Tab::Timer && scene.timer.is_some_and(|view| !view.done && !view.paused) {
                 -5.0
@@ -1303,6 +1313,203 @@ fn track_mark(
     Ok(())
 }
 
+/// A glyph `size` DIPs square centred in `slot`.
+fn glyph_in(
+    g: &Page,
+    glyph: Glyph,
+    slot: D2D_RECT_F,
+    size: f32,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    let side = size * g.scale;
+    glyphs::draw(
+        g.context,
+        pixel_square(
+            (slot.left + slot.right) / 2.0 - side / 2.0,
+            (slot.top + slot.bottom) / 2.0 - side / 2.0,
+            side,
+        ),
+        glyph,
+        color,
+    )
+}
+
+/// The adhkar reading page (`cook/design/adhkar-spec.md` section 5): one dhikr at a time on a large card, tapped
+/// anywhere to count. Beads show the repeats (Lamp once counted, a capsule fill past ten); the chevrons are quiet and
+/// not mirrored, and the Arabic is its own right-to-left line. Lamp is only ever a count's fill.
+fn reading_page(g: &Page, view: &crate::dhikr::ReadView) -> Result<()> {
+    use crate::layout::dhikr::{BACK, CARD, NEXT, PREV, RESET};
+    let (body, raised) = (
+        crate::theme::TextSurface::Body,
+        crate::theme::TextSurface::Raised,
+    );
+    let at = |(x, y, w, h): (f32, f32, f32, f32)| g.at(x, y, w, h);
+    g.fill(at(BACK), None, g.ink(RAISED))?;
+    glyph_in(g, Glyph::Back, at(BACK), 16.0, g.ink(SECONDARY))?;
+    g.text(
+        view.title,
+        &g.font(BODY, SEMI, LEAD),
+        g.at(44.0, 10.0, 150.0, 18.0),
+        g.text_ink(1.0, body),
+    )?;
+    if view.counting {
+        let reset = at(RESET);
+        g.fill(reset, None, g.ink(RAISED))?;
+        g.text(
+            "Reset",
+            &g.font(CAPTION, NORMAL, MIDDLE),
+            reset,
+            g.text_ink(STRONG, raised),
+        )?;
+    }
+    g.fill(
+        at(CARD),
+        Some(28.0),
+        g.ink(RAISED + (SELECTED - RAISED) * view.press.clamp(0.0, 1.0)),
+    )?;
+    // An item change slides the card's content in from the side of the chevron.
+    let settled = view.slide.clamp(0.0, 1.0);
+    // SAFETY: reads and restores the frame's transform around the card's content.
+    let base = unsafe {
+        let mut base = Matrix3x2::identity();
+        g.context.GetTransform(&mut base);
+        base
+    };
+    // SAFETY: a transform on the live context, put back right after the content.
+    unsafe {
+        g.context.SetTransform(
+            &(Matrix3x2::translation(view.dir * 18.0 * g.scale * (1.0 - settled), 0.0) * base),
+        );
+    }
+    let drawn = card_content(g, view, settled);
+    // SAFETY: restores what was read above.
+    unsafe { g.context.SetTransform(&base) };
+    drawn?;
+    let dim = if view.first { SELECTED } else { TERTIARY };
+    glyph_in(g, Glyph::Back, at(PREV), 16.0, g.ink(dim))?;
+    let go = if view.done {
+        SELECTED
+    } else if view.n >= view.target {
+        1.0
+    } else {
+        TERTIARY
+    };
+    glyph_in(g, Glyph::Forward, at(NEXT), 16.0, g.ink(go))?;
+    g.text(
+        &view.position,
+        &g.font(CAPTION, NORMAL, MIDDLE),
+        g.at(60.0, 178.0, 240.0, 16.0),
+        g.text_ink(SECONDARY, body),
+    )
+}
+
+/// The card's face: the Arabic, its meaning and the repeat count, or the calm Done card.
+fn card_content(g: &Page, view: &crate::dhikr::ReadView, alpha: f32) -> Result<()> {
+    let raised = crate::theme::TextSurface::Raised;
+    let middle = g.scale * 180.0 + g.body.left;
+    if view.done {
+        let ring = g.at(144.0, 50.0, 72.0, 40.0);
+        glyph_in(g, Glyph::Dhikr, ring, 36.0, g.ink(SECONDARY * alpha))?;
+        let (said, back) = if view.evening {
+            ("All done for this evening.", "Come back tomorrow.")
+        } else {
+            ("All done for this morning.", "Come back this evening.")
+        };
+        g.text(
+            said,
+            &g.display(15.0, SEMI, MIDDLE),
+            g.at(16.0, 96.0, 328.0, 22.0),
+            g.text_ink(alpha, raised),
+        )?;
+        return g.text(
+            back,
+            &g.font(BODY, NORMAL, MIDDLE),
+            g.at(16.0, 120.0, 328.0, 16.0),
+            g.text_ink(SECONDARY * alpha, raised),
+        );
+    }
+    arabic::draw(
+        g.context,
+        view.arabic,
+        g.at(32.0, 48.0, 296.0, 72.0),
+        arabic::Size::Card,
+        g.scale,
+        g.text_ink(alpha, raised),
+    )?;
+    g.text(
+        view.meaning,
+        &g.font(BODY, NORMAL, MIDDLE),
+        g.at(16.0, 122.0, 328.0, 16.0),
+        g.text_ink(SECONDARY * alpha, raised),
+    )?;
+    let dot = |x: f32, size: f32, counted: bool| -> Result<()> {
+        let slot = D2D_RECT_F {
+            left: middle + x * g.scale,
+            top: g.body.top + (150.0 - size / 2.0) * g.scale,
+            right: middle + (x + size) * g.scale,
+            bottom: g.body.top + (150.0 + size / 2.0) * g.scale,
+        };
+        if counted {
+            g.fill(slot, None, g.accent(alpha))
+        } else {
+            g.fill(slot, None, g.ink(SELECTED * alpha))
+        }
+    };
+    match view.target {
+        1 if view.n >= 1 => dot(-6.0, 12.0, true),
+        1 => {
+            // The one repeat is a 12 ring that fills Lamp once said.
+            let size = 12.0 * g.scale;
+            let centre = (middle, g.body.top + 150.0 * g.scale);
+            // SAFETY: a stroke on the frame's live context; the brush is local.
+            unsafe {
+                g.context.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: centre.0,
+                            Y: centre.1,
+                        },
+                        radiusX: size / 2.0 - 0.875 * g.scale,
+                        radiusY: size / 2.0 - 0.875 * g.scale,
+                    },
+                    &g.context
+                        .CreateSolidColorBrush(&g.ink(TERTIARY * alpha), None)?,
+                    1.75 * g.scale,
+                    None,
+                );
+            }
+            Ok(())
+        }
+        2..=10 => {
+            let count = view.target as f32;
+            let first = -(count * 8.0 + (count - 1.0) * 6.0) / 2.0;
+            (0..view.target).try_for_each(|i| dot(first + i as f32 * 14.0, 8.0, i < view.n))
+        }
+        _ => {
+            // A long count: a 120 x 4 capsule track with the count at its right, `37/100`.
+            let track = g.at(94.0, 148.0, 120.0, 4.0);
+            g.fill(track, None, g.ink(SELECTED * alpha))?;
+            let share = (view.n as f32 / view.target as f32).clamp(0.0, 1.0);
+            if share > 0.0 {
+                g.fill(
+                    D2D_RECT_F {
+                        right: track.left + (track.right - track.left) * share,
+                        ..track
+                    },
+                    None,
+                    g.accent(alpha),
+                )?;
+            }
+            g.text(
+                &format!("{}/{}", view.n, view.target),
+                &g.font(CAPTION, NORMAL, LEAD),
+                g.at(222.0, 142.0, 56.0, 16.0),
+                g.text_ink(SECONDARY * alpha, raised),
+            )
+        }
+    }
+}
+
 /// The Dhikr page: the count and its target at the left, one bead capsule (a tap counts; its fill lightens on the
 /// press and a Lamp track inside its foot shows the target), Reset once counting, and the four phrase chips.
 fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
@@ -1380,6 +1587,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.text_ink(STRONG, raised),
         )?;
     }
+    dhikr_entry(g, view.entry)?;
     for (index, (name, target)) in crate::dhikr::PHRASES.iter().enumerate() {
         let rect = g.at(chip(index).0, chip(index).1, chip(index).2, chip(index).3);
         let chosen = index == view.chosen;
@@ -1424,6 +1632,59 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// The header capsule beside Reset: Morning or Evening adhkar while the prayers say it is their time, or, without
+/// prayer times, the Prayer tab's own message and its action (Set city, Refresh).
+fn dhikr_entry(g: &Page, entry: crate::dhikr::Entry) -> Result<()> {
+    use crate::dhikr::Entry;
+    use crate::layout::dhikr::{ENTRY, MESSAGE};
+    use crate::weather::Action;
+    let raised = crate::theme::TextSurface::Raised;
+    match entry {
+        Entry::None => Ok(()),
+        Entry::Open(evening) => {
+            let slot = g.at(ENTRY.0, ENTRY.1, ENTRY.2, ENTRY.3);
+            g.fill(slot, None, g.ink(RAISED))?;
+            g.text(
+                if evening {
+                    "Evening adhkar"
+                } else {
+                    "Morning adhkar"
+                },
+                &g.font(CAPTION, NORMAL, LEAD),
+                D2D_RECT_F {
+                    left: slot.left + 10.0 * g.scale,
+                    ..slot
+                },
+                g.text_ink(STRONG, raised),
+            )?;
+            glyph_in(
+                g,
+                Glyph::Forward,
+                D2D_RECT_F {
+                    left: slot.right - 20.0 * g.scale,
+                    right: slot.right - 6.0 * g.scale,
+                    ..slot
+                },
+                12.0,
+                g.ink(SECONDARY),
+            )
+        }
+        Entry::Message(text, action) => {
+            let slot = g.at(MESSAGE.0, MESSAGE.1, MESSAGE.2, MESSAGE.3);
+            let live = matches!(action, Action::SetCity | Action::Refresh(false));
+            if live {
+                g.fill(slot, None, g.ink(RAISED))?;
+            }
+            g.text(
+                text,
+                &g.font(CAPTION, NORMAL, MIDDLE),
+                slot,
+                g.text_ink(if live { STRONG } else { SECONDARY }, raised),
+            )
+        }
+    }
 }
 
 /// Ramadan mode's strip in the sun arc's place: the Imsak and Iftar times over a track that fills with the fast

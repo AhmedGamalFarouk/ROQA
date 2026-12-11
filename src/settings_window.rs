@@ -564,7 +564,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         RSOUNDS => &mut s.reminder_sounds,
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,
-        KAHF..=PTRACK => muslim::flag(s, id)?,
+        KAHF..=PTRACK | ADHKARM | ADHKARE => muslim::flag(s, id)?,
         WATER => &mut s.water,
         MATCH_ACCENT => &mut s.match_accent,
         NGRACE => &mut s.notice_grace,
@@ -631,7 +631,7 @@ fn fill_combo(h: HWND, id: usize) {
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
-        CALDATE..=SFAST | SOUNDFOR => muslim::rows(id),
+        CALDATE..=SFAST | SOUNDFOR | DHIKRRAND => muslim::rows(id),
         RAMADAN => &RAMADAN_ROWS,
         IMSAK => &IMSAK_ROWS,
         SUHOOR => &SUHOOR_ROWS,
@@ -1469,7 +1469,7 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => row_of(&Units::ALL, &settings.units),
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
-                        CALDATE..=SFAST => muslim::show(item.id, settings),
+                        CALDATE..=SFAST | DHIKRRAND => muslim::show(item.id, settings),
                         SOUNDFOR => usize::from(self.picked.which.get()),
                         RAMADAN => usize::from(settings.ramadan),
                         IMSAK => row_of(&IMSAKS, &settings.imsak),
@@ -1590,7 +1590,7 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => pick(&Units::ALL, &mut next.units, row),
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
-                        CALDATE..=SFAST => muslim::choose(item.id, &mut next, row),
+                        CALDATE..=SFAST | DHIKRRAND => muslim::choose(item.id, &mut next, row),
                         SOUNDFOR => self
                             .picked
                             .which
@@ -1830,7 +1830,8 @@ Other hooks stay. A copy of the file is kept.",
                         let first = pages_of(self.route).start;
                         self.show_page(first + chosen_row(self.pick).unwrap_or(0))?;
                     }
-                    (TABBTN..=0x1ff, _) if notification == BN_CLICKED => {
+                    // Tab buttons are not items; the Prayer switches (ids 344 to 349) share this id range.
+                    (TABBTN..=0x1ff, None) if notification == BN_CLICKED => {
                         self.show_page(id - TABBTN)?;
                     }
                     (PBROWSE | PTEST, _) if notification == BN_CLICKED => {

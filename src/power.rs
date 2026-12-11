@@ -141,6 +141,9 @@ pub enum Mark {
     Eyes,
     /// A snoozed reminder.
     Moon,
+    /// The dhikr nudges (`Kind::Dhikr`, the adhkar, a random dhikr): a ring of six beads. Unlike `Notice` it never
+    /// shows over a full-screen app.
+    Beads,
 }
 
 /// What the notice row carries besides its text.

@@ -1008,7 +1008,7 @@ pub(super) fn surface(
 
 /// The water's colours for a palette (cook/design/water-tile.md): blue, per theme. Water is the one thing
 /// exempt from the one-accent rule (owner decision 2026-12-06). Returns (top, bottom, crest, wall sheen alpha).
-fn water_colors(p: &crate::theme::Palette) -> ([u8; 3], [u8; 3], [u8; 3], f32) {
+pub(super) fn water_colors(p: &crate::theme::Palette) -> ([u8; 3], [u8; 3], [u8; 3], f32) {
     if p.sheen.is_some() {
         (
             [0x6C, 0xCB, 0xFF],

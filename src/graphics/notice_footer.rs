@@ -83,6 +83,12 @@ pub(super) fn draw(
         if !footer.compact {
             fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
         }
+        if scene.extra.mark() == Mark::Beads
+            && let Some(lines) = text.split_once('\n')
+        {
+            let wash = footer.hover == Some(layout::Part::Row);
+            return adhkar_row(context, scene, (plate, wash), lines, p);
+        }
         if let Some(read) = scene.water.filter(|_| scene.extra.mark() == Mark::Glass) {
             // The glass is the mark itself, no disc: the tile's glass, level and ripple, at 32 DIP (24 open).
             let disc = rect(footer.disc());
@@ -322,6 +328,95 @@ pub(super) fn draw(
     painted
 }
 
+/// The adhkar row (spec section 4): a quiet bead ring at the left that turns one bead as the row enters, the Arabic
+/// line over its meaning, both centred, and a capsule wash while the pointer is on a row a click opens.
+fn adhkar_row(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    (plate, wash): (D2D_RECT_F, bool),
+    (arabic, meaning): (&str, &str),
+    p: &Palette,
+) -> Result<()> {
+    let scale = scene.dpi as f32 / 96.0;
+    let ink = |alpha| with_alpha(p.ink, p.ink_alpha(alpha * scene.fx.notice));
+    if wash {
+        // SAFETY: the brush and the fill are local to the frame's live context.
+        unsafe {
+            let brush = context.CreateSolidColorBrush(&ink(HOVER), None)?;
+            context.FillRoundedRectangle(&rounded(plate, (plate.bottom - plate.top) / 2.0), &brush);
+        }
+    }
+    let middle = (plate.top + plate.bottom) / 2.0;
+    let ring = pixel_square(
+        plate.left + 14.0 * scale,
+        middle - 12.0 * scale,
+        24.0 * scale,
+    );
+    // SAFETY: reads and restores the frame's transform around one glyph.
+    let base = unsafe {
+        let mut base = Matrix3x2::identity();
+        context.GetTransform(&mut base);
+        base
+    };
+    let turn = if motion::calm() {
+        0.0
+    } else {
+        60.0 * (1.0 - scene.fx.notice.clamp(0.0, 1.0))
+    };
+    // SAFETY: a transform on the live context, put back right after the glyph.
+    unsafe {
+        let centre = Vector2 {
+            X: (ring.left + ring.right) / 2.0,
+            Y: middle,
+        };
+        context.SetTransform(&(Matrix3x2::rotation_around(turn, centre) * base));
+    }
+    let drawn = glyphs::draw(context, ring, Glyph::Dhikr, ink(SECONDARY));
+    // SAFETY: restores what was read above.
+    unsafe { context.SetTransform(&base) };
+    drawn?;
+    let line = |top: f32, height: f32| D2D_RECT_F {
+        left: plate.left + 36.0 * scale,
+        right: plate.left + 278.0 * scale,
+        top: plate.top + top * scale,
+        bottom: plate.top + (top + height) * scale,
+    };
+    arabic::draw(
+        context,
+        arabic,
+        line(5.0, 26.0),
+        arabic::Size::Notice,
+        scale,
+        text_ink(
+            p,
+            scene.fx.notice,
+            1.0,
+            crate::theme::TextSurface::Body,
+            false,
+        ),
+    )?;
+    let small = Font {
+        family: TEXT_FONT,
+        size: 12.0 * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_CENTER,
+    };
+    draw_text(
+        context,
+        meaning,
+        &small,
+        line(31.0, 16.0),
+        text_ink(
+            p,
+            SECONDARY * scene.fx.notice,
+            1.0,
+            crate::theme::TextSurface::Body,
+            false,
+        ),
+    )
+}
+
 fn bell_text(
     context: &ID2D1DeviceContext,
     text: &str,
@@ -376,6 +471,7 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Download => Glyph::Download,
         Mark::Check => Glyph::Check,
         Mark::Moon => Glyph::MoonTheme,
+        Mark::Beads => Glyph::Dhikr,
         Mark::Eyes => return None,
     })
 }

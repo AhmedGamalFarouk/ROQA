@@ -54,6 +54,8 @@ pub struct Store {
     /// The Dhikr counter's phrase and count, and the last seven days of prayer ticks: numbers only.
     pub dhikr: crate::dhikr::Count,
     pub tracked: crate::tracking::Days,
+    /// Today's morning and evening adhkar counts: numbers only.
+    pub adhkar: crate::dhikr::Progress,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -310,6 +312,7 @@ fn parse(text: &str) -> Option<Store> {
             }
             Some(("fastnudge", value)) => store.nudged = value.parse().unwrap_or(0),
             Some(("dhikr", value)) => store.dhikr = crate::dhikr::Count::from_line(value),
+            Some(("adhkar", value)) => store.adhkar = crate::dhikr::Progress::from_line(value),
             Some(("pdays", value)) => store.tracked = crate::tracking::Days::from_line(value),
             Some(("wxplace", value)) => store.place = Place::from_line(value),
             Some(("wxdata", value)) => store.report = Report::from_line(value),
@@ -374,6 +377,9 @@ impl Store {
         }
         if let Some(line) = self.dhikr.line() {
             out.push_str(&format!("dhikr={line}\n"));
+        }
+        if let Some(line) = self.adhkar.line() {
+            out.push_str(&format!("adhkar={line}\n"));
         }
         // Ticks are kept only while tracking is on; turned off, nothing stays on disk.
         if let Some(line) = self.tracked.line().filter(|_| self.settings.prayer_track) {
@@ -597,6 +603,13 @@ mod tests {
             tracked: crate::tracking::Days::default()
                 .set(20_797, 0, 1)
                 .set(20_796, 4, 2),
+            adhkar: crate::dhikr::Progress {
+                day: 20_800,
+                counts: [
+                    [1, 3, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0],
+                    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
+                ],
+            },
         }
     }
 
@@ -703,6 +716,7 @@ mod tests {
                 nudged: 0,
                 dhikr: crate::dhikr::Count::default(),
                 tracked: crate::tracking::Days::default(),
+                adhkar: crate::dhikr::Progress::default(),
             })
         );
         assert_eq!(

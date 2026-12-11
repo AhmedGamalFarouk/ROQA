@@ -2,6 +2,7 @@
 //! Friday, Sunnah and Daily practice cards and "Sound for" on the Prayer page. `settings_window.rs` only dispatches here.
 
 use super::*;
+use crate::dhikr::RANDOMS;
 use crate::prayer_tab::JUMUAHS;
 use crate::widgets::CalDates;
 
@@ -18,6 +19,11 @@ pub(super) const DHIKRNUDGE: usize = 348;
 pub(super) const PTRACK: usize = 349;
 /// "Sound for": a combo that is not a setting but the prayer the Prayer sound list shows.
 pub(super) const SOUNDFOR: usize = 351;
+/// The Adhkar card: the two switches and the random dhikr combo.
+pub(super) const ADHKARM: usize = 352;
+pub(super) const ADHKARE: usize = 353;
+pub(super) const DHIKRRAND: usize = 354;
+const RANDOM_ROWS: [&str; 4] = ["Off", "2 a day", "4 a day", "6 a day"];
 const SOUND_ROWS: [&str; 6] = ["All prayers", "Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"];
 const JUMUAH_ROWS: [&str; 5] = ["Off", "30 min", "45 min", "60 min", "90 min"];
 const SFAST_ROWS: [&str; 4] = ["Off", "Mondays and Thursdays", "White days", "Both"];
@@ -37,6 +43,7 @@ pub(super) fn rows(id: usize) -> &'static [&'static str] {
         JUMUAH => &JUMUAH_ROWS,
         SFAST => &SFAST_ROWS,
         SOUNDFOR => &SOUND_ROWS,
+        DHIKRRAND => &RANDOM_ROWS,
         _ => &ADJUST_ROWS,
     }
 }
@@ -46,6 +53,7 @@ pub(super) fn show(id: usize, s: &Settings) -> usize {
         CALDATE => row_of(&CalDates::ALL, &s.widgets.cal_dates),
         JUMUAH => row_of(&JUMUAHS, &s.jumuah),
         SFAST => usize::from(s.sunnah_fast),
+        DHIKRRAND => row_of(&RANDOMS, &s.dhikr_random),
         _ => row_of(&ADJUSTS, &s.hijri_adjust),
     }
 }
@@ -55,6 +63,7 @@ pub(super) fn choose(id: usize, next: &mut Settings, row: Option<usize>) {
         CALDATE => pick(&CalDates::ALL, &mut next.widgets.cal_dates, row),
         JUMUAH => pick(&JUMUAHS, &mut next.jumuah, row),
         SFAST => next.sunnah_fast = row.map_or(next.sunnah_fast, |r| r.min(3) as u8),
+        DHIKRRAND => pick(&RANDOMS, &mut next.dhikr_random, row),
         _ => pick(&ADJUSTS, &mut next.hijri_adjust, row),
     }
 }
@@ -67,6 +76,8 @@ pub(super) fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         DUHA => Some(&mut s.duha),
         EID => Some(&mut s.eid),
         DHIKRNUDGE => Some(&mut s.dhikr_nudge),
+        ADHKARM => Some(&mut s.adhkar_morning),
+        ADHKARE => Some(&mut s.adhkar_evening),
         PTRACK => Some(&mut s.prayer_track),
         _ => None,
     }
@@ -189,6 +200,23 @@ mod tests {
         assert_eq!(s.hijri_adjust, 2);
         assert_eq!(rows(CALDATE).len(), CalDates::ALL.len());
         assert_eq!(rows(HIJRIADJ).len(), ADJUSTS.len());
+    }
+
+    #[test]
+    fn the_adhkar_rows_map_to_settings_and_back() {
+        let mut s = Settings::default();
+        assert_eq!(show(DHIKRRAND, &s), 0, "off by default");
+        assert!(!s.adhkar_morning && !s.adhkar_evening);
+        choose(DHIKRRAND, &mut s, Some(2));
+        assert_eq!((s.dhikr_random, show(DHIKRRAND, &s)), (4, 2));
+        choose(DHIKRRAND, &mut s, None);
+        choose(DHIKRRAND, &mut s, Some(9));
+        assert_eq!(s.dhikr_random, 4, "nothing or out of range keeps it");
+        assert_eq!(rows(DHIKRRAND).len(), RANDOMS.len());
+        for id in [ADHKARM, ADHKARE] {
+            *flag(&mut s, id).unwrap() ^= true;
+        }
+        assert!(s.adhkar_morning && s.adhkar_evening);
     }
 
     #[test]

@@ -33,6 +33,7 @@ One folder: work on `main` in this checkout, no worktrees. Branches and PRs only
   - Never cut a control's shape with a window region (CreateRoundRectRgn and kin are banned in `clippy.toml`): it is stair-stepped. Draw it anti-aliased; a separate window uses `NativeWindow::present` (per-pixel alpha).
   - Glyph and fill renderers compose local placement with the caller's transform; replacing it with identity cancels hover growth and slide motion. Dock icons share one glyph-only grow/lift effect; reading text stays fixed.
   - Never block the UI thread or poll on it (no short timers, no waits); wait on a worker or react to an event.
+  - Quiet dhikr notices (the nudge, Morning and Evening adhkar, random dhikr) use `Mark::Beads` on the Peek row, never `Mark::Notice` or `Mark::Prayer` (those show over full-screen apps); they are dropped or held while full-screen, locked or the mic is in use (`host/adhkar.rs`).
   - A change that makes this file, the README or a card wrong fixes it in the same commit.
 - Docs: a report, research or scratch .md file that is no longer needed is deleted once its findings are acted on or copied into AGENTS.md, cook/ROUNDS.md or FEATURES_TO_ADD.md; the owner's own notes and AGENTS.md, cook/BRAND/RUBRIC docs are never deleted. Check git status first: delete untracked ones with plain rm, tracked ones with git rm in the same commit.
 
@@ -62,7 +63,7 @@ One folder: work on `main` in this checkout, no worktrees. Branches and PRs only
 - Companion-like and playful: calm, caring, springy when it greets you.
 - One capsule shape grammar (radius = height/2; tiles = parent radius minus inset; never a sharp corner or hairline box).
 - One accent, Lamp `#FFB454` (Light theme `#9A5200`). Accent only on: eyes, the one primary action, progress fill, selected indicator, today marker, prayer sun, the muted-mic dot (owner decision 2026-11-23).
-- Owner decision 2026-12-06: water is exempt from the one-accent rule. The water in the Water glass (dock tile, notice glass, reminder glass) is blue per theme; Lamp stays the only accent everywhere else, including the Drink capsule.
+- Owner decision 2026-12-06: water is exempt from the one-accent rule. The water in the Water glass (dock tile, notice glass, reminder glass, Water card glass) and the Water card's progress segments are blue per theme; Lamp stays the only accent everywhere else, including the Drink capsule.
 - One outline icon style: 20 px grid, stroke 1.75, round caps, accent only when active.
 - Three motion curves in `src/motion.rs`: settle, pop, slide. Nothing else.
 - Type: Segoe UI Variable, sentence case, tabular numerals, no uppercase labels.

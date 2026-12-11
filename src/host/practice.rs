@@ -16,6 +16,40 @@ pub(super) struct Practice {
     mark: Option<(usize, Tween)>,
     /// The Today tile's Hijri date and what it was read for (day, adjustment): the formatter runs once a day.
     pub today_hijri: Option<(crate::prayer::Ymd, i8, String)>,
+    /// The open adhkar reading page (`cook/design/adhkar-spec.md` section 5); the page it makes is `Tab::Dhikr`.
+    pub reading: Option<Read>,
+}
+
+/// An open reading page: its rules, the open list's counts (kept in step with the store's), the card's press (1 on
+/// a tap, back to 0 on pop) and its slide in after an item changes (settled at 1).
+pub(super) struct Read {
+    pub page: dhikr::Reading,
+    pub counts: dhikr::Counts,
+    press: Tween,
+    slide: Tween,
+    dir: f32,
+}
+
+impl Read {
+    fn new(page: dhikr::Reading, counts: dhikr::Counts) -> Read {
+        Read {
+            page,
+            counts,
+            press: Tween::rest(0.0),
+            slide: Tween::rest(1.0),
+            dir: 1.0,
+        }
+    }
+    fn tapped(&mut self) {
+        self.press = Tween::rest(1.0);
+        self.press.retarget(0.0, motion::POP_TIME, motion::POP);
+    }
+    /// The item changed, in the direction of the chevron (-1 previous, 1 next).
+    fn moved(&mut self, dir: f32) {
+        self.dir = dir;
+        self.slide = Tween::rest(0.0);
+        self.slide.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
+    }
 }
 
 impl Practice {
@@ -60,10 +94,23 @@ impl Practice {
         self.mark
             .map_or((usize::MAX, 1.0), |(index, pop)| (index, pop.value(now)))
     }
+    /// What the reading page draws at `now`, when one is open.
+    pub fn read_view(&self, now: Instant) -> Option<dhikr::ReadView> {
+        let read = self.reading.as_ref()?;
+        let slide = motion::smooth(read.slide.value(now));
+        Some(
+            read.page
+                .view(&read.counts, read.press.value(now), (slide, read.dir)),
+        )
+    }
     pub fn running(&self, now: Instant) -> bool {
         self.motion.is_some_and(|(press, fill, swap, _)| {
             press.running(now) || fill.running(now) || swap.running(now)
         }) || self.mark.is_some_and(|(_, pop)| pop.running(now))
+            || self
+                .reading
+                .as_ref()
+                .is_some_and(|read| read.press.running(now) || read.slide.running(now))
     }
 }
 
@@ -71,11 +118,21 @@ impl Desktop {
     /// A click on the Dhikr page: a bead tap counts, Reset clears the count, a chip picks its phrase.
     pub(super) fn dhikr_click(&mut self, hit: layout::dhikr::Hit) {
         use layout::dhikr::Hit;
+        if hit == Hit::Entry {
+            match dhikr::Entry::of(&self.pages.prayer) {
+                dhikr::Entry::Open(evening) => self.open_reading(evening, false),
+                dhikr::Entry::Message(_, weather::Action::Refresh(false)) => self.weather_refresh(),
+                dhikr::Entry::Message(_, weather::Action::SetCity) => self.open_city_settings(),
+                _ => {}
+            }
+            return;
+        }
         let before = self.store.dhikr;
         let after = match hit {
             Hit::Bead => before.tap(),
             Hit::Reset => before.reset(),
             Hit::Chip(phrase) => before.pick(phrase),
+            Hit::Entry => before,
         };
         if after == before {
             return;
@@ -88,13 +145,99 @@ impl Desktop {
     }
 
     /// The press, fill, fade and pop run on the frame loop until they land.
-    fn animate_notches(&mut self) {
+    pub(super) fn animate_notches(&mut self) {
         for notch in &mut self.surfaces {
             if notch.kind() == SurfaceKind::Notch && notch.visible {
                 notch.request(Repaint::Full);
                 notch.live = true;
             }
         }
+    }
+
+    /// Opens the reading page on a list at its first dhikr below its target. From a notice it also opens the panel.
+    pub(super) fn open_reading(&mut self, evening: bool, from_notice: bool) {
+        let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+        self.store.adhkar = self.store.adhkar.on(today);
+        let counts = self.store.adhkar.counts[usize::from(evening)];
+        let page = dhikr::Reading::open(evening, &counts, from_notice);
+        self.pages.practice.reading = Some(Read::new(page, counts));
+        if from_notice {
+            self.move_notches(true);
+        }
+        self.request_notches(Repaint::Full, |_| true);
+        self.animate_notches();
+    }
+
+    /// Opens or closes every visible notch's panel (the pointer is on the one clicked, so a click opens it for good).
+    pub(super) fn move_notches(&mut self, open: bool) {
+        for notch in &mut self.surfaces {
+            if notch.kind() != SurfaceKind::Notch || !notch.visible {
+                continue;
+            }
+            if let Role::Notch {
+                intent, engaged, ..
+            } = &mut notch.role
+            {
+                *engaged = open;
+                if open {
+                    open_notch(intent, &mut notch.motion);
+                } else {
+                    notch
+                        .motion
+                        .retarget(0.0, motion::CLOSE_TIME, motion::CLOSE);
+                }
+                notch.live = true;
+            }
+        }
+    }
+
+    /// Whether Reset shows: some count of the open list is above 0.
+    pub(super) fn reading_counting(&self) -> bool {
+        self.pages
+            .practice
+            .reading
+            .as_ref()
+            .is_some_and(|read| read.counts.iter().any(|&n| n > 0))
+    }
+
+    /// A click on the reading page: Back, Reset, a tap on the card, or a chevron. The counts are numbers in the store.
+    pub(super) fn reading_click(&mut self, hit: layout::dhikr::ReadHit) {
+        use layout::dhikr::ReadHit;
+        let Some(read) = self.pages.practice.reading.as_mut() else {
+            return;
+        };
+        let (before, which) = (read.page, usize::from(read.page.evening));
+        let counts = read.counts;
+        match hit {
+            ReadHit::Back => {
+                let closing = before.from_notice;
+                self.pages.practice.reading = None;
+                if closing {
+                    self.move_notches(false);
+                }
+                self.request_notches(Repaint::Full, |_| true);
+                return;
+            }
+            ReadHit::Reset => read.page.reset(&mut read.counts),
+            ReadHit::Card => {
+                read.page.tap(&mut read.counts);
+                read.tapped();
+            }
+            ReadHit::Prev | ReadHit::Next => {
+                read.page.step(hit == ReadHit::Next);
+            }
+        }
+        if read.page.at != before.at {
+            read.moved(if hit == ReadHit::Prev { -1.0 } else { 1.0 });
+        }
+        if read.counts != counts {
+            let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+            self.store.adhkar = self.store.adhkar.on(today);
+            self.store.adhkar.counts[which] = read.counts;
+            self.pending.mark(Instant::now());
+        }
+        self.request_notches(Repaint::Full, |_| true);
+        self.animate_notches();
     }
 
     /// A click on the Prayer tab's chip `index` with tracking on: its tick is set by the time of the tap, or cleared.

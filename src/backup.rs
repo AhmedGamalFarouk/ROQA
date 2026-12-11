@@ -99,6 +99,9 @@ const KEYS: &[&str] = &[
     "sfast",
     "eid",
     "dhikrnudge",
+    "adhkarm",
+    "adhkare",
+    "dhikrrand",
     "ptrack",
     "psound1",
     "psound2",
@@ -723,6 +726,12 @@ fn display(key: &str, value: &str) -> String {
                 .unwrap_or(value)
                 .into();
         }
+        "dhikrrand" => {
+            return match value {
+                "0" => "Off".into(),
+                n => format!("{n} a day"),
+            };
+        }
         "notchopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
@@ -857,6 +866,9 @@ pub fn setting_name(key: &str) -> String {
         "sfast" => return "Sunnah fasting".into(),
         "eid" => return "Eid and Arafah notices".into(),
         "dhikrnudge" => return "Dhikr after prayer".into(),
+        "adhkarm" => return "Morning adhkar".into(),
+        "adhkare" => return "Evening adhkar".into(),
+        "dhikrrand" => return "Random dhikr".into(),
         "ptrack" => return "Prayer tracking".into(),
         "tabdhikr" => return "Dhikr tab".into(),
         "psound1" | "psound2" | "psound3" | "psound4" | "psound5" => {
@@ -1191,6 +1203,35 @@ mod tests {
         assert_eq!(back.prayer_sounds[1], crate::prayer_tab::SILENT);
         assert_eq!(display("psound3", ""), "Same as all prayers");
         assert_eq!(display("psound2", "-"), "Silent");
+    }
+    #[test]
+    fn the_adhkar_settings_travel_with_their_labels() {
+        let set = Settings {
+            adhkar_morning: true,
+            adhkar_evening: false,
+            dhikr_random: 6,
+            ..Default::default()
+        };
+        let text = Document::export(&set, &Pins::default())
+            .serialize()
+            .unwrap();
+        for line in ["adhkarm=1", "adhkare=0", "dhikrrand=6"] {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+        let doc = parse(text.as_bytes()).unwrap();
+        let facts = Facts {
+            sound_ok: true,
+            missing: vec![],
+        };
+        let (back, _) = doc.candidate(&Settings::default(), 0, &facts);
+        assert_eq!(
+            (back.adhkar_morning, back.adhkar_evening, back.dhikr_random),
+            (true, false, 6)
+        );
+        assert_eq!(
+            (display("dhikrrand", "0"), display("dhikrrand", "4")),
+            ("Off".to_string(), "4 a day".to_string())
+        );
     }
     #[test]
     fn strict_envelope_and_values_reject_junk_without_repair() {

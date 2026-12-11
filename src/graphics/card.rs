@@ -1,4 +1,4 @@
-//! The dock widget popups' blocks (`cook/design/widgets-mixed.md`): a header, a hero, pips, a ring, meters, a month
+//! The dock widget popups' blocks (`cook/design/widgets-mixed.md`): a header, a hero, the Water glass, a ring, meters, a month
 //! bar and buttons, each drawn in the rectangle `dock_menu::card` gave it. Lamp only where the brand allows it: the
 //! one primary button, progress fills, today and the prayer sun.
 
@@ -62,9 +62,9 @@ fn faint(
 pub(super) fn draw(
     context: &ID2D1DeviceContext,
     cell: D2D_RECT_F,
-    item: Item,
-    text: &str,
+    (item, text): (Item, &str),
     hover: bool,
+    (level, ripple): (f32, glyphs::Ripple),
     scale: f32,
     p: &Palette,
 ) -> Result<()> {
@@ -208,56 +208,71 @@ pub(super) fn draw(
                 )?;
             }
         }
-        Item::Pips(drank, goal) => {
+        Item::Glass(drank, goal) => {
+            // The live glass (the dock tile's, at 68 DIPs) with the count, the progress and the next reminder beside it.
             let goal = goal.max(1);
-            let width = cell.right - cell.left;
-            let mid = (cell.top + cell.bottom) / 2.0 - 2.0 * scale;
+            let side = 68.0 * scale;
+            glyphs::glass(
+                context,
+                pixel_square(cell.left, cell.top + 12.0 * scale, side),
+                level,
+                ripple,
+                (p, true),
+                with_alpha(p.glyph, 1.0),
+            )?;
+            let count = drank.min(99).to_string();
+            let big = font(DISPLAY_FONT, HERO_L * scale, bold, leading);
+            let column = band(cell, scale, (84.0, 0.0), (8.0, 38.0));
+            draw_text(context, &count, &big, column, text_color(1.0))?;
+            let noun = if goal == 1 { "glass" } else { "glasses" };
+            draw_text(
+                context,
+                &format!("of {goal} {noun}"),
+                &font(TEXT_FONT, BODY * scale, normal, leading),
+                D2D_RECT_F {
+                    left: column.left + text_width(&count, &big)? + 8.0 * scale,
+                    ..band(cell, scale, (84.0, 0.0), (25.0, 20.0))
+                },
+                text_color(SECONDARY),
+            )?;
+            let water = glyphs::water_colors(p).0;
+            let water = rgba(water[0], water[1], water[2], 1.0);
+            let bar = band(cell, scale, (84.0, 0.0), (56.0, 8.0));
+            let width = bar.right - bar.left;
             if goal <= 12 {
                 let gap = 4.0 * scale;
                 let pip = (22.0 * scale).min((width - gap * f32::from(goal - 1)) / f32::from(goal));
-                let row = pip * f32::from(goal) + gap * f32::from(goal - 1);
-                let left = cell.left + (width - row) / 2.0;
                 for index in 0..goal {
-                    let x = left + (pip + gap) * f32::from(index);
+                    let x = bar.left + (pip + gap) * f32::from(index);
                     let rect = D2D_RECT_F {
                         left: x,
                         right: x + pip,
-                        top: mid - 17.0 * scale,
-                        bottom: mid + 17.0 * scale,
+                        ..bar
                     };
                     if index < drank {
-                        fill(context, rect, lamp(p))?;
+                        fill(context, rect, water)?;
                     } else {
                         // The next glass to fill reads a little firmer than the rest.
-                        faint(
-                            context,
-                            p,
-                            rect,
-                            pip / 2.0,
-                            // off-ladder: pips need to read over a card that is already raised
-                            if index == drank { 0.28 } else { 0.16 },
-                        )?;
+                        // off-ladder: pips need to read over a card that is already raised
+                        let alpha = if index == drank { 0.28 } else { 0.16 };
+                        faint(context, p, rect, pip / 2.0, alpha)?;
                     }
                 }
             } else {
-                let rect = D2D_RECT_F {
-                    top: mid - 3.0 * scale,
-                    bottom: mid + 3.0 * scale,
-                    ..cell
-                };
-                faint(context, p, rect, 3.0 * scale, SELECTED)?;
+                faint(context, p, bar, 4.0 * scale, SELECTED)?;
                 let share = (f32::from(drank) / f32::from(goal)).min(1.0);
                 if share > 0.0 {
-                    fill(
-                        context,
-                        D2D_RECT_F {
-                            right: rect.left + (rect.right - rect.left) * share,
-                            ..rect
-                        },
-                        lamp(p),
-                    )?;
+                    let right = bar.left + width * share;
+                    fill(context, D2D_RECT_F { right, ..bar }, water)?;
                 }
             }
+            draw_text(
+                context,
+                text,
+                &font(TEXT_FONT, CAPTION * scale, medium, leading),
+                band(cell, scale, (84.0, 0.0), (72.0, 16.0)),
+                text_color(SECONDARY),
+            )?;
         }
         Item::Ring(thousandths, paused) => {
             let dim = if paused { 0.6 } else { 1.0 };
@@ -558,7 +573,7 @@ pub(super) fn draw(
                             top: y - 1.0 * scale,
                             bottom: y + 1.0 * scale,
                         },
-                        ink(1.0),
+                        ink(if hover { 1.0 } else { SECONDARY }),
                     )?;
                 } else {
                     draw_text(

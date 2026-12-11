@@ -12,7 +12,7 @@ mod notice_footer;
 mod room;
 pub use room::{LYRIC_BAND, lyric_room, set_lyric, set_sysbar, set_sysbar_width};
 mod strip;
-pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer};
+pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer, set_notice_tall};
 pub use strip::set_slim;
 
 /// Notch outline in DIPs: body size, bottom corner radius and the concave "ear" fillets that

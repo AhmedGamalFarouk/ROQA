@@ -15,7 +15,7 @@ impl Desktop {
         let text = prayer_tab::notice(event, friday);
         // The extras (Friday, Sunnah) are plain, silent notices that queue behind whatever shows.
         if event.kind.quiet() {
-            self.show_notice(text, now);
+            self.fire_quiet(event.kind, text, now);
             return;
         }
         if self.settings.reminder_plays() {
@@ -531,6 +531,21 @@ Reminder",
         }
         self.request_notches(Repaint::Full, |_| true);
     }
+    /// The place's prayer parameters now, or none without a place.
+    pub(super) fn prayer_params(&self, local: prayer_tab::Local) -> Option<crate::prayer::Params> {
+        self.weather
+            .place
+            .as_ref()
+            .filter(|_| weather::configured(self.settings.detect, &self.settings.city))
+            .map(|place| crate::prayer::Params {
+                lat: f64::from(place.lat) / 1e4,
+                lon: f64::from(place.lon) / 1e4,
+                utc_offset_min: local.offset_min,
+                method: self.settings.prayer_method,
+                hanafi: false,
+                shift: self.settings.shift6(),
+            })
+    }
     /// Prayer (features P1): builds the page while it shows, then runs the reminders: one pass computes the day's
     /// events (when the date, offset, place, method or heads-up changed) and returns the wait until the next
     /// reminder or a second after midnight. A due reminder expands the notch and starts the sound. Also ends a
@@ -547,11 +562,13 @@ Reminder",
             .sound_end
             .map_or(INFINITE, |end| milliseconds_until(end, now));
         let tile = self.fitted_dock_widgets()[1];
-        if !self.pages.tabs.on(Tab::Prayer) && !tile {
+        // The Dhikr page's Morning or Evening entry follows the prayers, so it reads the page's view too.
+        let dhikr = self.page() == Tab::Dhikr;
+        if !self.pages.tabs.on(Tab::Prayer) && !tile && !dhikr {
             return sound_wait;
         }
         // The plain Media page's glance (`tabs::glance`) reads the page's next prayer too.
-        let shown = matches!(self.page(), Tab::Prayer | Tab::Media) || tile;
+        let shown = matches!(self.page(), Tab::Prayer | Tab::Media) || tile || dhikr;
         let remind = self.settings.prayer_remind;
         if !shown && !remind {
             return sound_wait;
@@ -565,19 +582,7 @@ Reminder",
             self.pending.mark(now);
             self.show_notice(prayer_tab::FIRST_DAY_LINE.into(), now);
         }
-        let params = self
-            .weather
-            .place
-            .as_ref()
-            .filter(|_| weather::configured(self.settings.detect, &self.settings.city))
-            .map(|place| crate::prayer::Params {
-                lat: f64::from(place.lat) / 1e4,
-                lon: f64::from(place.lon) / 1e4,
-                utc_offset_min: local.offset_min,
-                method,
-                hanafi: false,
-                shift,
-            });
+        let params = self.prayer_params(local);
         if shown {
             let track = self.settings.prayer_track.then_some(self.store.tracked);
             let key = (
@@ -859,6 +864,7 @@ Reminder",
                 s.eid,
             ),
             dhikr: s.dhikr_nudge,
+            adhkar: (s.adhkar_morning, s.adhkar_evening),
         }
     }
     /// Ramadan mode today: its settings and ticks, or none while it is off. The Hijri date is read once per date.

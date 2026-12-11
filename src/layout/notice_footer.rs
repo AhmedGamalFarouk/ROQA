@@ -8,6 +8,20 @@ const PRIMARY_WIDTH: f32 = 64.0;
 const QUIET_WIDTH: f32 = 72.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const COMPACT_ROW_HEIGHT: f32 = 40.0;
+/// The adhkar row holds an Arabic line over its meaning, so it is 12 DIP taller.
+const TALL_ROW_HEIGHT: f32 = 52.0;
+static TALL: AtomicBool = AtomicBool::new(false);
+/// Set by the host with the notice: whether the compact row is the 52 high adhkar row.
+pub fn set_notice_tall(tall: bool) {
+    TALL.store(tall, Relaxed);
+}
+fn row_height() -> f32 {
+    if TALL.load(Relaxed) {
+        TALL_ROW_HEIGHT
+    } else {
+        COMPACT_ROW_HEIGHT
+    }
+}
 static TOP: AtomicU16 = AtomicU16::new(0);
 /// How many buttons the notice on the footer carries (0, 1 primary, 2 quiet and primary).
 static BUTTONS: AtomicU8 = AtomicU8::new(0);
@@ -34,8 +48,8 @@ pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
     }
     NotchShape {
         width: from.width + (compact_width() - from.width).max(0.0) * shown,
-        height: from.height + 44.0 * shown,
-        radius: from.radius + 22.0 * shown,
+        height: from.height + (row_height() + 4.0) * shown,
+        radius: from.radius + (row_height() + 4.0) / 2.0 * shown,
         ..from
     }
 }
@@ -130,7 +144,7 @@ impl NoticeFooter {
         buttons: u8,
     ) -> Self {
         let (inset, height, padding) = if compact {
-            (10.0, COMPACT_ROW_HEIGHT, 6.0)
+            (10.0, row_height(), 6.0)
         } else {
             (INSET, PLATE_HEIGHT, 8.0)
         };

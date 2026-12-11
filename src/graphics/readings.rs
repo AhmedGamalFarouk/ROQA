@@ -101,6 +101,21 @@ impl PartialEq for Readings {
     }
 }
 impl Readings {
+    /// A Water card's glass holding `drank` of `goal` glasses (the card opens on `resting`, then `replace`s this).
+    pub fn glass(drank: u8, goal: u8) -> Self {
+        let water = (u32::from(drank) * 1000 / u32::from(goal.max(1))).min(1000) as u16;
+        Self {
+            water,
+            drank,
+            ..Self::default()
+        }
+    }
+    /// That glass at rest: its level already shown, no ripple.
+    pub fn resting(drank: u8, goal: u8) -> Self {
+        let mut reads = Self::glass(drank, goal);
+        reads.level = Tween::rest(shown_level(reads.water));
+        reads
+    }
     /// Takes `new` as the readings now; a tile whose text changed slides the old one out (the Timer's digits tick
     /// every second and never slide). True when anything differs.
     pub fn replace(&mut self, mut new: Readings) -> bool {
@@ -262,6 +277,25 @@ mod tests {
         assert_eq!(shown_level(0), 0.0);
         assert!((shown_level(33) - (0.12 + 0.88 * 0.033)).abs() < 1e-6);
         assert_eq!(shown_level(1000), 1.0);
+    }
+
+    /// A Water card opens on its glass at rest and follows the rows: a glass added or lowered moves the level.
+    #[test]
+    fn a_water_card_glass_opens_at_rest_and_follows_the_rows() {
+        let later = Instant::now() + Duration::from_secs(2);
+        let mut reads = Readings::resting(3, 8);
+        assert_eq!(reads.level_now(Instant::now()), shown_level(375));
+        assert!(!reads.water_running(Instant::now()));
+        assert!(
+            !reads.replace(Readings::glass(3, 8)),
+            "the same rows change nothing"
+        );
+        assert!(reads.replace(Readings::glass(4, 8)));
+        assert!(reads.water_running(Instant::now()));
+        assert_eq!(reads.level_now(later), shown_level(500));
+        // Past the goal and with none drunk: a full glass and an empty one.
+        assert_eq!(Readings::glass(9, 8).water, 1000);
+        assert_eq!(Readings::resting(0, 8).level_now(later), 0.0);
     }
 
     #[test]

@@ -464,6 +464,19 @@ impl Desktop {
         }
     }
 
+    /// The Water card's "Next at 3:30 pm": the one water deadline in local time, only while reminders are on and
+    /// the goal is not met; blank otherwise.
+    fn water_next(&self, done: bool) -> String {
+        let due = self.water_due.filter(|_| self.settings.water && !done);
+        due.map_or_else(String::new, |due| {
+            let wait = due.saturating_duration_since(Instant::now()).as_secs() as i32;
+            format!(
+                "Next at {}",
+                prayer_os::clock_label(prayer_os::local_now().secs + wait)
+            )
+        })
+    }
+
     fn widget_rows(&self, button: Button) -> (Vec<Item>, Vec<String>) {
         let mut rows = Vec::new();
         match button {
@@ -581,13 +594,14 @@ impl Desktop {
             Button::Water => {
                 let (drank, goal) = (self.water_today(), self.settings.water_cfg[0]);
                 let done = u16::from(drank) >= goal;
-                let caption = if done {
-                    "Goal reached.".to_owned()
-                } else {
-                    format!("{drank} of {goal}")
-                };
-                rows.push((Item::Head, format!("Water\t{caption}")));
-                rows.push((Item::Pips(drank, goal.min(255) as u8), String::new()));
+                rows.push((
+                    Item::Head,
+                    format!("Water\t{} ml", self.settings.water_cfg[1]),
+                ));
+                rows.push((
+                    Item::Glass(drank, goal.min(255) as u8),
+                    self.water_next(done),
+                ));
                 rows.push((Item::Note, water_line(drank, goal).to_owned()));
                 rows.push((
                     Item::Widget(dock_menu::WidgetAction::WaterAdd),

@@ -106,6 +106,10 @@ pub struct Settings {
     /// Dhikr after prayer (a nudge five minutes after each prayer), Prayer tracking, one sound per prayer in
     /// `Prayer::ALL` order without Sunrise (empty is the prayer sound).
     pub dhikr_nudge: bool,
+    /// Adhkar: the morning (after Fajr) and evening (after Asr) notices, and how many random dhikr a day (0, 2, 4 or 6).
+    pub adhkar_morning: bool,
+    pub adhkar_evening: bool,
+    pub dhikr_random: u8,
     pub prayer_track: bool,
     pub prayer_sounds: [String; 5],
     /// Limits tab: may ROQA run `codex app-server` on Refresh and `agy` for Antigravity (both off until the
@@ -223,6 +227,9 @@ impl Default for Settings {
             sunnah_fast: 0,
             eid: true,
             dhikr_nudge: false,
+            adhkar_morning: false,
+            adhkar_evening: false,
+            dhikr_random: 0,
             prayer_track: false,
             prayer_sounds: Default::default(),
             limits_codex: false,
@@ -313,6 +320,9 @@ impl Settings {
             self.jumuah = 45;
         }
         self.sunnah_fast = self.sunnah_fast.min(3);
+        if !crate::dhikr::RANDOMS.contains(&self.dhikr_random) {
+            self.dhikr_random = 0;
+        }
         self.limits_group = self.limits_group.min(1);
         self.reveal_delay = self.reveal_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
         self.hide_delay = self.hide_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
@@ -527,6 +537,9 @@ impl Settings {
             "sfast" => value.parse().map(|v| self.sunnah_fast = v).is_ok(),
             "eid" => flag(value).map(|v| self.eid = v).is_some(),
             "dhikrnudge" => flag(value).map(|v| self.dhikr_nudge = v).is_some(),
+            "adhkarm" => flag(value).map(|v| self.adhkar_morning = v).is_some(),
+            "adhkare" => flag(value).map(|v| self.adhkar_evening = v).is_some(),
+            "dhikrrand" => value.parse().map(|v| self.dhikr_random = v).is_ok(),
             "ptrack" => flag(value).map(|v| self.prayer_track = v).is_some(),
             "psound1" | "psound2" | "psound3" | "psound4" | "psound5" if !value.is_empty() => {
                 self.prayer_sounds[usize::from(key.as_bytes()[6] - b'1')] = value.to_owned();
@@ -729,9 +742,15 @@ eid={}
         out.push_str(&format!(
             "dhikrnudge={}
 ptrack={}
+adhkarm={}
+adhkare={}
+dhikrrand={}
 ",
             u8::from(self.dhikr_nudge),
-            u8::from(self.prayer_track)
+            u8::from(self.prayer_track),
+            u8::from(self.adhkar_morning),
+            u8::from(self.adhkar_evening),
+            self.dhikr_random
         ));
         for (n, sound) in self.prayer_sounds.iter().enumerate() {
             if !sound.is_empty() && one_line(&sound) {
@@ -1582,6 +1601,9 @@ mod tests {
             sunnah_fast: 3,
             eid: false,
             dhikr_nudge: true,
+            adhkar_morning: true,
+            adhkar_evening: true,
+            dhikr_random: 4,
             prayer_track: true,
             prayer_sounds: [
                 "".into(),
@@ -1730,6 +1752,30 @@ mod tests {
             assert!(!read.set(key, value), "{key}={value}");
         }
         assert_eq!(read, off);
+    }
+
+    #[test]
+    fn the_adhkar_settings_default_off_round_trip_and_clamp_the_random_count() {
+        let mut s = Settings::default();
+        assert!(!s.adhkar_morning && !s.adhkar_evening && s.dhikr_random == 0);
+        assert!(s.set("adhkarm", "1") && s.set("adhkare", "1") && s.set("dhikrrand", "6"));
+        assert!(!s.set("adhkarm", "yes") && !s.set("dhikrrand", "lots"));
+        let mut text = String::new();
+        s.write_lines(&mut text);
+        let mut back = Settings::default();
+        for line in text.lines() {
+            let (key, value) = line.split_once('=').unwrap();
+            back.set(key, value);
+        }
+        assert_eq!(back, s);
+        assert!(back.adhkar_morning && back.adhkar_evening && back.dhikr_random == 6);
+        // Only Off, 2, 4 or 6 a day exist: anything else is Off.
+        for odd in ["1", "3", "5", "7", "200"] {
+            back.set("dhikrrand", odd);
+            assert_eq!(back.clone().clamped().dhikr_random, 0, "{odd}");
+        }
+        back.set("dhikrrand", "4");
+        assert_eq!(back.clamped().dhikr_random, 4);
     }
 
     #[test]

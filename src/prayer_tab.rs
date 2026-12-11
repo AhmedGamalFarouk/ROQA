@@ -98,6 +98,9 @@ pub enum Kind {
     EidEve,
     Eid,
     Dhikr,
+    /// Morning and evening adhkar: `ADHKAR_AFTER` after Fajr and after Asr.
+    Morning,
+    Evening,
 }
 
 impl Kind {
@@ -121,8 +124,11 @@ pub struct Extras {
     pub morning: Option<Kind>,
     /// What an Isha shifted past midnight (it falls on this date's early hours) announces: today's, not tomorrow's.
     pub late: Option<Kind>,
-    /// The dhikr nudge, `DHIKR_AFTER` seconds after each of the five prayers.
+    /// The dhikr nudge, `DHIKR_AFTER` seconds after each of the five prayers (not after Fajr or Asr while their
+    /// adhkar are on: that one replaces it).
     pub dhikr: bool,
+    /// The morning adhkar after Fajr and the evening adhkar after Asr.
+    pub adhkar: (bool, bool),
 }
 
 /// Minutes after sunrise of the Kahf nudge and of Duha.
@@ -131,7 +137,19 @@ const DUHA_AFTER: i32 = 20 * 60;
 /// Duha is dropped unless it lands this long before Dhuhr.
 const DUHA_BEFORE: i32 = 15 * 60;
 const DHIKR_AFTER: i32 = 5 * 60;
+const ADHKAR_AFTER: i32 = 20 * 60;
 pub const DHIKR_LINE: &str = "Time for a little dhikr.";
+/// The adhkar notices: the Arabic title over its English line (a click reads them back: `adhkar_of`).
+pub const MORNING_LINE: &str = "أَذْكَارُ الصَّبَاحِ\nMorning adhkar. Tap to read.";
+pub const EVENING_LINE: &str = "أَذْكَارُ الْمَسَاءِ\nEvening adhkar. Tap to read.";
+/// Which reading list an adhkar notice's text opens: `Some(false)` morning, `Some(true)` evening.
+pub fn adhkar_of(text: &str) -> Option<bool> {
+    match text {
+        MORNING_LINE => Some(false),
+        EVENING_LINE => Some(true),
+        _ => None,
+    }
+}
 /// Sunnah fasting: Mondays and Thursdays, white days (13 to 15 Hijri).
 pub const FAST_DAYS: u8 = 1;
 pub const FAST_WHITE: u8 = 2;
@@ -292,8 +310,18 @@ pub fn schedule(
         }
     };
     for (i, &(t, p)) in timeline.iter().enumerate() {
-        if x.dhikr && FIVE.contains(&p) {
+        let (morning, evening) = x.adhkar;
+        let replaced = (p == Prayer::Fajr && morning) || (p == Prayer::Asr && evening);
+        if x.dhikr && FIVE.contains(&p) && !replaced {
             put(t + DHIKR_AFTER, p, 0, Kind::Dhikr);
+        }
+        if (p == Prayer::Fajr && morning) || (p == Prayer::Asr && evening) {
+            let kind = if p == Prayer::Fajr {
+                Kind::Morning
+            } else {
+                Kind::Evening
+            };
+            put(t + ADHKAR_AFTER, p, 0, kind);
         }
         match p {
             Prayer::Dhuhr if x.friday && x.jumuah > 0 && x.jumuah != lead => {
@@ -415,6 +443,8 @@ pub fn notice(e: Event, friday: bool) -> String {
         (Kind::EidEve, _) => format!("Eid {day}, insha'Allah."),
         (Kind::Eid, _) => "Eid mubarak. Prayer after sunrise.".into(),
         (Kind::Dhikr, _) => DHIKR_LINE.into(),
+        (Kind::Morning, _) => MORNING_LINE.into(),
+        (Kind::Evening, _) => EVENING_LINE.into(),
         (Kind::None, 0) if name == "Jumu'ah" => "Jumu'ah now.".into(),
         (Kind::Suhoor, lead) => format!("Suhoor in {lead} min."),
         (Kind::Imsak, _) => "Imsak now. Fast begins.".into(),
@@ -1723,6 +1753,51 @@ mod tests {
                 .iter()
                 .all(|e| e.kind != Kind::Dhikr)
         );
+    }
+
+    #[test]
+    fn the_adhkar_follow_fajr_and_asr_by_twenty_minutes_and_replace_only_their_nudge() {
+        let line = prayer::timeline(&cairo(), DAY).unwrap();
+        let times = prayer::times(&cairo(), DAY).unwrap();
+        let kinds = |x: &Extras| -> Vec<Event> {
+            schedule(&line, 0, None, x)
+                .into_iter()
+                .filter(|e| matches!(e.kind, Kind::Morning | Kind::Evening | Kind::Dhikr))
+                .collect()
+        };
+        let both = Extras {
+            dhikr: true,
+            adhkar: (true, true),
+            ..Extras::default()
+        };
+        let all = kinds(&both);
+        let of = |kind| all.iter().filter(|e| e.kind == kind).collect::<Vec<_>>();
+        let (morning, evening) = (of(Kind::Morning), of(Kind::Evening));
+        assert_eq!((morning.len(), evening.len()), (1, 1), "once a day each");
+        assert_eq!(morning[0].at, times[Prayer::Fajr as usize] + 1200);
+        assert_eq!(evening[0].at, times[Prayer::Asr as usize] + 1200);
+        assert!(morning[0].kind.quiet() && morning[0].lead == 0);
+        let nudged: Vec<_> = of(Kind::Dhikr).iter().map(|e| e.prayer).collect();
+        assert_eq!(
+            nudged,
+            [Prayer::Dhuhr, Prayer::Maghrib, Prayer::Isha],
+            "the generic nudge is gone after Fajr and Asr only"
+        );
+        let morning_only = kinds(&Extras {
+            adhkar: (true, false),
+            dhikr: true,
+            ..Extras::default()
+        });
+        assert!(
+            morning_only
+                .iter()
+                .any(|e| e.kind == Kind::Dhikr && e.prayer == Prayer::Asr)
+        );
+        assert!(morning_only.iter().all(|e| e.kind != Kind::Evening));
+        assert!(kinds(&Extras::default()).is_empty());
+        assert_eq!(notice(*morning[0], false), MORNING_LINE);
+        assert_eq!(notice(*evening[0], false), EVENING_LINE);
+        assert_eq!(sound_for(*morning[0], "i.mp3", &NO_OWN, "p.mp3"), SILENT);
     }
 
     #[test]

@@ -9,8 +9,8 @@ use windows::{
     Win32::{
         Foundation::SYSTEMTIME,
         Globalization::{
-            ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
-            TIME_NOTIMEMARKER,
+            ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_FORMAT_FLAGS,
+            TIME_NOSECONDS, TIME_NOTIMEMARKER,
         },
         Media::Multimedia::mciSendStringW,
         System::SystemInformation::{GetLocalTime, GetSystemTime},
@@ -37,6 +37,15 @@ pub fn local_now() -> Local {
 
 /// A time of day as the user's locale writes it, without seconds or AM/PM ("5:12"): the columns are narrow.
 pub fn time_label(secs: i32) -> String {
+    format_time(secs, TIME_NOSECONDS | TIME_NOTIMEMARKER)
+}
+
+/// A time of day as the user's locale writes it, with AM/PM where the locale has it ("3:30 pm").
+pub fn clock_label(secs: i32) -> String {
+    format_time(secs, TIME_NOSECONDS)
+}
+
+fn format_time(secs: i32, flags: TIME_FORMAT_FLAGS) -> String {
     let secs = secs.rem_euclid(86_400);
     let time = SYSTEMTIME {
         wHour: (secs / 3600) as u16,
@@ -48,7 +57,7 @@ pub fn time_label(secs: i32) -> String {
     let length = unsafe {
         GetTimeFormatEx(
             PCWSTR::null(),
-            TIME_NOSECONDS | TIME_NOTIMEMARKER,
+            flags,
             Some(&time),
             PCWSTR::null(),
             Some(&mut text),
