@@ -25,7 +25,7 @@ use windows::core::{HSTRING, PCWSTR};
 
 /// Dock geometry in DIPs. Slots are the app groups, in `items` order.
 pub const SLOT_DIPS: i32 = 56;
-const PAD_DIPS: i32 = 8;
+pub const PAD_DIPS: i32 = 8;
 pub const ICON_DIPS: i32 = 40;
 pub const HEIGHT_DIPS: i32 = 64;
 /// The bar's corner radius: a capsule, half the bar's height (the floating bar's, and the attached dock's top corners).
@@ -312,6 +312,8 @@ pub enum Button {
     Water,
     System,
     Timer,
+    /// Opens the Weather, Prayer, Calendar, Water and System tiles together (`Buttons::group`).
+    Group,
 }
 impl Button {
     pub const WIDGETS: [Self; 6] = [
@@ -337,10 +339,12 @@ impl Button {
     }
 
     pub fn widget(self) -> Option<usize> {
-        self.index().checked_sub(Self::Weather.index())
+        self.index()
+            .checked_sub(Self::Weather.index())
+            .filter(|&index| index < Self::WIDGETS.len())
     }
     /// The buttons a switch elsewhere shows, after the configurable ones.
-    pub const EXTRA: [Button; 7] = [
+    pub const EXTRA: [Button; 8] = [
         Button::Battery,
         Button::Limits,
         Button::Moon,
@@ -348,6 +352,7 @@ impl Button {
         Button::Brightness,
         Button::Settings,
         Button::Hide,
+        Button::Group,
     ];
     /// Configurable buttons; Battery is fixed and never stored.
     pub const ALL: [Button; 7] = [
@@ -391,7 +396,8 @@ impl Button {
             | Button::Calendar
             | Button::Water
             | Button::System
-            | Button::Timer => None,
+            | Button::Timer
+            | Button::Group => None,
         }
     }
 }
@@ -411,6 +417,8 @@ pub struct Buttons {
     pub volume: bool,
     pub brightness: bool,
     pub widgets: [bool; 6],
+    /// The group button takes this tile's place; `widgets` then leaves the grouped tiles out.
+    pub group: Option<Button>,
     /// The Timer tile's width in DIPs: 0 to `TIMER_DIPS` (or `TIMER_LONG_DIPS`) while its chip grows or leaves.
     pub timer_dips: u16,
     /// The width that tile grows to (`TIMER_DIPS`, or `TIMER_LONG_DIPS` for an hour or more): `fit_widgets`
@@ -439,6 +447,7 @@ impl Buttons {
             volume: false,
             brightness: false,
             widgets: [false; 6],
+            group: None,
             timer_dips: TIMER_DIPS,
             timer_full: TIMER_DIPS,
             rtl: false,
@@ -476,6 +485,7 @@ impl Buttons {
             Button::Moon => self.moon.is_some(),
             Button::Volume => self.volume,
             Button::Brightness => self.brightness,
+            Button::Group => self.group.is_some(),
             _ => self.shown[button.index()],
         }
     }
@@ -525,7 +535,13 @@ impl Buttons {
             Button::Desktop,
         ]
         .into_iter()
-        .filter(move |b| self.on(*b))
+        .filter_map(move |b| {
+            if self.group == Some(b) {
+                Some(Button::Group)
+            } else {
+                self.on(b).then_some(b)
+            }
+        })
     }
 }
 impl Default for Buttons {

@@ -60,6 +60,10 @@ pub struct Settings {
     pub page_order: crate::tabs::Order,
     pub widgets: WidgetPreferences,
     pub widget_limit: usize,
+    /// One dock button opens the Weather, Prayer, Calendar, Water and System tiles together (`dockgroup`).
+    pub dock_group: bool,
+    /// Temporary: the group opens as a strip of tiles (false) or as a card of rows (true); the owner compares both.
+    pub dock_group_card: bool,
     /// The mascot eyes in the pill; off removes their state, deadlines and drawing.
     pub eyes: bool,
     /// A coding agent's reports (`roqa.exe agent`) show on the eyes and the pill; off ignores them.
@@ -202,6 +206,8 @@ impl Default for Settings {
             page_order: crate::tabs::DEFAULT_ORDER,
             widgets: WidgetPreferences::default(),
             widget_limit: 3,
+            dock_group: false,
+            dock_group_card: false,
             eyes: true,
             agent_status: false,
             privacy: true,
@@ -560,6 +566,10 @@ impl Settings {
                 .filter(|limit| (1..=6).contains(limit))
                 .map(|limit| self.widget_limit = limit)
                 .is_some(),
+            "dockgroup" => flag(value).map(|v| self.dock_group = v).is_some(),
+            "dockgroupstyle" => matches!(value, "strip" | "card")
+                .then(|| self.dock_group_card = value == "card")
+                .is_some(),
             "dockwidgets" => {
                 let Ok(mask) = value.parse::<u8>() else {
                     return false;
@@ -644,8 +654,14 @@ impl Settings {
                 mask | (u8::from(*shown) << index)
             });
         out.push_str(&format!(
-            "dockwidgets={mask}\ndockwidgetlimit={}\n",
-            self.widget_limit
+            "dockwidgets={mask}\ndockwidgetlimit={}\ndockgroup={}\ndockgroupstyle={}\n",
+            self.widget_limit,
+            u8::from(self.dock_group),
+            if self.dock_group_card {
+                "card"
+            } else {
+                "strip"
+            }
         ));
         out.push_str(&format!(
             "noticegrace={}\ntextcontrast={}\n",
@@ -1050,6 +1066,24 @@ mod tests {
             [true, false, true, false, true, false]
         );
         assert_eq!(restored.widget_limit, 4);
+    }
+
+    #[test]
+    fn the_dock_group_is_off_by_default_and_round_trips() {
+        let mut settings = Settings::default();
+        assert!(!settings.dock_group && !settings.dock_group_card);
+        assert!(settings.set("dockgroup", "1") && settings.set("dockgroupstyle", "card"));
+        assert!(!settings.set("dockgroup", "2") && !settings.set("dockgroupstyle", "bar"));
+        let mut lines = String::new();
+        settings.write_lines(&mut lines);
+        assert!(lines.contains("dockgroup=1\ndockgroupstyle=card\n"));
+        let mut restored = Settings::default();
+        for (key, value) in lines.lines().filter_map(|line| line.split_once('=')) {
+            restored.set(key, value);
+        }
+        assert!(restored.dock_group && restored.dock_group_card);
+        let mut bad = Settings::default();
+        assert!(!bad.set("dockgroup", "x") && !bad.dock_group);
     }
 
     #[test]
@@ -1569,6 +1603,8 @@ mod tests {
                 Tab::Dhikr,
             ],
             widget_limit: 5,
+            dock_group: true,
+            dock_group_card: true,
             widgets: WidgetPreferences {
                 net_bits: true,
                 disk_drive: Some(b'D'),

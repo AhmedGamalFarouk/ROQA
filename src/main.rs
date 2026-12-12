@@ -27,6 +27,7 @@ mod dialog;
 mod dock;
 mod dock_menu;
 mod dock_pill;
+mod dock_strip;
 mod dock_touch;
 mod dock_tuck;
 mod downloads;

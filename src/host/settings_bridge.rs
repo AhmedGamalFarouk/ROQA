@@ -400,7 +400,10 @@ impl Desktop {
             || old.tabs[Tab::Limits.index()] != self.settings.tabs[Tab::Limits.index()]
             || old.dock_moon != self.settings.dock_moon
             || old.widget_limit != self.settings.widget_limit
+            || old.dock_group != self.settings.dock_group
+            || old.dock_group_card != self.settings.dock_group_card
         {
+            self.close_group();
             self.relayout_docks()?;
         }
         if old.desktop_only != self.settings.desktop_only

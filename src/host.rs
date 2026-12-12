@@ -1,5 +1,6 @@
 mod adhkar;
 mod command_center;
+mod dock_group;
 mod dock_space;
 mod dock_widgets;
 mod interactions;
@@ -418,6 +419,8 @@ struct Surface {
     /// Dock: floating or attached to the bottom edge, and which taskbar buttons it shows.
     dock_style: DockStyle,
     dock_buttons: Buttons,
+    /// Dock: how open its Group button is (the rings spread and turn Lamp).
+    group: Tween,
     /// Notch: shown over a full-screen app for a prayer alert only; hidden again once it has retracted.
     overlay: bool,
 }
@@ -547,6 +550,7 @@ impl Surface {
             overlay: false,
             dock_style,
             dock_buttons,
+            group: Tween::rest(0.0),
         })
     }
     /// Closed and not moving: nothing of the panel is drawn.
@@ -1227,6 +1231,7 @@ impl Surface {
             attached: self.dock_style == DockStyle::Attached,
             slide,
             magnify: pointer.is_some() && drag.is_none(),
+            group: self.group.value(now),
         })
     }
     /// The slot or button under the pointer; none off the bar (a captured release reports places far off it).
@@ -1600,6 +1605,8 @@ struct Desktop {
     press: Option<dock::Press>,
     /// Which widget tiles show, built once per wake or message (`visible_dock_widgets`; it builds the Timer chip).
     shown_widgets: std::cell::Cell<Option<[bool; 6]>>,
+    /// The Group button's open strip (`dock_group.rs`).
+    group_strip: Option<crate::dock_strip::Strip>,
     /// Wheel movement left over after the last whole notch, one per control (`edge::Wheel`).
     wheel: [i32; 3],
     /// Sideways wheel movement kept toward a track skip, and when the next skip is allowed (one skip per swipe).
@@ -1813,6 +1820,7 @@ impl Desktop {
             swallow_up: None,
             press: None,
             shown_widgets: Default::default(),
+            group_strip: None,
             wheel: [0; 3],
             swipe: 0,
             swipe_until: Instant::now(),
@@ -1864,6 +1872,7 @@ impl Desktop {
     }
     /// The chosen buttons with the system reading direction applied.
     fn dock_buttons(&self) -> Buttons {
+        let (widgets, group) = self.grouped_widgets();
         Buttons {
             rtl: self.rtl,
             battery: true,
@@ -1872,7 +1881,8 @@ impl Desktop {
             moon: self.settings.dock_moon.then(|| self.pages.moon.icon()),
             volume: self.settings.edge_volume,
             brightness: self.settings.edge_brightness,
-            widgets: self.visible_dock_widgets(),
+            widgets,
+            group,
             timer_dips: self.pages.widget_readings.chip_dips(Instant::now()),
             timer_full: self.pages.widget_readings.chip_full(),
             centre: if self.settings.dock_left {
@@ -2559,6 +2569,10 @@ impl Desktop {
             }
         }
         let mut settled = false;
+        if let Some(strip) = &mut self.group_strip {
+            strip.paint(&self.pages.widget_readings, now)?;
+            running |= strip.running(now) || self.pages.widget_readings.running(now);
+        }
         running |= self.refresh_overlays(now)?;
         for surface in &mut self.surfaces {
             if surface.live {
@@ -2594,6 +2608,7 @@ impl Desktop {
                     || self.shelf.shots.running(now)
                     || surface.rail_fx.running(now)
                     || surface.slide.running(now)
+                    || surface.group.running(now)
                     || match &surface.role {
                         Role::Notch { slim, .. } => slim.running(now),
                         Role::Dock { slots, .. } => {
@@ -3091,9 +3106,14 @@ impl Desktop {
             self.hover_spot =
                 hovered.map(|(hwnd, hit)| (hwnd.0 as usize, hit, now + preview::DELAY));
         }
+        let on_strip = self
+            .group_strip
+            .as_ref()
+            .is_some_and(|strip| strip.under_pointer());
         if let Some(popup) = &mut self.hover_popup {
             let same = hovered
-                .is_some_and(|(hwnd, hit)| hwnd == popup.dock() && Some(hit) == popup.hover_hit);
+                .is_some_and(|(hwnd, hit)| hwnd == popup.dock() && Some(hit) == popup.hover_hit)
+                || (on_strip && popup.hover_hit == Some(Hit::Button(Button::Group)));
             let owner_visible = self
                 .surfaces
                 .iter()
@@ -4256,7 +4276,7 @@ impl Desktop {
         self.refresh_fullscreen(stamp)?;
         let native_wait = self.refresh_interactions();
         let preview_wait = self.refresh_preview(model);
-        let hover_wait = self.refresh_hover_popup();
+        let hover_wait = self.refresh_hover_popup().min(self.refresh_group());
         self.refresh_limits(); // after the hover popup's close, so an expired popup never starts a waiting Refresh
         self.refresh_menu();
         let notice_wait = self.refresh_notice_open();
@@ -4622,7 +4642,10 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.dismiss_preview();
                 continue;
             }
-            if desktop.hover_popup_message(&message, catalog) || desktop.menu_message(&message) {
+            if desktop.group_message(&message)
+                || desktop.hover_popup_message(&message, catalog)
+                || desktop.menu_message(&message)
+            {
                 continue;
             }
             if matches!(

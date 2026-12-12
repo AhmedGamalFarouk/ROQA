@@ -3,6 +3,7 @@ use text_ink::{TextPaint, text_ink};
 mod card;
 mod dock_art;
 mod readings;
+mod strip;
 use crate::theme::{ACCENT_WASH, DISABLED, HOVER, RAISED, SECONDARY, SELECTED, STRONG, TERTIARY};
 use crate::{
     audio::{BARS, Level},
@@ -216,6 +217,8 @@ pub struct DockScene<'a> {
     pub slide: i32,
     /// Magnify: each cell's `hover` is its weight under the pointer and icons grow up to `dock::MAGNIFY`.
     pub magnify: bool,
+    /// The Group button's open progress: its rings spread and turn Lamp.
+    pub group: f32,
 }
 
 /// Transitions in flight, each 0 to 1 and 1 at rest: the page slide and fade (`dir` is +1 when it comes from the
@@ -1690,7 +1693,7 @@ fn draw_button(
         1.0
     };
     if button == dock::Button::Desktop {
-        return desktop_pill(context, cell, hover, layout.rtl, px, p);
+        return glyphs::desktop_pill(context, cell, hover, layout.rtl, px, p);
     }
     let centre = (
         (cell.left + cell.right) / 2.0,
@@ -1781,7 +1784,7 @@ fn draw_button(
     }
     let drawn = (|| {
         if button == dock::Button::Start {
-            return windows_logo(context, (centre.X, centre.Y), px);
+            return glyphs::windows_logo(context, (centre.X, centre.Y), px);
         }
         if let (dock::Button::Moon, Some((pct, right))) = (button, layout.moon) {
             let crate::theme::Rgba(r, g, b, _) = p.body;
@@ -1867,77 +1870,21 @@ fn draw_button(
             dock::Button::Settings => Glyph::Cog,
             dock::Button::Hide => Glyph::Hide,
             dock::Button::Moon => return Ok(()), // drawn above while switched on
+            dock::Button::Group => {
+                let (rest, open) = (with_alpha(p.glyph, ink), tint(p.accent_dim(false, 1.0)));
+                return glyphs::dots(
+                    context,
+                    square,
+                    (rest, open),
+                    (scene.group, px(1) * scene.group),
+                );
+            }
         };
         glyphs::draw(context, square, shape, with_alpha(p.glyph, ink))
     })();
     // SAFETY: balances the glyph-only transform on this live context.
     unsafe { context.SetTransform(&before) };
     drawn
-}
-
-/// The show-desktop capsule brightens with `hover`; the whole cell is the click target.
-fn desktop_pill(
-    context: &ID2D1DeviceContext,
-    cell: &D2D_RECT_F,
-    hover: f32,
-    rtl: bool,
-    px: &dyn Fn(i32) -> f32,
-    p: &Palette,
-) -> Result<()> {
-    let half_w = px(3) + px(1) * hover;
-    let centre_x = if rtl {
-        cell.left + px(14)
-    } else {
-        cell.right - px(14)
-    };
-    let mid = (cell.top + cell.bottom) / 2.0;
-    let pill = D2D_RECT_F {
-        left: centre_x - half_w,
-        top: mid - px(14),
-        right: centre_x + half_w,
-        bottom: mid + px(14),
-    };
-    // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
-    unsafe {
-        let brush =
-            context.CreateSolidColorBrush(&with_alpha(p.glyph, 0.38 + 0.52 * hover), None)?;
-        context.FillRoundedRectangle(&rounded(pill, half_w), &brush);
-    }
-    Ok(())
-}
-
-/// The Windows 11 logo for the Start button: four equal squares, a gap of a ninth of the side, in Windows blue.
-/// It is a brand mark like an app icon, so it ignores theme and accent. Whole device pixels keep the edges crisp.
-fn windows_logo(
-    context: &ID2D1DeviceContext,
-    centre: (f32, f32),
-    px: &dyn Fn(i32) -> f32,
-) -> Result<()> {
-    let side = px(18).round();
-    let gap = (side / 9.0).round().max(1.0);
-    let square = ((side - gap) / 2.0).floor();
-    let origin = (
-        (centre.0 - (2.0 * square + gap) / 2.0).round(),
-        (centre.1 - (2.0 * square + gap) / 2.0).round(),
-    );
-    // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
-    unsafe {
-        let brush = context.CreateSolidColorBrush(&rgba(0x00, 0x78, 0xD4, 1.0), None)?;
-        for (column, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-            let left = origin.0 + column * (square + gap);
-            let top = origin.1 + row * (square + gap);
-            context.FillRectangle(
-                &D2D_RECT_F {
-                    left,
-                    top,
-                    right: left + square,
-                    bottom: top + square,
-                },
-                &brush,
-            );
-        }
-    }
-    Ok(())
 }
 
 /// The notch outline turned over: rounded top corners, flat bottom flush with the surface's bottom edge.

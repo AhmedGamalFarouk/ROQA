@@ -155,12 +155,7 @@ impl Desktop {
             // The tile stays while its chip shrinks away.
             shown[5] &= timer_chip(&self.pages, &self.timers, now).is_some()
                 || self.pages.widget_readings.chip_shown(now);
-            let mut remaining = self.settings.widget_limit;
-            for show in &mut shown {
-                *show &= remaining > 0;
-                remaining -= usize::from(*show);
-            }
-            shown
+            dock_group::limit_widgets(shown, self.settings.widget_limit, self.settings.dock_group)
         } else {
             [false; 6]
         };
@@ -181,8 +176,16 @@ impl Desktop {
         {
             if let Some(monitor) = self.monitors.iter().find(|m| m.device == dock.monitor) {
                 let room = monitor.dock_room(style).width;
-                let fits = buttons.fit_widgets(room, dock.dpi).widgets;
-                fitted.iter_mut().zip(fits).for_each(|(on, fit)| *on |= fit);
+                let fits = buttons.fit_widgets(room, dock.dpi);
+                let mut tiles = fits.widgets;
+                if fits.group.is_some() {
+                    // The group button always fits, and its tiles read as when they were on the dock.
+                    tiles[..5].copy_from_slice(&self.visible_dock_widgets()[..5]);
+                }
+                fitted
+                    .iter_mut()
+                    .zip(tiles)
+                    .for_each(|(on, fit)| *on |= fit);
             }
         }
         fitted
@@ -209,8 +212,7 @@ impl Desktop {
                 wider |= dock.dock_buttons.timer_dips != fitted.timer_dips;
             }
         }
-        if let Some(Hit::Button(button)) =
-            self.hover_popup.as_ref().and_then(|popup| popup.hover_hit)
+        if let Some(button) = self.popup_button()
             && let Some(index) = button.widget()
             && !shown[index]
         {
@@ -288,6 +290,12 @@ impl Desktop {
             self.retile_docks()?;
         }
         // A moving tile width needs a frame of its own to lay out the next width.
+        if repaint {
+            self.group_strip
+                .iter_mut()
+                .for_each(crate::dock_strip::Strip::touch);
+            self.refresh_group_card();
+        }
         if repaint || moving {
             for dock in self
                 .surfaces
@@ -297,8 +305,7 @@ impl Desktop {
                 dock.live = true;
             }
         }
-        if let Some(Hit::Button(button)) =
-            self.hover_popup.as_ref().and_then(|popup| popup.hover_hit)
+        if let Some(button) = self.popup_button()
             && let Some(index) = button.widget()
             && shown[index]
             && (repaint || button == Button::Timer)
@@ -370,9 +377,7 @@ impl Desktop {
     }
 
     pub(super) fn widget_popup_is(&self, button: Button) -> bool {
-        self.hover_popup
-            .as_ref()
-            .is_some_and(|popup| popup.hover_hit == Some(Hit::Button(button)))
+        self.popup_button() == Some(button)
     }
 
     pub(super) fn show_widget_popup(&mut self, hwnd: HWND, button: Button) {
@@ -406,29 +411,37 @@ impl Desktop {
         }) else {
             return;
         };
-        if !buttons.on(button) {
+        // A grouped tile's card hangs over the open strip, or the Group button.
+        let anchor = self.group_anchor(hwnd, button);
+        if !buttons.on(button) && anchor.is_none() {
             return;
         }
         let hit = Hit::Button(button);
         let (left, width) = dock::span(buttons, bounds.width, dpi, hit);
+        let (dock_bounds, x) = anchor.unwrap_or((bounds, bounds.x + left + width / 2));
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
             identity: Identity::Unavailable(0),
             windows: Vec::new(),
             items,
-            dock_bounds: bounds,
+            dock_bounds,
             work,
             dpi,
             app: String::new(),
             titles,
             icons: Vec::new(),
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to: None,
         };
         if let Ok(mut popup) = dock_menu::Menu::open_hover(&self.graphics, self.palette, spec) {
-            popup.hover_hit = Some(hit);
+            popup.hover_hit = Some(if anchor.is_some() {
+                Hit::Button(Button::Group)
+            } else {
+                hit
+            });
+            popup.grouped = anchor.map(|_| button);
             self.hover_popup = Some(popup);
         }
     }

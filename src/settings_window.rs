@@ -114,6 +114,9 @@ const PSKIP: usize = 193;
 const LIMCOPY: usize = 194;
 const WIDGET_LIMIT: usize = 310;
 const WIDGET_FIRST: usize = 311;
+const DOCK_GROUP: usize = 317;
+// temporary: owner compares A and B
+const GROUP_STYLE: usize = 318;
 const MATCH_ACCENT: usize = 199;
 const DOCK_BADGES: usize = 202;
 const CLIP: usize = 203;
@@ -565,6 +568,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         RSOUNDS => &mut s.reminder_sounds,
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,
+        DOCK_GROUP => &mut s.dock_group,
         KAHF..=PTRACK | ADHKARM | ADHKARE => muslim::flag(s, id)?,
         WATER => &mut s.water,
         MATCH_ACCENT => &mut s.match_accent,
@@ -639,6 +643,7 @@ fn fill_combo(h: HWND, id: usize) {
         SUHOOR => &SUHOOR_ROWS,
         LIMGROUP => &["Gemini models", "Claude and GPT models"],
         WIDGET_LIMIT => &["1", "2", "3", "4", "5", "6"],
+        GROUP_STYLE => &["Strip", "Card"],
         NETU => &["Bytes per second", "Bits per second"],
         WEEK1 => &["Monday", "Sunday"],
         LOWAT => &["Windows decides", "10%", "20%", "30%"],
@@ -1479,6 +1484,7 @@ Other hooks stay. A copy of the file is kept.",
                         ISOUND => self.isound_row(&settings.iftar_sound),
                         LIMGROUP => usize::from(settings.limits_group),
                         WIDGET_LIMIT => settings.widget_limit - 1,
+                        GROUP_STYLE => usize::from(settings.dock_group_card),
                         NETU => usize::from(settings.widgets.net_bits),
                         WEEK1 => usize::from(settings.widgets.week_sunday),
                         LOWAT => row_of(&LOW_ROWS, &settings.widgets.low_at),
@@ -1577,6 +1583,9 @@ Other hooks stay. A copy of the file is kept.",
                             if let Some(row) = row {
                                 next.widget_limit = row + 1;
                             }
+                        }
+                        GROUP_STYLE => {
+                            next.dock_group_card = row.map_or(next.dock_group_card, |r| r == 1)
                         }
                         NETU => {
                             next.widgets.net_bits = row.map_or(next.widgets.net_bits, |r| r == 1)

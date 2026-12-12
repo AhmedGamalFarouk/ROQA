@@ -150,6 +150,11 @@ impl Desktop {
                 self.press_widget(action);
                 true
             }
+            // A row of the Group card: that widget's card replaces the list over the same button.
+            Event::Choose(Item::Tile(button)) => {
+                self.show_widget_popup(hwnd, button);
+                true
+            }
             Event::Choose(Item::Refresh(_)) => {
                 // Limits and the Weather and Prayer cards share the one Refresh kind; the popup knows which.
                 if origin == Some(Hit::Button(Button::Limits)) {
@@ -773,6 +778,7 @@ impl Desktop {
                     eprintln!("Hide dock: {error}");
                 }
             }
+            (Button::Group, _) => self.open_group(hwnd),
             (button, _) if keeps_glance(button) => {
                 // A click on the Water tile drinks a glass; its card stays open and refreshes.
                 if button == Button::Water {
@@ -1335,6 +1341,7 @@ impl Desktop {
             | Item::Meter(_)
             | Item::Level(..)
             | Item::LevelState(_)
+            | Item::Tile(_)
             | Item::Device(..) => {}
         }
     }
@@ -1372,12 +1379,18 @@ fn quote_path(path: &str) -> String {
 }
 
 /// Tiles whose popup a click keeps open when the hover glance already shows it: the six widgets, the moon, Limits,
-/// Quick, Volume and Brightness. A second click never closes them; only the pointer leaving or Esc does.
+/// Quick, Volume and Brightness. A second click never closes them; only the pointer leaving or Esc does. The Group
+/// button's press keeps its card too, and its release closes it (`open_group`).
 fn keeps_glance(button: Button) -> bool {
     button.widget().is_some()
         || matches!(
             button,
-            Button::Moon | Button::Limits | Button::Quick | Button::Volume | Button::Brightness
+            Button::Moon
+                | Button::Limits
+                | Button::Quick
+                | Button::Volume
+                | Button::Brightness
+                | Button::Group
         )
 }
 /// A hover popup is the one `hit` on `hwnd` asks for, and is not closing.
@@ -1468,6 +1481,7 @@ mod tests {
             Button::Quick,
             Button::Volume,
             Button::Brightness,
+            Button::Group,
         ]) {
             assert!(keeps_glance(button), "{button:?}");
         }

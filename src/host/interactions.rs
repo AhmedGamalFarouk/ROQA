@@ -135,10 +135,11 @@ impl Desktop {
         true
     }
     /// The same ownership snapshot governs tuck, notch dismissal and visibility.
-    pub(super) fn interaction_owners(&self) -> [Option<HWND>; 6] {
+    pub(super) fn interaction_owners(&self) -> [Option<HWND>; 7] {
         [
             self.menu.as_ref().map(|m| m.dock()),
             self.hover_popup.as_ref().map(|m| m.dock()),
+            self.group_strip.as_ref().map(|strip| strip.dock),
             self.popup.as_ref().and_then(|_| {
                 self.surfaces
                     .iter()

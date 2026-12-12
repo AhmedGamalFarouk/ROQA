@@ -58,7 +58,7 @@ fn height(item: Item) -> i32 {
         Item::Ring(..) => 112,
         Item::Sun(_) => 28,
         Item::CalendarWeek(_, _, band) if band & super::TWO_DATES != 0 => 36,
-        Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair => 32,
+        Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair | Item::Tile(_) => 32,
         Item::Month(_) => 44,
         Item::Meter(_) => 38,
         Item::Widget(_) | Item::Refresh(_) => button(item) + GAP,

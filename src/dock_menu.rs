@@ -75,6 +75,8 @@ pub enum Item {
     /// and a day field is `click CELL_SEP big CELL_SEP small` (`widgets::dual_cell`).
     CalendarWeek(Option<u8>, u8, u8),
     Widget(WidgetAction),
+    /// A row of the dock's Group card: the widget's glyph, name and reading ("name", a tab, "reading" in `Spec::titles`).
+    Tile(dock::Button),
     /// A widget card's header: its title and right-hand caption, "title\tcaption" in `Spec::titles`.
     Head,
     /// A card's line of voice (`Spec::titles`).
@@ -238,6 +240,7 @@ impl Item {
             | Item::Pair
             | Item::CalendarWeek(..)
             | Item::Widget(_)
+            | Item::Tile(_)
             | Item::Head
             | Item::Note
             | Item::Hero(_)
@@ -515,6 +518,8 @@ pub struct Menu {
     pub bounds: Bounds,
     pub hover_popup: bool,
     pub hover_hit: Option<dock::Hit>,
+    /// The widget whose card this is when the Group button (not that tile) is what keeps it open.
+    pub grouped: Option<dock::Button>,
     pub close_at: Option<Instant>,
     /// The subject is gone for good (a timer that ended): the card eases out, stays out whatever the pointer does and
     /// takes no press (`end`).
@@ -765,6 +770,7 @@ impl Menu {
             bounds,
             hover_popup: false,
             hover_hit: None,
+            grouped: None,
             close_at: None,
             ended: false,
             armed: None,

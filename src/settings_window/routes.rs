@@ -315,6 +315,8 @@ pub(super) const PAGES: &[Page] = &[
                 r(WIDGET_FIRST + 3, C, "Water", ""),
                 r(WIDGET_FIRST + 4, C, "System", ""),
                 r(WIDGET_FIRST + 5, C, "Timer", "While a countdown runs."),
+                r(DOCK_GROUP, C, "Group widgets", "One button opens them."),
+                r(GROUP_STYLE, Kind::Combo(120), "Group style", ""),
             ],
         }],
     },
@@ -999,6 +1001,7 @@ mod tests {
                     range(DBTN, 7),
                     vec![EDGE_VOLUME, EDGE_BRIGHTNESS, WIDGET_LIMIT],
                     range(WIDGET_FIRST, 6),
+                    vec![DOCK_GROUP, GROUP_STYLE],
                     vec![PIN, EARLIER, LATER, HIDDEN, SHOW],
                 ]),
             ),
@@ -1087,7 +1090,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 160);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 162);
     }
 
     #[test]

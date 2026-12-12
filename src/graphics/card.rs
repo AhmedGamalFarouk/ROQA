@@ -3,6 +3,7 @@
 //! one primary button, progress fills, today and the prayer sun.
 
 use super::*;
+use crate::dock::Button;
 use crate::dock_menu::{Item, WidgetAction};
 
 fn font(
@@ -70,7 +71,7 @@ pub(super) fn draw(
 ) -> Result<()> {
     let ink = |alpha: f32| tint(p.ink_dim(false, alpha));
     let surface = match item {
-        Item::Widget(_) | Item::Refresh(_) => {
+        Item::Widget(_) | Item::Refresh(_) | Item::Tile(_) => {
             if hover {
                 crate::theme::TextSurface::Hover
             } else {
@@ -516,6 +517,52 @@ pub(super) fn draw(
         }
         Item::CalendarWeek(today, ends, band) => {
             week(context, cell, text, (today, ends, band), 1.0, scale, p)?
+        }
+        Item::Tile(button) => {
+            faint(
+                context,
+                p,
+                cell,
+                (cell.bottom - cell.top) / 2.0,
+                if hover { HOVER } else { RAISED },
+            )?;
+            let side = 20.0 * scale;
+            let top = (cell.top + cell.bottom - side) / 2.0;
+            let glyph = match button {
+                Button::Prayer => Glyph::Prayer,
+                Button::Calendar => Glyph::Calendar,
+                Button::Water => Glyph::Glass,
+                Button::System => Glyph::Gauge,
+                _ => Glyph::Cloud,
+            };
+            glyphs::draw(
+                context,
+                pixel_square(cell.left + 12.0 * scale, top, side),
+                glyph,
+                ink(1.0),
+            )?;
+            let name = D2D_RECT_F {
+                left: cell.left + 44.0 * scale,
+                ..cell
+            };
+            draw_text(
+                context,
+                label,
+                &font(TEXT_FONT, BODY * scale, normal, leading),
+                name,
+                text_color(1.0),
+            )?;
+            let reading = D2D_RECT_F {
+                right: cell.right - 14.0 * scale,
+                ..name
+            };
+            draw_text(
+                context,
+                value,
+                &font(TEXT_FONT, BODY * scale, medium, trailing),
+                reading,
+                text_color(SECONDARY),
+            )?;
         }
         Item::Pair => {
             draw_text(

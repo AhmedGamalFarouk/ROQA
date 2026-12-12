@@ -17,6 +17,12 @@ impl SettingsWindow {
                 CLICK_THRU,
                 "Turn on Click through above.",
             ),
+            (
+                GROUP_STYLE,
+                settings.dock_group,
+                DOCK_GROUP,
+                "Turn on Group widgets.",
+            ),
             (NWAIT, !settings.open_click, NOPEN, hover),
             (NGRACE, !settings.open_click, NOPEN, hover),
             (
