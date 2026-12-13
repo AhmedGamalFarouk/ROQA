@@ -145,19 +145,26 @@ impl Preferences {
         }
     }
 }
+fn add_shelf_batch(shelf: &mut Shelf, paths: &[String], kept: &mut bool) -> usize {
+    let added = shelf.add_all(paths);
+    *kept |= added > 0;
+    added
+}
+
 impl Desktop {
     pub(super) fn add_shelf_files(&mut self, paths: &[String]) {
         self.shelf.copied = false; // dropped files show on the Files list
-        if let Some(g) = &mut self.preferences.greeting {
-            g.kept = true;
-        }
+        let mut accepted = false;
         let before = self.shelf.shelf.entries().len();
         let mut displaced = 0;
         self.change_shelf(|shelf| {
-            let added = shelf.add_all(paths);
+            let added = add_shelf_batch(shelf, paths, &mut accepted);
             displaced = before + added - shelf.entries().len();
             added > 0
         });
+        if accepted && let Some(greeting) = &mut self.preferences.greeting {
+            greeting.kept = true;
+        }
         if displaced > 0 {
             self.show_notice(
                 format!("Shelf full. Removed {displaced} older."),
@@ -663,6 +670,65 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_only_shelf_batch_does_not_complete_the_lesson() {
+        let mut shelf = Shelf::default();
+        shelf.add_all(&[r"C:\old.txt"]);
+        let mut kept = false;
+        add_shelf_batch(&mut shelf, &[r"C:\OLD.txt".into()], &mut kept);
+        assert!(!kept);
+    }
+
+    #[test]
+    fn rejected_shelf_batch_does_not_complete_the_lesson() {
+        let mut kept = false;
+        add_shelf_batch(&mut Shelf::default(), &["relative.txt".into()], &mut kept);
+        assert!(!kept);
+    }
+
+    #[test]
+    fn mixed_shelf_batch_keeps_success_after_a_later_rejection() {
+        let mut shelf = Shelf::default();
+        shelf.add_all(&[r"C:\old.txt"]);
+        let mut kept = false;
+        let paths = [
+            "relative.txt".into(),
+            r"C:\old.txt".into(),
+            r"C:\new.txt".into(),
+        ];
+        assert_eq!(add_shelf_batch(&mut shelf, &paths, &mut kept), 1);
+        assert!(kept);
+        add_shelf_batch(&mut shelf, &["".into()], &mut kept);
+        assert!(kept);
+    }
+
+    #[test]
+    fn shelf_replacement_at_capacity_completes_the_lesson() {
+        let mut shelf = Shelf::default();
+        shelf.set_cap(1);
+        shelf.add_all(&[r"C:\old.txt"]);
+        let mut kept = false;
+        add_shelf_batch(&mut shelf, &[r"C:\new.txt".into()], &mut kept);
+        assert!(kept);
+        assert_eq!(shelf.entries().len(), 1);
+    }
+
+    #[test]
+    fn picker_and_drop_share_the_same_shelf_acceptance_rule() {
+        let picked = [String::from(r"C:\one.txt")];
+        let dropped = [String::from(r"C:\one.txt"), "relative.txt".into()];
+        for paths in [picked.as_slice(), dropped.as_slice()] {
+            let mut shelf = Shelf::default();
+            let mut kept = false;
+            add_shelf_batch(&mut shelf, paths, &mut kept);
+            assert!(kept);
+            let mut replay = false;
+            add_shelf_batch(&mut shelf, paths, &mut replay);
+            assert!(!replay);
+        }
+    }
+
     #[test]
     fn the_hello_goes_in_order_and_waits_for_what_the_user_does() {
         let at = |line: u8| Greeting {
