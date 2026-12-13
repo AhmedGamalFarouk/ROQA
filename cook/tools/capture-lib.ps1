@@ -43,13 +43,16 @@ $routeCaptions = @([regex]::Matches($routesText, 'Route \{\s*name: "[^"]+",\s*ca
 if ($routeNames.Count -ne 12 -or $routeCaptions.Count -ne 12) { throw "routes.rs lists $($routeNames.Count) destinations; this tool was written for 12. Update it." }
 $captureTabs = @('media','weather','prayer','timer','shelf','widgets')
 $captureThemes = @('classic','midnight','light','ember','moss','frosted-tint','liquid-glass')
+# Every notch tab (Dhikr on) is also captured in these themes: dark, light and glass.
+$tabThemes = @('classic','light','liquid-glass')
+$hello = @('80-hello-drop-closed','81-hello-drop-open','82-hello-drag','83-hello-menu')
 # One distinctive control per Settings destination (the first control of its first page); a second, independent cue
 # next to the rail selection and the title text.
 $pageCue = @{ General='Show the dock'; Appearance='Improve text contrast'; Dock='Icons at the start'; Notch='Mascot eyes'
     Timers='Finish sound'; Water='Water reminders'; Weather='Detect location automatically'; Prayer='Prayer reminders'
     Limits='Show AI limits in the dock'; Agents='Show agent status'; Hotkeys='Open or close the notch'; About='Check for updates' }
 # Text that must be readable on a notch tab (OCR); null when the tab has none that is fixed. The rail glyph is checked too.
-$tabCue = @{ media='media|\d:\d\d'; weather='cairo'; prayer='fajr|dhuhr|asr|maghrib|isha'; timer='how long|stopwatch|focus|remind'; shelf='files'; widgets='today'; dhikr='dhikr|subhan|tap to count' }
+$tabCue = @{ media='media|\d:\d\d'; weather='cairo'; prayer='fajr|dhuhr|asr|maghrib|isha'; timer='how long|stopwatch|focus|remind|\d+ min'; shelf='files'; widgets='today'; dhikr='dhikr|subhan|tap to count' }
 # The dock context menus of the dock phase: which slot (after the folder, the fixture's own pinned apps), what its menu must
 # and must not say, and the row the pointer rests on in the hover still.
 $dockMenus = @(
@@ -69,6 +72,7 @@ function Get-Expected($which) {
             $names += '11-timer-running', '11-timer-collapsed', '12-shelf-copied', '13-rail-hover', '14-rail-reordered-dhikr', '14-rail-reordered-weather'
             $names += '20-settings-general', '21-settings-combo-open', '22-settings-scrolled', '23-settings-live-light-appearance', '24-settings-live-light-general', '25-settings-live-classic-general'
             foreach ($th in $captureThemes) { $names += "30-$th-collapsed", "31-$th-dock", "32-$th-prayer", "33-$th-settings" }
+            foreach ($th in $tabThemes) { foreach ($t in $captureTabs + 'dhikr') { $names += "34-$th-$t" } }
         }
         'dock' { foreach ($s in 'floating','attached') {
             $names += "40-$s-folder-closed", "41-$s-folder-hover", "42-$s-folder-popover", "43-$s-hover-label"
@@ -78,6 +82,7 @@ function Get-Expected($which) {
         'extra' {
             foreach ($r in $routeNames) { $names += ('70-' + (Page-File $r)); $names += ('71-' + (Page-File $r) + '-scrolled') }
             $names += '72-settings-compact-general', '72-settings-compact-prayer'
+            $names += $hello
         }
     }
     $names

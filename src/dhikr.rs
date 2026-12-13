@@ -44,10 +44,10 @@ impl Count {
     pub fn done(self) -> bool {
         self.target() > 0 && self.n >= self.target()
     }
-    /// The line under the phrase: none while a free count runs.
+    /// The line under the phrase once a count is done: the bead says "tap" by its shape before that.
     pub fn helper(self) -> &'static str {
         match (self.n, self.done()) {
-            (0, _) => "Tap to count",
+            (0, _) => "",
             (_, true) => "Done. Tap to go on.",
             _ => "",
         }
@@ -567,7 +567,7 @@ mod tests {
     #[test]
     fn the_target_text_changes_at_the_boundary() {
         let at = |phrase, n| Count { phrase, n };
-        assert_eq!(at(0, 0).helper(), "Tap to count");
+        assert_eq!(at(0, 0).helper(), "");
         assert_eq!(at(0, 32).helper(), "");
         assert!(!at(0, 32).done() && at(0, 33).done());
         assert_eq!(at(0, 33).helper(), "Done. Tap to go on.");

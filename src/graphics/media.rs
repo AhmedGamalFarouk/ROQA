@@ -4,6 +4,8 @@
 use super::*;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
+/// The middle of the plain Media page's last line: the Hijri date, and the status on its baseline.
+const LINE: f32 = 101.0;
 /// The Media page, and the pill every page starts from: the media track or the plain clock, date and status.
 pub(super) fn media_page(
     context: &ID2D1DeviceContext,
@@ -28,13 +30,14 @@ pub(super) fn media_page(
         return media_text(context, &media_plan(scene, track, body, clock), art, p);
     }
     let open = motion::smooth(scene.progress);
-    // The clock and date keep the left zone and the mascot sits in the right one with the status under it; the
-    // pill's own clock is the same text centred, so opening only slides it left (the zone's right edge moves in).
+    // The clock, date and Hijri date sit on the left margin and the mascot at the right one with the status under
+    // it (`cook/design/notch-spacing.md`); the pill's own clock is the same text centred, so opening slides it
+    // from the pill's middle to the margin.
     let zone = 130.0 * open;
     let row = |middle: f32, half: f32| D2D_RECT_F {
-        left: body.left + 12.0 * scale,
+        left: body.left + layout::PAD * scale,
         top: body.top + (middle - half) * scale,
-        right: body.right - (12.0 + zone) * scale,
+        right: body.right - (layout::PAD + zone) * scale,
         bottom: body.top + (middle + half) * scale,
     };
     // off-ladder: the pill clock grows from the title size to 32 as the panel opens.
@@ -47,11 +50,19 @@ pub(super) fn media_page(
         designator: TIME_DESIGNATOR,
         align: DWRITE_TEXT_ALIGNMENT_CENTER,
     };
+    // A box exactly the clock's width (1 DIP of slack each side), centred in the pill and on the margin open.
+    let width = text_width(scene.time, &clock)? + 2.0 * scale;
+    let centred = (body.right - body.left - width) / 2.0;
+    let left = body.left + centred + ((layout::PAD - 1.0) * scale - centred) * open;
     draw_text(
         context,
         scene.time,
         &clock,
-        row(15.0 + 36.0 * open, 24.0),
+        D2D_RECT_F {
+            left,
+            right: left + width,
+            ..row(15.0 + 38.0 * open, 24.0)
+        },
         text_ink(
             p,
             1.0,
@@ -89,13 +100,13 @@ pub(super) fn media_page(
         size: LABEL * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
-        align: DWRITE_TEXT_ALIGNMENT_CENTER,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
     draw_text(
         context,
         scene.date,
         &font,
-        row(82.0 - 6.0 * (1.0 - date), 10.0),
+        row(85.0 - 6.0 * (1.0 - date), 10.0),
         text_ink(p, SECONDARY, date, crate::theme::TextSurface::Body, false),
     )?;
     if !scene.hijri.is_empty() {
@@ -106,7 +117,7 @@ pub(super) fn media_page(
                 size: CAPTION * scale,
                 ..font
             },
-            row(100.0 - 6.0 * (1.0 - date), 9.0),
+            row(LINE - 6.0 * (1.0 - date), 9.0),
             text_ink(p, TERTIARY, date, crate::theme::TextSurface::Body, false),
         )?;
     }
@@ -129,8 +140,10 @@ pub(super) fn media_page(
         },
         text_ink(p, 1.0, date, crate::theme::TextSurface::Body, false),
     )?;
-    // The mascot rests beside the clock, even with its shows off (then a still pair), the status line under it.
-    let centre = layout::NOTCH_EXPANDED.width - 16.0 - 56.0;
+    // The mascot rests at the right margin, even with its shows off (then a still pair), the status line under it.
+    let rest = crate::eyes::eye(Mood::Idle, Pose::Rest);
+    let right = layout::NOTCH_EXPANDED.width - layout::PAD;
+    let centre = right - (crate::eyes::GAP + rest.w) / 2.0;
     let frame = scene.eyes.unwrap_or(Frame {
         mood: Mood::Idle,
         pose: Pose::Rest,
@@ -146,7 +159,6 @@ pub(super) fn media_page(
         ((centre, 56.0, 1.0), 0.0),
         p,
     )?;
-    let eyes_y = 72.0;
     let Some(line) = status else {
         return Ok(());
     };
@@ -158,10 +170,10 @@ pub(super) fn media_page(
         // A capsule 24 high around the text, 8 each side (`layout::glance_at` is the click target).
         let half = (text_width(line, &font)? / scale / 2.0 + 8.0).min(64.0);
         let wash_rect = D2D_RECT_F {
-            left: body.left + (centre - half) * scale,
-            top: body.top + (eyes_y + 10.0) * scale,
-            right: body.left + (centre + half) * scale,
-            bottom: body.top + (eyes_y + 34.0) * scale,
+            left: body.left + (right + 8.0 - 2.0 * half) * scale,
+            top: body.top + (LINE - 12.0) * scale,
+            right: body.left + (right + 8.0) * scale,
+            bottom: body.top + (LINE + 12.0) * scale,
         };
         // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
         unsafe {
@@ -173,12 +185,15 @@ pub(super) fn media_page(
     draw_text(
         context,
         line,
-        &font,
+        &Font {
+            align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+            ..font
+        },
         D2D_RECT_F {
-            left: body.left + (centre - 56.0) * scale,
-            top: body.top + (eyes_y + 14.0) * scale,
-            right: body.left + (centre + 56.0) * scale,
-            bottom: body.top + (eyes_y + 30.0) * scale,
+            left: body.left + (right - 112.0) * scale,
+            top: body.top + (LINE - 8.0) * scale,
+            right: body.left + right * scale,
+            bottom: body.top + (LINE + 8.0) * scale,
         },
         text_ink(
             p,

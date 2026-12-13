@@ -48,12 +48,13 @@ const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
 
 /// The one grid every tab page sits on, in DIPs from the body's left and top edges. Pages differ in content, never
 /// in padding: a 16 side margin, a header row (title left, one context action at the right), the
-/// content from `BODY_Y` on, an 8 gutter between elements, 24 high chips and 14 radius tiles inside the panel's 40
-/// radius. The footer line sits on the bottom row.
+/// content band from `BODY_Y` to `BODY_END` (16 above the bottom), an 8 gutter between elements, 24 high chips and
+/// 14 radius tiles inside the panel's 40 radius (`cook/design/notch-spacing.md`). The footer line ends the band.
 pub const PAD: f32 = 16.0;
 pub const HEAD_Y: f32 = 10.0;
 const HEAD_H: f32 = 18.0;
-pub const BODY_Y: f32 = 38.0;
+pub const BODY_Y: f32 = 40.0;
+pub const BODY_END: f32 = 112.0;
 const GUTTER: f32 = 8.0;
 const CHIP_H: f32 = 24.0;
 pub const TILE_RADIUS: f32 = 14.0;
@@ -466,13 +467,14 @@ pub fn volume_fraction(window_width: i32, dpi: u32, progress: f32, x: i32) -> Op
 
 /// Five chips across the content width.
 pub fn prayer_chip(index: usize, dpi: u32) -> Bounds {
-    const WIDTH: f32 = (NOTCH_EXPANDED.width - 2.0 * PAD - 4.0 * 6.0) / 5.0;
-    scaled_bounds((PAD + (WIDTH + 6.0) * index as f32, 92.0, WIDTH, 28.0), dpi)
+    const WIDTH: f32 = (NOTCH_EXPANDED.width - 2.0 * PAD - 4.0 * GUTTER) / 5.0;
+    let x = PAD + (WIDTH + GUTTER) * index as f32;
+    scaled_bounds((x, BODY_END - 28.0, WIDTH, 28.0), dpi)
 }
 
 /// The Prayer page's fasting tick chip in Ramadan mode (x, y, width, height in DIPs from the body's corner), under
 /// the strip's track.
-pub const FAST_TICK: (f32, f32, f32, f32) = (206.0, 58.0, 130.0, 22.0);
+pub const FAST_TICK: (f32, f32, f32, f32) = (206.0, 64.0, 130.0, 22.0);
 pub fn fast_tick(dpi: u32) -> Bounds {
     scaled_bounds(FAST_TICK, dpi)
 }
@@ -487,9 +489,9 @@ pub fn fast_tick_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32,
 /// border is all that stays translucent.
 pub const BACKING_INSET: f32 = 2.0;
 /// A page's footer line (Weather's attribution, Prayer's Hijri date), in DIPs from the body's left and top
-/// edges: x, y, width, height, the same on the plain and the media panel. Its bottom is 12 above the body's
-/// bottom and it ends before the right margin.
-const FOOTER: (f32, f32, f32, f32) = (PAD + TILE_RADIUS, 103.0, 286.0, 13.0);
+/// edges: x, y, width, height, the same on the plain and the media panel. It is the band's last line, on the margin,
+/// and ends before the right margin.
+const FOOTER: (f32, f32, f32, f32) = (PAD, BODY_END - 12.0, 286.0, 12.0);
 pub fn footer(_media: bool) -> (f32, f32, f32, f32) {
     FOOTER
 }
@@ -507,19 +509,15 @@ pub fn days_button_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i3
     on_slot(target, window, dpi, progress, media, at.0, at.1)
 }
 
-/// The Today page's three tiles (water, the date, the system) in DIPs from the body's corner: 104 x 76 on the page
-/// grid with the 8 gutter, and the water tile's `+1` capsule at its bottom right.
+/// The Today page's three tiles (water, the date, the system) in DIPs from the body's corner: 104 x 72 on the page
+/// grid with the 8 gutter, filling the band, and the water tile's `+1` capsule at its bottom right.
 pub const TODAY_TILES: [(f32, f32, f32, f32); 3] = [
-    (PAD, BODY_Y, 104.0, 76.0),
-    (PAD + 112.0, BODY_Y, 104.0, 76.0),
-    (PAD + 224.0, BODY_Y, 104.0, 76.0),
+    (PAD, BODY_Y, 104.0, BODY_END - BODY_Y),
+    (PAD + 112.0, BODY_Y, 104.0, BODY_END - BODY_Y),
+    (PAD + 224.0, BODY_Y, 104.0, BODY_END - BODY_Y),
 ];
-pub const TODAY_PLUS: (f32, f32, f32, f32) = (
-    PAD + 104.0 - 8.0 - 38.0,
-    BODY_Y + 76.0 - 8.0 - 22.0,
-    38.0,
-    22.0,
-);
+pub const TODAY_PLUS: (f32, f32, f32, f32) =
+    (PAD + 104.0 - 8.0 - 38.0, BODY_END - 8.0 - 22.0, 38.0, 22.0);
 /// Whether a window point is on the Today page's `+1` capsule (2 DIPs of slack); false closed.
 pub fn today_plus_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
     let (x, y, w, h) = TODAY_PLUS;
@@ -603,24 +601,24 @@ pub fn shelf_action_at(
 }
 
 /// The page buttons (the timer's presets, the empty Weather and Prayer "Set city"): 76 x 24 capsules 84
-/// apart from x 16, y 60, in DIPs from the body's left and top edges, four across the content width; the idle
-/// Timer's fifth (Focus) is a quieter 22 DIP chip on the second row (y 92), with Remind and Stopwatch.
+/// apart from x 16, y 48, in DIPs from the body's left and top edges, four across the content width; the idle
+/// Timer's fifth (Focus) starts the mode row (y 80), with Remind and Stopwatch: the two rows are centred in the band.
 /// `beside` (the row's control count, 0 for none): the Timer page's controls while a countdown shows, 56 x 24
-/// capsules 64 apart at y 40, right of the digits and right-aligned to the content edge.
+/// capsules 64 apart at y 52, right of the digits and right-aligned to the content edge.
 pub fn page_button(index: usize, beside: usize, dpi: u32) -> Bounds {
     let right = NOTCH_EXPANDED.width - PAD;
     scaled_bounds(
         if beside > 0 {
             (
                 right - 56.0 - 64.0 * (beside - 1 - index.min(beside - 1)) as f32,
-                40.0,
+                52.0,
                 56.0,
                 CHIP_H,
             )
         } else if index >= 4 {
-            (PAD, MODE_ROW, 56.0, MODE_H)
+            (PAD, MODE_ROW, 56.0, CHIP_H)
         } else {
-            (PAD + 84.0 * index as f32, 60.0, 76.0, CHIP_H)
+            (PAD + 84.0 * index as f32, 48.0, 76.0, CHIP_H)
         },
         dpi,
     )
@@ -642,18 +640,13 @@ pub fn page_button_at(
         on_slot(target, window_width, dpi, progress, media, x, y)
     })
 }
-/// The idle Timer page's mode row (Focus, Remind, Stopwatch): 22 high chips 6 apart at y 92.
-const MODE_ROW: f32 = 92.0;
-const MODE_H: f32 = 22.0;
-/// The idle Timer page's "Stopwatch" chip: 84 x 22, after Remind on the mode row.
+/// The idle Timer page's mode row (Focus, Remind, Stopwatch): chips 8 apart at y 80.
+pub const MODE_ROW: f32 = 80.0;
+/// The idle Timer page's "Stopwatch" chip: 84 x 24, after Remind on the mode row.
 pub fn watch_button(dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 62.0 + 70.0, MODE_ROW, 84.0, MODE_H), dpi)
+    scaled_bounds((PAD + 64.0 + 72.0, MODE_ROW, 84.0, CHIP_H), dpi)
 }
-/// The Focus hint, right of the mode chips.
-pub fn focus_hint(dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 62.0 + 70.0 + 90.0, MODE_ROW - 2.0, 106.0, 26.0), dpi)
-}
-/// The header's right text (Focus round cue, Prayer's Hijri date), right-aligned at the margin.
+/// The header's right text (Focus round cue and hint, Prayer's Hijri date), right-aligned at the margin.
 pub fn header_cue(dpi: u32) -> Bounds {
     scaled_bounds(
         (196.0, HEAD_Y, NOTCH_EXPANDED.width - PAD - 196.0, HEAD_H),
@@ -717,7 +710,7 @@ const TIMER_PILL: (f32, f32, f32, f32) = (108.0, 8.0, 30.0, 14.0);
 /// Timer page's big value under it, and a small clock at the top right (right-aligned, 16 from the edge).
 /// The title ends before the mascot's eyes (centred, 171 to 189) and the action slot starts after them.
 const PAGE_TITLE: (f32, f32, f32, f32) = (PAD, HEAD_Y, 150.0, HEAD_H);
-const PAGE_VALUE: (f32, f32, f32, f32) = (PAD, 34.0, 132.0, 36.0);
+const PAGE_VALUE: (f32, f32, f32, f32) = (PAD, 46.0, 132.0, 36.0);
 // The header's right slot, centred on the header line (the clock lives on the Media page only).
 const PAGE_TUNE: (f32, f32, f32, f32) = (0.0, HEAD_Y - 3.0, 24.0, 24.0);
 /// The mascot's resting eyes in the header, centred on the panel: their box in DIPs from the body's left edge.
@@ -735,7 +728,8 @@ fn panel_width() -> f32 {
 }
 /// The empty shelf's dashed drop zone, the whole content width; it is the add slot's hit box too.
 pub fn shelf_zone(dpi: u32) -> Bounds {
-    scaled_bounds((PAD, BODY_Y, NOTCH_EXPANDED.width - 2.0 * PAD, 56.0), dpi)
+    let width = NOTCH_EXPANDED.width - 2.0 * PAD;
+    scaled_bounds((PAD, BODY_Y, width, BODY_END - BODY_Y), dpi)
 }
 /// The header's right slot, right-aligned 16 from the page's right edge.
 #[cfg(test)]
@@ -893,13 +887,13 @@ pub fn notice_row_at(
 /// The plain Media page's status line under the eyes (`graphics::media_page`), 24 high so the 11 DIP line is
 /// easy to click: it opens the tab its glance came from.
 pub fn glance_at(window_width: i32, dpi: u32, progress: f32, (x, y): (i32, i32)) -> bool {
-    let line = scaled_bounds((NOTCH_EXPANDED.width - 128.0, 82.0, 112.0, 24.0), dpi);
+    let line = scaled_bounds((NOTCH_EXPANDED.width - 128.0, 89.0, 112.0, 24.0), dpi);
     on_slot(line, window_width, dpi, progress, false, x, y)
 }
 
-/// The idle Timer page's "Remind" chip: 64 x 22 after Focus on the mode row.
+/// The idle Timer page's "Remind" chip: 64 x 24 after Focus on the mode row.
 pub fn remind_button(dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 62.0, MODE_ROW, 64.0, MODE_H), dpi)
+    scaled_bounds((PAD + 64.0, MODE_ROW, 64.0, CHIP_H), dpi)
 }
 pub fn remind_button_at(
     window_width: i32,
@@ -972,7 +966,7 @@ const SHELF_CELL_W: f32 = 160.0;
 const SHELF_CELL_H: f32 = 32.0;
 /// The origin of grid cell `index`.
 fn shelf_cell(index: usize) -> (f32, f32) {
-    (PAD + (SHELF_CELL_W + GUTTER) * (index % 2) as f32, 44.0)
+    (PAD + (SHELF_CELL_W + GUTTER) * (index % 2) as f32, BODY_Y)
 }
 
 /// A shelf slot in pixels from the body's left and top edges.
@@ -1733,7 +1727,9 @@ mod tests {
             } else {
                 NOTCH_EXPANDED
             };
+            // The line's glyphs, 2 inside its box: the box's own corner on the band's last line is 4 deep.
             let (x, y, w, h) = footer(media);
+            let (x, y, w, h) = (x + 2.0, y + 2.0, w - 4.0, h - 4.0);
             for corner in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
                 assert!(
                     backing_depth(shape, corner.0, corner.1) >= 6.0,
@@ -2329,13 +2325,7 @@ mod tests {
                 remind_button(dpi),
                 watch_button(dpi),
             ];
-            let hint = focus_hint(dpi);
-            let all: Vec<Bounds> = presets
-                .iter()
-                .chain(&modes)
-                .copied()
-                .chain([hint])
-                .collect();
+            let all: Vec<Bounds> = presets.iter().chain(&modes).copied().collect();
             for (a, first) in all.iter().enumerate() {
                 for second in &all[a + 1..] {
                     assert!(!hit(*first, *second), "{dpi}: {first:?} {second:?}");
@@ -2343,9 +2333,8 @@ mod tests {
             }
             let bottom = modes.iter().map(|m| m.y + m.height).max().unwrap();
             assert!(presets.iter().all(|p| p.y + p.height < modes[0].y), "{dpi}");
-            assert!(bottom <= scaled(NOTCH_EXPANDED.height, dpi), "{dpi}");
-            assert!(modes.iter().all(|m| m.height == scaled(22.0, dpi)));
-            assert!(hint.x + hint.width <= scaled(NOTCH_EXPANDED.width - PAD, dpi));
+            assert!(bottom <= scaled(BODY_END, dpi), "{dpi}");
+            assert!(modes.iter().all(|m| m.height == scaled(CHIP_H, dpi)));
         }
     }
 

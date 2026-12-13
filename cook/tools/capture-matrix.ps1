@@ -27,7 +27,7 @@ if (-not $OnlyThemes) {
             Open-Notch
             Notch-Shot "10-$tab-rest" $tab
             if ($tab -eq 'timer') {
-                [Mouse07]::Click(825, 80); Wait-Ms 900
+                [Mouse07]::Click(825, 60); Wait-Ms 900
                 Shot '11-timer-running' -Settle -NoRecord; Text-Cue '11-timer-running' 'timer' 'running' '\d:\d\d'
                 Park; Wait-Ms 1300
                 Shot '11-timer-collapsed' 800 0 320 75 -Settle
@@ -94,6 +94,17 @@ if (-not $SkipThemes) {
             Notch-Shot "32-$theme-prayer" 'prayer'
             Control 'show-settings'; Wait-Ms 1000
             Page-Shot "33-$theme-settings" 'General'
+        } finally {
+            Stop-Roqa $process
+        }
+    }
+}
+if (-not $SkipThemes) {
+    foreach ($theme in $tabThemes) {
+        $process = Start-Roqa 'media' @("theme=$theme", 'tabdhikr=1') "tabs-$theme"
+        try {
+            Open-Notch
+            foreach ($tab in $captureTabs + 'dhikr') { Notch-Shot "34-$theme-$tab" $tab }
         } finally {
             Stop-Roqa $process
         }

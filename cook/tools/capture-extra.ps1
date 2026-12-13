@@ -64,6 +64,53 @@ function Invoke-SelfCheck {
     $script:log | ForEach-Object { Write-Host $_ }
 }
 
+# The first-run hello replayed from About (cook/design/first-use.md): line 2 closed and open, line 3 once a file
+# lands on the Shelf through its + picker, and line 4 on the closed notch.
+function Hello-Shot($name, $state, $regex, [switch]$Open) {
+    $text = ''
+    for ($try = 0; $try -lt 3; $try++) {
+        if ($Open) { Open-Notch } else { Park; Wait-Ms 1500 }
+        Shot $name -Settle -NoRecord
+        $text = Read-Ocr "$out\$name.png" 220 0 360 200
+        if ($text -match $regex) { Add-Record $name 'hello' $state 'notch' "text /$regex/"; return }
+    }
+    Remove-Item -LiteralPath "$out\$name.png" -ErrorAction SilentlyContinue
+    throw "Still '$name' does not show /$regex/ (read '$text')"
+}
+function Capture-Hello {
+    $process = Start-Roqa 'shelf' @() 'hello'
+    try {
+        Control 'show-settings'; Wait-Ms 1500
+        Open-Page 'About'
+        $h = Settings-RectHandle
+        $replay = Get-Kids $h | Where-Object { $_.Class -eq 'Button' -and $_.Text -eq 'Replay the hello' } | Select-Object -First 1
+        if (-not $replay) { throw "About has no 'Replay the hello' button." }
+        [void][NativeProbe]::SendMessage($replay.H, 0xF5, [UIntPtr]::Zero, [IntPtr]::Zero); Wait-Ms 500
+        [void][NativeProbe]::PostMessage($h, 0x10, [UIntPtr]::Zero, [IntPtr]::Zero); Wait-Ms 1500
+        # Open-Page raised the backdrop over every topmost window; put it back under the notch.
+        [void][NativeProbe]::SetWindowPos([Mouse07]::Backdrop(), [IntPtr](-2), 0, 0, 0, 0, 83)
+        Park; Wait-Ms 1500
+        # Line 1 on the closed notch: a click on its row, left of Skip, finishes it.
+        [Mouse07]::Click(860, 48); Park; Wait-Ms 1500
+        Hello-Shot '80-hello-drop-closed' 'line 2 closed' 'on the notch'
+        # The store opens on Shelf; no rail click, which would land on the footer row.
+        Hello-Shot '81-hello-drop-open' 'line 2 open' 'on the notch' -Open
+        # The Shelf's + opens the file picker; a new accepted file moves the hello to line 3.
+        $file = "$out\private\hello-sample.txt"
+        Set-Content -LiteralPath $file -Value 'hello' -Encoding ASCII
+        [Mouse07]::Click(1112, 19)
+        $dialog = [IntPtr]::Zero
+        for ($i = 0; $i -lt 25 -and $dialog -eq [IntPtr]::Zero; $i++) { Wait-Ms 200; $dialog = [NativeProbe]::FindWindow('#32770', 'Open') }
+        if ($dialog -eq [IntPtr]::Zero) { throw "The Shelf's + did not open the file picker." }
+        [void][NativeProbe]::SetForegroundWindow($dialog); Wait-Ms 400
+        [Windows.Forms.SendKeys]::SendWait($file + '{ENTER}'); Wait-Ms 1500
+        Hello-Shot '82-hello-drag' 'line 3 open' 'drag it' -Open
+        Hello-Shot '83-hello-menu' 'line 4 closed' 'right-click'
+    } finally {
+        Stop-Roqa $process
+    }
+}
+
 if ($SelfCheck) { Invoke-SelfCheck; return }
 
 $process = Start-Roqa 'media' @() 'settings-pages'
@@ -86,7 +133,8 @@ try {
         $rec = $script:Records | Where-Object { $_.name -eq ('72-settings-compact-' + $name.ToLowerInvariant()) }
         if ($rec.layout -ne 'compact') { throw "72-settings-compact-$($name.ToLowerInvariant()) is the $($rec.layout) layout" }
     }
-    Complete-Phase 'extra'
 } finally {
     Stop-Roqa $process
 }
+Capture-Hello
+Complete-Phase 'extra'

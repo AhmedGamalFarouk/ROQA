@@ -32,3 +32,38 @@ fn the_days_disc_takes_the_header_corner_and_its_target_clears_the_header() {
         assert!(!at(days.x + 4, 0.5), "closed");
     }
 }
+
+#[test]
+fn every_page_control_sits_inside_the_band_and_the_margins() {
+    // `cook/design/notch-spacing.md`: content from `BODY_Y` to `BODY_END`, 16 in from each side.
+    for dpi in [96, 144, 192] {
+        let dips = |(x, y, w, h): (f32, f32, f32, f32)| scaled_bounds((x, y, w, h), dpi);
+        let mut all: Vec<Bounds> = (0..5).map(|i| prayer_chip(i, dpi)).collect();
+        all.extend((0..4).map(|i| dips(dhikr::chip(i))));
+        all.push(dips(dhikr::BEAD));
+        all.extend((0..5).map(|i| page_button(i, 0, dpi)));
+        all.extend((0..2).map(|i| page_button(i, 2, dpi)));
+        all.extend([remind_button(dpi), watch_button(dpi), shelf_zone(dpi)]);
+        all.extend((0..crate::shelf::VISIBLE).map(|i| shelf_slot(false, i, dpi)));
+        all.extend(TODAY_TILES.into_iter().chain([TODAY_PLUS]).map(dips));
+        all.push(dips(footer(false)));
+        for b in all {
+            assert!(
+                b.y >= scaled(BODY_Y, dpi),
+                "{dpi}: {b:?} starts in the band"
+            );
+            assert!(
+                b.y + b.height <= scaled(BODY_END, dpi),
+                "{dpi}: {b:?} ends by BODY_END"
+            );
+            assert!(
+                b.x >= scaled(PAD, dpi),
+                "{dpi}: {b:?} inside the left margin"
+            );
+            assert!(
+                b.x + b.width <= scaled(NOTCH_EXPANDED.width - PAD, dpi) + 1,
+                "{dpi}: {b:?} inside the right margin"
+            );
+        }
+    }
+}

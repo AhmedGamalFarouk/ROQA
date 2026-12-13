@@ -508,7 +508,14 @@ pub(super) fn page(
     if tab == Tab::Weather && scene.weather.is_some_and(|view| view.message.is_none()) {
         days_disc(&g, scene)?;
     }
-    if let Some(cue) = &cue {
+    // The idle Timer's header names what Focus does (or that the last one finished): the chips ask "How long?".
+    let idle = match scene.timer {
+        _ if tab != Tab::Timer => None,
+        Some(view) if view.done => Some("Done. Rest a little."),
+        Some(_) => None,
+        None => Some("25 min work, 5 min rest."),
+    };
+    if let Some(cue) = cue.as_deref().or(idle) {
         g.text(
             cue,
             &g.font(
@@ -555,7 +562,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.at(wx + 12.0, wy + 22.0, 52.0, 28.0),
         g.text_ink(1.0, crate::theme::TextSurface::Raised),
     )?;
-    let bar = g.at(wx + 12.0, wy + 58.0, 40.0, 5.0);
+    let bar = g.at(wx + 12.0, wy + 56.0, 40.0, 5.0);
     g.fill(bar, None, g.ink(SELECTED))?;
     let share = (f32::from(today.drank) / f32::from(today.goal.max(1))).min(1.0);
     if share > 0.0 {
@@ -582,13 +589,13 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     g.text(
         &format!("{}, {}", today.weekday, today.month),
         &g.font(CAPTION, NORMAL, LEAD),
-        g.at(cx + 12.0, cy + 42.0, cw - 20.0, 14.0),
+        g.at(cx + 12.0, cy + 40.0, cw - 20.0, 14.0),
         g.text_ink(STRONG, crate::theme::TextSurface::Raised),
     )?;
     g.text(
         &today.hijri,
         &g.font(CAPTION, NORMAL, LEAD),
-        g.at(cx + 12.0, cy + 57.0, cw - 20.0, 12.0),
+        g.at(cx + 12.0, cy + 55.0, cw - 20.0, 12.0),
         g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
     )?;
     for (row, (label, meter)) in ["CPU", "Memory", "Disk"]
@@ -626,42 +633,13 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
 /// break) and the countdown's full length under it. Idle or just finished: one line and the presets as capsules.
 fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.timer.filter(|view| !view.done) else {
-        // Idle, or the last one just finished: the preset buttons start the next.
-        let line = if scene.timer.is_some() {
-            "Done. Rest a little."
-        } else {
-            "How long?"
-        };
-        g.text(
-            line,
-            &g.display(TITLE, SEMI, LEAD),
-            g.at(layout::PAD, layout::BODY_Y, 228.0, 22.0),
-            g.text_ink(1.0, crate::theme::TextSurface::Body),
-        )?;
+        // Idle, or the last one just finished: the preset buttons start the next (the header says which).
         for (index, control) in crate::timer::controls(scene.timer).iter().enumerate() {
             let slot = layout::page_button(index, 0, scene.dpi);
             g.chip(g.slot(slot), &control.label())?;
         }
         g.chip(g.slot(layout::remind_button(scene.dpi)), "Remind")?;
         g.chip(g.slot(layout::watch_button(scene.dpi)), "Stopwatch")?;
-        // Two short lines: the text does not wrap on its own.
-        for (line, text) in ["Focus runs 25 min", "work, 5 min rest."]
-            .into_iter()
-            .enumerate()
-        {
-            let hint = g.slot(layout::focus_hint(scene.dpi));
-            let step = 12.0 * g.scale * line as f32;
-            g.text(
-                text,
-                &g.font(CAPTION, NORMAL, LEAD),
-                D2D_RECT_F {
-                    top: hint.top + step,
-                    bottom: hint.top + step + 13.0 * g.scale,
-                    ..hint
-                },
-                g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-            )?;
-        }
         return reminder_rows(g, scene);
     };
     g.text(
@@ -682,7 +660,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return g.text(
             &view.laps,
             &g.font(CAPTION, NORMAL, LEAD),
-            g.at(layout::PAD, 92.0, 328.0, 14.0),
+            g.at(layout::PAD, layout::MODE_ROW, 328.0, 14.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
         );
     }
@@ -694,7 +672,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             if view.paused { "Paused" } else { "left" },
             &g.font(CAPTION, NORMAL, LEAD),
-            g.at(word_left, 54.0, 44.0, 14.0),
+            g.at(word_left, 66.0, 44.0, 14.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
         )?;
     }
@@ -703,7 +681,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             &format!("Paused at {}", view.panel),
             &g.font(CAPTION, NORMAL, LEAD),
-            g.at(layout::PAD, 92.0, 200.0, 14.0),
+            g.at(layout::PAD, layout::MODE_ROW, 200.0, 14.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
         )?;
     }
@@ -759,7 +737,7 @@ fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
 /// short break 2, the closing long break 3) where finished ones are full, the current one fills with the time
 /// gone and the rest wait. Paused dims the fill.
 fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
-    let (y, height, gap) = (80.0, 6.0, 4.0);
+    let (y, height, gap) = (96.0, 6.0, 4.0);
     let width = layout::NOTCH_EXPANDED.width - 2.0 * layout::PAD;
     let elapsed = view.elapsed();
     let (current, count) = view
@@ -811,20 +789,20 @@ fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
         drop_zone(g.context, zone, g.scale, g.ink(SELECTED))?;
         glyphs::draw(
             g.context,
-            g.at(layout::PAD + 20.0, 56.0, 20.0, 20.0),
+            g.at(layout::PAD + 20.0, 66.0, 20.0, 20.0),
             Glyph::Shelf,
             g.icon(SECONDARY),
         )?;
         g.text(
             "Drop a file here.",
             &g.font(LABEL, SEMI, LEAD),
-            g.at(layout::PAD + 56.0, 48.0, 250.0, 20.0),
+            g.at(layout::PAD + 56.0, 58.0, 250.0, 20.0),
             g.text_ink(STRONG, crate::theme::TextSurface::Raised),
         )?;
         g.text(
             "It will wait.",
             &g.font(CAPTION, NORMAL, LEAD),
-            g.at(layout::PAD + 56.0, 70.0, 250.0, 16.0),
+            g.at(layout::PAD + 56.0, 80.0, 250.0, 16.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
         )?;
     }
@@ -1012,19 +990,29 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     g.text(
         view.cond,
         &g.font(BODY, NORMAL, LEAD),
-        g.at(layout::PAD, 80.0, 96.0, 16.0),
+        g.at(layout::PAD, 84.0, 96.0, 16.0),
         g.text_ink(STRONG, crate::theme::TextSurface::Body),
     )?;
-    g.text(
-        &view.range,
-        &g.font(CAPTION, NORMAL, LEAD),
-        g.at(110.0, 80.0, 60.0, 16.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-    )?;
-    // The hours (or the days) sit together on one soft tile, so the strip reads as a unit.
+    // The hours (or the days) sit together on one soft tile filling the band, so the strip reads as a unit.
     const TILE_W: f32 = 168.0;
     let tile_x = layout::PAD + 328.0 - TILE_W;
-    g.tile(g.at(tile_x, 36.0, TILE_W, 60.0))?;
+    // The range shares the condition's line, ending 12 before the tile.
+    g.text(
+        &view.range,
+        &g.font(
+            CAPTION,
+            NORMAL,
+            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+        ),
+        g.at(tile_x - 12.0 - 60.0, 84.0, 60.0, 16.0),
+        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+    )?;
+    g.tile(g.at(
+        tile_x,
+        layout::BODY_Y,
+        TILE_W,
+        layout::BODY_END - layout::BODY_Y,
+    ))?;
     // The switch goes out then in: the hours fade and slide 8 left over its first half, the days fade in from
     // 8 right over the second (and back the other way). The tile stays.
     let t = scene.fx.days.clamp(0.0, 1.0);
@@ -1044,7 +1032,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             &cell.label,
             &g.font(CAPTION, NORMAL, MIDDLE),
-            g.at(x, 42.0, hour_pitch, 12.0),
+            g.at(x, 52.0, hour_pitch, 12.0),
             text_ink(
                 g.p,
                 SECONDARY,
@@ -1055,14 +1043,14 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         glyphs::draw(
             g.context,
-            g.at(x + (hour_pitch - 14.0) / 2.0, 56.0, 14.0, 14.0),
+            g.at(x + (hour_pitch - 14.0) / 2.0, 66.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
             g.icon(STRONG * hours),
         )?;
         g.text(
             &cell.temp,
             &g.font(BODY, SEMI, MIDDLE),
-            g.at(x, 73.0, hour_pitch, 14.0),
+            g.at(x, 83.0, hour_pitch, 14.0),
             text_ink(
                 g.p,
                 1.0,
@@ -1077,7 +1065,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             "Days arrive on next update",
             &g.font(CAPTION, NORMAL, MIDDLE),
-            g.at(tile_x + shift, 58.0, TILE_W, 16.0),
+            g.at(tile_x + shift, 68.0, TILE_W, 16.0),
             text_ink(
                 g.p,
                 SECONDARY,
@@ -1093,7 +1081,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             cell.label,
             &g.font(CAPTION, NORMAL, MIDDLE),
-            row(41.0, 11.0),
+            row(51.0, 11.0),
             text_ink(
                 g.p,
                 SECONDARY,
@@ -1104,14 +1092,14 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         glyphs::draw(
             g.context,
-            g.at(x + (pitch(view.days.len()) - 14.0) / 2.0, 53.0, 14.0, 14.0),
+            g.at(x + (pitch(view.days.len()) - 14.0) / 2.0, 63.0, 14.0, 14.0),
             Glyph::weather(cell.icon),
             g.icon(STRONG * days),
         )?;
         g.text(
             &cell.hi,
             &g.font(BODY, SEMI, MIDDLE),
-            row(68.0, 12.0),
+            row(78.0, 12.0),
             text_ink(
                 g.p,
                 1.0,
@@ -1123,7 +1111,7 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             &cell.lo,
             &g.font(CAPTION, NORMAL, MIDDLE),
-            row(81.0, 11.0),
+            row(91.0, 11.0),
             text_ink(
                 g.p,
                 SECONDARY,
@@ -1152,13 +1140,13 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     g.text(
         &view.next,
         &g.display(HERO_M, BOLD, LEAD),
-        g.at(layout::PAD, 28.0, 176.0, 26.0),
+        g.at(layout::PAD, 35.0, 176.0, 26.0),
         g.text_ink(1.0, crate::theme::TextSurface::Body),
     )?;
     g.text(
         &view.left,
         &g.display(LABEL, SEMI, LEAD),
-        g.at(layout::PAD, 54.0, 176.0, 18.0),
+        g.at(layout::PAD, 61.0, 176.0, 18.0),
         g.text_ink(STRONG, crate::theme::TextSurface::Body),
     )?;
     g.text(
@@ -1527,18 +1515,21 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             vec![(old.to_owned(), 1.0 - swap), (new.to_owned(), swap)]
         }
     };
+    let big = g.display(34.0, SEMI, LEAD);
     for (text, alpha) in fade(&view.old_count, &view.count) {
         g.text(
             &text,
-            &g.display(34.0, SEMI, LEAD),
-            g.at(layout::PAD, 30.0, 112.0, 42.0),
+            &big,
+            g.at(layout::PAD, 33.0, 112.0, 42.0),
             g.text_ink(alpha, on),
         )?;
     }
+    // The unit beside the value, 8 after it, on its baseline (the 42 box puts the big baseline near 69).
+    let after = super::text_width(&view.count, &big)? / g.scale + 8.0;
     g.text(
         &view.caption,
         &g.font(CAPTION, NORMAL, LEAD),
-        g.at(layout::PAD, 72.0, 112.0, 14.0),
+        g.at(layout::PAD + after, 58.0, 112.0 - after, 14.0),
         g.text_ink(SECONDARY, on),
     )?;
     let bead = g.at(BEAD.0, BEAD.1, BEAD.2, BEAD.3);
@@ -1551,19 +1542,20 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     g.text(
         view.name,
         &g.font(LABEL, SEMI, MIDDLE),
-        g.at(BEAD.0, BEAD.1 + 8.0, BEAD.2, 18.0),
+        g.at(BEAD.0, BEAD.1 + 4.0, BEAD.2, 18.0),
         g.text_ink(1.0, raised),
     )?;
+    // The helper ("Done. Tap to go on.") takes the track's line while it shows.
     for (text, alpha) in fade(view.old_helper, view.helper) {
         g.text(
             &text,
             &g.font(CAPTION, NORMAL, MIDDLE),
-            g.at(BEAD.0, BEAD.1 + 26.0, BEAD.2, 14.0),
+            g.at(BEAD.0, BEAD.1 + BEAD.3 - 15.0, BEAD.2, 13.0),
             g.text_ink(SECONDARY * alpha, raised),
         )?;
     }
-    if view.track {
-        let track = g.at(BEAD.0 + 36.0, BEAD.1 + BEAD.3 - 14.0, BEAD.2 - 72.0, 3.0);
+    if view.track && view.helper.is_empty() {
+        let track = g.at(BEAD.0 + 36.0, BEAD.1 + BEAD.3 - 10.0, BEAD.2 - 72.0, 3.0);
         g.fill(track, None, g.ink(SELECTED))?;
         let width = (track.right - track.left) * view.fill.clamp(0.0, 1.0);
         if width > 0.0 {
@@ -1699,7 +1691,7 @@ fn fast_strip(
         g.text(
             text,
             &g.font(10.5, NORMAL, align),
-            g.at(206.0, 33.0, 130.0, 12.0),
+            g.at(206.0, 39.0, 130.0, 12.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
         )
     };
@@ -1712,10 +1704,10 @@ fn fast_strip(
     } else {
         caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
     }
-    g.fill(g.at(206.0, 44.0, 130.0, 6.0), None, g.ink(SELECTED))?;
+    g.fill(g.at(206.0, 50.0, 130.0, 6.0), None, g.ink(SELECTED))?;
     if share > 0.0 {
         let width = (130.0 * share).max(6.0);
-        g.fill(g.at(206.0, 44.0, width, 6.0), None, g.accent(1.0))?;
+        g.fill(g.at(206.0, 50.0, width, 6.0), None, g.accent(1.0))?;
     }
     if fast.sunset {
         // The one moment of the sun: it sets on the track's end at Iftar.
@@ -1726,7 +1718,7 @@ fn fast_strip(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
                         X: g.body.left + 333.0 * g.scale,
-                        Y: g.body.top + 47.0 * g.scale,
+                        Y: g.body.top + 53.0 * g.scale,
                     },
                     radiusX: 5.0 * g.scale,
                     radiusY: 5.0 * g.scale,
@@ -1810,10 +1802,10 @@ fn fast_strip(
 /// The five prayer stops on a shallow arc beside the hero, with the sun on it: the part it has passed in the
 /// accent, the rest faint. The sun is the one glow in the system (a halo under the disc).
 fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
-    // Stop `u` (0 to 1) along the arc: x from 206 to 336, y a parabola 22 DIP high over a base at 66.
+    // Stop `u` (0 to 1) along the arc: x from 206 to 336, y a parabola 22 DIP high over a base at 72.
     let point = |u: f32| Vector2 {
         X: g.body.left + (206.0 + u * 130.0) * g.scale,
-        Y: g.body.top + (66.0 - 22.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
+        Y: g.body.top + (72.0 - 22.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
     };
     let sun = view.sun.clamp(0.0, 1.0);
     // SAFETY: brushes and shapes live for this draw on the frame's own device context.

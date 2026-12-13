@@ -3,7 +3,7 @@ use crate::power::WIDE_NOTICE_BUTTON;
 use crate::tabs::Tab;
 
 const PLATE_HEIGHT: f32 = 44.0;
-const INSET: f32 = 24.0;
+const INSET: f32 = super::PAD;
 const PRIMARY_WIDTH: f32 = 64.0;
 const QUIET_WIDTH: f32 = 72.0;
 const BUTTON_HEIGHT: f32 = 28.0;
