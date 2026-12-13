@@ -371,10 +371,15 @@ impl Settings {
         self
     }
 
-    /// Switching every connected monitor off would leave ROQA invisible, so the first stays on.
-    pub fn keep_one_monitor(mut self, devices: &[String]) -> Self {
-        if !devices.is_empty() && devices.iter().all(|d| self.off_monitors.contains(d)) {
-            self.off_monitors.retain(|d| d != &devices[0]);
+    pub fn keep_active_monitor(mut self, devices: &[String], previous: &Self) -> Self {
+        if devices
+            .iter()
+            .all(|device| self.off_monitors.contains(device))
+            && let Some(active) = devices
+                .iter()
+                .find(|device| !previous.off_monitors.contains(device))
+        {
+            self.off_monitors.retain(|device| device != active);
         }
         self
     }
@@ -1390,19 +1395,35 @@ mod tests {
     }
 
     #[test]
+    fn taskbar_pause_survives_an_unrelated_settings_save() {
+        let devices = names(&["projector"]);
+        let previous = Settings {
+            off_monitors: devices.clone(),
+            ..Settings::default()
+        };
+        let mut next = previous.clone();
+        next.dock_badges = !previous.dock_badges;
+        let saved = next.clamped().keep_active_monitor(&devices, &previous);
+        let mut lines = String::new();
+        saved.write_lines(&mut lines);
+        assert!(lines.lines().any(|line| line == "off=projector"));
+        assert!(lines.lines().any(|line| line == "hidetaskbar=1"));
+    }
+
+    #[test]
     fn the_last_monitor_cannot_be_switched_off() {
         let devices = names(&["\\\\.\\DISPLAY1", "\\\\.\\DISPLAY2"]);
         let one = Settings {
             off_monitors: names(&["\\\\.\\DISPLAY2"]),
             ..Settings::default()
         };
-        assert_eq!(one.clone().keep_one_monitor(&devices), one);
+        assert_eq!(one.clone().keep_active_monitor(&devices, &one), one);
         let all = Settings {
             off_monitors: devices.clone(),
             ..Settings::default()
         };
         assert_eq!(
-            all.keep_one_monitor(&devices).off_monitors,
+            all.keep_active_monitor(&devices, &one).off_monitors,
             [devices[1].clone()]
         );
         // A name that is not connected does not count, and no monitors means nothing to keep.
@@ -1410,8 +1431,8 @@ mod tests {
             off_monitors: names(&["\\\\.\\DISPLAY9"]),
             ..Settings::default()
         };
-        assert_eq!(gone.clone().keep_one_monitor(&devices), gone);
-        assert_eq!(gone.clone().keep_one_monitor(&[]), gone);
+        assert_eq!(gone.clone().keep_active_monitor(&devices, &one), gone);
+        assert_eq!(gone.clone().keep_active_monitor(&[], &one), gone);
     }
 
     #[test]

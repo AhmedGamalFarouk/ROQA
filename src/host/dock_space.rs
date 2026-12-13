@@ -118,8 +118,32 @@ fn appbar(message: u32, data: &mut APPBARDATA) -> usize {
     unsafe { SHAppBarMessage(message, data) }
 }
 
+fn sync_guard<Guard>(guard: &mut Option<Guard>, hide: bool, acquire: impl FnOnce() -> Guard) {
+    if hide {
+        guard.get_or_insert_with(acquire);
+    } else {
+        *guard = None;
+    }
+}
+
 impl Desktop {
+    pub(super) fn sync_taskbar(&mut self) {
+        let hide = topology::hide_taskbar(
+            &self.settings,
+            &self.monitors,
+            &self.shown,
+            self.hidden,
+            self.dock_away,
+            self.notch_away.is_some(),
+        );
+        sync_guard(&mut self.taskbar, hide, crate::taskbar::Taskbar::hide);
+    }
+
     pub(super) fn dock_space_visibility_changed(&mut self) {
+        if self.hidden || self.dock_away || !self.shown.contains(&SurfaceKind::Dock) {
+            self.dock_reservations.clear();
+        }
+        self.sync_taskbar();
         if self.settings.dock_reserve {
             self.request_topology();
         }
@@ -220,6 +244,7 @@ impl Desktop {
                 }
             }
         }
+        self.sync_taskbar();
         self.refresh_dock_reservations();
         // After placement, and contained: a settings failure closes that window and never ends the host.
         let broken = self.settings_window.as_mut().is_some_and(|window| {
@@ -233,18 +258,43 @@ impl Desktop {
         }
         failure.map_or(Ok(()), |error| self.retry_topology(error))
     }
-    /// Schedules a bounded re-read. Once retries run out with no surface left, `error` ends the host
-    /// through the normal failure path instead of leaving it running invisibly.
     fn retry_topology(&mut self, error: Error) -> Result<()> {
         if self.topology_retries < TOPOLOGY_RETRIES {
             self.topology_retries += 1;
             self.topology_due = Some(Instant::now() + TOPOLOGY_RETRY);
-        } else if self.surfaces.is_empty() {
+        } else if self.surfaces.is_empty() && self.monitors.is_empty() {
             return Err(error);
         } else {
-            // Remaining surfaces still forward the next display change, and Show commands re-read.
             eprintln!("Display topology: {error}");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sync_guard;
+    use std::cell::Cell;
+
+    #[test]
+    fn taskbar_pause_restores_once_and_reacquires_once_on_return() {
+        struct Guard<'count>(&'count Cell<usize>);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let restores = Cell::new(0);
+        let mut guard = None;
+        let mut acquired = 0;
+        for hide in [true, true, false, false, true, true] {
+            sync_guard(&mut guard, hide, || {
+                acquired += 1;
+                Guard(&restores)
+            });
+            assert_eq!(guard.is_some(), hide);
+        }
+        assert_eq!(restores.get(), 1);
+        assert_eq!(acquired, 2);
     }
 }

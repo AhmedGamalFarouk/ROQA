@@ -1,5 +1,5 @@
 use crate::{
-    layout::{Bounds, DockStyle},
+    layout::{Bounds, DockStyle, SurfaceKind},
     sort,
 };
 
@@ -73,10 +73,29 @@ pub fn covers(window: Bounds, monitor: Bounds, maximized: bool, shell_confirmed:
         && window.y + window.height >= monitor.y + monitor.height
 }
 
+pub fn hide_taskbar(
+    settings: &crate::settings::Settings,
+    monitors: &[Monitor],
+    shown: &[SurfaceKind],
+    hidden: bool,
+    dock_away: bool,
+    notch_away: bool,
+) -> bool {
+    settings.hide_taskbar
+        && !hidden
+        && shown.iter().any(|kind| match kind {
+            SurfaceKind::Dock => !dock_away,
+            SurfaceKind::Notch => !notch_away,
+        })
+        && monitors
+            .iter()
+            .any(|monitor| !settings.off_monitors.contains(&monitor.device))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{SurfaceKind, placement};
+    use crate::layout::placement;
 
     fn monitor(device: &str, x: i32, y: i32, dpi: u32) -> Monitor {
         Monitor {
@@ -96,6 +115,53 @@ mod tests {
             dpi,
             taskbar: 0,
         }
+    }
+
+    #[test]
+    fn taskbar_pause_tracks_only_settled_displays() {
+        let settings = crate::settings::Settings {
+            off_monitors: vec!["projector".into()],
+            ..Default::default()
+        };
+        let projector = monitor("projector", 0, 0, 96);
+        let both = vec![projector.clone(), monitor("desk", 1920, 0, 96)];
+        let mut resized = projector.clone();
+        resized.work.width = 1280;
+        let mut current = both.clone();
+        let shown = [SurfaceKind::Dock];
+        for (observed, expected) in [
+            (Vec::new(), true),
+            (vec![projector], false),
+            (Vec::new(), false),
+            (both.clone(), true),
+            (vec![resized], false),
+            (both, true),
+        ] {
+            if let Some(next) = settle(observed) {
+                current = next;
+            }
+            assert_eq!(
+                hide_taskbar(&settings, &current, &shown, false, false, false),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn taskbar_pause_tracks_explicit_hides_not_fullscreen_or_tuck() {
+        let settings = crate::settings::Settings::default();
+        let monitors = [monitor("desk", 0, 0, 96)];
+        let both = [SurfaceKind::Dock, SurfaceKind::Notch];
+        let hidden = |shown: &[SurfaceKind], all, dock, notch| {
+            hide_taskbar(&settings, &monitors, shown, all, dock, notch)
+        };
+        assert!(hidden(&both, false, false, false));
+        assert!(!hidden(&both, true, false, false));
+        assert!(!hidden(&both, false, true, true));
+        assert!(!hidden(&both[..1], false, true, false));
+        assert!(!hidden(&both[1..], false, false, true));
+        assert!(hidden(&both, false, true, false));
+        assert!(hidden(&both, false, false, true));
     }
 
     #[test]

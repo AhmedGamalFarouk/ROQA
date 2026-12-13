@@ -259,7 +259,7 @@ impl Desktop {
     /// trims the shelf to its cap, repoints the diagnostics report and marks the store dirty once.
     pub(super) fn apply_settings(&mut self, next: Settings, catalog: &mut Catalog) -> Result<()> {
         let devices: Vec<String> = self.monitors.iter().map(|m| m.device.clone()).collect();
-        let next = next.clamped().keep_one_monitor(&devices);
+        let next = next.clamped().keep_active_monitor(&devices, &self.settings);
         if next == self.settings {
             return Ok(());
         }
@@ -277,12 +277,6 @@ impl Desktop {
                 .download_pill
                 .then(Self::watch_downloads)
                 .flatten();
-        }
-        if old.hide_taskbar != self.settings.hide_taskbar {
-            self.taskbar = self
-                .settings
-                .hide_taskbar
-                .then(crate::taskbar::Taskbar::hide);
         }
         if old.dock_reserve != self.settings.dock_reserve
             || (self.settings.dock_reserve
@@ -419,6 +413,7 @@ impl Desktop {
                 _ => {}
             }
         }
+        self.sync_taskbar();
         self.surfaces
             .retain(|s| !destroy.contains(&(s.kind(), s.monitor.clone())));
         if restyle {

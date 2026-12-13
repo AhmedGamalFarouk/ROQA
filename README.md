@@ -15,7 +15,7 @@
 - **Hardware-Accelerated Rendering:** Sub-pixel Direct2D, DirectWrite, and WIC rendering via DirectComposition with three shared motion curves (`settle`, `pop`, `slide`) in `src/motion.rs` that tick frames only while animating.
 - **Event-Driven Single UI Thread:** Runs on one host UI thread (`src/host.rs`) with zero keyboard hooks and no idle polling—waking on Windows shell events, device/audio callbacks, and explicit deadlines. The one exception is opt-in: **System readings** (off by default) put CPU, RAM and network beside the closed pill's clock and read them every 2 seconds, only while that pill shows.
 - **Multi-Monitor & DPI-Native:** Per-Monitor V2 DPI awareness, per-display enable/disable toggles, automatic full-screen suppression (or a slim notch strip that grows on hover), and optional exclusion from screen sharing and recordings.
-- **Reversible Windows Integration:** Optionally hides the native Windows taskbar while ROQA runs and restores it on exit or crash; creates no background services, scheduled tasks, or startup entries unless you turn on **Start with Windows**.
+- **Windows taskbar:** ROQA hides the taskbar on all displays by default. If you hide both the dock and notch or disconnect the last enabled display, your Windows taskbar returns. ROQA hides it again automatically when it can show on an enabled display. The switch stays on and excluded displays stay excluded. Turning the switch off or quitting restores your Windows auto-hide setting. A watcher attempts recovery after a crash.
 
 ---
 

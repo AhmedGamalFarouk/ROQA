@@ -14,6 +14,7 @@ impl Desktop {
         match self.notch_away {
             Some(due) if due <= now => {
                 self.notch_away = None;
+                self.sync_taskbar();
                 if let Err(error) = self.apply_visibility() {
                     eprintln!("Notch return failed: {error}");
                 }
@@ -40,8 +41,8 @@ impl Desktop {
         }
         self.hidden = false;
         self.dock_away = false;
-        self.dock_space_visibility_changed();
         self.notch_away = None;
+        self.dock_space_visibility_changed();
         let now = Instant::now();
         self.tuck.reveal(now, SHOW_COMMAND);
         self.tuck_notch.reveal(now, SHOW_COMMAND);
@@ -67,6 +68,7 @@ impl Desktop {
             }
             Choice::HideNotch => {
                 self.notch_away = Some(Instant::now() + NOTCH_AWAY);
+                self.sync_taskbar();
                 self.apply_visibility()?;
             }
             Choice::Restart | Choice::Quit => {

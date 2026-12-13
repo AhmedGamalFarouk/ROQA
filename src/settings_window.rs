@@ -1678,17 +1678,9 @@ Other hooks stay. A copy of the file is kept.",
                 .chain(WCFG..WCFG + 5)
                 .find(|&id| edit_number(&asked, id) != edit_number(&ranged, id))
         });
-        let mut next = ranged.clone().keep_one_monitor(&self.devices);
-        if next != ranged
-            && let Some(active) = self
-                .devices
-                .iter()
-                .find(|device| !self.current.off_monitors.contains(device))
-        {
-            next = ranged
-                .clone()
-                .keep_one_monitor(std::slice::from_ref(active));
-        }
+        let next = ranged
+            .clone()
+            .keep_active_monitor(&self.devices, &self.current);
         self.show(&next);
         let changed = next != self.current;
         let held = std::mem::take(&mut self.corrected);

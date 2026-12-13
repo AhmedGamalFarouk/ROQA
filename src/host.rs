@@ -1505,7 +1505,6 @@ struct Desktop {
     keys: keys::Keys,
     /// The Windows notifications peek (`toast.rs`); none while its switch is off.
     toasts: Option<toast::Toasts>,
-    /// The Windows taskbar hidden while its switch is on (`taskbar.rs`).
     taskbar: Option<crate::taskbar::Taskbar>,
     /// The click-through key is held: surfaces pass clicks, and `through_fx` is their fade (0 solid, 1 see-through).
     through: bool,
@@ -1694,8 +1693,7 @@ impl Desktop {
         let text_factor = text.factor()?;
         let (mut store, store_path, first_run) = store::open_with_provenance(store::default_path());
         let now = Instant::now();
-        let devices: Vec<String> = monitors.iter().map(|m| m.device.clone()).collect();
-        let settings = store.settings.clone().keep_one_monitor(&devices);
+        let settings = store.settings.clone();
         settings.apply_globals();
         let mut shelf = Shelf::from_store(&store);
         if shelf.set_cap(settings.shelf_cap) {
@@ -1757,7 +1755,7 @@ impl Desktop {
             last_reminder: String::new(),
             keys: keys::Keys::new(),
             toasts: settings.notifications.then(toast::Toasts::new),
-            taskbar: settings.hide_taskbar.then(crate::taskbar::Taskbar::hide),
+            taskbar: None,
             through: false,
             through_fx: Tween::rest(0.0),
             snip: None,
@@ -1898,6 +1896,8 @@ impl Desktop {
             self.shown.push(kind);
             if kind == SurfaceKind::Dock {
                 self.dock_space_visibility_changed();
+            } else {
+                self.sync_taskbar();
             }
         }
         for monitor in self.monitors.clone() {
@@ -2653,6 +2653,8 @@ impl Desktop {
         self.surfaces.retain(|surface| surface.kind() != kind);
         if kind == SurfaceKind::Dock {
             self.dock_space_visibility_changed();
+        } else {
+            self.sync_taskbar();
         }
     }
     fn is_notch(&self, hwnd: HWND) -> bool {
@@ -3666,6 +3668,7 @@ impl Desktop {
             } else {
                 self.tuck_notch.reveal(now, SHOW_COMMAND);
             }
+            self.sync_taskbar();
             self.apply_visibility()?;
         }
         Ok(!self.shown.is_empty())
@@ -4412,7 +4415,7 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
         // SAFETY: synchronous probe targets a live window on this thread; parameters contain no pointers.
         unsafe {
             SendMessageW(
-                desktop.surfaces[0].window.0,
+                desktop.wake.0,
                 native_window::PANIC_PROBE,
                 Some(windows::Win32::Foundation::WPARAM(0)),
                 Some(LPARAM(0)),
