@@ -169,6 +169,8 @@ pub enum Extra {
     Peek(Mark),
     /// The update notice at this step (`update.rs`).
     Update(Step),
+    /// A line of the first-run hello: no mark; `true` carries Skip, which ends the whole hello.
+    Hello(bool),
 }
 
 /// The update notice's steps: an offer (Later, Update), the download (its progress and Cancel), the verified file
@@ -198,6 +200,7 @@ impl Extra {
                 | Self::Eject(_)
                 | Self::Progress(_)
                 | Self::Update(_)
+                | Self::Hello(_)
         )
     }
 
@@ -223,17 +226,21 @@ impl Extra {
     pub fn buttons(self) -> u8 {
         match self {
             Self::Snooze | Self::Water | Self::Update(Step::Offer | Step::Ready) => 2,
-            Self::Eject(_) | Self::Update(Step::Getting(_)) => 1,
+            Self::Eject(_) | Self::Update(Step::Getting(_)) | Self::Hello(true) => 1,
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             _ => 0,
         }
     }
 
-    /// A footer row a click on it closes: no button of its own.
+    /// A footer row a click on it closes (a hello row's Skip is its one button).
     pub fn row(self) -> bool {
         matches!(
             self,
-            Self::Bell | Self::Snoozed | Self::Peek(_) | Self::Update(Step::Failed)
+            Self::Bell
+                | Self::Snoozed
+                | Self::Peek(_)
+                | Self::Update(Step::Failed)
+                | Self::Hello(_)
         )
     }
 
@@ -246,6 +253,7 @@ impl Extra {
                 | Extra::Snoozed
                 | Extra::Peek(_)
                 | Extra::Update(Step::Failed)
+                | Extra::Hello(_)
         )
     }
 }

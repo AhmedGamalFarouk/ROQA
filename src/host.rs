@@ -4700,6 +4700,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 continue;
             }
             if message.message == WM_RBUTTONUP && desktop.is_notch(message.hwnd) {
+                desktop.retire_menu_cue();
                 desktop.open_app_menu(message.hwnd, message.lParam);
                 continue;
             }

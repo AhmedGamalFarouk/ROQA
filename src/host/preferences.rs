@@ -6,24 +6,30 @@ use crate::{
     settings_window::{BackupView, ExtraAction},
 };
 
-const GREETING: [&str; 4] = [
-    "Hover to open me.",
-    "Pick a tab to switch.",
-    "Drop a file to keep it.",
-    "Right-click for more.",
-];
+/// The hello's lines (`cook/design/first-use.md`).
+const OPEN: &str = "Hover to open me.";
 /// Line 1 for those who open the notch by clicking.
 const CLICK_TO_OPEN: &str = "Click me to open.";
-/// Whether `text` is a line of the hello (a click on it moves the hello on).
-pub(super) fn is_hello(text: &str) -> bool {
-    text == CLICK_TO_OPEN || GREETING.contains(&text)
+const DROP: &str = "Drop a file on the notch.";
+const TIMER: &str = "Try a timer. Click me.";
+const DRAG: &str = "Drag it from Shelf into another app.";
+const MENU: &str = "Right-click for Settings or Quit.";
+/// Where the hello is: the line last shown (`Wait` before the first).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Line {
+    #[default]
+    Wait,
+    Open,
+    Drop,
+    Timer,
+    Drag,
+    Menu,
 }
-/// The hello in progress: the line last shown (0 before the first), the tab then, whether the user has opened the
-/// notch since, whether a file landed on the Shelf since, and whether a click closed the line.
+/// The hello in progress: the line last shown, and what happened since it showed: the user opened the notch, a new
+/// file landed on the Shelf (an accepted addition, never an entry from before), or a click on its row (not Skip).
 #[derive(Clone, Copy, Default)]
 struct Greeting {
-    line: u8,
-    tab: Tab,
+    line: Line,
     opened: bool,
     kept: bool,
     clicked: bool,
@@ -32,28 +38,37 @@ struct Greeting {
 struct Seen {
     /// Settings is closed and the first run is marked.
     ready: bool,
-    /// The notch is open by the user (not by a notice).
-    user_open: bool,
     open: bool,
-    picked: bool,
+    /// The Shelf tab is on and has room for a file without pushing out an older one.
     shelf: bool,
+    timer_tab: bool,
+    running: bool,
 }
-/// The hello's next line (1 to 4) after `g.line`, or `None` while it waits: Settings closing, the notch opened by the
-/// user, a tab picked or the notch closing, a file kept on the Shelf (skipped while its tab is off) or the notch
-/// opened and closed again. A click on a line moves on too.
-fn greeting_line(g: &Greeting, s: &Seen) -> Option<u8> {
-    let done = match g.line {
-        0 => s.ready,
-        1 => g.clicked || s.user_open,
-        2 => g.clicked || s.picked || !s.open,
-        3 => g.clicked || g.kept || (g.opened && !s.open),
-        _ => return None,
-    };
-    done.then_some(if g.line == 2 && !s.shelf {
-        4
+/// The hello's next line after `g.line`, or `None` while it waits. A new file goes to the drag line (only while the
+/// notch is open, which shows it; closed, the hello moves to the menu cue). A click finishes only its own line and is
+/// never a file. A declined or absent file lesson offers the timer while its tab is on and idle. The timer hint and
+/// the menu cue wait for the notch to close.
+fn greeting_line(g: &Greeting, s: &Seen) -> Option<Line> {
+    let offer = if s.timer_tab && !s.running {
+        Line::Timer
     } else {
-        g.line + 1
-    })
+        Line::Menu
+    };
+    let next = match g.line {
+        Line::Wait => s.ready.then_some(Line::Open),
+        Line::Open | Line::Drop if g.kept => Some(Line::Drag),
+        Line::Open => (g.clicked || g.opened).then_some(if s.shelf { Line::Drop } else { offer }),
+        Line::Drop => (g.clicked || (g.opened && !s.open)).then_some(offer),
+        // A row click opened the Timer page: a start or the notch closing ends it.
+        Line::Timer => (s.running || g.opened).then_some(Line::Menu),
+        Line::Drag => (g.clicked || !s.open).then_some(Line::Menu),
+        Line::Menu => None,
+    };
+    match next {
+        Some(Line::Drag) if !s.open => Some(Line::Menu),
+        Some(Line::Menu) if s.open => None,
+        next => next,
+    }
 }
 pub(super) const FIRST_GUIDE: u32 = WM_APP + 112;
 pub(super) fn post_first_guide() {
@@ -185,33 +200,52 @@ impl Desktop {
             self.refresh_greeting();
         }
     }
-    /// A click closed a line of the hello: it moves on.
-    pub(super) fn greeting_clicked(&mut self) {
-        if let Some(g) = &mut self.preferences.greeting {
-            g.clicked = true;
+    /// A click on a hello row once it retired: Skip ends the whole hello (and drops its waiting lines, never another
+    /// notice); the row finishes only its own line, and the timer hint opens the Timer page.
+    pub(super) fn hello_clicked(&mut self, skip: bool) {
+        let Some(g) = &mut self.preferences.greeting else {
+            return;
+        };
+        if skip {
+            self.preferences.greeting = None;
+            self.power.forget(power::Extra::Hello(true));
+            self.power.forget(power::Extra::Hello(false));
+            return;
+        }
+        g.clicked = true;
+        if g.line == Line::Timer && self.pages.tabs.on(Tab::Timer) {
+            self.select_tab(Tab::Timer);
+            self.move_notches(true);
         }
         self.refresh_greeting();
     }
-    /// The first-run hello (`cook/design/first-run-greeting.md`): each notice line shows once the user has done what the
-    /// one before taught. It waits for Settings to close and for a full-screen app to end.
+    /// A right-click on the notch opens the app menu: the menu cue it names retires.
+    pub(super) fn retire_menu_cue(&mut self) {
+        if self.power.text() == Some(MENU) && self.power.clear_plain() {
+            self.close_retired_notice(power::Extra::Hello(false));
+            self.request_notches(Repaint::Full, |_| true);
+        }
+    }
+    /// The first-run hello (`cook/design/first-use.md`): each line shows once the user has done, declined or skipped
+    /// what the one before offered. It waits for Settings to close and for a full-screen app to end.
     pub(super) fn refresh_greeting(&mut self) {
         if self.preferences.greeting.is_none() {
             return;
         }
         let open = self.surfaces.iter().any(Surface::expanded);
-        let page = self.page();
         let user_open = open && self.power.text().is_none();
+        let seen = Seen {
+            ready: self.settings_window.is_none() && !self.preferences.first_run,
+            open,
+            shelf: self.pages.tabs.on(Tab::Shelf)
+                && self.shelf.shelf.entries().len() < self.settings.shelf_cap,
+            timer_tab: self.pages.tabs.on(Tab::Timer),
+            running: self.timers.running(),
+        };
         let Some(g) = &mut self.preferences.greeting else {
             return;
         };
         g.opened |= user_open;
-        let seen = Seen {
-            ready: self.settings_window.is_none() && !self.preferences.first_run,
-            user_open,
-            open,
-            picked: page != g.tab,
-            shelf: self.pages.tabs.on(Tab::Shelf),
-        };
         let Some(line) = greeting_line(g, &seen) else {
             return;
         };
@@ -219,18 +253,26 @@ impl Desktop {
             return;
         }
         let now = Instant::now();
-        let text = if line == 1 && self.settings.open_click {
-            CLICK_TO_OPEN
-        } else {
-            GREETING[usize::from(line) - 1]
+        let text = match line {
+            Line::Open if self.settings.open_click => CLICK_TO_OPEN,
+            Line::Open => OPEN,
+            Line::Drop => DROP,
+            Line::Timer => TIMER,
+            Line::Drag => DRAG,
+            Line::Wait | Line::Menu => MENU,
         };
-        self.show_notice(text.into(), now);
-        self.preferences.greeting = (usize::from(line) < GREETING.len()).then_some(Greeting {
+        self.preferences.greeting = (line != Line::Menu).then_some(Greeting {
             line,
-            tab: page,
             ..Greeting::default()
         });
-        if line == 1 && self.pages.eyes.as_mut().is_some_and(|eyes| eyes.poke(now)) {
+        // The line the state calls for now replaces any older hello line, shown or waiting; other notices stay.
+        self.power.forget(power::Extra::Hello(true));
+        self.power.forget(power::Extra::Hello(false));
+        if matches!(self.power.extra(), power::Extra::Hello(_)) {
+            self.power.clear();
+        }
+        self.show_notice_with(text.into(), now, power::Extra::Hello(line != Line::Menu));
+        if line == Line::Open && self.pages.eyes.as_mut().is_some_and(|eyes| eyes.poke(now)) {
             self.request_notches(Repaint::Full, |_| true);
         }
     }
@@ -729,80 +771,223 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_hello_goes_in_order_and_waits_for_what_the_user_does() {
-        let at = |line: u8| Greeting {
+    fn seen(open: bool) -> Seen {
+        Seen {
+            ready: true,
+            open,
+            shelf: true,
+            timer_tab: true,
+            running: false,
+        }
+    }
+    fn at(line: Line) -> Greeting {
+        Greeting {
             line,
             ..Greeting::default()
+        }
+    }
+
+    #[test]
+    fn the_hello_waits_for_settings_then_opens_and_invites_a_file() {
+        let closed = Seen {
+            ready: false,
+            ..seen(false)
         };
-        let seen = |ready, user_open, open, picked, shelf| Seen {
-            ready,
-            user_open,
-            open,
-            picked,
-            shelf,
-        };
+        assert_eq!(greeting_line(&at(Line::Wait), &closed), None);
         assert_eq!(
-            greeting_line(&at(0), &seen(false, false, false, false, true)),
-            None
-        );
-        assert_eq!(
-            greeting_line(&at(0), &seen(true, false, false, false, true)),
-            Some(1)
+            greeting_line(&at(Line::Wait), &seen(false)),
+            Some(Line::Open)
         );
         // A notice opening the notch is not the user opening it.
-        assert_eq!(
-            greeting_line(&at(1), &seen(true, false, true, false, true)),
-            None
-        );
-        assert_eq!(
-            greeting_line(&at(1), &seen(true, true, true, false, true)),
-            Some(2)
-        );
-        assert_eq!(
-            greeting_line(&at(2), &seen(true, true, true, false, true)),
-            None
-        );
-        assert_eq!(
-            greeting_line(&at(2), &seen(true, true, true, true, true)),
-            Some(3)
-        );
-        assert_eq!(
-            greeting_line(&at(2), &seen(true, false, false, false, true)),
-            Some(3)
-        );
-        // No Shelf tab: the drop line is skipped, never waited on.
-        assert_eq!(
-            greeting_line(&at(2), &seen(true, true, true, true, false)),
-            Some(4)
-        );
-        let open = seen(true, true, true, false, true);
-        assert_eq!(greeting_line(&at(3), &open), None);
-        let kept = Greeting {
-            kept: true,
-            ..at(3)
-        };
-        assert_eq!(greeting_line(&kept, &open), Some(4));
+        assert_eq!(greeting_line(&at(Line::Open), &seen(true)), None);
         let opened = Greeting {
             opened: true,
-            ..at(3)
+            ..at(Line::Open)
         };
-        assert_eq!(
-            greeting_line(&opened, &seen(true, false, false, false, true)),
-            Some(4)
-        );
-        // A click on a line moves on; the last line has shown once and ends the hello.
+        assert_eq!(greeting_line(&opened, &seen(true)), Some(Line::Drop));
         let clicked = Greeting {
             clicked: true,
-            ..at(1)
+            ..at(Line::Open)
         };
-        assert_eq!(
-            greeting_line(&clicked, &seen(true, false, false, false, true)),
-            Some(2)
-        );
-        assert_eq!(greeting_line(&at(4), &open), None);
-        assert!(is_hello("Drop a file to keep it.") && is_hello(CLICK_TO_OPEN) && !is_hello("Asr"));
+        assert_eq!(greeting_line(&clicked, &seen(false)), Some(Line::Drop));
+        // Waiting on a file: open, or closed without having been opened again.
+        assert_eq!(greeting_line(&at(Line::Drop), &seen(true)), None);
+        assert_eq!(greeting_line(&at(Line::Drop), &seen(false)), None);
     }
+
+    #[test]
+    fn only_a_new_file_reaches_the_drag_line_and_a_click_never_does() {
+        let kept = Greeting {
+            kept: true,
+            ..at(Line::Drop)
+        };
+        assert_eq!(greeting_line(&kept, &seen(true)), Some(Line::Drag));
+        // A click declines the file lesson: the timer hint (on the closed notch), never retrieval copy.
+        let clicked = Greeting {
+            clicked: true,
+            ..at(Line::Drop)
+        };
+        assert_eq!(greeting_line(&clicked, &seen(false)), Some(Line::Timer));
+        assert_eq!(greeting_line(&clicked, &seen(true)), Some(Line::Timer));
+        // One more open and close with no new file declines it too.
+        let opened = Greeting {
+            opened: true,
+            ..at(Line::Drop)
+        };
+        assert_eq!(greeting_line(&opened, &seen(false)), Some(Line::Timer));
+        // A click on line 1 is not a file either.
+        let clicked = Greeting {
+            clicked: true,
+            ..at(Line::Open)
+        };
+        assert_ne!(greeting_line(&clicked, &seen(true)), Some(Line::Drag));
+    }
+
+    #[test]
+    fn an_early_drop_skips_the_invitation_and_a_closed_notch_skips_the_drag_line() {
+        let early = Greeting {
+            kept: true,
+            ..at(Line::Open)
+        };
+        assert_eq!(greeting_line(&early, &seen(true)), Some(Line::Drag));
+        // Line 3 never shows on the closed notch: closed, the hello moves to the menu cue.
+        assert_eq!(greeting_line(&early, &seen(false)), Some(Line::Menu));
+        let kept = Greeting {
+            kept: true,
+            ..at(Line::Drop)
+        };
+        assert_eq!(greeting_line(&kept, &seen(false)), Some(Line::Menu));
+        // Closing before a drag moves on to the last line; a click does too, once the notch closes.
+        assert_eq!(greeting_line(&at(Line::Drag), &seen(true)), None);
+        assert_eq!(
+            greeting_line(&at(Line::Drag), &seen(false)),
+            Some(Line::Menu)
+        );
+        let clicked = Greeting {
+            clicked: true,
+            ..at(Line::Drag)
+        };
+        assert_eq!(greeting_line(&clicked, &seen(true)), None);
+        assert_eq!(greeting_line(&clicked, &seen(false)), Some(Line::Menu));
+        assert_eq!(greeting_line(&at(Line::Menu), &seen(false)), None);
+    }
+
+    #[test]
+    fn shelf_off_or_full_leaves_out_the_file_lesson() {
+        let opened = Greeting {
+            opened: true,
+            ..at(Line::Open)
+        };
+        let no_shelf = Seen {
+            shelf: false,
+            ..seen(false)
+        };
+        assert_eq!(greeting_line(&opened, &no_shelf), Some(Line::Timer));
+        let nothing = Seen {
+            timer_tab: false,
+            ..no_shelf
+        };
+        assert_eq!(greeting_line(&opened, &nothing), Some(Line::Menu));
+        // The menu cue is a closed-notch line: it waits while the notch is open.
+        let open = Seen {
+            open: true,
+            ..nothing
+        };
+        assert_eq!(greeting_line(&opened, &open), None);
+    }
+
+    #[test]
+    fn the_timer_hint_is_left_out_while_a_timer_runs_and_waits_for_a_start_or_close() {
+        let clicked = Greeting {
+            clicked: true,
+            ..at(Line::Drop)
+        };
+        let busy = Seen {
+            running: true,
+            ..seen(false)
+        };
+        assert_eq!(greeting_line(&clicked, &busy), Some(Line::Menu));
+        let off = Seen {
+            timer_tab: false,
+            ..seen(false)
+        };
+        assert_eq!(greeting_line(&clicked, &off), Some(Line::Menu));
+        // The row click itself opens the Timer page; it does not end the hint.
+        let hint = Greeting {
+            clicked: true,
+            ..at(Line::Timer)
+        };
+        assert_eq!(greeting_line(&hint, &seen(true)), None);
+        let opened = Greeting {
+            opened: true,
+            ..hint
+        };
+        assert_eq!(greeting_line(&opened, &seen(true)), None);
+        assert_eq!(greeting_line(&opened, &seen(false)), Some(Line::Menu));
+        // A start counts, and line 4 waits until the notch closes.
+        let started = Seen {
+            running: true,
+            ..seen(true)
+        };
+        assert_eq!(greeting_line(&at(Line::Timer), &started), None);
+        let started = Seen {
+            open: false,
+            ..started
+        };
+        assert_eq!(greeting_line(&at(Line::Timer), &started), Some(Line::Menu));
+    }
+
+    #[test]
+    fn a_replay_starts_over_and_counts_no_file_from_before() {
+        let mut state = Preferences::new(false);
+        assert!(state.greeting.is_none());
+        state.greeting = Some(Greeting::default());
+        let g = state.greeting.unwrap();
+        assert!(g.line == Line::Wait && !g.kept);
+        let opened = Greeting {
+            opened: true,
+            ..at(Line::Open)
+        };
+        assert_eq!(greeting_line(&opened, &seen(true)), Some(Line::Drop));
+    }
+
+    #[test]
+    fn hello_copy_stays_brief() {
+        for line in [OPEN, CLICK_TO_OPEN, DROP, TIMER, DRAG, MENU] {
+            assert!(
+                line.split(' ').count() <= 7 && line.ends_with('.'),
+                "{line}"
+            );
+            assert!(!line.contains('!') && !line.contains('\u{2014}'), "{line}");
+        }
+    }
+
+    #[test]
+    fn skip_drops_only_the_hellos_waiting_lines() {
+        let now = Instant::now();
+        let mut power = Power::default();
+        let hold = Duration::from_secs(8);
+        assert!(power.announce(
+            "Asr".into(),
+            now,
+            hold,
+            power::Extra::Peek(power::Mark::Prayer)
+        ));
+        power.announce(DROP.into(), now, hold, power::Extra::Hello(true));
+        power.announce(
+            "Saved.".into(),
+            now,
+            hold,
+            power::Extra::Peek(power::Mark::Notice),
+        );
+        assert!(power.waiting(power::Extra::Hello(true)));
+        power.forget(power::Extra::Hello(true));
+        power.forget(power::Extra::Hello(false));
+        assert!(!power.waiting(power::Extra::Hello(true)));
+        assert!(power.waiting(power::Extra::Peek(power::Mark::Notice)));
+        assert_eq!(power.text(), Some("Asr"));
+    }
+
     fn preview() -> Preview {
         Preview {
             path: r"C:\reviewed.roqa-backup".into(),

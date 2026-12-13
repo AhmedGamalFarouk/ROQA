@@ -46,6 +46,7 @@ impl Desktop {
                     | power::Extra::Snooze
                     | power::Extra::Water
                     | power::Extra::Peek(power::Mark::Notice)
+                    | power::Extra::Hello(_)
             );
         let shown = self
             .power

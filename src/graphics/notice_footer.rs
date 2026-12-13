@@ -153,7 +153,12 @@ pub(super) fn draw(
         let font = Font {
             family: TEXT_FONT,
             size: 13.0 * scale,
-            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            // A hello line is a quiet hint, not an alert.
+            weight: if matches!(scene.extra, Extra::Hello(_)) {
+                DWRITE_FONT_WEIGHT_NORMAL
+            } else {
+                DWRITE_FONT_WEIGHT_SEMI_BOLD
+            },
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
@@ -260,13 +265,14 @@ pub(super) fn draw(
             Extra::Update(Step::OpenRelease) => ("", "Open release page"),
             Extra::Update(Step::Getting(_)) => ("", "Cancel"),
             Extra::Update(Step::Ready) => ("Later", "Restart"),
+            Extra::Hello(true) => ("", "Skip"),
             _ => return Ok(()),
         };
-        // Cancel is a quiet button: only Update and Restart are the primary action.
+        // Cancel and the hello's Skip are quiet buttons: only Update and Restart are the primary action.
         let primary = if neutral
             || matches!(
                 scene.extra,
-                Extra::Update(Step::Getting(_) | Step::OpenRelease)
+                Extra::Update(Step::Getting(_) | Step::OpenRelease) | Extra::Hello(_)
             ) {
             quiet
         } else {
