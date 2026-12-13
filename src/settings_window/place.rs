@@ -13,6 +13,9 @@ pub(super) struct Geometry {
     pub displays: Vec<displays::Face>,
     pub display_hint: Option<RECT>,
     pub display_empty: Option<RECT>,
+    /// The map's legend (with whether the taskbar is hidden) and the line under the card about its scope.
+    pub display_legend: Option<(RECT, bool)>,
+    pub display_note: (RECT, Option<&'static str>),
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
@@ -129,6 +132,15 @@ impl SettingsWindow {
                     right: width,
                     bottom: y,
                 });
+                if geometry.display_note.1.is_some() {
+                    geometry.display_note.0 = RECT {
+                        left: 0,
+                        top: y + px(8),
+                        right: width,
+                        bottom: y + px(24),
+                    };
+                    y += px(24);
+                }
                 y += px(16);
                 continue;
             }

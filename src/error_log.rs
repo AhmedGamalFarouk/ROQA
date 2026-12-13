@@ -94,7 +94,7 @@ fn code_line(code: i32) -> String {
 fn dialog_wanted(code: i32, started: bool, args: &[String]) -> bool {
     code != ALREADY_RUNNING
         && !started
-        && args.len() == 1
+        && (args.len() == 1 || (args.len() == 2 && args[1] == "--autostart"))
         && !args.iter().any(|arg| {
             arg == "--diagnostics" || (cfg!(debug_assertions) && arg.starts_with("--probe-"))
         })

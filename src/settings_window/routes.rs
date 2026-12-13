@@ -273,7 +273,7 @@ pub(super) const PAGES: &[Page] = &[
                         HIDE_TASKBAR,
                         C,
                         "Hide Windows taskbar",
-                        "Closing ROQA puts your taskbar back.",
+                        "On every display while ROQA shows.",
                     ),
                 ],
             },
@@ -1115,13 +1115,14 @@ mod tests {
     }
 
     #[test]
-    fn taskbar_row_promises_only_closing() {
+    fn taskbar_row_names_its_scope() {
         let row = PAGES
             .iter()
             .flat_map(|p| p.cards)
             .flat_map(|c| c.rows)
             .find(|r| r.id == HIDE_TASKBAR)
             .expect("row");
-        assert_eq!(row.caption, "Closing ROQA puts your taskbar back.");
+        assert_eq!(row.caption, "On every display while ROQA shows.");
+        assert_eq!(row.caption, crate::settings_window::Bar::Normal.caption());
     }
 }

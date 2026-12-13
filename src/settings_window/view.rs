@@ -54,7 +54,7 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
     let left = if compact { margin } else { 184 + margin };
     let right = (dw - margin - 14).max(left + 1);
     let stacked = right - left < 360;
-    let foot_top = (dh - if stacked { 82 } else { 52 }).max(1);
+    let foot_top = (dh - if stacked { 90 } else { 52 }).max(1);
     // The band under the heading: the caption, then the local tabs, then the viewport.
     let (mut band, gap) = if compact {
         (if short { 52 } else { 86 }, 6)

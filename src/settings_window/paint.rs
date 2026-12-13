@@ -178,6 +178,19 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                 );
             }
         }
+        if let (rect, Some(note)) = p.geometry.display_note
+            && touches(rect, dirty)
+        {
+            SelectObject(dc, p.display_meta.into());
+            write(dc, note, rect, p.pal.dim, DT_LEFT | DT_NOPREFIX);
+        }
+        if let Some((legend, hidden)) = p
+            .geometry
+            .display_legend
+            .filter(|(rect, _)| touches(*rect, dirty))
+        {
+            displays::legend(dc, legend, hidden, p);
+        }
         if let Some(empty) = p
             .geometry
             .display_empty

@@ -225,6 +225,7 @@ pub struct SettingsWindow {
     pick: HWND,
     status: HWND,
     close: HWND,
+    footer: foot::Footer,
     items: Vec<Item>,
     /// The page shown (an index into `PAGES`), its destination, and the page last shown on each destination.
     page: usize,
@@ -710,6 +711,7 @@ impl SettingsWindow {
             pick: none,
             status: none,
             close: none,
+            footer: Default::default(),
             items: Vec::new(),
             page: 0,
             route: 0,
@@ -1323,19 +1325,21 @@ Other hooks stay. A copy of the file is kept.",
             WS_CLIPSIBLINGS.0 | BS_OWNERDRAW as u32,
             flat,
         )?;
+        self.build_foot()?;
         self.tab_stops();
         self.refresh_agents();
         self.select_route();
         Ok(())
     }
 
-    /// Brings the open window forward as it is: its page and scroll stay.
-    pub fn raise(&self) {
+    /// Brings the open window forward as it is: its page and scroll stay (off every display, it moves into `work`).
+    pub fn raise(&self, work: Bounds) {
         // SAFETY: this live dialog's own HWND. Windows keeps its normal foreground restrictions.
         unsafe {
             if IsIconic(self.window).as_bool() {
                 let _ = ShowWindow(self.window, SW_RESTORE);
             }
+            self.bring_into(work);
             let _ = SetForegroundWindow(self.window);
         }
     }
@@ -1890,6 +1894,7 @@ Other hooks stay. A copy of the file is kept.",
                         restore_foreground(self.window, self.return_to);
                     }
                     (OK, _) => self.commit()?,
+                    (foot::RESTORE | foot::ACT, _) => self.foot_click(id),
                     (_, Some(Kind::Check)) if notification == BN_CLICKED => self.commit()?,
                     (PIN, _) if notification == CBN_SELCHANGE => self.pin_buttons(),
                     (_, Some(Kind::Combo(_))) if notification == CBN_SELCHANGE => self.commit()?,
@@ -1959,10 +1964,16 @@ Other hooks stay. A copy of the file is kept.",
                 (self.search.edit, true),
             ])
             .chain(
-                [self.side, self.status, self.close]
-                    .into_iter()
-                    .chain(self.tabs.iter().copied())
-                    .map(|h| (h, false)),
+                [
+                    self.side,
+                    self.status,
+                    self.close,
+                    self.footer.restore,
+                    self.footer.act,
+                ]
+                .into_iter()
+                .chain(self.tabs.iter().copied())
+                .map(|h| (h, false)),
             )
             .filter(|(h, _)| !h.0.is_null());
         for (child, field) in handles {
@@ -2175,8 +2186,7 @@ Other hooks stay. A copy of the file is kept.",
                 content.max(view).max(1),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
             )?;
-            put(self.status, frame.status)?;
-            put(self.close, frame.close)?;
+            self.place_foot()?;
             // The title font is made once per body font (a scroll never needs it).
             let old = PAINT.with(|p| p.take());
             let (title_font, bold, display_meta, display_number) = match &old {
@@ -2354,6 +2364,8 @@ use muslim::*;
 use sohrus::*;
 pub use sohrus::{BackupView, ExtraAction};
 mod draw;
+mod foot;
+pub use foot::{Bar, Foot, FootAction};
 mod keyboard;
 mod paint;
 mod place;

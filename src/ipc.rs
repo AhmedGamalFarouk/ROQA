@@ -34,17 +34,20 @@ pub enum Command {
     ShowDock,
     HideDock,
     ShowSettings,
+    /// A plain second launch: Settings with the taskbar's way back in its footer.
+    Reopen,
     /// A coding agent's report: `roqa.exe agent <name> <state>` (see `agent.rs`).
     Agent,
 }
 impl Command {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Quit,
         Self::ShowNotch,
         Self::HideNotch,
         Self::ShowDock,
         Self::HideDock,
         Self::ShowSettings,
+        Self::Reopen,
         Self::Agent,
     ];
     fn name(self) -> &'static str {
@@ -55,6 +58,7 @@ impl Command {
             Self::ShowDock => "show-dock",
             Self::HideDock => "hide-dock",
             Self::ShowSettings => "show-settings",
+            Self::Reopen => "reopen",
             Self::Agent => "agent",
         }
     }
@@ -75,7 +79,7 @@ impl Command {
                 false,
                 PCWSTR(name.as_ptr()),
             )?);
-            if matches!(self, Self::ShowSettings) {
+            if matches!(self, Self::ShowSettings | Self::Reopen) {
                 grant_foreground_to_resident();
             }
             before();

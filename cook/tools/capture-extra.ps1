@@ -111,6 +111,39 @@ function Capture-Hello {
     }
 }
 
+# Desktop safety (cook/design/desktop-safety.md): the switch turned on asks "Keep this desktop?" in the footer, and a
+# plain second launch opens Settings with "Show taskbar". Hiding is on in every capture store, so nothing new is hidden.
+function Safety-Shot($name, $state, $regex) {
+    Settings-Shot $name
+    $rect = Settings-Rect
+    $text = Read-Ocr "$out\$name.png" 0 ($rect.Bottom - $rect.Top - 140) ($rect.Right - $rect.Left) 140
+    if ($text -notmatch $regex) { Remove-Item -LiteralPath "$out\$name.png" -ErrorAction SilentlyContinue; throw "Still '$name' does not show /$regex/ (read '$text')" }
+    Add-Record $name 'Dock' $state 'full' "text /$regex/"
+}
+function Press($h, $match) {
+    $button = Get-Kids $h | Where-Object { $_.Class -eq 'Button' -and $_.Vis -and $_.Text -eq $match } | Select-Object -First 1
+    if (-not $button) { throw "Settings shows no '$match'." }
+    [void][NativeProbe]::SendMessage($button.H, 0xF5, [UIntPtr]::Zero, [IntPtr]::Zero); Wait-Ms 900
+}
+function Capture-Safety {
+    $process = Start-Roqa 'media' @('hidetaskbar=0') 'safety'
+    try {
+        Control 'show-settings'; Wait-Ms 1500
+        Open-Page 'Dock'
+        $h = Settings-RectHandle
+        Press $h 'Hide Windows taskbar'
+        Safety-Shot '84-safety-trial' 'trial' 'keep this desktop'
+        Press $h 'Keep'
+        $again = Start-Process $exe -WindowStyle Hidden -PassThru
+        if (-not $again.WaitForExit(6000)) { throw 'The second launch did not return.' }
+        Wait-Ms 1200
+        Safety-Shot '85-safety-reopen' 'reopen' 'taskbar is hidden'
+        Press $h 'Show taskbar'
+    } finally {
+        Stop-Roqa $process
+    }
+}
+
 if ($SelfCheck) { Invoke-SelfCheck; return }
 
 $process = Start-Roqa 'media' @() 'settings-pages'
@@ -137,4 +170,5 @@ try {
     Stop-Roqa $process
 }
 Capture-Hello
+Capture-Safety
 Complete-Phase 'extra'

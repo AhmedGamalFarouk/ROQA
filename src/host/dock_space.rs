@@ -118,17 +118,25 @@ fn appbar(message: u32, data: &mut APPBARDATA) -> usize {
     unsafe { SHAppBarMessage(message, data) }
 }
 
-fn sync_guard<Guard>(guard: &mut Option<Guard>, hide: bool, acquire: impl FnOnce() -> Guard) {
-    if hide {
-        guard.get_or_insert_with(acquire);
-    } else {
+/// Holds the guard while `hide`. A guard that could not be had sets `failed`, and nothing retries until a new
+/// request clears it (a toggle), so a missing watcher never spawns a process on every pass.
+fn sync_guard<Guard>(
+    guard: &mut Option<Guard>,
+    hide: bool,
+    failed: &mut bool,
+    acquire: impl FnOnce() -> Option<Guard>,
+) {
+    if !hide {
         *guard = None;
+    } else if guard.is_none() && !*failed {
+        *guard = acquire();
+        *failed = guard.is_none();
     }
 }
 
 impl Desktop {
     pub(super) fn sync_taskbar(&mut self) {
-        let hide = topology::hide_taskbar(
+        let route = topology::hide_taskbar(
             &self.settings,
             &self.monitors,
             &self.shown,
@@ -136,7 +144,23 @@ impl Desktop {
             self.dock_away,
             self.notch_away.is_some(),
         );
-        sync_guard(&mut self.taskbar, hide, crate::taskbar::Taskbar::hide);
+        // A trial whose display went away, or that ROQA can no longer show on, ends as Restore.
+        if self
+            .safety
+            .trial
+            .as_ref()
+            .is_some_and(|trial| !route || !self.monitors.iter().any(|m| m.device == trial.origin))
+        {
+            self.end_trial(Some("Display changed. Taskbar is back."));
+        }
+        let hide = route && self.settings.hide_taskbar;
+        sync_guard(
+            &mut self.taskbar,
+            hide,
+            &mut self.safety.failed,
+            crate::taskbar::Taskbar::hide,
+        );
+        self.push_taskbar_state();
     }
 
     pub(super) fn dock_space_visibility_changed(&mut self) {
@@ -287,14 +311,32 @@ mod tests {
         let restores = Cell::new(0);
         let mut guard = None;
         let mut acquired = 0;
+        let mut failed = false;
         for hide in [true, true, false, false, true, true] {
-            sync_guard(&mut guard, hide, || {
+            sync_guard(&mut guard, hide, &mut failed, || {
                 acquired += 1;
-                Guard(&restores)
+                Some(Guard(&restores))
             });
             assert_eq!(guard.is_some(), hide);
         }
         assert_eq!(restores.get(), 1);
         assert_eq!(acquired, 2);
+    }
+
+    #[test]
+    fn a_watcher_failure_is_tried_once_until_a_new_request() {
+        let mut guard = None::<()>;
+        let (mut failed, mut tries) = (false, 0);
+        for hide in [true, true, false, true] {
+            sync_guard(&mut guard, hide, &mut failed, || {
+                tries += 1;
+                None
+            });
+        }
+        assert!(guard.is_none() && failed);
+        assert_eq!(tries, 1, "a pause and return does not retry");
+        failed = false; // the switch was turned off and on
+        sync_guard(&mut guard, true, &mut failed, || Some(()));
+        assert!(guard.is_some() && !failed);
     }
 }

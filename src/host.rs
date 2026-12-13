@@ -17,6 +17,7 @@ mod screen_text;
 mod settings_bridge;
 mod shots;
 mod sysbar_feed;
+mod taskbar_trial;
 mod update_feed;
 mod weather_feed;
 use crate::{
@@ -1506,6 +1507,7 @@ struct Desktop {
     /// The Windows notifications peek (`toast.rs`); none while its switch is off.
     toasts: Option<toast::Toasts>,
     taskbar: Option<crate::taskbar::Taskbar>,
+    safety: taskbar_trial::Safety,
     /// The click-through key is held: surfaces pass clicks, and `through_fx` is their fade (0 solid, 1 see-through).
     through: bool,
     through_fx: Tween,
@@ -1756,6 +1758,7 @@ impl Desktop {
             keys: keys::Keys::new(),
             toasts: settings.notifications.then(toast::Toasts::new),
             taskbar: None,
+            safety: Default::default(),
             through: false,
             through_fx: Tween::rest(0.0),
             snip: None,
@@ -3640,7 +3643,7 @@ impl Desktop {
     fn command(&mut self, command: Command) -> Result<bool> {
         match command {
             Command::Quit => return Ok(false),
-            Command::ShowSettings | Command::Agent => {}
+            Command::ShowSettings | Command::Reopen | Command::Agent => {}
             Command::ShowNotch => self.show(SurfaceKind::Notch)?,
             Command::ShowDock => self.show(SurfaceKind::Dock)?,
             Command::HideNotch | Command::HideDock => {
@@ -4295,6 +4298,7 @@ impl Desktop {
             .min(native_wait)
             .min(self.refresh_raise())
             .min(self.refresh_notch_away())
+            .min(self.refresh_taskbar_safety())
             .min(hover_wait)
             .min(self.refresh_levels())
             .min(self.refresh_eyes())
@@ -4500,6 +4504,7 @@ fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog)
                         eprintln!("Settings: {error}");
                     }
                 }
+                Command::Reopen => desktop.reopen(),
                 Command::Agent => desktop.agent_reports(),
                 command => {
                     let shown = desktop.command(command);

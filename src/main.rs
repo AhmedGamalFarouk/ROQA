@@ -108,7 +108,15 @@ fn main() {
 fn run() -> Result<()> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.as_slice() {
-        [] => host::run(host::Probe::None, None),
+        [] => host::run(host::Probe::None, None).or_else(|error| {
+            if reopens(&arguments, error.code().0) {
+                // A resident that cannot be signalled is not proof of a way back: keep the plain refusal.
+                ipc::Command::Reopen.signal().map_err(|_| error)
+            } else {
+                Err(error)
+            }
+        }),
+        [command] if command == "--autostart" => host::run(host::Probe::None, None),
         #[cfg(debug_assertions)]
         [command] if command == "--probe-failure" => host::run(host::Probe::Initialization, None),
         #[cfg(debug_assertions)]
@@ -169,5 +177,25 @@ fn run() -> Result<()> {
             E_INVALIDARG,
             "Expected no argument or one control command.",
         )),
+    }
+}
+
+/// Only a plain launch (Start, a shortcut, the exe) while ROQA runs opens its Settings; a sign-in start
+/// (`--autostart`) and an update launch stay unattended and never take the focus.
+fn reopens(arguments: &[String], code: i32) -> bool {
+    arguments.is_empty() && code == error_log::ALREADY_RUNNING
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_intentional_second_launch_reopens_settings() {
+        let running = error_log::ALREADY_RUNNING;
+        assert!(reopens(&[], running));
+        assert!(!reopens(&["--autostart".into()], running));
+        assert!(!reopens(&["--updated".into()], running));
+        assert!(!reopens(&[], running + 1));
     }
 }

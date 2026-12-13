@@ -8,6 +8,13 @@ pub(super) struct Face {
     tile: bool,
     stacked: bool,
     meta_height: i32,
+    /// Windows shows its taskbar on this display.
+    taskbar: bool,
+}
+
+/// Map height in DIPs for a span `height` screen pixels tall: never above 0.16 DIP a pixel, at most 260.
+fn map_height(height: i32) -> i32 {
+    (f64::from(height) * 0.16).min(260.0) as i32
 }
 
 fn map(rects: &[Bounds], width: i32, height: i32, inset: i32, single: i32) -> Option<Vec<RECT>> {
@@ -113,6 +120,21 @@ impl SettingsWindow {
         }
         let inset = px(16).min(width / 4);
         let inner = width - 2 * inset;
+        let hidden = self.taskbar_hidden();
+        let any_off = self
+            .devices
+            .iter()
+            .any(|device| self.current.off_monitors.contains(device));
+        geometry.display_note = (
+            RECT::default(),
+            if self.footer.bar == foot::Bar::Paused {
+                Some("Taskbar back until ROQA has a screen.")
+            } else if hidden && any_off {
+                Some("Off displays lose their taskbar too.")
+            } else {
+                None
+            },
+        );
         let rects: Vec<_> = self.monitors.iter().map(|monitor| monitor.rect).collect();
         let mut faces: Vec<_> = self
             .monitors
@@ -135,13 +157,18 @@ impl SettingsWindow {
                     tile: true,
                     stacked: false,
                     meta_height: px(16),
+                    taskbar: !hidden,
                 }
             })
             .collect();
-        let tiles = map(&rects, inner, px(160), px(4), px(264)).filter(|tiles| {
+        let span = rects.iter().map(|r| r.y + r.height).max().unwrap_or(0)
+            - rects.iter().map(|r| r.y).min().unwrap_or(0);
+        let map_px = px(map_height(span));
+        // The smallest legible tile is 136 by 104 DIPs (number, size, switch, notch and dock); below it, words.
+        let tiles = map(&rects, inner, map_px, px(4), px(264)).filter(|tiles| {
             tiles.iter().zip(&faces).all(|(tile, face)| {
-                let minimum_width = px(128).max(measure(dc, &face.metadata, 4096).right + px(24));
-                tile.right - tile.left >= minimum_width && tile.bottom - tile.top >= px(96)
+                let minimum_width = px(136).max(measure(dc, &face.metadata, 4096).right + px(24));
+                tile.right - tile.left >= minimum_width && tile.bottom - tile.top >= px(104)
             })
         });
         // SAFETY: reads a style bit of our own live Settings dialog.
@@ -169,7 +196,7 @@ impl SettingsWindow {
                     bottom: tile.bottom + top + px(12),
                 }
             } else {
-                face.identity = format!("Display {}", face.identity);
+                face.identity = format!("Display {}", face.identity.replace("  ", " · "));
                 face.tile = false;
                 face.stacked = inner < px(268);
                 let text_width = inner - px(if face.stacked { 36 } else { 140 });
@@ -204,11 +231,22 @@ impl SettingsWindow {
             previous = item.h;
         }
         geometry.displays = faces;
-        Ok(if tiles.is_some() {
-            top + px(184)
+        let bottom = if tiles.is_some() {
+            let legend = top + px(12) + map_px + px(8);
+            geometry.display_legend = Some((
+                RECT {
+                    left: inset,
+                    top: legend,
+                    right: width - inset,
+                    bottom: legend + px(16),
+                },
+                hidden,
+            ));
+            legend + px(28)
         } else {
             next + px(8)
-        })
+        };
+        Ok(bottom)
     }
 }
 
@@ -272,6 +310,41 @@ pub(super) fn draw(note: &NMCUSTOMDRAW, p: &Paint, face: &Face) {
             batch.round(rect, px(8), swap(surface), swap(outline));
             batch.round(switch, px(12), track, track);
             batch.round(knob, px(8), swap(p.pal.thumb), swap(p.pal.thumb));
+            if face.tile {
+                // ROQA's shapes where it shows (notch at the top, dock at the bottom), Windows' bar where it shows.
+                let ink = swap(p.pal.text);
+                let capsule = |half: i32, top: i32, bottom: i32| RECT {
+                    left: centre - half,
+                    top,
+                    right: centre + half,
+                    bottom,
+                };
+                if on {
+                    batch.round(
+                        capsule(px(14), rect.top + px(4), rect.top + px(8)),
+                        px(2),
+                        ink,
+                        ink,
+                    );
+                    let half = (rect.right - rect.left) * 3 / 10;
+                    batch.round(
+                        capsule(half, rect.bottom - px(12), rect.bottom - px(8)),
+                        px(2),
+                        ink,
+                        ink,
+                    );
+                }
+                if face.taskbar {
+                    let dim = swap(p.pal.dim);
+                    let half = (rect.right - rect.left) / 2 - px(8);
+                    batch.round(
+                        capsule(half, rect.bottom - px(6), rect.bottom - px(3)),
+                        px(1),
+                        dim,
+                        dim,
+                    );
+                }
+            }
             if focused {
                 batch.round(focus, px(2), swap(p.pal.text), swap(p.pal.text));
             }
@@ -352,8 +425,15 @@ pub(super) fn draw(note: &NMCUSTOMDRAW, p: &Paint, face: &Face) {
                 alignment | DT_NOPREFIX,
             );
         } else {
-            let (mut metadata, mut words) =
-                (metadata, face.metadata.encode_utf16().collect::<Vec<_>>());
+            // Too small for a map: the words say what each display gets.
+            let scope = if on {
+                "Dock and notch"
+            } else if face.taskbar {
+                "No ROQA."
+            } else {
+                "No ROQA. Taskbar hidden."
+            };
+            let (mut metadata, mut words) = (metadata, scope.encode_utf16().collect::<Vec<_>>());
             SetTextColor(dc, rgb(p.pal.dim));
             SetBkMode(dc, TRANSPARENT);
             DrawTextW(
@@ -378,9 +458,55 @@ pub(super) fn draw(note: &NMCUSTOMDRAW, p: &Paint, face: &Face) {
     }
 }
 
+/// The map's key, bottom-left in its card: shape plus word for ROQA and for the Windows taskbar.
+pub(super) fn legend(dc: HDC, rect: RECT, hidden: bool, p: &Paint) {
+    let px = |dip| (f64::from(dip) * p.scale).round() as i32;
+    let mid = (rect.top + rect.bottom) / 2;
+    let taskbar = if hidden {
+        "Windows taskbar (hidden)"
+    } else {
+        "Windows taskbar"
+    };
+    // SAFETY: the page's live paint DC.
+    unsafe {
+        SelectObject(dc, p.display_meta.into());
+        let mut left = rect.left;
+        for (word, ink) in [("ROQA", p.pal.text), (taskbar, p.pal.dim)] {
+            let shape = RECT {
+                left,
+                top: mid - px(2),
+                right: left + px(14),
+                bottom: mid + px(2),
+            };
+            batch_gdi(dc, shape, |batch| {
+                batch.round(shape, px(2), swap(ink), swap(ink));
+            });
+            let text = RECT {
+                left: shape.right + px(6),
+                ..rect
+            };
+            write(
+                dc,
+                word,
+                text,
+                p.pal.dim,
+                DT_LEFT | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE,
+            );
+            left = text.left + measure(dc, word, 4096).right + px(16);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_map_stays_short_and_never_above_its_scale() {
+        assert_eq!(map_height(1080), 172);
+        assert_eq!(map_height(2520), 260);
+        assert_eq!(map_height(600), 96);
+    }
 
     #[test]
     fn map_preserves_negative_offsets_and_gaps_and_rejects_overlaps() {

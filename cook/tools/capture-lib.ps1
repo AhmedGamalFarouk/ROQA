@@ -46,6 +46,7 @@ $captureThemes = @('classic','midnight','light','ember','moss','frosted-tint','l
 # Every notch tab (Dhikr on) is also captured in these themes: dark, light and glass.
 $tabThemes = @('classic','light','liquid-glass')
 $hello = @('80-hello-drop-closed','81-hello-drop-open','82-hello-drag','83-hello-menu')
+$safety = @('84-safety-trial','85-safety-reopen')
 # One distinctive control per Settings destination (the first control of its first page); a second, independent cue
 # next to the rail selection and the title text.
 $pageCue = @{ General='Show the dock'; Appearance='Improve text contrast'; Dock='Icons at the start'; Notch='Mascot eyes'
@@ -83,6 +84,7 @@ function Get-Expected($which) {
             foreach ($r in $routeNames) { $names += ('70-' + (Page-File $r)); $names += ('71-' + (Page-File $r) + '-scrolled') }
             $names += '72-settings-compact-general', '72-settings-compact-prayer'
             $names += $hello
+            $names += $safety
         }
     }
     $names

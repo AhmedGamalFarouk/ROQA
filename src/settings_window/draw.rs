@@ -235,6 +235,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     // SAFETY: scalar query of this live child control.
     let id = unsafe { GetDlgCtrlID(h) } as usize;
     let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY)
+        || (id == foot::ACT && text(h, 64) == "Keep")
         || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
     let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
         (p.pal.off, p.pal.disabled)
@@ -250,7 +251,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
         fill(
             dc,
             r,
-            if GetDlgCtrlID(h) as usize == CLOSE {
+            if matches!(id, CLOSE | foot::RESTORE | foot::ACT) {
                 p.pal.side
             } else {
                 p.pal.card

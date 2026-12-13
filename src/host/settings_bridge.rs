@@ -23,6 +23,7 @@ impl Desktop {
             self.pending.landed(rev, ok, now);
             if !ok || rev == self.pending.rev() {
                 self.import_saved(ok);
+                self.taskbar_saved(ok);
             }
         }
         // The copy the write takes is built once per change, not on every pass (an animation frame) while it waits.
@@ -32,7 +33,8 @@ impl Desktop {
             return;
         };
         if !dirty || self.pending.take_changed() {
-            store::keep_unsaved(path, &self.store, dirty, self.pending.rev());
+            let store = taskbar_trial::saved(&self.store, self.safety.trial.is_some());
+            store::keep_unsaved(path, &store, dirty, self.pending.rev());
         }
         if !self.pending.should_write(now, quit) {
             return;
@@ -75,11 +77,11 @@ impl Desktop {
     }
     /// Opens the settings window on the connected monitors, or brings an open one forward without rebuilding it.
     pub(super) fn open_settings(&mut self) -> Result<()> {
+        let work = self.dialog_work_area()?;
         if let Some(window) = &self.settings_window {
-            window.raise();
+            window.raise(work);
             return Ok(());
         }
-        let work = self.dialog_work_area()?;
         self.settings_window = Some(SettingsWindow::create(
             &self.settings,
             &self.monitors,
@@ -89,6 +91,7 @@ impl Desktop {
         self.sync_settings_pins(0);
         self.sync_water();
         self.sync_settings_hotkeys();
+        self.push_taskbar_state();
         self.preferences.owner_opened();
         self.sync_preferences(false)
     }
@@ -191,12 +194,19 @@ impl Desktop {
             .settings_window
             .as_mut()
             .and_then(SettingsWindow::take_extra);
+        let foot = self
+            .settings_window
+            .as_mut()
+            .and_then(SettingsWindow::take_foot);
         let changed = change.is_some();
         if let Some(next) = change {
             self.apply_settings(next, catalog)?;
         }
         if let Some(extra) = extra {
             self.preference_action(extra, catalog)?;
+        }
+        if let Some(action) = foot {
+            self.foot_action(action, catalog)?;
         }
         if drank {
             self.water_drink();
@@ -413,7 +423,7 @@ impl Desktop {
                 _ => {}
             }
         }
-        self.sync_taskbar();
+        self.taskbar_changed(&old);
         self.surfaces
             .retain(|s| !destroy.contains(&(s.kind(), s.monitor.clone())));
         if restyle {

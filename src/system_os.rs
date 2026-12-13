@@ -126,6 +126,11 @@ pub fn repair_autostart() {
     }
 }
 
+/// The Run value: the exe with `--autostart`, so a sign-in start never opens Settings on a running ROQA.
+fn run_command(exe: &Path) -> String {
+    format!("\"{}\" --autostart", exe.display())
+}
+
 /// Writes (on) or removes (off) ROQA's value under the user's Run key. Off by default and never touched
 /// unless the switch changes, so a user who never turns it on gets no registry entry. False when the registry
 /// refused, so the switch can say so and go back instead of promising a start that will not happen.
@@ -133,8 +138,7 @@ pub fn set_autostart(on: bool) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    let command = format!("\"{}\"", exe.display());
-    let data: Vec<u8> = command
+    let data: Vec<u8> = run_command(&exe)
         .encode_utf16()
         .chain([0])
         .flat_map(u16::to_le_bytes)
@@ -565,6 +569,12 @@ pub fn sleep() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_start_says_so() {
+        let exe = Path::new(r"C:\ROQA\roqa.exe");
+        assert_eq!(run_command(exe), r#""C:\ROQA\roqa.exe" --autostart"#);
+    }
 
     #[test]
     fn a_shortcut_is_written_when_missing_or_pointing_elsewhere() {

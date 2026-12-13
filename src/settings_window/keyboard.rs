@@ -101,6 +101,13 @@ impl SettingsWindow {
                 let _ = SetFocus(Some(self.search.edit));
                 return Ok(true);
             }
+            // During a trial Esc is Restore, never Close; a held key's repeats never press a footer button.
+            if key == Some(VK_ESCAPE.0) && self.foot_escape() {
+                return Ok(true);
+            }
+            if self.is_foot(h) && message.lParam.0 & (1 << 30) != 0 {
+                return Ok(true);
+            }
             // An open Reset question is the innermost thing Esc closes, before Settings itself.
             if key == Some(VK_ESCAPE.0) && self.extras.reset && !self.any_combo_dropped() {
                 self.confirm_reset(false)?;
@@ -120,7 +127,9 @@ impl SettingsWindow {
                 }
             }
             if key == Some(VK_RETURN.0)
-                && (h == self.close || matches!(kind, Some(Kind::Check | Kind::Btn)))
+                && (h == self.close
+                    || self.is_foot(h)
+                    || matches!(kind, Some(Kind::Check | Kind::Btn)))
             {
                 SendMessageW(h, BM_CLICK, None, None);
                 return Ok(true);
@@ -211,6 +220,8 @@ impl SettingsWindow {
             self.pick,
             self.search.edit,
             self.close,
+            self.footer.restore,
+            self.footer.act,
         ]);
         for h in controls.filter(|h| !h.0.is_null()) {
             // SAFETY: style bits of our own live child.

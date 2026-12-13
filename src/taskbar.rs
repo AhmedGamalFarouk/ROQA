@@ -1,7 +1,8 @@
 //! Settings "Hide Windows taskbar": while ROQA runs, every taskbar (the main one and one per extra monitor) is hidden
 //! and set to auto-hide, so its reserved space goes back to apps. Explorer show events re-hide the exact taskbar.
 //! ROQA restores the owner's auto-hide choice when it quits, signs out or turns the switch off. If ROQA crashes
-//! or is killed, the watcher (`--taskbar <pid> <state>`) restores it after the process exits.
+//! or is killed, the watcher (`--taskbar <pid> <state>`) restores it after the process exits; without a watcher
+//! nothing is hidden.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::{
@@ -206,31 +207,46 @@ fn start_watcher(state: u32) -> Option<crate::ipc::OwnedHandle> {
 
 /// The taskbar hidden for as long as this lives, with its watcher.
 pub struct Taskbar {
-    watcher: Option<crate::ipc::OwnedHandle>,
+    watcher: crate::ipc::OwnedHandle,
+}
+
+/// Runs `hide` only once a watcher exists: no way back, no change to Windows.
+fn guarded<W>(watcher: Option<W>, hide: impl FnOnce()) -> Option<W> {
+    let watcher = watcher?;
+    hide();
+    Some(watcher)
+}
+
+/// True when Windows shows a main taskbar window (an auto-hidden one counts: it is still there to reveal).
+pub fn visible() -> bool {
+    // SAFETY: a top-level window search and a visibility query; a missing window is just false.
+    unsafe {
+        FindWindowExW(None, None, TRAY_CLASSES[0], None)
+            .is_ok_and(|window| IsWindowVisible(window).as_bool())
+    }
 }
 
 impl Taskbar {
-    pub fn hide() -> Self {
+    /// Hides the taskbar, or leaves Windows alone and returns `None` when the crash watcher will not start.
+    pub fn hide() -> Option<Self> {
         let state = appbar(ABM_GETSTATE, 0);
-        // A watcher that will not start costs only the crash-safety; quit and sign-out still restore.
-        let watcher = start_watcher(state);
-        SAVED.store(state, Relaxed);
-        HIDDEN.store(true, Relaxed);
-        if hiding(state) != state {
-            appbar(ABM_SETSTATE, hiding(state));
-        }
-        show_all(false);
-        Self { watcher }
+        let watcher = guarded(start_watcher(state), || {
+            SAVED.store(state, Relaxed);
+            HIDDEN.store(true, Relaxed);
+            if hiding(state) != state {
+                appbar(ABM_SETSTATE, hiding(state));
+            }
+            show_all(false);
+        })?;
+        Some(Self { watcher })
     }
 }
 
 impl Drop for Taskbar {
     fn drop(&mut self) {
         restore();
-        if let Some(watcher) = &self.watcher {
-            // SAFETY: the watcher's own process handle, closed by its owner after this.
-            let _ = unsafe { TerminateProcess(watcher.0, 0) };
-        }
+        // SAFETY: the watcher's own process handle, closed by its owner after this.
+        let _ = unsafe { TerminateProcess(self.watcher.0, 0) };
     }
 }
 
@@ -290,6 +306,15 @@ mod tests {
             ABS_AUTOHIDE,
             "already auto-hide: no change"
         );
+    }
+
+    #[test]
+    fn a_watcher_that_cannot_start_leaves_windows_alone() {
+        let mut hidden = 0;
+        assert!(guarded(None::<()>, || hidden += 1).is_none());
+        assert_eq!(hidden, 0);
+        assert!(guarded(Some(()), || hidden += 1).is_some());
+        assert_eq!(hidden, 1);
     }
 
     #[test]
