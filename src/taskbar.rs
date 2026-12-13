@@ -7,9 +7,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM},
     System::Threading::{
-        CreateProcessW, GetCurrentProcess, INFINITE, OpenProcess, PROCESS_CREATION_FLAGS,
-        PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SetProcessWorkingSetSize,
-        TerminateProcess, WaitForSingleObject,
+        CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+        GetCurrentProcess, INFINITE, InitializeProcThreadAttributeList,
+        LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+        PROCESS_CREATE_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
+        STARTUPINFOEXW, STARTUPINFOW, SetProcessWorkingSetSize, TerminateProcess,
+        UpdateProcThreadAttribute, WaitForSingleObject,
     },
     UI::{
         Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
@@ -115,7 +118,8 @@ fn put_back(state: u32) {
     show_all(true);
 }
 
-/// Starts the watcher: this exe with `--taskbar <pid> <state>`, inheriting no handle.
+/// Starts the watcher: this exe with `--taskbar <pid> <state>`, inheriting no handle. It is parented to Explorer
+/// so "end process tree" on ROQA cannot take it down too; if that fails it runs as a plain child.
 fn start_watcher(state: u32) -> Option<crate::ipc::OwnedHandle> {
     let exe = std::env::current_exe().ok()?;
     let line = format!(
@@ -124,27 +128,77 @@ fn start_watcher(state: u32) -> Option<crate::ipc::OwnedHandle> {
         std::process::id()
     );
     let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
-    let startup = STARTUPINFOW {
-        cb: size_of::<STARTUPINFOW>() as u32,
-        ..Default::default()
-    };
     let mut process = PROCESS_INFORMATION::default();
-    // SAFETY: a writable NUL-terminated command line and live startup and process storage; the thread handle is
-    // closed here and the process handle is owned by the result.
+    let mut shell = 0;
+    // SAFETY: a scalar process-id query on the shell window.
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut shell)) };
+    // SAFETY: the parent handle is closed below; the attribute list lives in `list` until deleted, and `parent`
+    // outlives CreateProcessW, which copies what it needs. The thread handle is closed here and the process
+    // handle is owned by the result.
     unsafe {
-        CreateProcessW(
-            PCWSTR::null(),
-            Some(PWSTR(line.as_mut_ptr())),
-            None,
-            None,
-            false,
-            PROCESS_CREATION_FLAGS(0),
-            None,
-            PCWSTR::null(),
-            &startup,
-            &mut process,
-        )
-        .ok()?;
+        let parent = OpenProcess(PROCESS_CREATE_PROCESS, false, shell).ok();
+        let mut created = false;
+        if let Some(parent) = parent {
+            let mut size = 0;
+            let _ = InitializeProcThreadAttributeList(None, 1, None, &mut size);
+            let mut list = vec![0u8; size];
+            let attributes = LPPROC_THREAD_ATTRIBUTE_LIST(list.as_mut_ptr().cast());
+            if InitializeProcThreadAttributeList(Some(attributes), 1, None, &mut size).is_ok() {
+                if UpdateProcThreadAttribute(
+                    attributes,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+                    Some(std::ptr::from_ref(&parent).cast()),
+                    size_of_val(&parent),
+                    None,
+                    None,
+                )
+                .is_ok()
+                {
+                    let startup = STARTUPINFOEXW {
+                        StartupInfo: STARTUPINFOW {
+                            cb: size_of::<STARTUPINFOEXW>() as u32,
+                            ..Default::default()
+                        },
+                        lpAttributeList: attributes,
+                    };
+                    created = CreateProcessW(
+                        PCWSTR::null(),
+                        Some(PWSTR(line.as_mut_ptr())),
+                        None,
+                        None,
+                        false,
+                        EXTENDED_STARTUPINFO_PRESENT,
+                        None,
+                        PCWSTR::null(),
+                        &startup.StartupInfo,
+                        &mut process,
+                    )
+                    .is_ok();
+                }
+                DeleteProcThreadAttributeList(attributes);
+            }
+            let _ = CloseHandle(parent);
+        }
+        if !created {
+            let startup = STARTUPINFOW {
+                cb: size_of::<STARTUPINFOW>() as u32,
+                ..Default::default()
+            };
+            CreateProcessW(
+                PCWSTR::null(),
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                false,
+                PROCESS_CREATION_FLAGS(0),
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut process,
+            )
+            .ok()?;
+        }
         let _ = CloseHandle(process.hThread);
     }
     Some(crate::ipc::OwnedHandle(process.hProcess))
