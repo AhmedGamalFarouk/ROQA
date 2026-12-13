@@ -8,7 +8,7 @@ use crate::theme::{ACCENT_WASH, DISABLED, HOVER, RAISED, SECONDARY, SELECTED, ST
 use crate::{
     audio::{BARS, Level},
     dock,
-    edge::{ListRow, MIX_PERCENT},
+    edge::{ListRow, MIX_PERCENT, TEXT_INSET},
     eyes::{Frame, Mood, Pose},
     icons::IconPixels,
     layout::{self, Bounds},
@@ -597,7 +597,7 @@ impl Canvas {
                     M32: panel.bottom * (1.0 - stretch),
                 });
             }
-            // Every popover shares one radius: the row capsule's (18) plus the list inset (6).
+            // Every popover shares one radius: the row capsule's (18) plus the list inset (8).
             self.panel(
                 context,
                 panel,
@@ -605,7 +605,7 @@ impl Canvas {
                     match (scene.card, scene.command) {
                         (true, _) => 40.0,
                         (_, true) => 32.0,
-                        _ => 24.0,
+                        _ => 26.0,
                     } * scale,
                 ),
             )?;
@@ -681,7 +681,10 @@ impl Canvas {
                     }
                     continue;
                 }
-                let (left, middle) = (cell.left + 12.0 * scale, (cell.top + cell.bottom) / 2.0);
+                let (left, middle) = (
+                    cell.left + TEXT_INSET as f32 * scale,
+                    (cell.top + cell.bottom) / 2.0,
+                );
                 // A mixer row is a capsule slider: the track, and the level filled in the accent.
                 if let Some((percent, muted)) = row.level {
                     let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);

@@ -17,7 +17,9 @@ const MARGIN: i32 = 8;
 const LIST_W: i32 = 256;
 /// One row rhythm for every list menu, card button and drop-down.
 pub const ROW_H: i32 = 36;
-const LIST_PAD: i32 = 6;
+const LIST_PAD: i32 = 8;
+/// A list row's text (and its dot or icon) starts this far into the row, so text sits 16 from the panel edge.
+pub const TEXT_INSET: i32 = 8;
 /// A mixer row's left end, in DIPs, where a click mutes the app instead of setting its level.
 pub const MIX_ICON: i32 = 40;
 /// A mixer row's text is cut this far from its right end, in DIPs, for the percent.
@@ -256,7 +258,7 @@ mod tests {
     #[test]
     fn the_device_list_picks_the_row_under_the_pointer() {
         let (size, panel) = list_layout(96, 3);
-        assert_eq!(size, (272, 3 * 36 + 12 + 16));
+        assert_eq!(size, (272, 3 * 36 + 16 + 16));
         let row = |i| row_rect(96, panel, i);
         assert_eq!(row_at(96, 3, row(1).x + 4, row(1).y + 4), Some(1));
         assert_eq!(
@@ -271,6 +273,28 @@ mod tests {
         // Rows never overlap and stay inside the panel.
         assert!(row(0).y + row(0).height == row(1).y);
         assert!(row(2).y + row(2).height <= panel.y + panel.height);
+    }
+
+    #[test]
+    fn every_list_inset_and_size_is_a_multiple_of_4_and_text_sits_16_from_the_panel() {
+        let (size, panel) = list_layout(96, 3);
+        let row = row_rect(96, panel, 1);
+        for value in [
+            size.0,
+            size.1,
+            panel.x,
+            panel.y,
+            panel.width,
+            panel.height,
+            row.x - panel.x,
+            row.y - panel.y,
+            row.width,
+            row.height,
+            TEXT_INSET,
+        ] {
+            assert_eq!(value % 4, 0, "{value} is off the 4 DIP grid");
+        }
+        assert_eq!(row.x - panel.x + TEXT_INSET, 16);
     }
 
     #[test]

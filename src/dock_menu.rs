@@ -2091,8 +2091,8 @@ mod tests {
         );
         assert_eq!(
             popup_layout(96, 1, &spec.items).1.height,
-            290,
-            "the spec's 250 x 290 panel"
+            294,
+            "the QR spec's 278 card plus the list pad of 8 on each side"
         );
         let size = popup_layout(spec.dpi, 1, &spec.items).0;
         let at = place_below(spec.x, spec.below.unwrap_or_default(), spec.work, size);
