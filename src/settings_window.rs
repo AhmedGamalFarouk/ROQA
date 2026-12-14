@@ -638,7 +638,7 @@ fn fill_combo(h: HWND, id: usize) {
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
-        CALDATE..=SFAST | SOUNDFOR | DHIKRRAND => muslim::rows(id),
+        CALDATE..=SFAST | SOUNDFOR | DHIKRRAND | ASR => muslim::rows(id),
         RAMADAN => &RAMADAN_ROWS,
         IMSAK => &IMSAK_ROWS,
         SUHOOR => &SUHOOR_ROWS,
@@ -1480,7 +1480,7 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => row_of(&Units::ALL, &settings.units),
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
-                        CALDATE..=SFAST | DHIKRRAND => muslim::show(item.id, settings),
+                        CALDATE..=SFAST | DHIKRRAND | ASR => muslim::show(item.id, settings),
                         SOUNDFOR => usize::from(self.picked.which.get()),
                         RAMADAN => usize::from(settings.ramadan),
                         IMSAK => row_of(&IMSAKS, &settings.imsak),
@@ -1605,7 +1605,9 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => pick(&Units::ALL, &mut next.units, row),
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
-                        CALDATE..=SFAST | DHIKRRAND => muslim::choose(item.id, &mut next, row),
+                        CALDATE..=SFAST | DHIKRRAND | ASR => {
+                            muslim::choose(item.id, &mut next, row)
+                        }
                         SOUNDFOR => self
                             .picked
                             .which

@@ -318,6 +318,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     continue;
                 }
                 let aliases = match row.id {
+                    ASR => "hanafi shafi madhab school juristic",
                     BACKUP_IMPORT => "backup export import restore settings pins",
                     BACKUP_EXPORT => "backup export settings pins",
                     GUIDE_SHOW => "replay hello guide",

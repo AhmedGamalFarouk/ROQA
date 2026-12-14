@@ -122,6 +122,8 @@ pub struct Params {
     pub method: Method,
     /// Asr shadow factor 2 instead of 1.
     pub hanafi: bool,
+    /// The date is in Ramadan (Hijri month 9): Umm al-Qura's Isha moves to 120 minutes after Maghrib.
+    pub ramadan: bool,
     /// Minutes added to each time, by `Prayer as usize` (the Settings fine-tune; zeros change nothing).
     pub shift: [i8; 6],
 }
@@ -196,6 +198,8 @@ fn day(p: &Params, jd0: f64) -> Option<Times> {
         fajr
     };
     let isha = match isha_rule {
+        // Umm al-Qura: 90 min after Maghrib, 120 min during Ramadan (https://praytimes.org/docs/methods).
+        Isha::After(_) if p.ramadan && p.method == Method::UmmAlQura => sunset + 2.0,
         Isha::After(min) => sunset + min / 60.0,
         Isha::Angle(a) => {
             let i = event(-a, 1.0);
@@ -290,6 +294,7 @@ mod tests {
         utc_offset_min: 120,
         method: Method::Egyptian,
         hanafi: false,
+        ramadan: false,
         shift: [0; 6],
     };
 
@@ -408,6 +413,7 @@ mod tests {
         let t = times(
             &Params {
                 hanafi: true,
+                ramadan: false,
                 shift: [0; 6],
                 ..CAIRO
             },
@@ -415,6 +421,11 @@ mod tests {
         )
         .unwrap();
         matches(t, [(4, 48), (6, 18), (11, 39), (15, 24), (17, 0), (18, 20)]);
+        let standard = times(&CAIRO, NOV12).unwrap();
+        assert!(
+            t[Prayer::Asr as usize] > standard[Prayer::Asr as usize],
+            "Hanafi Asr is later"
+        );
     }
 
     #[test]
@@ -447,11 +458,23 @@ mod tests {
             utc_offset_min: 180,
             method: Method::UmmAlQura,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         };
         let t = times(&mecca, NOV12).unwrap();
         matches(t, [(5, 11), (6, 30), (12, 5), (15, 17), (17, 40), (19, 10)]);
         assert_eq!(t[Prayer::Isha as usize] - t[Prayer::Maghrib as usize], 5400);
+        let fasting = |method| {
+            let p = Params {
+                method,
+                ramadan: true,
+                ..mecca
+            };
+            let t = times(&p, NOV12).unwrap();
+            t[Prayer::Isha as usize] - t[Prayer::Maghrib as usize]
+        };
+        assert_eq!(fasting(Method::UmmAlQura), 7200, "120 min in Ramadan");
+        assert_eq!(fasting(Method::Qatar), 5400, "Qatar keeps 90");
     }
 
     #[test]
@@ -463,6 +486,7 @@ mod tests {
             utc_offset_min: 0,
             method: Method::Mwl,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         };
         let t = times(&london, NOV12).unwrap();
@@ -485,6 +509,7 @@ mod tests {
             utc_offset_min: -300,
             method: Method::Isna,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         };
         matches(
@@ -503,6 +528,7 @@ mod tests {
             utc_offset_min: 60,
             method: Method::Mwl,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         };
         let t = times(&london, (2026, 6, 21)).unwrap();

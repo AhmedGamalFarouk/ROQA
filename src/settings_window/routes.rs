@@ -593,6 +593,12 @@ pub(super) const PAGES: &[Page] = &[
                         "Pick the one your mosque follows.",
                     ),
                     r(
+                        ASR,
+                        Kind::Combo(170),
+                        "Asr time",
+                        "Hanafi starts Asr later.",
+                    ),
+                    r(
                         HIJRIADJ,
                         Kind::Combo(170),
                         "Hijri date",
@@ -1031,7 +1037,7 @@ mod tests {
             (
                 "Prayer",
                 cat(&[
-                    vec![PRAYER, PMETHOD, HIJRIADJ, PLEAD, PPAUSE],
+                    vec![PRAYER, PMETHOD, ASR, HIJRIADJ, PLEAD, PPAUSE],
                     vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
                     vec![
                         JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, DHIKRNUDGE, PTRACK, ADHKARM,
@@ -1090,7 +1096,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 162);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 163);
     }
 
     #[test]

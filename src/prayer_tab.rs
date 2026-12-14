@@ -202,13 +202,13 @@ pub fn morning(hijri: Option<Hijri>, eid: bool) -> Option<Kind> {
 /// A Hijri date as (day, month number, year).
 pub type Hijri = (u32, u32, u32);
 
-/// What the Prayer page was built for (clock text, weather revision, method, fine-tune, Ramadan mode) and what
-/// the day's reminders were computed for (date, place, method, heads-up minutes, fine-tune, Imsak and Suhoor
+/// What the Prayer page was built for (clock text, weather revision, method and Hanafi Asr, fine-tune, Ramadan mode) and what
+/// the day's reminders were computed for (date, place, method and Hanafi Asr, heads-up minutes, fine-tune, Imsak and Suhoor
 /// minutes): a pass is skipped while its key is unchanged.
 pub type PageKey = (
     String,
     u32,
-    Method,
+    (Method, bool),
     [i8; 6],
     Option<Ramadan>,
     Option<crate::tracking::Days>,
@@ -217,7 +217,7 @@ pub type EventsKey = (
     Local,
     i32,
     i32,
-    Method,
+    (Method, bool),
     u32,
     [i8; 6],
     Option<(u32, u32)>,
@@ -1040,6 +1040,7 @@ mod tests {
             utc_offset_min: offset_min,
             method: Method::Egyptian,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         };
         let winter = prayer::times(&cairo(120), DAY).unwrap();
@@ -1118,6 +1119,7 @@ mod tests {
             utc_offset_min: offset_min,
             method: Method::Egyptian,
             hanafi: false,
+            ramadan: false,
             shift: [0, 0, 0, 0, 0, 30],
         };
         let winter = prayer::times(&cairo(120), DAY).unwrap();
@@ -1191,6 +1193,7 @@ mod tests {
             utc_offset_min: 120,
             method: Method::Egyptian,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         };
         let times = prayer::times(&p, DAY).unwrap();
@@ -1279,6 +1282,7 @@ mod tests {
             utc_offset_min: 120,
             method: Method::Egyptian,
             hanafi: false,
+            ramadan: false,
             shift: [0; 6],
         }
     }

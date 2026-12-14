@@ -23,6 +23,9 @@ pub(super) const SOUNDFOR: usize = 351;
 pub(super) const ADHKARM: usize = 352;
 pub(super) const ADHKARE: usize = 353;
 pub(super) const DHIKRRAND: usize = 354;
+/// "Asr time": Standard or Hanafi (`cook/design/asr-choice.md`).
+pub(super) const ASR: usize = 350;
+const ASR_ROWS: [&str; 2] = ["Standard", "Hanafi"];
 const RANDOM_ROWS: [&str; 4] = ["Off", "2 a day", "4 a day", "6 a day"];
 const SOUND_ROWS: [&str; 6] = ["All prayers", "Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"];
 const JUMUAH_ROWS: [&str; 5] = ["Off", "30 min", "45 min", "60 min", "90 min"];
@@ -44,6 +47,7 @@ pub(super) fn rows(id: usize) -> &'static [&'static str] {
         SFAST => &SFAST_ROWS,
         SOUNDFOR => &SOUND_ROWS,
         DHIKRRAND => &RANDOM_ROWS,
+        ASR => &ASR_ROWS,
         _ => &ADJUST_ROWS,
     }
 }
@@ -54,6 +58,7 @@ pub(super) fn show(id: usize, s: &Settings) -> usize {
         JUMUAH => row_of(&JUMUAHS, &s.jumuah),
         SFAST => usize::from(s.sunnah_fast),
         DHIKRRAND => row_of(&RANDOMS, &s.dhikr_random),
+        ASR => usize::from(s.asr_hanafi),
         _ => row_of(&ADJUSTS, &s.hijri_adjust),
     }
 }
@@ -64,6 +69,7 @@ pub(super) fn choose(id: usize, next: &mut Settings, row: Option<usize>) {
         JUMUAH => pick(&JUMUAHS, &mut next.jumuah, row),
         SFAST => next.sunnah_fast = row.map_or(next.sunnah_fast, |r| r.min(3) as u8),
         DHIKRRAND => pick(&RANDOMS, &mut next.dhikr_random, row),
+        ASR => next.asr_hanafi = row.map_or(next.asr_hanafi, |r| r == 1),
         _ => pick(&ADJUSTS, &mut next.hijri_adjust, row),
     }
 }
@@ -200,6 +206,22 @@ mod tests {
         assert_eq!(s.hijri_adjust, 2);
         assert_eq!(rows(CALDATE).len(), CalDates::ALL.len());
         assert_eq!(rows(HIJRIADJ).len(), ADJUSTS.len());
+    }
+
+    #[test]
+    fn the_asr_row_maps_to_settings_and_back() {
+        let mut s = Settings::default();
+        assert_eq!(
+            (rows(ASR), show(ASR, &s)),
+            (&ASR_ROWS[..], 0),
+            "Standard by default"
+        );
+        choose(ASR, &mut s, Some(1));
+        assert!(s.asr_hanafi && show(ASR, &s) == 1);
+        choose(ASR, &mut s, None);
+        assert!(s.asr_hanafi, "nothing picked keeps it");
+        choose(ASR, &mut s, Some(0));
+        assert!(!s.asr_hanafi);
     }
 
     #[test]

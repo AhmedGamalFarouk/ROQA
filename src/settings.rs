@@ -90,6 +90,8 @@ pub struct Settings {
     /// heads-up in minutes (one of `LEADS`) and the sound: empty is the default, `SILENT`, or a file path.
     pub prayer_remind: bool,
     pub prayer_method: Method,
+    /// Asr by the Hanafi rule (shadow twice the length) instead of the standard one.
+    pub asr_hanafi: bool,
     pub prayer_lead: u32,
     /// Days added to the Hijri date everywhere, -2 to 2 (moon sighting differs by country).
     pub hijri_adjust: i8,
@@ -222,6 +224,7 @@ impl Default for Settings {
             units: Units::Auto,
             prayer_remind: true,
             prayer_method: Method::Egyptian,
+            asr_hanafi: false,
             prayer_lead: 0,
             hijri_adjust: 0,
             prayer_sound: String::new(),
@@ -471,6 +474,7 @@ impl Settings {
             "updchk" => flag(value).map(|v| self.update_check = v).is_some(),
             "detect" => flag(value).map(|v| self.detect = v).is_some(),
             "premind" => flag(value).map(|v| self.prayer_remind = v).is_some(),
+            "hanafi" => flag(value).map(|v| self.asr_hanafi = v).is_some(),
             "pmethod" => Method::from_key(value)
                 .map(|v| self.prayer_method = v)
                 .is_some(),
@@ -736,11 +740,13 @@ impl Settings {
         out.push_str(&format!(
             "premind={}
 pmethod={}
+hanafi={}
 plead={}
 hijriadj={}
 ",
             u8::from(self.prayer_remind),
             self.prayer_method.key(),
+            u8::from(self.asr_hanafi),
             self.prayer_lead,
             self.hijri_adjust
         ));
@@ -1649,6 +1655,7 @@ mod tests {
             units: Units::Fahrenheit,
             prayer_remind: false,
             prayer_method: Method::Mwl,
+            asr_hanafi: true,
             prayer_lead: 10,
             hijri_adjust: -1,
             prayer_sound: "D:\\a\\x.mp3".into(),

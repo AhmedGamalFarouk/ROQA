@@ -15,7 +15,7 @@ impl Desktop {
         let text = prayer_tab::notice(event, friday);
         // The extras (Friday, Sunnah) are plain, silent notices that queue behind whatever shows.
         if event.kind.quiet() {
-            self.fire_quiet(event.kind, text, now);
+            self.fire_quiet(event, text, now);
             return;
         }
         if self.settings.reminder_plays() {
@@ -532,7 +532,14 @@ Reminder",
         self.request_notches(Repaint::Full, |_| true);
     }
     /// The place's prayer parameters now, or none without a place.
-    pub(super) fn prayer_params(&self, local: prayer_tab::Local) -> Option<crate::prayer::Params> {
+    pub(super) fn prayer_params(
+        &mut self,
+        local: prayer_tab::Local,
+    ) -> Option<crate::prayer::Params> {
+        let ramadan = self
+            .hijri_pair(local.ymd)
+            .0
+            .is_some_and(|(_, month, _)| month == 9);
         self.weather
             .place
             .as_ref()
@@ -542,7 +549,8 @@ Reminder",
                 lon: f64::from(place.lon) / 1e4,
                 utc_offset_min: local.offset_min,
                 method: self.settings.prayer_method,
-                hanafi: false,
+                hanafi: self.settings.asr_hanafi,
+                ramadan,
                 shift: self.settings.shift6(),
             })
     }
@@ -574,7 +582,7 @@ Reminder",
             return sound_wait;
         }
         let local = prayer_os::local_now();
-        let method = self.settings.prayer_method;
+        let method = (self.settings.prayer_method, self.settings.asr_hanafi);
         let shift = self.settings.shift6();
         let ramadan = self.ramadan(local.ymd);
         if let Some(year) = prayer_tab::first_day(ramadan.and_then(|r| r.date), self.store.nudged) {

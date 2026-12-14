@@ -110,6 +110,7 @@ const KEYS: &[&str] = &[
     "psound4",
     "psound5",
     "tabdhikr",
+    "hanafi",
 ];
 /// The settings that name an audio file.
 const SOUND_KEYS: [&str; 7] = [
@@ -734,6 +735,7 @@ fn display(key: &str, value: &str) -> String {
             };
         }
         "notchopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
+        "hanafi" => return if value == "1" { "Hanafi" } else { "Standard" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
     }
@@ -873,6 +875,7 @@ pub fn setting_name(key: &str) -> String {
         "dhikrrand" => return "Random dhikr".into(),
         "ptrack" => return "Prayer tracking".into(),
         "tabdhikr" => return "Dhikr tab".into(),
+        "hanafi" => return "Asr time".into(),
         "psound1" | "psound2" | "psound3" | "psound4" | "psound5" => {
             return format!(
                 "{} sound",
