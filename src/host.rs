@@ -4161,6 +4161,9 @@ impl Desktop {
         let media_on = self.pages.tabs.on(Tab::Media);
         self.media
             .set_expanded(media_on && self.surfaces.iter().any(Surface::expanded));
+        // A pointer on the open media panel keeps its player, so a click lands where it was aimed.
+        self.media
+            .set_held(media_on && self.surfaces.iter().any(|s| s.expanded() && s.hovered));
         // One paint per visible notch when the drawn track or status changes or its pause grace
         // expires, whatever else this pass asks (`paint_requested`). With the Media tab off the events are
         // still applied but draw nothing.
@@ -4177,6 +4180,9 @@ impl Desktop {
             self.audio.start();
         }
         let volume = self.audio.refresh();
+        if let Some(name) = self.audio.moved() {
+            self.show_headphones(format!("Sound now on {name}"));
+        }
         if volume {
             self.refresh_quick_menu();
         }
@@ -4227,6 +4233,7 @@ impl Desktop {
             .min(self.refresh_meter()?)
             .min(self.refresh_timers())
             .min(self.refresh_power())
+            .min(self.refresh_awake())
             .min(preview_wait)
             .min(native_wait)
             .min(self.refresh_raise())
@@ -4251,7 +4258,6 @@ impl Desktop {
         self.refresh_widget_readings()?;
         self.refresh_today();
         self.paint_requested()?;
-            .min(self.refresh_awake())
         if self
             .settings_window
             .as_ref()

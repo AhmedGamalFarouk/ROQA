@@ -471,9 +471,21 @@ fn bind(devices: &IMMDeviceEnumerator, wake: &Arc<Wake>) -> Result<Endpoint> {
     }
 }
 
+/// Whether endpoint `id` is still present and enabled; unknown counts as gone. Host thread.
+fn active(enumerator: &IMMDeviceEnumerator, id: &str) -> bool {
+    let wide = windows::core::HSTRING::from(id);
+    // SAFETY: host-thread reads on a live enumerator and the device it returns; `wide` outlives the call.
+    unsafe {
+        enumerator
+            .GetDevice(&wide)
+            .and_then(|device| device.GetState())
+    }
+    .is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
+}
+
 /// # Safety
 /// Host thread, on a live device.
-unsafe fn endpoint_id(device: &IMMDevice) -> Result<String> {
+pub(crate) unsafe fn endpoint_id(device: &IMMDevice) -> Result<String> {
     // SAFETY: per the contract; the ID is copied and freed once.
     unsafe {
         let id = device.GetId()?;
@@ -487,7 +499,7 @@ unsafe fn endpoint_id(device: &IMMDevice) -> Result<String> {
 ///
 /// # Safety
 /// Host thread, on a live device.
-unsafe fn endpoint_name(device: &IMMDevice) -> Option<String> {
+pub(crate) unsafe fn endpoint_name(device: &IMMDevice) -> Option<String> {
     // SAFETY: per the contract; the property value owns its string and the copy is freed once.
     unsafe {
         let value = device
@@ -499,6 +511,25 @@ unsafe fn endpoint_name(device: &IMMDevice) -> Option<String> {
         let name = text.to_string().ok();
         CoTaskMemFree(Some(text.0.cast_const().cast()));
         name.filter(|name| !name.is_empty())
+    }
+}
+
+/// A friendly name such as "Speakers (Realtek Audio)" made short for a pill: the part before the brackets
+/// ("Speakers"), or with `inner` the part inside them ("Realtek Audio"); cut to 22 characters.
+pub(crate) fn short_name(name: &str, inner: bool) -> String {
+    let name = name.trim();
+    let part = match name.split_once(" (") {
+        Some((_, bracket)) if inner => bracket.strip_suffix(')').unwrap_or(bracket),
+        Some((outer, _)) => outer,
+        None => name,
+    }
+    .trim();
+    let part = if part.is_empty() { name } else { part };
+    if part.chars().count() > 22 {
+        let kept: String = part.chars().take(21).collect();
+        format!("{}\u{2026}", kept.trim_end())
+    } else {
+        part.to_owned()
     }
 }
 
@@ -528,6 +559,10 @@ pub struct Audio {
     level: Option<Level>,
     /// The last `refresh` changed the level because of something other than ROQA.
     elsewhere: bool,
+    /// ID of the last endpoint bound, kept across a failed bind, to tell a lost device from a choice.
+    last: Option<String>,
+    /// Sound moved here (a short name) because the last endpoint went away; taken by `moved`.
+    moved: Option<String>,
     /// The last `BARS` peak samples, oldest first; zero while the visualizer is stopped.
     peaks: [f32; BARS],
     wake: Arc<Wake>,
@@ -544,6 +579,8 @@ impl Audio {
             started: false,
             level: None,
             elsewhere: false,
+            last: None,
+            moved: None,
             peaks: [0.0; BARS],
             wake: Arc::new(Wake {
                 dirty: AtomicU32::new(0),
@@ -643,6 +680,16 @@ impl Audio {
             });
             self.stop();
             std::eprintln!("Audio: rebound, endpoint={}", self.endpoint.is_some());
+            if let (Some(devices), Some((id, name))) = (&self.devices, self.bound_now()) {
+                let gone = self
+                    .last
+                    .as_deref()
+                    .is_some_and(|last| last != id && !active(&devices.enumerator, last));
+                if gone {
+                    self.moved = Some(short_name(&name, false));
+                }
+                self.last = Some(id);
+            }
         }
         self.level = self.endpoint.as_ref().and_then(|endpoint| {
             read(&endpoint.volume)
@@ -661,6 +708,24 @@ impl Audio {
         let changed = before != self.level;
         self.elsewhere = changed && dirty & EXTERNAL != 0 && dirty & REBIND == 0;
         changed
+    }
+    /// The default output after the one sound played on went away (headphones unplugged); once per move.
+    pub fn moved(&mut self) -> Option<String> {
+        self.moved.take()
+    }
+    /// The ID and friendly name of the default output just bound.
+    fn bound_now(&self) -> Option<(String, String)> {
+        self.endpoint.as_ref()?;
+        let devices = self.devices.as_ref()?;
+        // SAFETY: host-thread calls on the live enumerator.
+        unsafe {
+            let device = devices
+                .enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .ok()?;
+            let id = endpoint_id(&device).ok()?;
+            Some((id, endpoint_name(&device).unwrap_or_default()))
+        }
     }
     /// The last `refresh` saw the volume or mute change from outside ROQA (not a device switch).
     pub fn elsewhere(&self) -> bool {
@@ -784,6 +849,33 @@ mod tests {
     }
     fn take(wake: &Wake) -> u32 {
         wake.dirty.swap(0, Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_pill_name_is_the_part_before_or_inside_the_brackets_and_cut() {
+        assert_eq!(short_name("Speakers (Realtek(R) Audio)", false), "Speakers");
+        assert_eq!(
+            short_name("Headset (Jabra Evolve2 65)", true),
+            "Jabra Evolve2 65"
+        );
+        assert_eq!(
+            short_name("Microphone (Realtek(R) Audio)", true),
+            "Realtek(R) Audio"
+        );
+        assert_eq!(short_name("DELL U2720Q", true), "DELL U2720Q");
+        assert_eq!(
+            short_name("Intel Smart Sound Technology Mic", false),
+            "Intel Smart Sound Tec\u{2026}"
+        );
+        assert!(
+            format!(
+                "Sound now on {}",
+                short_name("Speakers (Realtek(R) Audio)", false)
+            )
+            .split(' ')
+            .count()
+                <= 7
+        );
     }
 
     #[test]

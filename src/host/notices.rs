@@ -170,7 +170,7 @@ impl Desktop {
     }
     /// A headset or headphones connected (`device_battery.rs`): its name, and its battery when it reported one. The
     /// generic speaker line that may already be showing for the same arrival gives way to it.
-    fn show_headphones(&mut self, text: String) {
+    pub(super) fn show_headphones(&mut self, text: String) {
         if self.power.text() == Some("Speaker connected.") {
             self.power.clear_plain();
         }
@@ -446,13 +446,10 @@ Reminder",
             self.pill(Some(text), DEVICE_NOTICE, power::Mark::Rain);
         }
     }
-    /// Ctrl+Alt+M or a click on the mic dot: mutes or unmutes the recording device and says which.
+    /// Ctrl+Alt+M or a click on the mic dot: mutes or unmutes the default recording devices and names them.
     pub(super) fn toggle_mic(&mut self) {
-        let muted = self.mic.toggle();
-        self.key_pill(
-            Some(crate::mic::toggle_text(muted).into()),
-            power::Mark::None,
-        );
+        let text = self.mic.toggle();
+        self.key_pill(Some(text), power::Mark::None);
     }
     /// The privacy watch saw the mic go in use or out of it. Going in use starts the stopwatch as a call timer
     /// (unless the user's own is on) and, on a muted mic, says so once; going out stops the call timer.
@@ -466,7 +463,7 @@ Reminder",
                 }
                 if self.mic.muted() {
                     self.pill(
-                        Some(crate::mic::MUTED_IN_USE.into()),
+                        Some(self.mic.muted_in_use()),
                         DEVICE_NOTICE,
                         power::Mark::None,
                     );

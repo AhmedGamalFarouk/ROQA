@@ -395,6 +395,13 @@ fn order_players(
     picked.clone().or_else(|| order.last().cloned())
 }
 
+/// While `held`, the shown player (the pick, else the newest) if it is still open: the order is left as it is,
+/// so on release `order_players` sees any change of Windows' current player and swaps then.
+fn held(held: bool, order: &[String], picked: Option<&str>, present: &[&str]) -> Option<String> {
+    let shown = picked.or(order.last().map(String::as_str))?;
+    (held && present.contains(&shown)).then(|| shown.to_owned())
+}
+
 /// The players the chips show: the newest `MAX_PLAYERS`, with the oldest of them giving way to `chosen` when a
 /// retained pick is older than those.
 fn displayed<'a>(order: &'a [String], chosen: Option<&'a str>) -> Vec<&'a str> {
@@ -743,6 +750,8 @@ pub struct Media {
     again: bool,
     /// A visible notch is open, so the drawn progress needs a current timeline.
     expanded: bool,
+    /// The pointer is on the open media panel: Windows' current player changing does not swap the shown one.
+    held: bool,
     /// The target and request time (UTC ticks) of the seek in `command`, if it is one.
     seek: Option<(i64, i64)>,
     art: Art,
@@ -775,6 +784,7 @@ impl Media {
             art_skipped: false,
             again: false,
             expanded: false,
+            held: false,
             seek: None,
             art: Art::default(),
             arts: 0,
@@ -944,6 +954,12 @@ impl Media {
             slow("timeline read", started);
         }
         self.expanded = expanded;
+    }
+    /// Holds the shown player while the pointer is on the media panel; on release the deferred swap happens.
+    pub fn set_held(&mut self, held: bool) {
+        if std::mem::replace(&mut self.held, held) && !held {
+            self.wake.raise(SESSION);
+        }
     }
     fn reread_timeline(&mut self) {
         let (Some(session), View::Track(track)) = (&self.session, &mut self.state.view) else {
@@ -1205,12 +1221,15 @@ impl Media {
         }
         let present: Vec<&str> = open.iter().map(|(id, _)| id.as_str()).collect();
         let current_id = current.as_ref().map(id);
-        let chosen = order_players(
-            &mut self.players,
-            &mut self.picked,
-            &present,
-            current_id.as_deref(),
-        );
+        let chosen = match held(self.held, &self.players, self.picked.as_deref(), &present) {
+            Some(shown) => Some(shown),
+            None => order_players(
+                &mut self.players,
+                &mut self.picked,
+                &present,
+                current_id.as_deref(),
+            ),
+        };
         let (names, shown) = chips(&self.players, chosen.as_deref());
         let current = chosen.and_then(|chosen| {
             open.into_iter()
@@ -1739,6 +1758,33 @@ mod tests {
         }
         assert!(differs(&a, &enabled));
         assert!(differs(&a, &View::NoPlayer));
+    }
+
+    #[test]
+    fn a_held_panel_keeps_its_player_until_release_or_it_closes() {
+        let (mut order, mut picked) = (Vec::new(), None);
+        assert_eq!(
+            order_players(&mut order, &mut picked, &["a", "b"], Some("b")).as_deref(),
+            Some("b")
+        );
+        // Windows' current becomes "a" while the pointer is on the panel: "b" stays shown.
+        assert_eq!(
+            held(true, &order, picked.as_deref(), &["a", "b"]).as_deref(),
+            Some("b")
+        );
+        // A chip click while held shows the pick.
+        assert_eq!(
+            held(true, &order, Some("a"), &["a", "b"]).as_deref(),
+            Some("a")
+        );
+        // The held player closed: no hold, normal order.
+        assert_eq!(held(true, &order, None, &["a"]), None);
+        // Released: the deferred swap to the new current happens.
+        assert_eq!(held(false, &order, None, &["a", "b"]), None);
+        assert_eq!(
+            order_players(&mut order, &mut picked, &["a", "b"], Some("a")).as_deref(),
+            Some("a")
+        );
     }
 
     #[test]

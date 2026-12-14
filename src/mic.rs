@@ -1,4 +1,4 @@
-//! Microphone mute: the default recording device's own mute, for the notch's muted dot, a click on the mic dot and
+//! Microphone mute: the default recording devices' own mute (Windows' normal and calls defaults, one or two), for the notch's muted dot, a click on the mic dot and
 //! Ctrl+Alt+M. One endpoint-volume callback and one device callback; like `audio.rs`, they only set a bit and post
 //! one wake, and every bind, read and write happens on the host thread. No polling.
 
@@ -16,7 +16,7 @@ use windows::{
                 IAudioEndpointVolumeCallback_Impl,
             },
             IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
-            MMDeviceEnumerator, eCapture, eConsole,
+            MMDeviceEnumerator, eCapture, eCommunications, eConsole,
         },
         System::{
             Com::{CLSCTX_ALL, CoCreateInstance},
@@ -29,7 +29,7 @@ use windows::{
 
 /// Thread message that only wakes the host loop; the work waits in `Wake::dirty`.
 const WAKE: u32 = WM_APP + 55;
-/// The default recording device may have changed: bind it again.
+/// A default recording device may have changed: bind them again.
 const REBIND: u32 = 1;
 /// The bound device's mute may have changed: read it again.
 const MUTE: u32 = 2;
@@ -49,9 +49,9 @@ impl Wake {
 #[implement(IMMNotificationClient)]
 struct DeviceEvents(Arc<Wake>);
 impl IMMNotificationClient_Impl for DeviceEvents_Impl {
-    // Only a new default recording device matters; one that is removed is followed by this event.
+    // Only a new default recording device (normal or calls) matters; one that is removed is followed by this event.
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
-        if flow == eCapture && role == eConsole {
+        if flow == eCapture && (role == eConsole || role == eCommunications) {
             self.0.raise(REBIND);
         }
         Ok(())
@@ -79,10 +79,11 @@ impl IAudioEndpointVolumeCallback_Impl for MuteEvents_Impl {
     }
 }
 
-/// The bound device's volume and its callback; dropping it unregisters, then releases.
+/// A bound device's volume, callback and short name; dropping it unregisters, then releases.
 struct Endpoint {
     volume: IAudioEndpointVolume,
     events: IAudioEndpointVolumeCallback,
+    name: String,
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
@@ -91,16 +92,16 @@ impl Drop for Endpoint {
     }
 }
 
-/// Host-thread owner of the mic's Core Audio objects. Field order is teardown order: the endpoint first.
+/// Host-thread owner of the mic's Core Audio objects. Field order is teardown order: the endpoints first.
 pub struct Mic {
-    endpoint: Option<Endpoint>,
+    endpoints: Vec<Endpoint>,
     devices: Option<(IMMDeviceEnumerator, IMMNotificationClient)>,
     muted: bool,
     wake: Arc<Wake>,
 }
 impl Drop for Mic {
     fn drop(&mut self) {
-        self.endpoint = None;
+        self.endpoints.clear();
         if let Some((enumerator, events)) = &self.devices {
             // SAFETY: host thread; `events` is the client registered on this enumerator.
             let _ = unsafe { enumerator.UnregisterEndpointNotificationCallback(events) };
@@ -108,7 +109,7 @@ impl Drop for Mic {
     }
 }
 impl Mic {
-    /// Subscribes once on the host (STA) thread; the next `refresh` binds the default recording device. Without
+    /// Subscribes once on the host (STA) thread; the next `refresh` binds the default recording devices. Without
     /// Core Audio there is no mic: nothing shows and a toggle says so.
     pub fn start() -> Self {
         let wake = Arc::new(Wake {
@@ -129,7 +130,7 @@ impl Mic {
         .inspect_err(|error| eprintln!("Mic: device events: {error}"))
         .ok();
         Self {
-            endpoint: None,
+            endpoints: Vec::new(),
             devices,
             muted: false,
             wake,
@@ -142,58 +143,92 @@ impl Mic {
             return false;
         }
         if dirty & REBIND != 0 {
-            self.endpoint = None;
-            self.endpoint = self.devices.as_ref().and_then(|(enumerator, _)| {
-                bind(enumerator, &self.wake)
+            self.endpoints.clear();
+            if let Some((enumerator, _)) = &self.devices {
+                self.endpoints = bind(enumerator, &self.wake)
                     .inspect_err(|error| eprintln!("Mic: no recording device: {error}"))
-                    .ok()
-            });
+                    .unwrap_or_default();
+            }
         }
         let before = self.muted;
-        self.muted = self.endpoint.as_ref().is_some_and(|endpoint| {
-            // SAFETY: host-thread read on the bound endpoint.
-            unsafe { endpoint.volume.GetMute() }.is_ok_and(|m| m.as_bool())
-        });
+        // Muted only when every bound mic is, so the dot never claims more than is true.
+        self.muted = !self.endpoints.is_empty()
+            && self.endpoints.iter().all(|endpoint| {
+                // SAFETY: host-thread read on a bound endpoint.
+                unsafe { endpoint.volume.GetMute() }.is_ok_and(|m| m.as_bool())
+            });
         before != self.muted
     }
     pub fn muted(&self) -> bool {
         self.muted
     }
-    /// Mutes or unmutes the default recording device; the callback brings the new state to `refresh`. `None`
-    /// without a device, else whether it is muted now.
-    pub fn toggle(&mut self) -> Option<bool> {
-        let endpoint = self.endpoint.as_ref()?;
+    /// Mutes or unmutes every default recording device; the callbacks bring the new state to `refresh`. Returns
+    /// the pill to show: which mic is muted or on now, or that there is none.
+    pub fn toggle(&mut self) -> String {
         let muted = !self.muted;
-        // SAFETY: host-thread write on the bound endpoint; no event context, so the callback wakes as for any change.
-        unsafe { endpoint.volume.SetMute(muted, std::ptr::null()) }
-            .inspect_err(|error| eprintln!("Mic: mute: {error}"))
-            .ok()?;
-        Some(muted)
+        let set: Vec<&str> = self
+            .endpoints
+            .iter()
+            .filter(|endpoint| {
+                // SAFETY: host-thread write on a bound endpoint; no event context, so the callback wakes as for any change.
+                unsafe { endpoint.volume.SetMute(muted, std::ptr::null()) }
+                    .inspect_err(|error| eprintln!("Mic: mute: {error}"))
+                    .is_ok()
+            })
+            .map(|endpoint| endpoint.name.as_str())
+            .collect();
+        toggle_text(muted, &set)
+    }
+    /// The pill an app starting on a muted mic shows.
+    pub fn muted_in_use(&self) -> String {
+        match self.names()[..] {
+            [name] => format!("{name} mic is muted"),
+            _ => "Mics are muted".to_owned(),
+        }
+    }
+    fn names(&self) -> Vec<&str> {
+        self.endpoints.iter().map(|e| e.name.as_str()).collect()
     }
 }
 
-fn bind(enumerator: &IMMDeviceEnumerator, wake: &Arc<Wake>) -> Result<Endpoint> {
-    let events: IAudioEndpointVolumeCallback = MuteEvents(Arc::clone(wake)).into();
-    // SAFETY: host-thread calls on live interfaces; `events` stays alive in `Endpoint` until it is unregistered.
-    unsafe {
-        let device = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)?;
-        let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
-        volume.RegisterControlChangeNotify(&events)?;
-        Ok(Endpoint { volume, events })
+/// The default console recording device and, when it is another one, the default calls device.
+fn bind(enumerator: &IMMDeviceEnumerator, wake: &Arc<Wake>) -> Result<Vec<Endpoint>> {
+    let mut endpoints = Vec::new();
+    let mut ids = Vec::new();
+    for role in [eConsole, eCommunications] {
+        // SAFETY: host-thread calls on live interfaces; `events` stays alive in `Endpoint` until it is unregistered.
+        unsafe {
+            let Ok(device) = enumerator.GetDefaultAudioEndpoint(eCapture, role) else {
+                continue;
+            };
+            let id = crate::audio::endpoint_id(&device)?;
+            if ids.contains(&id) {
+                continue;
+            }
+            let events: IAudioEndpointVolumeCallback = MuteEvents(Arc::clone(wake)).into();
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+            volume.RegisterControlChangeNotify(&events)?;
+            let name = crate::audio::endpoint_name(&device).unwrap_or_default();
+            endpoints.push(Endpoint {
+                volume,
+                events,
+                name: crate::audio::short_name(&name, true),
+            });
+            ids.push(id);
+        }
     }
+    Ok(endpoints)
 }
 
-/// The pill a toggle shows: what the mic is now.
-pub fn toggle_text(muted: Option<bool>) -> &'static str {
-    match muted {
-        Some(true) => "Mic muted",
-        Some(false) => "Mic on",
-        None => "No microphone found",
+/// The pill a toggle shows: the mics `set` are now `muted` or on; none set means no mic was found.
+fn toggle_text(muted: bool, set: &[&str]) -> String {
+    let state = if muted { "muted" } else { "on" };
+    match set {
+        [] => "No microphone found".to_owned(),
+        [name] => format!("{name} mic {state}"),
+        many => format!("{} mics {state}", many.len()),
     }
 }
-
-/// The pill an app starting on a muted mic shows.
-pub const MUTED_IN_USE: &str = "Mic is muted";
 
 /// The mic went in use (`Some(true)`) or out of it (`Some(false)`) between two reads of the privacy watch.
 pub fn edge(was: bool, is: bool) -> Option<bool> {
@@ -206,7 +241,7 @@ mod tests {
     use windows::Win32::Media::Audio::{eCommunications, eRender};
 
     #[test]
-    fn only_a_new_default_recording_device_rebinds_and_any_mute_change_rereads() {
+    fn only_a_new_default_recording_device_of_either_role_rebinds_and_any_mute_change_rereads() {
         let wake = Arc::new(Wake {
             dirty: AtomicU32::new(0),
             host: 0,
@@ -216,21 +251,33 @@ mod tests {
         let take = || wake.dirty.swap(0, Ordering::Relaxed);
         // SAFETY: our own callback objects, given a null ID and null data.
         unsafe {
-            for (flow, role) in [(eRender, eConsole), (eCapture, eCommunications)] {
+            for role in [eConsole, eCommunications] {
                 client
-                    .OnDefaultDeviceChanged(flow, role, PCWSTR::null())
+                    .OnDefaultDeviceChanged(eRender, role, PCWSTR::null())
                     .unwrap();
                 assert_eq!(take(), 0);
+                client
+                    .OnDefaultDeviceChanged(eCapture, role, PCWSTR::null())
+                    .unwrap();
+                assert_eq!(take(), REBIND);
             }
-            client
-                .OnDefaultDeviceChanged(eCapture, eConsole, PCWSTR::null())
-                .unwrap();
-            assert_eq!(take(), REBIND);
             callback.OnNotify(std::ptr::null_mut()).unwrap();
             assert_eq!(take(), MUTE);
         }
-        assert_eq!(toggle_text(Some(true)), "Mic muted");
-        assert_eq!(toggle_text(None), "No microphone found");
+    }
+
+    #[test]
+    fn the_toggle_pill_names_the_mic_or_counts_two() {
+        assert_eq!(
+            toggle_text(true, &["Jabra Evolve2 65"]),
+            "Jabra Evolve2 65 mic muted"
+        );
+        assert_eq!(
+            toggle_text(false, &["Jabra Evolve2 65"]),
+            "Jabra Evolve2 65 mic on"
+        );
+        assert_eq!(toggle_text(true, &["Jabra", "Webcam"]), "2 mics muted");
+        assert_eq!(toggle_text(false, &[]), "No microphone found");
     }
 
     #[test]
@@ -239,6 +286,5 @@ mod tests {
         let reads = [false, true, true, true, false, true];
         let edges: Vec<_> = reads.windows(2).filter_map(|w| edge(w[0], w[1])).collect();
         assert_eq!(edges, [true, false, true]);
-        assert!(MUTED_IN_USE.split(' ').count() <= 7);
     }
 }
