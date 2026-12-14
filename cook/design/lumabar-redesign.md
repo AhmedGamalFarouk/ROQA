@@ -55,3 +55,4 @@ The line reads as today's page with a useful sentence; the glyph rail reads at a
 2. Rail glyphs (this mock).
 3. Prayer soon in the collapsed pill (busier pill; mock only if wanted).
 4. Dock: no change. 5. Avoid: renamed tabs, panel restyle, widget grid, more clock styles, combined dock.
+- 2026-12-14: with nothing playing the page is named "Now" with the clock glyph, and a reminder within the hour joins the line (`idle-page.md`).

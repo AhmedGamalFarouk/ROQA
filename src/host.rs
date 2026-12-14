@@ -1007,8 +1007,7 @@ impl Surface {
             water: (extra.mark() == power::Mark::Glass).then_some(&pages.widget_readings),
         };
         shadow.paint(&scene, self.window.0)?;
-        let glance =
-            crate::tabs::glance(&pages.tabs, timer.as_ref(), &pages.prayer, &pages.weather);
+        let glance = pages.glance(timer.as_ref());
         let status = track.is_none().then(|| media.view().status()).flatten();
         let status = status.or(glance.as_ref().map(|(text, _)| text.as_str()));
         self.canvas

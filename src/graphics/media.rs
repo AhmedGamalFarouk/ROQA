@@ -125,7 +125,7 @@ pub(super) fn media_page(
     let title = layout::page_title(scene.dpi);
     draw_text(
         context,
-        "Media",
+        crate::tabs::IDLE_NAME,
         &Font {
             size: LABEL * scale,
             weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,

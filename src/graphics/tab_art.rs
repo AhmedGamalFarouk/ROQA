@@ -159,6 +159,12 @@ fn items(
         let cell = rect(layout::rail_item(hang, scene.dpi, handle.layout, index));
         let expansion = handle.layout.expansion[index].clamp(0.0, 1.0);
         let active = index == handle.layout.active;
+        // With nothing playing the Media slot is the idle page "Now" with its clock (`cook/design/idle-page.md`).
+        let (glyph, name) = if tab == Tab::Media && scene.track.is_none() {
+            (Glyph::Clock, crate::tabs::IDLE_NAME)
+        } else {
+            (Glyph::tab(tab), tab.name())
+        };
         // High contrast: ink alone cannot tell the selected tab from the rest, so it keeps the solid capsule at rest too.
         let marked = p.high_contrast.is_some() && active;
         capsule(
@@ -192,7 +198,7 @@ fn items(
                     (cell.top + cell.bottom) / 2.0 - 7.0 * scale,
                     14.0 * scale,
                 ),
-                Glyph::tab(tab),
+                glyph,
                 with_alpha(rest_ink, p.ink_alpha(strength * fade * reveal)),
             )?;
             continue;
@@ -214,12 +220,12 @@ fn items(
                 cell.top + (cell.bottom - cell.top - 16.0 * scale) / 2.0,
                 16.0 * scale,
             ),
-            Glyph::tab(tab),
+            glyph,
             ink,
         )?;
         draw_text(
             context,
-            tab.name(),
+            name,
             &rail_font(scale),
             D2D_RECT_F {
                 left: cell.left + 28.0 * scale,

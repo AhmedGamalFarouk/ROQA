@@ -689,13 +689,7 @@ impl Desktop {
             && self.media.view().status().is_none()
             && layout::glance_at(width, dpi, progress, (x, y))
         {
-            let glance = crate::tabs::glance(
-                &self.pages.tabs,
-                view.as_ref(),
-                &self.pages.prayer,
-                &self.pages.weather,
-            );
-            if let Some((_, tab)) = glance {
+            if let Some((_, tab)) = self.pages.glance(view.as_ref()) {
                 self.select_tab(tab);
             }
             return true;
@@ -839,6 +833,15 @@ impl Desktop {
 }
 
 impl Pages {
+    /// The plain Media page's glance line and the tab its click opens (`tabs::glance`), with the next waiting
+    /// reminder as (seconds until due, clock time); the paint and the click both read this.
+    pub(super) fn glance(&self, view: Option<&timer::View>) -> Option<(String, Tab)> {
+        let reminder = self.reminders.wait_secs(timer::wall_now()).map(|left| {
+            let day = i64::from(prayer_os::local_now().secs);
+            (left, prayer_os::time_label((day + left as i64) as i32))
+        });
+        crate::tabs::glance(&self.tabs, view, &self.prayer, &self.weather, reminder)
+    }
     /// The Weather tile's switch: flips its hours and days, unless the page shows a message instead of data.
     pub(super) fn toggle_days(&mut self) -> bool {
         if self.weather.message.is_some() {

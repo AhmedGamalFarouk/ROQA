@@ -70,6 +70,9 @@ pub fn move_page(order: &mut Order, flags: Flags, selected: Tab, later: bool) ->
     false
 }
 
+/// The Media slot's name while nothing plays (`cook/design/idle-page.md`); Settings keeps `Tab::name`.
+pub const IDLE_NAME: &str = "Now";
+
 impl Tab {
     pub const ALL: [Tab; 8] = [
         Tab::Media,
@@ -199,7 +202,7 @@ impl Tabs {
     }
 }
 
-/// The plain Media page's line under the eyes (`cook/design/lumabar-redesign.md`): the next thing that matters,
+/// The plain Media page's line under the eyes (`cook/design/lumabar-redesign.md`, `idle-page.md`): the next thing that matters,
 /// from a tab that is on, and the tab a click opens. `None` keeps "Nothing playing". Built from views the host
 /// already holds; nothing is fetched for it.
 pub fn glance(
@@ -207,6 +210,7 @@ pub fn glance(
     timer: Option<&crate::timer::View>,
     prayer: &crate::prayer_tab::View,
     weather: &crate::weather::View,
+    reminder: Option<(u64, String)>,
 ) -> Option<(String, Tab)> {
     let timer = timer
         .filter(|view| tabs.on(Tab::Timer) && !view.done && !view.watch)
@@ -216,6 +220,10 @@ pub fn glance(
                 Tab::Timer,
             )
         });
+    // The next reminder within the hour, by its clock time only: its words never show (shared screens).
+    let reminder = reminder
+        .filter(|(left, _)| tabs.on(Tab::Timer) && *left <= 3600)
+        .map(|(_, time)| (format!("Reminder at {time}"), Tab::Timer));
     let ready = tabs.on(Tab::Prayer) && prayer.message.is_none() && !prayer.next.is_empty();
     let prayer = ready.then(|| {
         let row = prayer.rows.iter().find(|row| row.name == prayer.next);
@@ -231,7 +239,7 @@ pub fn glance(
         let text = format!("{}, {}", weather.temp, weather.cond.to_lowercase());
         (text, Tab::Weather)
     });
-    timer.or(prayer).or(weather)
+    timer.or(reminder).or(prayer).or(weather)
 }
 
 #[cfg(test)]
@@ -333,7 +341,7 @@ mod tests {
         };
         let timer = crate::timer::View::paused(1050, 1500, String::new(), None);
         let all = Tabs::new(Tab::DEFAULT, Tab::Media);
-        let text = |tabs: &Tabs, timer, prayer: &_| glance(tabs, timer, prayer, &weather);
+        let text = |tabs: &Tabs, timer, prayer: &_| glance(tabs, timer, prayer, &weather, None);
         assert_eq!(
             text(&all, Some(&timer), &prayer),
             Some(("Timer, 18 min left".into(), Tab::Timer))
@@ -355,6 +363,22 @@ mod tests {
         );
         flags[Tab::Weather.index()] = false;
         assert_eq!(text(&Tabs::new(flags, Tab::Media), None, &prayer), None);
+        // A reminder within the hour comes after a running timer and before prayer, by time only.
+        let soon = |left| Some((left, "11:30".to_string()));
+        let with = |tabs: &Tabs, timer, left| glance(tabs, timer, &prayer, &weather, soon(left));
+        let reminder = Some(("Reminder at 11:30".into(), Tab::Timer));
+        assert_eq!(
+            with(&all, Some(&timer), 600).unwrap().0,
+            "Timer, 18 min left"
+        );
+        assert_eq!(with(&all, None, 3600), reminder);
+        assert_eq!(with(&all, None, 3601).unwrap().1, Tab::Prayer);
+        let mut flags = Tab::DEFAULT;
+        flags[Tab::Timer.index()] = false;
+        assert_eq!(
+            with(&Tabs::new(flags, Tab::Media), None, 60).unwrap().1,
+            Tab::Prayer
+        );
     }
 
     #[test]
