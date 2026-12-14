@@ -780,9 +780,10 @@ impl SettingsWindow {
     fn refresh_agents(&self) {
         let home = agent_hooks::home().unwrap_or_default();
         if let Some(all) = self.items.iter().find(|item| item.id == ADD_ALL) {
-            let any = agent_hooks::AGENTS
-                .iter()
-                .any(|spec| agent_hooks::status(spec, &home) == agent_hooks::Status::Ready);
+            let any = agent_hooks::AGENTS.iter().any(|spec| {
+                agent_hooks::in_add_all(spec)
+                    && agent_hooks::status(spec, &home) == agent_hooks::Status::Ready
+            });
             // SAFETY: our own live child control.
             let _ = unsafe { EnableWindow(all.h, any) };
         }
@@ -868,15 +869,18 @@ Other hooks stay. A copy of the file is kept.",
         self.refresh_agents();
     }
 
-    /// "Add all": one confirmation, then the hook of every detected agent that has none. Each is planned right
-    /// before it is written, so agents sharing a file (Claude Code and its questions) build on each other.
+    /// "Add all": one confirmation, then the status hook of every detected agent that has none. Each is planned right
+    /// before it is written. The questions hook is left out (`agent_hooks::in_add_all`): it is added on its own.
     fn agent_add_all(&self) {
         let (Some(home), Ok(exe)) = (agent_hooks::home(), std::env::current_exe()) else {
             return;
         };
         let todo: Vec<_> = agent_hooks::AGENTS
             .iter()
-            .filter(|spec| agent_hooks::status(spec, &home) == agent_hooks::Status::Ready)
+            .filter(|spec| {
+                agent_hooks::in_add_all(spec)
+                    && agent_hooks::status(spec, &home) == agent_hooks::Status::Ready
+            })
             .collect();
         let labels: Vec<_> = todo.iter().map(|spec| spec.label).collect();
         let body = format!(

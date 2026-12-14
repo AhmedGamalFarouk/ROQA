@@ -43,7 +43,8 @@ impl State {
 /// One line of the spool: an agent's state, or a script's progress in percent (100 is done).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
-    State(State),
+    /// A state, and the project folder the agent runs in when its hook said.
+    State(State, Option<String>),
     Percent(u8),
     /// A permission question: the hook's process id and the line to show.
     Ask(u32, String),
@@ -93,13 +94,53 @@ pub fn clean(name: &str) -> Option<&str> {
     ok.then_some(name)
 }
 
-/// The words the pill shows: "Codex needs you", "Gemini is done".
-pub fn text(name: &str, state: State) -> String {
+/// The longest project folder name shown, in characters; a longer one is cut with an ellipsis.
+const PROJECT: usize = 16;
+
+/// Characters that can make a line read differently from what it is: control, hidden or bidirectional.
+pub fn disguised(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// The project's name from a hook's working folder: its last folder, disguised characters left out, spaces
+/// squeezed, at most `PROJECT` characters. The flag is false when something was left out. `None` when nothing is left.
+pub fn folder(path: &str) -> Option<(String, bool)> {
+    let last = path
+        .split(['\\', '/'])
+        .rfind(|part| !part.trim().is_empty())?;
+    let kept: String = last.chars().filter(|c| !disguised(*c)).collect();
+    let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    let whole = kept == last;
+    if kept.is_empty() {
+        return None;
+    }
+    if kept.chars().count() <= PROJECT {
+        return Some((kept, whole));
+    }
+    let cut: String = kept.chars().take(PROJECT - 1).collect();
+    Some((format!("{}\u{2026}", cut.trim_end()), whole))
+}
+
+/// Who asks: "Claude", or "Claude in roqa" when the hook said its project.
+pub fn who(name: &str, project: Option<&str>) -> String {
+    match project {
+        Some(project) => format!("{} in {project}", title(name)),
+        None => title(name),
+    }
+}
+
+/// The words the pill shows: "Codex needs you", "Gemini is done", "Claude needs you in roqa".
+pub fn text(name: &str, project: Option<&str>, state: State) -> String {
     let shown = title(name);
-    match state {
+    let said = match state {
         State::Working => format!("{shown} is working"),
         State::Needs => format!("{shown} needs you"),
         State::Done => format!("{shown} is done"),
+    };
+    match project {
+        Some(project) => format!("{said} in {project}"),
+        None => said,
     }
 }
 
@@ -117,6 +158,7 @@ pub fn title(name: &str) -> String {
 
 struct Entry {
     name: String,
+    project: Option<String>,
     state: State,
     until: Instant,
 }
@@ -127,12 +169,21 @@ pub struct Agents {
     list: Vec<Entry>,
 }
 impl Agents {
-    /// Records a report. Returns the pill text, or `None` for a repeated "working" (it only extends the hold).
-    pub fn set(&mut self, name: &str, state: State, now: Instant) -> Option<String> {
-        let quiet = self.list.iter().any(|e| {
-            e.name == name && e.state == state && state == State::Working && now < e.until
-        });
-        self.list.retain(|e| e.name != name);
+    /// Records a report, one entry per agent and project. Returns the pill text, or `None` for a repeated
+    /// "working" (it only extends the hold).
+    pub fn set(
+        &mut self,
+        name: &str,
+        project: Option<&str>,
+        state: State,
+        now: Instant,
+    ) -> Option<String> {
+        let same = |e: &Entry| e.name == name && e.project.as_deref() == project;
+        let quiet = self
+            .list
+            .iter()
+            .any(|e| same(e) && e.state == state && state == State::Working && now < e.until);
+        self.list.retain(|e| !same(e));
         if self.list.len() == MAX {
             self.list.remove(0);
         }
@@ -143,10 +194,11 @@ impl Agents {
         };
         self.list.push(Entry {
             name: name.to_owned(),
+            project: project.map(str::to_owned),
             state,
             until: now + hold,
         });
-        (!quiet).then(|| text(name, state))
+        (!quiet).then(|| text(name, project, state))
     }
     pub fn clear(&mut self) {
         self.list.clear();
@@ -263,11 +315,12 @@ pub fn receive_ask(message: &str) -> bool {
     }
 }
 
-/// The client's half: appends `name state` (or `name 42%`) for the resident process. Called only after its event
-/// opened.
+/// The client's half: appends `name state` (or `name state project`, `name 42%`) for the resident process. Called
+/// only after its event opened.
 pub fn write(name: &str, report: Report) -> std::io::Result<()> {
     let word = match report {
-        Report::State(state) => state.word().to_owned(),
+        Report::State(state, None) => state.word().to_owned(),
+        Report::State(state, Some(project)) => format!("{} {project}", state.word()),
         Report::Percent(percent) => format!("{percent}%"),
         // A question goes in memory (`send`), never to disk.
         Report::Ask(..) => return Ok(()),
@@ -365,13 +418,52 @@ fn parse_ask(message: &str) -> Option<(String, Report)> {
 }
 
 fn parse(line: &str) -> Option<(String, Report)> {
-    let (name, word) = line.split_once(' ')?;
-    let word = word.trim();
+    let mut parts = line.trim().splitn(3, ' ');
+    let (name, word, project) = (parts.next()?, parts.next()?, parts.next());
     let report = match word.strip_suffix('%') {
-        Some(number) => Report::Percent(percent(number)?),
-        None => Report::State(State::parse(word)?),
+        Some(number) if project.is_none() => Report::Percent(percent(number)?),
+        Some(_) => return None,
+        None => Report::State(
+            State::parse(word)?,
+            project.and_then(folder).map(|(project, _)| project),
+        ),
     };
     Some((clean(name)?.to_owned(), report))
+}
+
+/// The hook's stdin when an agent piped its JSON in (at most 64 KB), else empty. The read gives up after a second,
+/// so a pipe its writer keeps open never holds the hook or its agent.
+pub fn piped_input() -> String {
+    use std::{io::Read, os::windows::io::AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+    };
+    // SAFETY: the process's own stdin handle, only asked for its type.
+    if unsafe { GetFileType(HANDLE(std::io::stdin().as_raw_handle())) } != FILE_TYPE_PIPE {
+        return String::new();
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut input = String::new();
+        let _ = std::io::stdin().take(64 * 1024).read_to_string(&mut input);
+        let _ = sender.send(input);
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap_or_default()
+}
+
+/// A question's shown line, from the hook's JSON: "Claude in roqa: Bash: git push" (or "Claude: Bash: git push"
+/// without a `cwd`), whether Allow may show for it, and the project. A folder name with hidden characters makes it
+/// not whole.
+fn question(name: &str, input: &str) -> Option<(String, bool, Option<String>)> {
+    let (line, whole) = crate::agent_hooks::permission_line(input)?;
+    let project = crate::agent_hooks::project(input);
+    let named = project.as_ref().is_none_or(|(_, whole)| *whole);
+    let project = project.map(|(project, _)| project);
+    let shown = format!("{}: {line}", who(name, project.as_deref()));
+    Some((shown, whole && named, project))
 }
 
 /// The hook `roqa.exe agent ask <name>`: reads the permission question from stdin, shows it in the notch and waits
@@ -382,15 +474,16 @@ pub fn ask(name: &str) {
     use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForMultipleObjects};
     let mut input = String::new();
     let _ = std::io::stdin().take(64 * 1024).read_to_string(&mut input);
-    let (Some(name), Some((line, whole))) =
-        (clean(name), crate::agent_hooks::permission_line(&input))
-    else {
+    let Some(name) = clean(name) else {
+        return;
+    };
+    let Some((line, whole, project)) = question(name, &input) else {
         return;
     };
     // Answer in the terminal: say so on the pill, and print nothing so the agent asks at once.
     let needs_you = || {
         let _ = crate::ipc::Command::Agent.signal_after(|| {
-            let _ = write(name, Report::State(State::Needs));
+            let _ = write(name, Report::State(State::Needs, project.clone()));
         });
     };
     if !whole || !crate::graphics::ask_fits(&line) {
@@ -434,9 +527,44 @@ mod tests {
 
     #[test]
     fn words_use_the_agent_name() {
-        assert_eq!(text("codex", State::Needs), "Codex needs you");
-        assert_eq!(text("gemini", State::Done), "Gemini is done");
-        assert_eq!(text("aider", State::Working), "Aider is working");
+        assert_eq!(text("codex", None, State::Needs), "Codex needs you");
+        assert_eq!(text("gemini", None, State::Done), "Gemini is done");
+        assert_eq!(text("aider", None, State::Working), "Aider is working");
+        assert_eq!(
+            text("claude", Some("roqa"), State::Needs),
+            "Claude needs you in roqa"
+        );
+    }
+
+    #[test]
+    fn a_question_names_its_project_when_the_hook_says() {
+        let ask = |cwd: &str| {
+            question(
+                "claude",
+                &format!(r#"{{{cwd}"tool_name":"Bash","tool_input":{{"command":"git push"}}}}"#),
+            )
+        };
+        assert_eq!(
+            ask(r#""cwd":"C:\\code\\roqa\\","#),
+            Some((
+                "Claude in roqa: Bash: git push".into(),
+                true,
+                Some("roqa".into())
+            ))
+        );
+        assert_eq!(
+            ask(""),
+            Some(("Claude: Bash: git push".into(), true, None)),
+            "no cwd: today's line"
+        );
+        let hidden = ask(r#""cwd":"C:\\x\\ro\u202eqa","#).unwrap();
+        assert!(!hidden.1, "a disguised folder name gets no Allow");
+        assert_eq!(
+            folder("/home/me/my long project name").unwrap().0,
+            "my long project\u{2026}"
+        );
+        assert_eq!(folder("C:\\"), Some(("C:".into(), true)));
+        assert!(folder("\\ \\").is_none());
     }
 
     #[test]
@@ -444,10 +572,18 @@ mod tests {
         assert!(clean("claude").is_some() && clean("my-agent_2.x").is_some());
         assert!(clean("").is_none() && clean("a b").is_none() && clean("a\"b").is_none());
         assert!(clean(&"x".repeat(NAME + 1)).is_none());
-        let done = Some(("codex".into(), Report::State(State::Done)));
+        let done = Some(("codex".into(), Report::State(State::Done, None)));
         assert_eq!(parse("codex done"), done);
         assert_eq!(parse("codex done\r"), done);
         assert!(parse("codex later").is_none() && parse("codex").is_none());
+        assert_eq!(
+            parse("claude needs my app\r"),
+            Some((
+                "claude".into(),
+                Report::State(State::Needs, Some("my app".into()))
+            ))
+        );
+        assert!(parse("build 40% x").is_none());
     }
 
     #[test]
@@ -468,7 +604,7 @@ mod tests {
             first,
             (
                 vec![
-                    ("codex".into(), Report::State(State::Working)),
+                    ("codex".into(), Report::State(State::Working, None)),
                     ("build".into(), Report::Percent(40)),
                 ],
                 false
@@ -537,7 +673,7 @@ mod tests {
         .unwrap();
         let (first, more) = take_in(&dir, &mut stuck);
         assert!(more, "the report behind a full batch is still waiting");
-        assert_eq!(first, [("codex".into(), Report::State(State::Done))]);
+        assert_eq!(first, [("codex".into(), Report::State(State::Done, None))]);
         // The next drain skips the stuck names, reaches the new report and reads nothing twice.
         assert_eq!(
             take_in(&dir, &mut stuck),
@@ -606,18 +742,18 @@ mod tests {
         let t0 = Instant::now();
         let mut agents = Agents::default();
         assert_eq!(
-            agents.set("claude", State::Working, t0).as_deref(),
+            agents.set("claude", None, State::Working, t0).as_deref(),
             Some("Claude is working")
         );
         assert!(
-            agents.set("claude", State::Working, t0).is_none(),
+            agents.set("claude", None, State::Working, t0).is_none(),
             "a repeat is quiet"
         );
-        agents.set("codex", State::Working, t0);
+        agents.set("codex", None, State::Working, t0);
         assert_eq!(agents.state(t0), Some(State::Working));
         let t1 = t0 + Duration::from_secs(1);
         assert_eq!(
-            agents.set("codex", State::Done, t1).as_deref(),
+            agents.set("codex", None, State::Done, t1).as_deref(),
             Some("Codex is done")
         );
         assert_eq!(agents.state(t1), Some(State::Done));
@@ -626,22 +762,45 @@ mod tests {
         agents.prune(t2);
         assert_eq!(agents.state(t2), Some(State::Working));
         assert_eq!(agents.deadline(), Some(t0 + STALE));
-        agents.set("claude", State::Needs, t2);
+        agents.set("claude", None, State::Needs, t2);
         assert_eq!(agents.state(t2), Some(State::Needs));
-        agents.set("claude", State::Done, t2);
+        agents.set("claude", None, State::Done, t2);
         agents.prune(t2 + SHOWN);
         assert_eq!(agents.state(t2 + SHOWN), None);
         assert_eq!(agents.deadline(), None);
     }
 
     #[test]
+    fn two_projects_of_one_agent_keep_their_own_entries() {
+        let t0 = Instant::now();
+        let mut agents = Agents::default();
+        agents.set("claude", Some("roqa"), State::Working, t0);
+        agents.set("claude", Some("site"), State::Working, t0);
+        assert!(
+            agents
+                .set("claude", Some("roqa"), State::Working, t0)
+                .is_none(),
+            "a repeat for the same project is quiet"
+        );
+        assert_eq!(
+            agents
+                .set("claude", Some("site"), State::Needs, t0)
+                .as_deref(),
+            Some("Claude needs you in site")
+        );
+        assert_eq!(agents.list.len(), 2, "the other project is not replaced");
+        agents.set("claude", None, State::Done, t0);
+        assert_eq!(agents.list.len(), 3);
+    }
+
+    #[test]
     fn a_working_report_that_never_ends_goes_stale() {
         let t0 = Instant::now();
         let mut agents = Agents::default();
-        agents.set("claude", State::Working, t0);
+        agents.set("claude", None, State::Working, t0);
         assert_eq!(agents.state(t0 + STALE), None);
         for n in 0..MAX + 3 {
-            agents.set(&format!("a{n}"), State::Working, t0);
+            agents.set(&format!("a{n}"), None, State::Working, t0);
         }
         assert_eq!(agents.list.len(), MAX);
     }

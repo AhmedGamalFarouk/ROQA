@@ -595,10 +595,7 @@ pub fn permission_line(input: &str) -> Option<(String, bool)> {
             })
     });
     let line = shown.map_or_else(|| tool.clone(), |(_, detail)| format!("{tool}: {detail}"));
-    let disguised = line.chars().any(|c| {
-        c.is_control()
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
-    });
+    let disguised = line.chars().any(crate::agent::disguised);
     // A newline, tab or run of spaces would show as one space: not the command Allow approves.
     let squeezed = line.split_whitespace().collect::<Vec<_>>().join(" ");
     // Fails closed: every argument must be the shown one (Bash's description and timeout change nothing it runs),
@@ -631,6 +628,20 @@ pub fn permission_line(input: &str) -> Option<(String, bool)> {
         line.into_iter().collect()
     };
     Some((line, whole))
+}
+
+/// The project a hook ran in, from its JSON's `cwd`: the folder name (`agent::folder`). `None` without one.
+pub fn project(input: &str) -> Option<(String, bool)> {
+    match Json::parse(input)?.get("cwd") {
+        Some(Json::Str(cwd)) => crate::agent::folder(cwd),
+        _ => None,
+    }
+}
+
+/// "Add all" adds only the hooks that report: the Allow/Deny questions hook changes what an agent may do, so it is
+/// added on its own, on purpose.
+pub fn in_add_all(spec: &Spec) -> bool {
+    spec.id != "ask"
 }
 
 /// opencode's plugin: it names the program once and reports busy, idle and permission events.
@@ -889,6 +900,22 @@ mod tests {
         );
         assert!(!strip(&mut original, "ask"));
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_project_is_the_hook_folder_and_add_all_leaves_out_questions() {
+        assert_eq!(
+            project(r#"{"cwd":"C:\\code\\roqa","tool_name":"Bash"}"#),
+            Some(("roqa".into(), true))
+        );
+        assert_eq!(
+            project(r#"{"cwd":"C:\\code\\ro\u202eqa"}"#),
+            Some(("roqa".into(), false))
+        );
+        assert!(project(r#"{"tool_name":"Bash"}"#).is_none() && project("").is_none());
+        let added: Vec<_> = AGENTS.iter().filter(|spec| in_add_all(spec)).collect();
+        assert_eq!(added.len(), AGENTS.len() - 1);
+        assert!(added.iter().all(|spec| spec.id != "ask"));
     }
 
     #[test]

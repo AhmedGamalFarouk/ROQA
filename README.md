@@ -46,7 +46,7 @@ Update signatures use the release public key compiled into `src/update.rs`. The 
   - **Device Batteries:** Event-driven battery list for connected paired wireless and receiver devices exposing `System.Devices.BatteryLife` (no polling; USB receivers that hide individual peripheral identities cannot report per-device levels unless exposed by their drivers).
 
 ### Coding Agent Integration
-- **Agent Status & Prompts:** Opt-in **Agent status** hooks (installed with user confirmation and automatic timestamped backups) for **Claude Code**, **Codex**, **Gemini CLI**, **Antigravity**, **Cursor**, **Copilot CLI**, and **opencode**—plus interactive **Allow / Deny** prompts in the notch for Claude Code permission questions.
+- **Agent Status & Prompts:** Opt-in **Agent status** hooks (installed with user confirmation and automatic timestamped backups) for **Claude Code**, **Codex**, **Gemini CLI**, **Antigravity**, **Cursor**, **Copilot CLI**, and **opencode**—plus interactive **Allow / Deny** prompts in the notch for Claude Code permission questions. Pills and questions name the project folder the agent runs in ("Claude needs you in roqa"), and each project keeps its own status. **Add all** adds only the status hooks; the questions hook is added on its own.
 - **AI Plan Limits:** Opt-in **Limits** dock button showing usage and reset windows for Claude, Codex, and Antigravity.
 
 ### Personalization & Shortcuts

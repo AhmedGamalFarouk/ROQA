@@ -823,7 +823,12 @@ pub(super) const PAGES: &[Page] = &[
                     "Show agent status",
                     "Eyes show a coding agent working.",
                 ),
-                r(ADD_ALL, Kind::Btn, "Add all", "Every detected agent."),
+                r(
+                    ADD_ALL,
+                    Kind::Btn,
+                    "Add all",
+                    "Status hooks of detected agents.",
+                ),
                 r(
                     AGENT_BTN,
                     Kind::Btn,

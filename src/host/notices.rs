@@ -247,12 +247,11 @@ impl Desktop {
         for (name, report) in agent::take() {
             match report {
                 agent::Report::Percent(percent) => self.show_progress(&name, percent, now),
-                agent::Report::Ask(id, text) => {
-                    self.show_ask(id, format!("{}: {text}", agent::title(&name)), now);
-                }
-                agent::Report::State(_) if !self.settings.agent_status => {}
-                agent::Report::State(state) => {
-                    if let Some(text) = self.agents.set(&name, state, now) {
+                // The hook wrote the whole line, who asks included ("Claude in roqa: Bash: git push").
+                agent::Report::Ask(id, text) => self.show_ask(id, text, now),
+                agent::Report::State(..) if !self.settings.agent_status => {}
+                agent::Report::State(state, project) => {
+                    if let Some(text) = self.agents.set(&name, project.as_deref(), state, now) {
                         // The small pill of an app's notification, like a reminder: it never expands the notch.
                         self.pill_with(
                             Some(text),
