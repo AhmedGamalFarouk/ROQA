@@ -34,6 +34,11 @@ pub struct Store {
     pub shelf: Vec<String>,
     /// Running countdown timers as absolute wall-clock expiries (Unix seconds), soonest first.
     pub timers: Vec<u64>,
+    /// A Pomodoro in progress: its phase, focus sessions done, the running phase's expiry (one of `timers`, 0 while
+    /// paused) and a paused phase's seconds left (0 while running).
+    pub pomo: Option<(u8, u16, u64, u64)>,
+    /// A paused plain timer: seconds left and its full length.
+    pub held: Option<(u64, u64)>,
     /// Reminders waiting (`remind.rs`): the Unix-second expiry and the label, soonest first.
     pub reminders: Vec<(u64, String)>,
     /// User settings; version 1 files had none, so they load as the defaults.
@@ -279,6 +284,18 @@ fn parse(text: &str) -> Option<Store> {
             Some(("hide", value)) if !value.is_empty() => store.hidden.push(value.into()),
             Some(("shelf", value)) if !value.is_empty() => store.shelf.push(value.into()),
             Some(("timer", value)) => store.timers.extend(value.parse::<u64>()),
+            Some(("pomo", value)) => {
+                let n: Option<Vec<u64>> = value.split(',').map(|n| n.parse().ok()).collect();
+                if let Some([phase, done, expiry, left]) = n.as_deref() {
+                    let (phase, done, expiry, left) = (*phase, *done, *expiry, *left);
+                    store.pomo = Some((phase as u8, done as u16, expiry, left));
+                }
+            }
+            Some(("held", value)) => {
+                store.held = value
+                    .split_once(',')
+                    .and_then(|(left, total)| Some((left.parse().ok()?, total.parse().ok()?)));
+            }
             Some(("remind", value)) => {
                 if let Some((expiry, label)) = value.split_once(',')
                     && let Ok(expiry) = expiry.parse()
@@ -358,6 +375,12 @@ impl Store {
         }
         for expiry in &self.timers {
             out.push_str(&format!("timer={expiry}\n"));
+        }
+        if let Some((phase, done, expiry, left)) = self.pomo {
+            out.push_str(&format!("pomo={phase},{done},{expiry},{left}\n"));
+        }
+        if let Some((left, total)) = self.held {
+            out.push_str(&format!("held={left},{total}\n"));
         }
         for (expiry, label) in &self.reminders {
             out.push_str(&format!(
@@ -550,6 +573,8 @@ mod tests {
             hidden: vec!["app:Hidden.One".into(), r"exe:c:\apps\h.exe".into()],
             shelf: vec![r"C:\Users\me\doc.txt".into()],
             timers: vec![1_800_000_000, 1_800_000_060],
+            pomo: Some((1, 2, 1_800_000_060, 0)),
+            held: Some((754, 1500)),
             reminders: vec![(1_800_000_300, "call mum, 17:30".into())],
             settings: Settings {
                 dock: false,
@@ -696,7 +721,7 @@ mod tests {
 
     #[test]
     fn unknown_fields_and_junk_lines_are_ignored() {
-        let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\nfuture2=x=y\nend\nafter end=ignored\n";
+        let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\npomo=1,x,2,3\nheld=5\nfuture2=x=y\nend\nafter end=ignored\n";
         assert_eq!(
             parse(text),
             Some(Store {
@@ -706,6 +731,8 @@ mod tests {
                 pins: vec!["a".into()],
                 shelf: vec!["b".into()],
                 timers: vec![77], // unparsable timer values are skipped
+                pomo: None,       // as are junk Pomodoro and paused lines
+                held: None,
                 reminders: Vec::new(),
                 settings: Settings::default(),
                 last_tab: Tab::Media,

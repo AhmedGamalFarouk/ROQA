@@ -230,7 +230,7 @@ struct Pages {
     practice: practice::Practice,
     /// The Pomodoro's phase rules; its running phase is a tagged timer in `Desktop::timers`.
     pomo: pomo::Pomo,
-    /// A paused plain countdown: seconds left and its full length (not stored, like a paused Pomodoro).
+    /// A paused plain countdown: seconds left and its full length (stored, like a paused Pomodoro).
     held: Option<(u64, u64)>,
     /// The Timer page's stopwatch: shown when no countdown is.
     stopwatch: Stopwatch,
@@ -293,14 +293,16 @@ impl Pages {
     }
     /// The idle Timer page's waiting reminders as (clock time, words), the soonest first, at most what it has rows for.
     fn reminder_rows(&self) -> Vec<(String, String)> {
-        let (wall, day) = (timer::wall_now(), i64::from(prayer_os::local_now().secs));
+        let (wall, local) = (timer::wall_now(), prayer_os::local_now());
+        let day = i64::from(local.secs);
         self.reminders
             .waiting()
             .iter()
             .take(layout::REMIND_ROWS)
             .map(|(expiry, label)| {
                 let secs = day + *expiry as i64 - wall as i64;
-                (prayer_os::time_label(secs as i32), remind::shown(label))
+                let words = remind::row(label, *expiry, wall, local.offset_min, local.ymd.0);
+                (prayer_os::time_label(secs as i32), words)
             })
             .collect()
     }
@@ -1711,12 +1713,10 @@ impl Desktop {
         let clips = Clips::default();
         let mut pages = Pages::new(&settings, store.last_tab);
         let weather = Feed::new(store.place.clone(), store.report.clone(), settings.detect);
-        let timers = Timers::restore(&store.timers, timer::wall_now(), now);
+        let (timers, missed) = Timers::restore(&store.timers, timer::wall_now(), now);
         // One that came due while ROQA was not running shows at the first pass.
         pages.reminders = remind::Reminders::from_store(&store);
         pages.practice.count = store.dhikr;
-        // The section now mirrors what is running; stale entries leave the file with its next write.
-        timers.write_to(&mut store, &mut Pending::default(), now);
         let effective_accent = if settings.match_accent {
             crate::theme::windows_accent_color().or_else(|| Some(text.accent()))
         } else {
@@ -1854,6 +1854,7 @@ impl Desktop {
             adhkar: Default::default(),
             timer_held: None,
         };
+        desktop.restore_timers(missed);
         desktop.hotkeys.sync(desktop.settings.hotkeys);
         if desktop.settings.notch {
             desktop.show(SurfaceKind::Notch)?;
@@ -2135,8 +2136,7 @@ impl Desktop {
         }
         let now = Instant::now();
         if self.timers.take_done(now) {
-            self.timers
-                .write_to(&mut self.store, &mut self.pending, now);
+            self.write_timers(now);
             self.shown_widgets.take(); // the chip may be gone
             self.end_timer_card(); // the soonest, which the card shows, is what ran out
             self.complete_timer();
@@ -2696,8 +2696,7 @@ impl Desktop {
             self.pages.pomo.left = Some(seconds);
             return format!("{} timers are already running.", timer::MAX);
         }
-        self.timers
-            .write_to(&mut self.store, &mut self.pending, now);
+        self.write_timers(now);
         self.request_notches(Repaint::Full, |_| true);
         format!("{label}: {} min.", seconds.div_ceil(60))
     }
@@ -2717,8 +2716,7 @@ impl Desktop {
             self.pages.pomo.advance(&self.settings.pomo_cfg);
         } else if left.is_some() {
             self.pages.pomo.left = left;
-            self.timers
-                .write_to(&mut self.store, &mut self.pending, now);
+            self.write_timers(now);
             self.request_notches(Repaint::Full, |_| true);
             return "Pomodoro paused.".to_owned();
         }
@@ -2797,8 +2795,7 @@ impl Desktop {
                 }
             }
         };
-        self.timers
-            .write_to(&mut self.store, &mut self.pending, now);
+        self.write_timers(now);
         // A phase starting shows in the page's title line, so it needs no notice of its own, and an earlier
         // notice ("Pomodoro paused.") is stale by then.
         if pomo::is_start_status(&status) {
@@ -2818,8 +2815,7 @@ impl Desktop {
         if !self.timers.start(seconds, timer::wall_now(), now) {
             return format!("{} timers are already running.", timer::MAX);
         }
-        self.timers
-            .write_to(&mut self.store, &mut self.pending, now);
+        self.write_timers(now);
         self.request_notches(Repaint::Full, |_| true);
         "Timer started.".to_owned()
     }
@@ -3648,8 +3644,7 @@ impl Desktop {
             // Countdowns keep their remaining time; only their stored wall-clock expiry moves.
             let now = Instant::now();
             if self.timers.resync(timer::wall_now(), now) {
-                self.timers
-                    .write_to(&mut self.store, &mut self.pending, now);
+                self.write_timers(now);
             }
             if message.wParam.0 != 0 {
                 // Resume or a new taskbar: re-read what events may have missed. The bits coalesce, so

@@ -805,8 +805,7 @@ impl Desktop {
                 } {
                     self.timer_press(control, now);
                 } else if self.timers.extend_soonest(now, timer::wall_now(), 300) {
-                    self.timers
-                        .write_to(&mut self.store, &mut self.pending, now);
+                    self.write_timers(now);
                     self.request_notches(Repaint::Full, |_| true);
                 }
                 Button::Timer

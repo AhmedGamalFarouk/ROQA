@@ -120,6 +120,24 @@ impl Pomo {
             Phase::Focus
         };
     }
+
+    /// The phase and the focus sessions done, for the store's `pomo=` line.
+    pub fn saved(&self) -> (u8, u16) {
+        (self.phase as u8, self.done)
+    }
+
+    /// The Pomodoro a stored `pomo=` line names; `None` for an unknown phase.
+    pub fn restored(phase: u8, done: u16, left: Option<u64>, c: &Config) -> Option<Self> {
+        let phase = [Phase::Focus, Phase::Short, Phase::Long].get(usize::from(phase))?;
+        let mut pomo = Self {
+            phase: *phase,
+            done,
+            left,
+            ..Self::default()
+        };
+        pomo.track(c);
+        Some(pomo)
+    }
 }
 
 #[cfg(test)]
@@ -209,5 +227,23 @@ mod tests {
         // Focus, short, focus, long, then the round starts over.
         assert_eq!(seen, [(0, 4), (1, 4), (2, 4), (3, 4), (0, 4)]);
         assert_eq!(p.total, 1500);
+    }
+
+    #[test]
+    fn a_saved_round_comes_back_with_its_phase_count_and_remainder() {
+        let c = DEFAULT;
+        let mut p = Pomo::default();
+        p.advance(&c);
+        p.advance(&c);
+        p.advance(&c); // second short break
+        let (phase, done) = p.saved();
+        let back = Pomo::restored(phase, done, Some(90), &c).unwrap();
+        assert_eq!(
+            (back.phase, back.left, back.total),
+            (Phase::Short, Some(90), 300)
+        );
+        assert_eq!(back.title(true), "Short break, paused");
+        assert_eq!(back.cycle(), p.cycle());
+        assert!(Pomo::restored(3, 0, None, &c).is_none());
     }
 }

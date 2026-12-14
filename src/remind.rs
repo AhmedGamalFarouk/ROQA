@@ -108,6 +108,24 @@ pub fn shown(label: &str) -> String {
     }
 }
 
+/// The day a Timer page row names before the words, none for today: "Tomorrow", else the date ("Fri 18 Dec").
+pub fn day(expiry: u64, wall: u64, offset_min: i32, this_year: i32) -> Option<String> {
+    let local = |secs: u64| (secs as i64 + 60 * i64::from(offset_min)).div_euclid(86_400);
+    match local(expiry) - local(wall) {
+        ..=0 => None,
+        1 => Some("Tomorrow".to_owned()),
+        _ => Some(crate::widgets::date_label(local(expiry), true, this_year)),
+    }
+}
+
+/// A Timer page row's words: the day when it is not today, then the label.
+pub fn row(label: &str, expiry: u64, wall: u64, offset_min: i32, this_year: i32) -> String {
+    match day(expiry, wall, offset_min, this_year) {
+        Some(day) => format!("{day} · {}", shown(label)),
+        None => shown(label),
+    }
+}
+
 /// The reminders waiting, soonest first, as `(expiry, label)` with the expiry in Unix seconds.
 #[derive(Debug, Default)]
 pub struct Reminders {
@@ -296,5 +314,24 @@ mod tests {
         assert_eq!(labels(&list), ["a", "c"]);
         assert!(!list.cancel(2), "nothing there");
         assert_eq!(list.wait_secs(0), Some(100));
+    }
+
+    #[test]
+    fn a_row_names_its_day_unless_it_is_today() {
+        // 2026-12-14 (a Monday) 10:00 UTC, in a +2 h zone: 12:00 local.
+        let wall = crate::prayer_tab::day_number((2026, 12, 14)) as u64 * 86_400 + 10 * 3600;
+        assert_eq!(row("call mum", wall + 3600, wall, 120, 2026), "Call mum");
+        // 23:30 local is still today; 00:30 local is tomorrow though still the 14th in UTC.
+        assert_eq!(day(wall + 11 * 3600 + 1800, wall, 120, 2026), None);
+        let tomorrow = row("call mum", wall + 12 * 3600 + 1800, wall, 120, 2026);
+        assert_eq!(tomorrow, "Tomorrow · Call mum");
+        let later = row("", wall + 4 * 86_400, wall, 120, 2026);
+        assert_eq!(later, "Fri 18 Dec · Reminder");
+        for text in [tomorrow, later] {
+            assert!(
+                text.split_whitespace().count() <= 7 && !text.contains('!'),
+                "{text}"
+            );
+        }
     }
 }
