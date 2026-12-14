@@ -600,6 +600,13 @@ pub fn shelf_action_at(
     )
 }
 
+/// The Shelf's "Drag all N" chip at the action row's right end; `hit` adds 3 DIPs above and below.
+pub fn shelf_take_all(dpi: u32, hit: bool) -> Bounds {
+    let pad = if hit { 3.0 } else { 0.0 };
+    let (x, y) = (PAD + 240.0, BODY_END - 24.0 - pad);
+    scaled_bounds((x, y, 88.0, 24.0 + 2.0 * pad), dpi)
+}
+
 /// The page buttons (the timer's presets, the empty Weather and Prayer "Set city"): 76 x 24 capsules 84
 /// apart from x 16, y 48, in DIPs from the body's left and top edges, four across the content width; the idle
 /// Timer's fifth (Focus) starts the mode row (y 80), with Remind and Stopwatch: the two rows are centred in the band.
@@ -666,7 +673,7 @@ pub fn watch_button_at(
     target.height += 2 * vertical_padding;
     on_slot(target, window_width, dpi, progress, media, x, y)
 }
-fn on_slot(
+pub fn on_slot(
     button: Bounds,
     window_width: i32,
     dpi: u32,
@@ -2639,6 +2646,7 @@ mod tests {
                 dips(shelf_switch(dpi, 1), dpi),
                 dips(shelf_action(dpi, false), dpi),
                 dips(page_tune(false, dpi), dpi),
+                dips(shelf_take_all(dpi, true), dpi),
             ]);
             for slot in slots {
                 assert!(!overlap(pager, slot));

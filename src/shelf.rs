@@ -176,14 +176,24 @@ impl Shelf {
         let start = self.page_start();
         &self.entries[start..(start + VISIBLE - 1).min(self.entries.len())]
     }
-    /// What a drag from the file at `pressed` takes out: that file, or with `row` every file shown beside it.
-    /// Shots (they drag their own way) and files last found missing stay behind.
-    pub fn drag_paths(&self, pressed: &str, row: bool) -> Vec<String> {
-        self.visible()
+    /// What a drag from the file at `pressed` takes out: that file, or with `all` every file on the Shelf (every
+    /// page). Shots (they drag their own way) and files already marked missing stay behind; no path is checked here.
+    pub fn drag_paths(&self, pressed: &str, all: bool) -> Vec<String> {
+        self.entries
             .iter()
-            .filter(|e| (row || e.path == pressed) && e.shot.is_none() && e.check != Check::Missing)
+            .filter(|e| (all || e.path == pressed) && travels(e))
             .map(|e| e.path.clone())
             .collect()
+    }
+    /// How many files a take-all drag carries; the "Drag all N" chip shows from 2.
+    pub fn travel_count(&self) -> usize {
+        self.entries.iter().filter(|e| travels(e)).count()
+    }
+    /// What a take-all drag leaves behind: (screenshots, files marked missing).
+    pub fn left_out(&self) -> (usize, usize) {
+        let shots = self.entries.iter().filter(|e| e.shot.is_some()).count();
+        let missing = self.entries.len() - shots - self.travel_count();
+        (shots, missing)
     }
     pub fn overflow(&self) -> bool {
         self.entries.len() > VISIBLE - 1
@@ -252,7 +262,8 @@ impl Shelf {
         if self.has(&path) {
             return false;
         }
-        let name = format!("Screenshot {}", shot.time);
+        // The capsule reads "10:24 until quit": the thumbnail already says it is a screenshot.
+        let name = shot.time.replace('-', ":");
         self.entries.insert(
             0,
             Entry {
@@ -307,6 +318,23 @@ impl Shelf {
         entry.check = check;
         changed
     }
+}
+
+/// A file that can go out in a drag: not a kept shot, not marked missing.
+fn travels(entry: &Entry) -> bool {
+    entry.shot.is_none() && entry.check != Check::Missing
+}
+
+/// The notice after a take-all drop that left something behind (`left_out`); `None` when all went.
+pub fn left_out_notice((shots, missing): (usize, usize)) -> Option<String> {
+    Some(match (shots, missing) {
+        (0, 0) => return None,
+        (1, 0) => "Screenshot stayed. Drag it alone.".into(),
+        (n, 0) => format!("{n} screenshots stayed. Drag them alone."),
+        (0, 1) => "Left out 1 missing file.".into(),
+        (0, n) => format!("Left out {n} missing files."),
+        _ => "Left out screenshots and missing files.".into(),
+    })
 }
 
 #[cfg(test)]
@@ -541,16 +569,72 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_takes_the_pressed_file_or_with_row_every_shown_file_but_missing_ones() {
+    fn a_drag_takes_the_pressed_file_or_with_all_every_file_on_every_page_but_missing_ones() {
         let mut shelf = Shelf::default();
-        shelf.add_all(&[r"C:\a.txt", r"C:\b.txt"]);
+        shelf.add_all(&[r"C:\a.txt", r"C:\b.txt", r"C:\c.txt"]);
         assert_eq!(shelf.drag_paths(r"C:\b.txt", false), [r"C:\b.txt"]);
         assert_eq!(
             shelf.drag_paths(r"C:\b.txt", true),
-            [r"C:\a.txt", r"C:\b.txt"]
+            [r"C:\a.txt", r"C:\b.txt", r"C:\c.txt"],
+            "the third file is on page 2 and still goes"
         );
         assert!(shelf.set_missing(0, true));
         assert_eq!(shelf.drag_paths(r"C:\a.txt", false), Vec::<String>::new());
-        assert_eq!(shelf.drag_paths(r"C:\a.txt", true), [r"C:\b.txt"]);
+        assert_eq!(
+            shelf.drag_paths(r"C:\a.txt", true),
+            [r"C:\b.txt", r"C:\c.txt"]
+        );
+    }
+
+    fn shot(id: u64) -> Rc<Shot> {
+        Rc::new(Shot {
+            id,
+            dib: Vec::new(),
+            thumb: crate::icons::IconPixels {
+                width: 1,
+                height: 1,
+                pixels: vec![0; 4],
+                mono: None,
+            },
+            time: "10-24".into(),
+        })
+    }
+
+    #[test]
+    fn take_all_carries_every_eligible_file_and_counts_what_stays() {
+        let mut shelf = Shelf::default();
+        shelf.add_all(&[r"C:\1", r"C:\2", r"C:\3", r"C:\4", r"C:\5", r"C:\6"]);
+        assert!(shelf.add_shot(shot(1)));
+        assert!(shelf.set_missing(6, true));
+        assert_eq!(shelf.visible().len(), 2, "only two show");
+        assert_eq!(shelf.drag_paths("", true).len(), 5);
+        assert_eq!(shelf.travel_count(), 5);
+        assert_eq!(shelf.left_out(), (1, 1));
+        assert_eq!(
+            shelf.entries()[0].name,
+            "10:24",
+            "the capsule adds \"until quit\""
+        );
+    }
+
+    #[test]
+    fn the_chip_needs_two_travelable_files() {
+        let mut shelf = Shelf::default();
+        shelf.add_all(&[r"C:\a"]);
+        shelf.add_shot(shot(1));
+        assert_eq!(shelf.travel_count(), 1, "one file and a shot: no chip");
+        shelf.add_all(&[r"C:\b"]);
+        assert_eq!(shelf.travel_count(), 2);
+    }
+
+    #[test]
+    fn the_left_out_notice_names_what_stayed() {
+        assert_eq!(left_out_notice((0, 0)), None);
+        let say = |counts| left_out_notice(counts).unwrap();
+        assert_eq!(say((1, 0)), "Screenshot stayed. Drag it alone.");
+        assert_eq!(say((2, 0)), "2 screenshots stayed. Drag them alone.");
+        assert_eq!(say((0, 1)), "Left out 1 missing file.");
+        assert_eq!(say((0, 2)), "Left out 2 missing files.");
+        assert_eq!(say((1, 3)), "Left out screenshots and missing files.");
     }
 }

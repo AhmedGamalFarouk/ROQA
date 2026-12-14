@@ -39,6 +39,10 @@ pub struct Shots {
     pub hover: Tween,
     /// A shot is being dragged out (the system's drag loop runs).
     pub dragging: bool,
+    /// The pointer is on the Shelf's "Drag all" chip, 0 to 1 (pop in, settle out).
+    pub all: Tween,
+    /// The chip's take-all drag runs.
+    pub all_dragging: bool,
 }
 
 impl Default for Shots {
@@ -51,6 +55,8 @@ impl Default for Shots {
             land: Tween::rest(0.0),
             hover: Tween::rest(0.0),
             dragging: false,
+            all: Tween::rest(0.0),
+            all_dragging: false,
         }
     }
 }
@@ -110,9 +116,21 @@ impl Shots {
         self.hold(over || self.dragging, now);
         true
     }
+    /// The pointer came onto the Shelf's "Drag all" chip or left it; true when that changed.
+    pub fn point_all(&mut self, over: bool) -> bool {
+        let to = if over { 1.0 } else { 0.0 };
+        let changed = self.all.target() != to;
+        if over {
+            self.all.retarget(to, motion::POP_TIME, motion::POP);
+        } else {
+            self.all
+                .retarget(to, motion::HOVER_OUT_TIME, motion::SETTLE);
+        }
+        changed
+    }
     /// A tween runs: the notch keeps drawing frames.
     pub fn running(&self, now: Instant) -> bool {
-        self.land.running(now) || self.hover.running(now)
+        self.land.running(now) || self.hover.running(now) || self.all.running(now)
     }
     /// Hovered or dragged (`held`): the hold is absent; leaving starts the full hold again.
     pub fn hold(&mut self, held: bool, now: Instant) -> bool {

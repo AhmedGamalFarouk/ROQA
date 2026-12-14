@@ -843,7 +843,56 @@ fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
     if scene.shelf_undo {
         g.chip(g.slot(layout::shelf_action(scene.dpi, true)), "Undo")?;
     }
+    if let Some(all) = scene.shelf_all.filter(|_| !scene.clips) {
+        take_all_chip(g, scene, all)?;
+    }
     Ok(())
+}
+
+/// The neutral "Drag all N" chip (never Lamp): a two-bar grip and the count. Hover (and its drag) deepens the
+/// fill to 0.24, lifts the label to full ink and grows it 1.04.
+fn take_all_chip(g: &Page, scene: &NotchScene, all: crate::graphics::ShelfAll) -> Result<()> {
+    let hover = if all.dragging { 1.0 } else { all.hover };
+    let rest = g.slot(layout::shelf_take_all(scene.dpi, false));
+    let grow = 1.0 + 0.04 * hover;
+    let (cx, cy) = (
+        (rest.left + rest.right) / 2.0,
+        (rest.top + rest.bottom) / 2.0,
+    );
+    let (hw, hh) = (
+        (rest.right - rest.left) * grow / 2.0,
+        (rest.bottom - rest.top) * grow / 2.0,
+    );
+    let rect = D2D_RECT_F {
+        left: cx - hw,
+        top: cy - hh,
+        right: cx + hw,
+        bottom: cy + hh,
+    };
+    g.fill(rect, None, g.ink(SELECTED + (0.24 - SELECTED) * hover))?;
+    for dy in [-2.0, 2.0] {
+        let top = cy + (dy - 0.875) * g.scale;
+        let bar = D2D_RECT_F {
+            left: rect.left + 12.0 * g.scale,
+            top,
+            right: rect.left + 20.0 * g.scale,
+            bottom: top + 1.75 * g.scale,
+        };
+        g.fill(bar, None, g.ink(SECONDARY))?;
+    }
+    let label = D2D_RECT_F {
+        left: rect.left + 26.0 * g.scale,
+        ..rect
+    };
+    g.text(
+        &format!("Drag all {}", all.count),
+        &g.font(CAPTION, SEMI, LEAD),
+        label,
+        g.text_ink(
+            STRONG + (1.0 - STRONG) * hover,
+            crate::theme::TextSurface::Selected,
+        ),
+    )
 }
 
 /// The Files | Copied switch stays neutral so the focal row leads.
@@ -2096,6 +2145,9 @@ fn shelf_row(
     }
     let media = scene.track.is_some();
     let ink = |alpha: f32| with_alpha(p.ink, p.ink_alpha(alpha));
+    // The "Drag all" chip previews what goes: hovered, files lift and what stays fades; mid-drag, what left dims.
+    let all = scene.shelf_all.filter(|_| !scene.clips);
+    let (preview, dragging) = all.map_or((0.0, false), |all| (all.hover, all.dragging));
     for (index, slot) in scene.shelf.iter().enumerate().filter(|(_, slot)| !slot.add) {
         let cell = layout::shelf_slot(
             media,
@@ -2113,10 +2165,19 @@ fn shelf_row(
             right: left + cell.width as f32,
             bottom: top + cell.height as f32,
         };
-        let alpha = reveal * if slot.missing { DISABLED } else { 1.0 };
+        let stays = slot.missing || slot.thumb.is_some();
+        let tone = match (slot.more, stays, dragging) {
+            (true, ..) => 1.0,
+            (_, false, true) => TERTIARY,
+            (_, true, false) => 1.0 - (1.0 - DISABLED) * preview,
+            _ => 1.0,
+        };
+        let lift = if slot.more || stays { 0.0 } else { preview };
+        let alpha = reveal * tone * if slot.missing { DISABLED } else { 1.0 };
         // SAFETY: a brush and a fill on the frame's own device context.
         unsafe {
-            let brush = context.CreateSolidColorBrush(&ink(RAISED * reveal), None)?;
+            let fill = (RAISED + (HOVER - RAISED) * lift) * reveal;
+            let brush = context.CreateSolidColorBrush(&ink(fill), None)?;
             context.FillRoundedRectangle(&rounded(rect, cell.height as f32 / 2.0), &brush);
         }
         let side = (SHELF_ICON * scale).round();
@@ -2133,8 +2194,10 @@ fn shelf_row(
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
-        // A file capsule shows Share beside the cross while hovered: the name gives up that room.
-        let share = scene.shelf_hover && !scene.clips && !slot.missing && slot.thumb.is_none();
+        // A file capsule shows Share beside the cross while hovered: the name gives up that room. Both hide while
+        // the "Drag all" chip is hovered.
+        let tools = scene.shelf_hover && preview <= 0.0 && !dragging;
+        let share = tools && !scene.clips && !slot.missing && slot.thumb.is_none();
         let line = D2D_RECT_F {
             left: left + 32.0 * scale,
             right: rect.right
@@ -2147,19 +2210,26 @@ fn shelf_row(
                 } * scale,
             ..rect
         };
-        draw_text(
-            context,
-            name,
-            &font,
-            line,
+        let strong = STRONG * tone * if slot.missing { DISABLED } else { 1.0 };
+        let paint = |alpha| {
             text_ink(
                 p,
-                STRONG * if slot.missing { DISABLED } else { 1.0 },
+                alpha,
                 reveal,
                 crate::theme::TextSurface::Raised,
                 slot.missing,
-            ),
-        )?;
+            )
+        };
+        draw_text(context, name, &font, line, paint(strong))?;
+        // A kept shot reads "10:24 until quit": the time, then the quieter promise 4 DIP on.
+        if slot.thumb.is_some() {
+            let after = super::text_width(name, &font)? + 4.0 * scale;
+            let rest = D2D_RECT_F {
+                left: line.left + after,
+                ..line
+            };
+            draw_text(context, "until quit", &font, rest, paint(SECONDARY * tone))?;
+        }
         if slot.more {
             glyphs::draw(context, square, Glyph::More, ink(reveal))?;
             continue;
@@ -2168,7 +2238,7 @@ fn shelf_row(
             Some(pixels) => super::shot::small(context, square, scale, pixels, alpha)?,
             None => glyphs::draw(context, square, Glyph::File, ink(SECONDARY * alpha))?,
         }
-        if !scene.shelf_hover {
+        if !tools {
             continue;
         }
         // The remove cross and Share, centred in their targets (`layout::shelf_remove`).

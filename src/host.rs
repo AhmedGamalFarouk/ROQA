@@ -960,6 +960,7 @@ impl Surface {
             shelf: &slots,
             shelf_undo: shelf.removed.is_some() && !copied,
             shelf_hover: self.hovered,
+            shelf_all: shots::all_scene((&shelf.shelf, &shelf.shots), page, copied, now),
             clips: copied,
             tab: page,
             low_battery: pages.pill_low && power::Raw::read().is_some_and(power::Raw::low),

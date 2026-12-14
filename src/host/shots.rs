@@ -13,8 +13,10 @@ pub(super) struct ShotPress {
     y: i32,
     /// The kept shot under the press; `None` is the pill's newest.
     kept: Option<Rc<Shot>>,
-    /// Shelf files under the press (with Shift, every file on the shown row); a drag takes them out.
+    /// Shelf files under the press (from the "Drag all" chip or with Shift, every file); a drag takes them out.
     files: Vec<String>,
+    /// The press takes every file: the drop may say what stayed behind.
+    all: bool,
 }
 
 /// A press becomes a drag once the pointer has gone the dock's drag distance along either axis.
@@ -51,6 +53,16 @@ impl Desktop {
         let (x, y) = point(message.lParam);
         let now = Instant::now();
         let media = self.pages.track(&self.media).is_some();
+        let on_all = take_all(&self.shelf.shelf, self.page(), self.shelf.copied).is_some()
+            && layout::on_slot(
+                layout::shelf_take_all(surface.dpi, true),
+                surface.bounds.width,
+                surface.dpi,
+                surface.motion.value(now),
+                media,
+                x,
+                y,
+            );
         let on_chip = self.shelf.shots.showing()
             && self.power.text().is_none()
             && layout::shot_chip_at(
@@ -62,7 +74,7 @@ impl Desktop {
             );
         match message.message {
             WM_MOUSEMOVE => {
-                if self.shelf.shots.point(on_chip, now) {
+                if self.shelf.shots.point(on_chip, now) | self.shelf.shots.point_all(on_all) {
                     self.request_notches(Repaint::Full, |_| true);
                     self.surfaces
                         .iter_mut()
@@ -78,7 +90,7 @@ impl Desktop {
                     self.shot_press = None;
                 } else if moved && let Some(press) = self.shot_press.take() {
                     if !press.files.is_empty() {
-                        self.drag_files(notch, &press.files);
+                        self.drag_files(notch, &press.files, press.all);
                         return;
                     }
                     let shot = press
@@ -98,17 +110,26 @@ impl Desktop {
                     .and_then(|entry| entry.shot.as_ref())
                     .map(|kept| Rc::clone(&kept.0));
                 // SAFETY: reads this thread's keyboard state as of the message being handled.
-                let row = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
-                let files = entry
+                let shift = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+                // Shift on a capsule is a quiet take-all, like the chip.
+                let all = on_all || (shift && entry.is_some() && kept.is_none());
+                // A kept shot drags its own way; the chip presses no capsule.
+                let pressed = entry
                     .filter(|_| kept.is_none())
-                    .map(|entry| self.shelf.shelf.drag_paths(&entry.path, row))
-                    .unwrap_or_default();
-                self.shot_press = (on_chip || kept.is_some() || !files.is_empty())
-                    .then_some(ShotPress { x, y, kept, files });
+                    .map_or("", |e| e.path.as_str());
+                let files = self.shelf.shelf.drag_paths(pressed, all);
+                self.shot_press =
+                    (on_chip || kept.is_some() || !files.is_empty()).then_some(ShotPress {
+                        x,
+                        y,
+                        kept,
+                        files,
+                        all,
+                    });
             }
             WM_LBUTTONUP => self.shot_press = None,
             WM_MOUSELEAVE => {
-                if self.shelf.shots.point(false, now) {
+                if self.shelf.shots.point(false, now) | self.shelf.shots.point_all(false) {
                     self.request_notches(Repaint::Full, |_| true);
                 }
             }
@@ -171,11 +192,37 @@ impl Desktop {
         }
         self.request_notches(Repaint::Full, |_| true);
     }
-    /// Drags shelf files out in the system's drag loop; the Shelf keeps them.
-    fn drag_files(&mut self, notch: usize, files: &[String]) {
-        if let Err(error) = shot_os::drag_files(self.surfaces[notch].window.0, files) {
-            eprintln!("Shelf drag: {error}");
-            self.show_notice("Couldn't drag that.".into(), Instant::now());
+    /// Drags shelf files out in the system's drag loop; the Shelf keeps them. No frame runs inside the loop, so
+    /// the notch stays open as painted until it ends: a take-all paints first with its files dimmed. After a drop
+    /// that left screenshots or missing files behind, one plain notice says so.
+    fn drag_files(&mut self, notch: usize, files: &[String], all: bool) {
+        if all {
+            self.shelf.shots.all_dragging = true;
+            self.request_notches(Repaint::Full, |_| true);
+            let painted = self.paint_requested();
+            self.recover(painted, "Shelf drag paint");
+        }
+        let (hwnd, dpi) = (self.surfaces[notch].window.0, self.surfaces[notch].dpi);
+        let label = match files {
+            [one] => one.rsplit('\\').next().unwrap_or(one).to_owned(),
+            _ => format!("{} files", files.len()),
+        };
+        let body = &self.palette.body;
+        let colours = ((body.0, body.1, body.2), self.palette.ink);
+        let dropped = shot_os::drag_files(hwnd, files, &label, dpi, colours);
+        self.shelf.shots.all_dragging = false;
+        let now = Instant::now();
+        match dropped {
+            Ok(true) if all => {
+                if let Some(text) = shelf::left_out_notice(self.shelf.shelf.left_out()) {
+                    self.show_notice(text, now);
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("Shelf drag: {error}");
+                self.show_notice("Couldn't drag that.".into(), now);
+            }
         }
         self.request_notches(Repaint::Full, |_| true);
     }
@@ -198,6 +245,27 @@ pub(super) fn scene(
             hover: shots.hover.value(now),
             dragging: shots.dragging,
         })
+}
+
+/// The Files view's "Drag all N" chip, shown while 2 or more files can travel (never on Copied).
+pub(super) fn take_all(shelf: &shelf::Shelf, page: Tab, copied: bool) -> Option<usize> {
+    let count = shelf.travel_count();
+    (shelf_rows_live(page, copied) && count >= 2).then_some(count)
+}
+
+/// What the chip draws this frame.
+pub(super) fn all_scene(
+    view: (&shelf::Shelf, &crate::shots::Shots),
+    page: Tab,
+    copied: bool,
+    now: Instant,
+) -> Option<crate::graphics::ShelfAll> {
+    let (shelf, shots) = view;
+    take_all(shelf, page, copied).map(|count| crate::graphics::ShelfAll {
+        count,
+        hover: shots.all.value(now),
+        dragging: shots.all_dragging,
+    })
 }
 
 /// Shelf file rows take presses only on the Files view; Copied clips sit over the same slots and copy on click,

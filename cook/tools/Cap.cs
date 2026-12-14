@@ -286,6 +286,14 @@ public static class Mouse07 {
     public static int Ox, Oy;
     public static void Move(int x, int y) { SetCursorPos(x + Ox, y + Oy); Send(1); }
     public static void Click(int x, int y) { Move(x, y); Thread.Sleep(60); Send(2); Thread.Sleep(35); Send(4); }
+    // A held press and its release, for drags; Moving() moves with the button down.
+    public static void Down(int x, int y) { Move(x, y); Thread.Sleep(60); Send(2); }
+    public static void Up() { Send(4); }
+    [StructLayout(LayoutKind.Sequential)] struct CursorInfo { public int size, flags; public IntPtr cursor; public int x, y; }
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+    // True while the system shows the plain arrow: a drag loop shows its own cursor instead.
+    public static bool Arrow() { var c = new CursorInfo { size = Marshal.SizeOf(typeof(CursorInfo)) }; return GetCursorInfo(ref c) && c.cursor == LoadCursor(IntPtr.Zero, (IntPtr)32512); }
     public static void Right(int x, int y) { Move(x, y); Thread.Sleep(60); Send(8); Thread.Sleep(35); Send(16); }
     // One wheel turn of `notches` (negative scrolls down) with the pointer at the given monitor-local point.
     public static void Wheel(int x, int y, int notches) { Move(x, y); Thread.Sleep(60); Send(0x800, unchecked((uint)(notches * 120))); }

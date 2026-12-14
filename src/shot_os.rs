@@ -3,7 +3,11 @@
 //! gets the image or a virtual `Screenshot HH-MM.png` file whose bytes never touch the disk, the Shelf its id.
 //! Nothing here logs or saves an image.
 
-use crate::shots::{self, Shot};
+use crate::{
+    graphics::Glyph,
+    shots::{self, Shot},
+    theme::{RAISED, Rgb, Rgba, SECONDARY, STRONG},
+};
 use std::{
     mem::ManuallyDrop,
     sync::{
@@ -13,11 +17,11 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{COLORREF, E_FAIL, GlobalFree, HGLOBAL, HWND, POINT, SIZE},
+        Foundation::{COLORREF, E_FAIL, GlobalFree, HGLOBAL, HWND, POINT, RECT, SIZE},
         Graphics::{
             Gdi::{
-                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS,
-                DeleteObject,
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+                DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, SelectObject,
             },
             Imaging::{
                 CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
@@ -304,18 +308,28 @@ fn ghost(shot: &Shot, dpi: u32, data: &IDataObject) -> Result<()> {
                 out[at + 3] = (alpha * 255.0) as u8;
             }
         }
-        let image = SHDRAGIMAGE {
-            sizeDragImage: SIZE {
-                cx: width,
-                cy: height,
-            },
-            ptOffset: POINT {
-                x: width / 2,
-                y: height / 2,
-            },
-            hbmpDragImage: bitmap,
-            crColorKey: COLORREF(0xFFFF_FFFF),
-        };
+        hand_over(bitmap, (width, height), (width / 2, height / 2), data)
+    }
+}
+
+/// Gives a premultiplied ghost bitmap to the shell's drag helper, which then owns it; a refused one is deleted.
+///
+/// # Safety
+/// `bitmap` is a live 32-bit DIB section of `size` pixels that nothing else holds.
+unsafe fn hand_over(
+    bitmap: HBITMAP,
+    (cx, cy): (i32, i32),
+    (x, y): (i32, i32),
+    data: &IDataObject,
+) -> Result<()> {
+    let image = SHDRAGIMAGE {
+        sizeDragImage: SIZE { cx, cy },
+        ptOffset: POINT { x, y },
+        hbmpDragImage: bitmap,
+        crColorKey: COLORREF(0xFFFF_FFFF),
+    };
+    // SAFETY: the caller hands over a live bitmap; the helper is a shell object on this STA thread.
+    unsafe {
         let helper: IDragSourceHelper =
             CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
         let shown = helper.InitializeFromBitmap(&image, data);
@@ -323,6 +337,90 @@ fn ghost(shot: &Shot, dpi: u32, data: &IDataObject) -> Result<()> {
             let _ = DeleteObject(bitmap.into());
         }
         shown
+    }
+}
+
+/// A file drag's ghost (`cook/design/shelf-batch-drag.md`): a 32 DIP capsule on the notch theme's raised surface
+/// with the file glyph and `label`, and for a `batch` two narrower capsules peeking 4 and 8 DIP below; 90% opaque.
+fn file_ghost(
+    label: &str,
+    batch: bool,
+    dpi: u32,
+    colours: (Rgb, Rgb),
+    data: &IDataObject,
+) -> Result<()> {
+    let scale = dpi as f32 / 96.0;
+    let px = |dips: f32| (dips * scale).round() as i32;
+    let size = 10.5 * scale;
+    let text = crate::graphics::ghost_label_width(label, size);
+    let width = (text + 44.0 * scale)
+        .clamp(96.0 * scale, 160.0 * scale)
+        .round() as i32;
+    let (height, below) = (px(32.0), if batch { px(8.0) } else { 0 });
+    let (body, ink) = colours;
+    let mix = |k: f32| {
+        let at = |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * k).round() as u8;
+        Rgba(at(body.0, ink.0), at(body.1, ink.1), at(body.2, ink.2), 1.0)
+    };
+    let full = height + below;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -full,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let rect = |left: i32, top: i32, right: i32, bottom: i32| RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    // SAFETY: a memory DC and a DIB section made here; the DIB is drawn, deselected, then handed over (or
+    // deleted on failure); its bits hold `width * full` pixels.
+    unsafe {
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), (width * full * 4) as usize);
+        pixels.fill(0);
+        let dc = CreateCompatibleDC(None);
+        let old = SelectObject(dc, bitmap.into());
+        crate::graphics::batch_gdi(dc, rect(0, 0, width, full), |paint| {
+            for step in (1..=below.signum() * 2).rev() {
+                let (inset, down) = (px(6.0 * step as f32), px(4.0 * step as f32));
+                let back = rect(inset, down, width - inset, height + down);
+                paint.round_rgba(back, height / 2, mix(RAISED + 0.08 * step as f32));
+            }
+            paint.round_rgba(rect(0, 0, width, height), height / 2, mix(RAISED));
+            let glyph = mix(SECONDARY);
+            let colorref = u32::from(glyph.0) | u32::from(glyph.1) << 8 | u32::from(glyph.2) << 16;
+            let (side, top) = (px(16.0), (height - px(16.0)) / 2);
+            paint.glyph(
+                rect(px(10.0), top, px(10.0) + side, top + side),
+                Glyph::File,
+                colorref,
+            );
+            paint.title_rgba(
+                rect(px(32.0), 0, width - px(12.0), height),
+                label,
+                size,
+                mix(STRONG),
+            );
+        });
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        // Premultiplied, so every channel scales with the 90% opacity.
+        pixels
+            .iter_mut()
+            .for_each(|byte| *byte = (f32::from(*byte) * 0.9) as u8);
+        // shortcut: the hot spot sits on the glyph, not exactly where the press began; pass the press offset if
+        // the ghost is seen to jump.
+        hand_over(bitmap, (width, full), (px(18.0), height / 2), data)
     }
 }
 
@@ -363,11 +461,20 @@ pub fn drag(hwnd: HWND, shot: &Shot, dpi: u32) -> Result<bool> {
 const HDROP: u16 = 15;
 
 /// Drags shelf files out as a plain file list: the target copies them (no move, so the Shelf's paths stay good).
-pub fn drag_files(hwnd: HWND, paths: &[String]) -> Result<bool> {
+/// The ghost reads `label` (the file's name, or "5 files") in the notch theme's `colours` (body, ink).
+pub fn drag_files(
+    hwnd: HWND,
+    paths: &[String],
+    label: &str,
+    dpi: u32,
+    colours: (Rgb, Rgb),
+) -> Result<bool> {
     // SAFETY: a shell object on this OLE-initialised STA thread; the list is copied into it.
     unsafe {
         let data: IDataObject = SHCreateDataObject(None, None, None)?;
         put(&data, HDROP, -1, &drop_files(paths))?;
+        // A missing ghost still drags.
+        let _ = file_ghost(label, paths.len() > 1, dpi, colours, &data);
         let effect = SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)?;
         Ok(effect != DROPEFFECT_NONE)
     }

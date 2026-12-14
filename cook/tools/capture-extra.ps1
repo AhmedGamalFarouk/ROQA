@@ -144,6 +144,84 @@ function Capture-Safety {
     }
 }
 
+# Shelf drag all (cook/design/shelf-batch-drag.md): five files and one missing path. A click marks the missing one,
+# the chip reads "Drag all 5"; hover previews what goes; a drag dropped back on the Shelf names what stayed. Then
+# the Copied check of a6aaaf7: a sideways drag on a clip row starts no drag loop, and a still click copies the clip.
+function Capture-ShelfAll {
+    $win = $env:windir
+    $files = @("$win\win.ini", "$win\system.ini", "$win\notepad.exe", "$win\regedit.exe", "$win\explorer.exe")
+    $shelf = @("shelf=$out\private\roqa-gone-sample.txt") + @($files | ForEach-Object { "shelf=$_" })
+    foreach ($theme in 'classic', 'light', 'liquid-glass') {
+        $process = Start-Roqa 'shelf' (@("theme=$theme") + $shelf) "shelf-all-$theme"
+        try {
+            Open-Notch
+            # The missing path is the newest capsule: a click finds it gone and marks it.
+            [Mouse07]::Click(876, 56); Wait-Ms 900
+            Park; Open-Notch
+            Shot "86-$theme-shelf-all-rest" -Settle -NoRecord; Text-Cue "86-$theme-shelf-all-rest" 'shelf' 'drag all rest' 'drag all 5'
+            # On the grip end, so the pointer leaves the label readable.
+            [Mouse07]::Move(1044, 108); Wait-Ms 700
+            Shot "87-$theme-shelf-all-hover" -Settle -NoRecord; Text-Cue "87-$theme-shelf-all-hover" 'shelf' 'drag all hover' 'all 5'
+            if ($theme -eq 'classic') {
+                # The drop target is a private Explorer folder below the notch (ROQA's own Shelf only links, so a copy-only
+                # drag cannot land there). "File missing" from the click expires first: a later notice waits behind it.
+                $drop = "$out\private\shelf-drop"
+                New-Item -ItemType Directory -Force $drop | Out-Null
+                Start-Process explorer.exe $drop
+                $folder = [IntPtr]::Zero
+                for ($i = 0; $i -lt 30 -and $folder -eq [IntPtr]::Zero; $i++) { Wait-Ms 200; $view = (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL -like '*/shelf-drop' } | Select-Object -First 1; if ($view) { $folder = [IntPtr][int64]$view.HWND } }
+                if ($folder -eq [IntPtr]::Zero) { throw 'The drop folder did not open.' }
+                [void][NativeProbe]::SetWindowPos($folder, [IntPtr](-1), $screen.Bounds.X + 560, $screen.Bounds.Y + 420, 800, 420, 0x40)
+                Park; Wait-Ms 9000
+                Open-Notch
+                [Mouse07]::Down(1044, 108)
+                foreach ($step in 1..6) { [Mouse07]::Move(1044 - 8 * $step, 108 - 4 * $step); Wait-Ms 60 }
+                Wait-Ms 300
+                $dragging = -not [Mouse07]::Arrow()
+                Shot '88-classic-shelf-all-mid-drag' -NoRecord; Add-Record '88-classic-shelf-all-mid-drag' 'shelf' 'mid drag' 'notch' 'held drag'
+                foreach ($step in 1..8) { [Mouse07]::Move(1000 - 5 * $step, 100 + 60 * $step); Wait-Ms 60 }
+                Wait-Ms 400; [Mouse07]::Up(); Wait-Ms 2500
+                $view.Quit(); Wait-Ms 500
+                # Closing the folder hands focus back to the backdrop: put it back under the notch, as the hello pass does.
+                [void][NativeProbe]::SetWindowPos([Mouse07]::Backdrop(), [IntPtr](-2), 0, 0, 0, 0, 83); Wait-Ms 300
+                if (-not $dragging) { throw 'The Drag all chip started no drag.' }
+                $landed = @(Get-ChildItem -LiteralPath $drop -File).Count
+                if ($landed -ne 5) { throw "The drop folder holds $landed files, not 5." }
+                Shot '89-classic-shelf-all-notice' -Settle -NoRecord; Text-Cue '89-classic-shelf-all-notice' 'shelf' 'left out notice' 'left out 1 missing file' @(220, 0, 360, 200)
+            }
+        } finally {
+            Stop-Roqa $process
+        }
+    }
+    $saved = Get-Clipboard -Raw
+    $process = Start-Roqa 'shelf' @('clipcopy=1') 'shelf-copied-drag'
+    try {
+        Set-Clipboard -Value 'ROQA sample one'; Wait-Ms 600
+        Set-Clipboard -Value 'ROQA sample two'; Wait-Ms 600
+        Open-Notch
+        [Mouse07]::Click(868, 20); Wait-Ms 700
+        # Newest first: "two" in the left row. A sideways drag on it must stay a plain pointer.
+        # A control launch shows the busy cursor for a while: start from the plain arrow.
+        [Mouse07]::Move(860, 56)
+        for ($i = 0; $i -lt 40 -and -not [Mouse07]::Arrow(); $i++) { Wait-Ms 250 }
+        if (-not [Mouse07]::Arrow()) { throw 'The pointer never settled to the arrow over the Copied row.' }
+        [Mouse07]::Down(860, 56)
+        foreach ($step in 1..6) { [Mouse07]::Move(860 + 8 * $step, 56); Wait-Ms 60 }
+        Wait-Ms 300
+        $arrow = [Mouse07]::Arrow()
+        [Mouse07]::Up(); Wait-Ms 600
+        if (-not $arrow) { throw 'A sideways drag on a Copied row started a drag loop.' }
+        Set-Clipboard -Value 'ROQA sample three'; Wait-Ms 600
+        [Mouse07]::Click(1030, 56); Wait-Ms 700
+        $got = Get-Clipboard -Raw
+        if ($got -notmatch 'sample two') { throw "A still click on a Copied row copied '$got', not the clip." }
+        Shot '90-shelf-copied-after-drag' -Settle -NoRecord; Text-Cue '90-shelf-copied-after-drag' 'shelf' 'copied after drag' 'sample'
+    } finally {
+        Stop-Roqa $process
+        if ($null -ne $saved) { Set-Clipboard -Value $saved }
+    }
+}
+
 if ($SelfCheck) { Invoke-SelfCheck; return }
 
 $process = Start-Roqa 'media' @() 'settings-pages'
@@ -171,4 +249,5 @@ try {
 }
 Capture-Hello
 Capture-Safety
+Capture-ShelfAll
 Complete-Phase 'extra'
