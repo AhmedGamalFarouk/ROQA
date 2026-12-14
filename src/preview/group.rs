@@ -14,6 +14,7 @@ use crate::{
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HWND, POINT, RECT},
+        Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
         UI::{
             Controls::WM_MOUSELEAVE,
             Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
@@ -164,6 +165,28 @@ impl Layout {
         }
     }
 
+    /// The title's box in `cell` and, for a window on another screen, its caption's box (`hint` px wide) at the
+    /// title's right end: 8 before the close circle in a row, 8 from the tile's edge in a strip.
+    fn text(self, cell: Bounds, hint: Option<i32>) -> (RECT, Option<RECT>) {
+        let mut title = rect(cell);
+        title.left += self.px(if self.strip { 8 } else { 14 });
+        title.right -= self.px(8);
+        if self.strip {
+            title.top += self.px(if self.rows == 1 { 150 } else { 106 });
+        } else {
+            title.right = self.close(cell).x - self.px(if hint.is_some() { 8 } else { 4 });
+        }
+        let caption = hint.map(|width| {
+            let caption = RECT {
+                left: title.right - width,
+                ..title
+            };
+            title.right = caption.left - self.px(8);
+            caption
+        });
+        (title, caption)
+    }
+
     fn window_hit(self, slot: usize, key: WindowKey, point: POINT) -> Option<Hit> {
         let tile = self.tile(slot);
         contains(tile, point).then(|| {
@@ -261,6 +284,16 @@ struct Entry {
     key: WindowKey,
     title: String,
     tile: Option<Tile>,
+    /// Mostly on another monitor than the origin dock's, read once at open.
+    elsewhere: bool,
+}
+
+/// The caption of a window on another monitor than the dock's (`cook/design/preview-screen-hint.md`).
+const ELSEWHERE: &str = "Other screen";
+
+fn monitor(window: HWND) -> HMONITOR {
+    // SAFETY: scalar query; a minimized window answers with the monitor it restores to.
+    unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -281,6 +314,8 @@ pub(super) struct Panel {
     /// Why the last activation did not switch (`dock::action_failure`); the host says it, then clears it.
     pub(super) failure: Option<&'static str>,
     wheel: i32,
+    /// The caption's measured width in this panel's DPI.
+    hint: i32,
 }
 
 impl Panel {
@@ -327,7 +362,8 @@ impl Panel {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or("Window");
         let mut tiles = tiles.into_iter();
-        let entries = targets
+        let origin = monitor(at.owner);
+        let entries: Vec<_> = targets
             .into_iter()
             .map(|key| {
                 let title = model
@@ -341,9 +377,15 @@ impl Panel {
                     key,
                     title: title.to_owned(),
                     tile: tiles.next(),
+                    elsewhere: monitor(HWND(key.handle as *mut _)) != origin,
                 })
             })
             .collect();
+        let hint = if entries.iter().flatten().any(|entry| entry.elsewhere) {
+            crate::graphics::caption_width(ELSEWHERE, 10.5 * at.dpi as f32 / 96.0)
+        } else {
+            0
+        };
         let panel = Self {
             entries,
             window,
@@ -354,6 +396,7 @@ impl Panel {
             pressed: None,
             failure: None,
             wheel: 0,
+            hint,
         };
         panel.repaint()?;
         panel.window.show();
@@ -570,14 +613,9 @@ impl Panel {
                         layout.px(if layout.strip { 12 } else { 18 }),
                         fill,
                     );
-                    let mut title = rect(cell);
-                    title.left += layout.px(if layout.strip { 8 } else { 14 });
-                    title.right -= layout.px(8);
-                    if layout.strip {
-                        title.top += layout.px(if layout.rows == 1 { 150 } else { 106 });
-                    } else {
+                    let (title, caption) = layout.text(cell, entry.elsewhere.then_some(self.hint));
+                    if !layout.strip {
                         let close = layout.close(cell);
-                        title.right = close.x - layout.px(4);
                         let active = self.hovered == Some(Hit::Close(entry.key));
                         let (fill, glyph) = if active {
                             (
@@ -597,6 +635,16 @@ impl Panel {
                             rect(inset(close, (close.width - close.width * 20 / 32) / 2)),
                             Glyph::Close,
                             glyph,
+                        );
+                    }
+                    if let Some(caption) = caption {
+                        let ink = self.palette.ink;
+                        let hint = Rgba(ink.0, ink.1, ink.2, 0.72);
+                        draw.caption_rgba(
+                            caption,
+                            ELSEWHERE,
+                            10.5 * layout.dpi as f32 / 96.0,
+                            hint,
                         );
                     }
                     draw.title(title, &entry.title, size, ink);
@@ -697,6 +745,45 @@ mod tests {
             assert!(Layout::strip(short, 1).is_none());
             let list = Layout::list(short, 1).unwrap();
             assert_eq!((list.bounds.width, list.bounds.height), (px(288), px(52)));
+        }
+    }
+
+    #[test]
+    fn the_other_screen_caption_ends_8_before_close_and_the_title_8_before_it() {
+        for dpi in [96, 144] {
+            let px = |dip| dock::px(dip, dpi);
+            let list = Layout::list(placement(dpi), 4).unwrap();
+            let row = list.tile(0);
+            let close = list.close(row);
+            // Without a window on another screen the title keeps its place.
+            let plain = RECT {
+                left: row.x + px(14),
+                right: close.x - px(4),
+                ..rect(row)
+            };
+            assert_eq!(list.text(row, None), (plain, None));
+            let (title, caption) = list.text(row, Some(px(60)));
+            let caption = caption.unwrap();
+            assert_eq!(caption.right, close.x - px(8));
+            assert_eq!(caption.right - caption.left, px(60));
+            assert_eq!(
+                (title.left, title.right),
+                (row.x + px(14), caption.left - px(8))
+            );
+            assert_eq!((caption.top, caption.bottom), (title.top, title.bottom));
+            for count in [1, 3] {
+                let strip = Layout::strip(placement(dpi), count).unwrap();
+                let tile = strip.tile(0);
+                let band = px(if count == 1 { 150 } else { 106 });
+                let (title, caption) = strip.text(tile, Some(px(60)));
+                let caption = caption.unwrap();
+                assert_eq!(caption.right, tile.x + tile.width - px(8));
+                assert_eq!(
+                    (title.left, title.right),
+                    (tile.x + px(8), caption.left - px(8))
+                );
+                assert_eq!((title.top, caption.top), (tile.y + band, tile.y + band));
+            }
         }
     }
 

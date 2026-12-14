@@ -115,7 +115,7 @@ impl Desktop {
                     .cloned();
                 self.hover_popup = None;
                 if let Some(member) = member {
-                    self.open_member(&member);
+                    self.open_members(std::slice::from_ref(&member));
                 }
                 true
             }
@@ -550,9 +550,54 @@ impl Desktop {
         }
         let foreground = dock::foreground_key();
         let recent = crate::preview::background_target(&item.windows);
-        if let Some(action) = dock::action(item, foreground, recent) {
-            self.run_dock_action(action);
+        match dock::action(item, foreground, recent) {
+            // A pin that will not start is named, as in a folder (`open_members`).
+            Some(dock::Action::Launch(target)) => {
+                let name = crate::pins::display_name(&item.identity);
+                if !dock::launch(&target)
+                    && let Some(line) = dock::launch_failure(&[name])
+                {
+                    self.show_notice(line, Instant::now());
+                }
+            }
+            Some(action) => self.run_dock_action(action),
+            None => {}
         }
+    }
+    /// Opens a folder's `members` (or one chosen member): each running one brings its most recent window, each idle
+    /// one launches. Failed launches merge into one named line, then one switch failure follows it.
+    pub(super) fn open_members(&mut self, members: &[DockItem]) {
+        let (mut failed, mut stuck) = (Vec::new(), false);
+        for member in members {
+            match dock::open_action(member, preview::first_window(&member.windows)) {
+                Some(dock::Action::Launch(target)) => {
+                    if !dock::launch(&target) {
+                        failed.push(crate::pins::display_name(&member.identity));
+                    }
+                }
+                Some(action) => stuck |= !dock::perform(action),
+                None => {}
+            }
+        }
+        let now = Instant::now();
+        if let Some(line) = dock::launch_failure(&failed) {
+            self.show_notice(line, now);
+        }
+        if stuck {
+            self.show_notice("Can't switch. Try the Windows taskbar.".into(), now);
+        }
+    }
+    /// A dock click on an app in front with several windows shows its window list now, or closes it when this click's
+    /// press just did (`Intent::toggle`). A shortcut key (no dock) keeps cycling. Returns whether the click was this.
+    pub(super) fn toggle_windows(&mut self, hwnd: HWND, slot: usize) -> bool {
+        let lists = self
+            .dock_items
+            .get(slot)
+            .is_some_and(|item| dock::lists_windows(item, dock::foreground_key()));
+        if lists && !hwnd.is_invalid() {
+            self.preview.toggle((hwnd.0 as usize, slot), Instant::now());
+        }
+        lists && !hwnd.is_invalid()
     }
     /// Applies `dock_first` to every dock, each clamped to its own room, and repaints the ones that moved.
     pub(super) fn scroll_docks(&mut self) {
@@ -1252,11 +1297,7 @@ impl Desktop {
             return;
         };
         match item {
-            Item::OpenFolder => {
-                for member in &target.members {
-                    self.open_member(member);
-                }
-            }
+            Item::OpenFolder => self.open_members(&target.members),
             Item::Dissolve => {
                 let members: Vec<_> = target
                     .members

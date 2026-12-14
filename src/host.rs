@@ -3047,9 +3047,7 @@ impl Desktop {
                     crate::places::invalidate();
                     self.pending_popup = None;
                     let members = item.members.clone();
-                    for member in &members {
-                        self.open_member(member);
-                    }
+                    self.open_members(&members);
                     return Ok(());
                 }
                 // A stack rises from a dock, so a shortcut key (no dock window) opens a folder like any pin. Whether a path is
@@ -3065,7 +3063,9 @@ impl Desktop {
                 }
                 crate::places::invalidate();
                 self.pending_popup = None;
-                self.run_pin(slot, None);
+                if !self.toggle_windows(hwnd, slot) {
+                    self.run_pin(slot, None);
+                }
                 Ok(())
             }
             Some(Hit::Button(button)) => {
@@ -3080,12 +3080,6 @@ impl Desktop {
             self.show_notice(failure.into(), Instant::now());
         }
     }
-    fn open_member(&mut self, member: &DockItem) {
-        if let Some(action) = dock::open_action(member) {
-            self.run_dock_action(action);
-        }
-    }
-
     fn refresh_hover_popup(&mut self) -> u32 {
         let now = Instant::now();
         if self.menu.is_some() || self.drag.as_ref().is_some_and(|drag| drag.active) {
@@ -4661,7 +4655,12 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
             ) && desktop.dock_at(message.hwnd).is_some()
             {
-                desktop.dismiss_preview();
+                // A left press remembers whether it closed a list, so its release does not reopen it.
+                desktop.popup = None;
+                let _ = match message.message {
+                    WM_LBUTTONDOWN => desktop.preview.press(),
+                    _ => desktop.preview.dismiss(),
+                };
             }
             if message.message == WM_LBUTTONUP && desktop.dock_at(message.hwnd).is_some() {
                 desktop.release_widget_press();

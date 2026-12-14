@@ -1441,12 +1441,21 @@ impl GdiBatch<'_> {
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
+        self.text_rgba(rect, text, &font, ink);
+    }
+
+    /// A medium caption, right-aligned in `rect` (as wide as `caption_width`, so it is never cut).
+    pub fn caption_rgba(&self, rect: RECT, text: &str, size: f32, ink: crate::theme::Rgba) {
+        self.text_rgba(rect, text, &caption_font(size), ink);
+    }
+
+    fn text_rgba(&self, rect: RECT, text: &str, font: &Font, ink: crate::theme::Rgba) {
         let width = (rect.right - rect.left) as f32;
         let height = (rect.bottom - rect.top) as f32;
         if width <= 0.0 || height <= 0.0 {
             return;
         }
-        let Ok(layout) = text_layout(text, &font, width, height) else {
+        let Ok(layout) = text_layout(text, font, width, height) else {
             return;
         };
         // SAFETY: the batch owns the live target and brush for this draw.

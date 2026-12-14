@@ -45,6 +45,8 @@ pub struct Intent {
     due: Option<Instant>,
     shown: bool,
     leave_at: Option<Instant>,
+    /// The last left press on a dock closed this spot's preview (`press`); its release must not reopen it.
+    pressed_shut: bool,
 }
 impl Intent {
     /// Follows the pointer (`None` is off the dock's slots). A new spot restarts the delay; returns true
@@ -61,8 +63,7 @@ impl Intent {
         *self = Self {
             spot,
             due: spot.map(|_| now + delay),
-            shown: false,
-            leave_at: None,
+            ..Self::default()
         };
         ended
     }
@@ -102,7 +103,26 @@ impl Intent {
     pub fn dismiss(&mut self) -> bool {
         self.due = None;
         self.leave_at = None;
+        self.pressed_shut = false;
         std::mem::take(&mut self.shown)
+    }
+    /// A left press on a dock: `dismiss`, remembering whether it closed a shown preview for the release.
+    pub fn press(&mut self) -> bool {
+        self.pressed_shut = self.dismiss();
+        self.pressed_shut
+    }
+    /// A click on an app in front with several windows (`dock::lists_windows`): shows its list now, unless this
+    /// click's press just closed it. Returns whether it shows; a closing click stays quiet until re-entry.
+    pub fn toggle(&mut self, spot: Spot, now: Instant) -> bool {
+        if self.spot == Some(spot) && std::mem::take(&mut self.pressed_shut) {
+            return false;
+        }
+        *self = Self {
+            spot: Some(spot),
+            due: Some(now),
+            ..Self::default()
+        };
+        true
     }
     pub fn deadline(&self) -> Option<Instant> {
         self.due.into_iter().chain(self.leave_at).min()
@@ -432,6 +452,48 @@ mod tests {
         // A dismissal before the show (a pending click) cancels the deadline and reports nothing shown.
         assert!(!intent.dismiss());
         assert_eq!(intent.deadline(), None);
+    }
+
+    #[test]
+    fn clicks_alternate_the_list_and_a_closing_click_waits_for_reentry() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut intent = Intent::default();
+        intent.point(Some((1, 2)), t0);
+        // Click 2 (the app is in front): the press closes nothing, the release shows the list now, no 400 ms wait.
+        assert!(!intent.press());
+        assert!(intent.toggle((1, 2), at(50)));
+        assert_eq!(intent.take_due(at(50)), Some((1, 2)));
+        assert_eq!(intent.spot(), Some((1, 2)));
+        // Click 3: its press closes the list, its release keeps it closed and hover does not reopen it.
+        assert!(intent.press());
+        assert!(!intent.toggle((1, 2), at(100)));
+        assert!(!intent.point(Some((1, 2)), at(200)));
+        assert_eq!((intent.deadline(), intent.take_due(at(5000))), (None, None));
+        // Click 4 opens it again.
+        assert!(!intent.press());
+        assert!(intent.toggle((1, 2), at(5100)));
+        assert_eq!(intent.take_due(at(5100)), Some((1, 2)));
+        // Shown by click, then the pointer leaves the slot without entering the list: the usual 250 ms grace.
+        assert!(!intent.point_preview(None, false, at(6000)));
+        assert!(intent.point_preview(None, false, at(6250)));
+        // Back on the slot: a normal hover, after 400 ms.
+        intent.point(Some((1, 2)), at(7000));
+        assert_eq!(intent.deadline(), Some(at(7400)));
+        // A hover-shown list closes on the in-front click too.
+        assert_eq!(intent.take_due(at(7400)), Some((1, 2)));
+        assert!(intent.press());
+        assert!(!intent.toggle((1, 2), at(7500)));
+        // A dismissal that was not this press (a menu, a vanished window) never swallows the next click.
+        intent.point(None, at(8000));
+        intent.point(Some((1, 2)), at(8000));
+        intent.take_due(at(8400));
+        intent.dismiss();
+        assert!(!intent.press());
+        assert!(intent.toggle((1, 2), at(8500)));
+        // Another slot's click opens its own list at once.
+        assert!(intent.toggle((1, 3), at(9000)));
+        assert_eq!(intent.take_due(at(9000)), Some((1, 3)));
     }
 
     #[test]

@@ -76,7 +76,7 @@ function Get-Expected($which) {
             foreach ($th in $tabThemes) { foreach ($t in $captureTabs + 'dhikr') { $names += "34-$th-$t" } }
         }
         'dock' { foreach ($s in 'floating','attached') {
-            $names += "40-$s-folder-closed", "41-$s-folder-hover", "42-$s-folder-popover", "43-$s-hover-label"
+            $names += "40-$s-folder-closed", "41-$s-folder-hover", "42-$s-folder-popover", "43-$s-hover-label", "48-$s-click-list"
             foreach ($v in $dockMenus) { $names += "$($v.No)-$s-menu-$($v.Name)-rest", "$($v.No)-$s-menu-$($v.Name)-hover" }
         } }
         'eyes' { $names += '50-wake-contact' }

@@ -12,11 +12,15 @@ public class CaptureHost : Form {
     protected override bool ShowWithoutActivation { get { return true; } }
     public static void Main(string[] a) {
         int n = int.Parse(a[0]), x = int.Parse(a[1]), y = int.Parse(a[2]);
-        for (int i = 0; i < n; i++) {
+        // Optional: m more windows, minimized, whose restored place is at (mx, my) on another monitor (never shown there).
+        // They are made first, so the shown ones sit above them and a click brings a shown one.
+        int m = a.Length > 5 ? int.Parse(a[3]) : 0;
+        for (int i = 0; i < n + m; i++) {
             CaptureHost f = new CaptureHost();
             f.Text = "ROQA capture window " + (i + 1);
             f.StartPosition = FormStartPosition.Manual;
-            f.Location = new Point(x + 40 * i, y + 40 * i);
+            f.Location = i >= m ? new Point(x + 40 * (i - m), y + 40 * (i - m)) : new Point(int.Parse(a[4]) + 40 * i, int.Parse(a[5]) + 40 * i);
+            if (i < m) f.WindowState = FormWindowState.Minimized;
             f.Size = new Size(320, 200);
             f.FormClosed += delegate { if (--open == 0) Application.ExitThread(); };
             open++;
@@ -28,7 +32,7 @@ public class CaptureHost : Form {
 '@
 $workDir = "$out\private\window-hosts"
 New-Item -ItemType Directory -Force $workDir | Out-Null
-$icons = [ordered]@{ stopped = @(255, 0, 255); one = @(0, 255, 0); two = @(0, 255, 255) }
+$icons = [ordered]@{ stopped = @(255, 0, 255); one = @(0, 255, 0); two = @(0, 255, 255); four = @(255, 255, 0) }
 $hosts = @{}
 foreach ($name in $icons.Keys) {
     $c = $icons[$name]
@@ -46,7 +50,7 @@ foreach ($name in $icons.Keys) {
 }
 
 $apps = @('app:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App','app:Microsoft.WindowsNotepad_8wekyb3d8bbwe!App','app:Microsoft.Paint_8wekyb3d8bbwe!App')
-# Pin order is slot order: the folder (at its first member), then the stopped, one-window and two-window test apps.
+# Pin order is slot order: the folder (at its first member), then the stopped, one-window, two-window and four-window test apps.
 $pins = @($apps | ForEach-Object { "pin=$_" }) + @($icons.Keys | ForEach-Object { 'pin=exe:' + $hosts[$_].ToLowerInvariant() }) + @('folder=' + ((@('Daily tools') + $apps) -join [char]9))
 $started = New-Object System.Collections.ArrayList
 
@@ -110,11 +114,41 @@ function Menu-Shots($style, $v, $slot) {
     throw "Still '$rest' is not the $($v.Name) menu after 3 tries: $why"
 }
 
+# Click 1 brings the four-window app forward and click 2 shows its window list at once (cook/design/click-window-list.md).
+# Two of its windows are minimized with their place on the other monitor, so their rows say "Other screen"
+# (cook/design/preview-screen-hint.md). Each further click toggles the list, so a missed state clicks once more.
+function List-Shot($style, $slot) {
+    $name = "48-$style-click-list"
+    $w = 600; $h = 480; $x0 = [Math]::Min([Math]::Max(0, $slot.X - 300), 1920 - $w); $y0 = 600
+    $hint = [Windows.Forms.Screen]::AllScreens.Count -gt 1
+    $why = ''
+    Park; Wait-Ms 700
+    for ($click = 0; $click -lt 4; $click++) {
+        # Under the 400 ms hover delay, so the list a still shows is the click's own.
+        [Mouse07]::Click($slot.X, $slot.Y); Wait-Ms 300
+        try { Shot $name $x0 $y0 $w $h -Settle -NoRecord } catch { $why += " click $($click + 1): $($_.Exception.Message)"; continue }
+        $text = Read-Ocr "$out\$name.png" 0 0 $w $h
+        $rows = ([regex]::Matches($text, 'capture window')).Count
+        # The 10.5 px caption is small for OCR ("other saeen"): its first word is the cue.
+        $hints = ([regex]::Matches($text, '\bother\b')).Count
+        if ($rows -lt 4) { $why += " click $($click + 1): $rows of 4 rows, read '$text';"; continue }
+        if ($hint -and $hints -ne 2) { $why += " click $($click + 1): $hints of 2 'other screen' captions in '$text';"; continue }
+        Add-Record $name 'dock-list' 'click-shown' $style "4 rows, $hints other screen captions" @{ otherScreen = $hints }
+        # Close it again (the next click) so the dock is left at rest.
+        [Mouse07]::Click($slot.X, $slot.Y); Park; Wait-Ms 600
+        return
+    }
+    throw "Still '$name' is not the click-shown window list after 4 clicks: $why"
+}
+
 try {
     # The test windows go on the test monitor, under the backdrop, without taking the keyboard focus.
     $at = "$($screen.Bounds.X + 300) $($screen.Bounds.Y + 200)"
     [void]$started.Add((Start-Process $hosts['one'] -ArgumentList "1 $at" -PassThru))
     [void]$started.Add((Start-Process $hosts['two'] -ArgumentList "2 $at" -PassThru))
+    $other = [Windows.Forms.Screen]::AllScreens | Where-Object { $_.Bounds -ne $screen.Bounds } | Select-Object -First 1
+    $away = if ($other) { " 2 $($other.Bounds.X + 200) $($other.Bounds.Y + 200)" } else { '' }
+    [void]$started.Add((Start-Process $hosts['four'] -ArgumentList "2 $($screen.Bounds.X + 900) $($screen.Bounds.Y + 200)$away" -PassThru))
     Wait-Ms 1500
     foreach ($p in $started) { if ($p.HasExited) { throw "A test window process exited ($($p.ExitCode))." } }
     foreach ($style in 'floating','attached') {
@@ -129,6 +163,7 @@ try {
             # The hover label is the window preview of the one-window test app, never an app of the owner's.
             Park; Wait-Ms 800; [Mouse07]::Move($slots[2].X, $slots[2].Y); Wait-Ms 750; Shot "43-$style-hover-label" 0 700 1920 380
             foreach ($v in $dockMenus) { Menu-Shots $style $v $slots[$v.Slot] }
+            List-Shot $style $slots[4]
         } finally {
             Stop-Roqa $process
         }

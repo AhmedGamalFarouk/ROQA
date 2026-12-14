@@ -62,10 +62,10 @@ use windows::Win32::{
         },
         DirectWrite::{
             DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_TEXT_ALIGNMENT,
-            DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM,
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
+            DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
             DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
             DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
             DWriteCreateFactory, IDWriteFactory, IDWriteTextLayout,
@@ -279,6 +279,8 @@ pub struct NotchScene<'a> {
     pub shelf: &'a [ShelfSlot<'a>],
     pub shelf_undo: bool,
     pub shelf_hover: bool,
+    /// The Files view's "Drag all N" chip; `None` hides it.
+    pub shelf_all: Option<ShelfAll>,
     /// The Shelf shows its Copied list: `shelf` then holds copied text (an empty list is the empty state).
     pub clips: bool,
     /// The page the open panel shows. Media is the media and clock panel; the others draw their own content.
@@ -341,6 +343,26 @@ pub struct ShelfSlot<'a> {
     pub thumb: Option<&'a IconPixels>,
 }
 
+/// The Shelf's "Drag all N" chip: the files that go, the hover (0 to 1, pop in, settle out) and its running drag.
+#[derive(Clone, Copy, Debug)]
+pub struct ShelfAll {
+    pub count: usize,
+    pub hover: f32,
+    pub dragging: bool,
+}
+
+/// The width of a Shelf drag ghost's label at `size` px, in the font `GdiBatch::title_rgba` draws.
+pub fn ghost_label_width(label: &str, size: f32) -> f32 {
+    let font = Font {
+        family: TEXT_FONT,
+        size,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    text_width(label, &font).unwrap_or(0.0)
+}
+
 /// Dock material (docs/design/roqa-visual-spec.md, colours from the theme): bar, ink-alpha hover fill, whole-pixel icon lift.
 const ICON_LIFT_DIPS: f32 = 5.0;
 const TEXT_FONT: PCWSTR = w!("Segoe UI Variable Text");
@@ -368,6 +390,21 @@ pub fn dock_label_width(label: &str, dpi: u32) -> Result<i32> {
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
     Ok((text_width(label, &font)?.min(190.0 * scale) + 48.0 * scale).ceil() as i32)
+}
+
+/// The width of a caption in a dock window preview (`GdiBatch::caption_rgba`) at `size` px, rounded up.
+pub fn caption_width(text: &str, size: f32) -> i32 {
+    text_width(text, &caption_font(size)).map_or(0, |width| width.ceil() as i32)
+}
+
+fn caption_font(size: f32) -> Font {
+    Font {
+        family: TEXT_FONT,
+        size,
+        weight: DWRITE_FONT_WEIGHT_MEDIUM,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+    }
 }
 
 /// A calendar row a month change replaced: its item and text.
