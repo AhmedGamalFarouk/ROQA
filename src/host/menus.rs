@@ -1035,7 +1035,13 @@ impl Desktop {
             .then(|| layout::shelf_at(width, dpi, progress, live, false, x, y))
             .flatten()
             .and_then(|slot| self.shelf.clips.absolute(slot))
-            .and_then(|at| self.shelf.clips.items().get(at).cloned())
+            .and_then(|at| {
+                self.shelf
+                    .clips
+                    .items()
+                    .get(at)
+                    .map(|clip| clip.text.clone())
+            })
         else {
             return false;
         };

@@ -568,18 +568,21 @@ pub fn shelf_switch_at(
     })
 }
 
-/// The populated Copied list's "Clear" capsule, in the header's right corner.
-pub fn clear_button(dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 264.0, 8.0, 64.0, 22.0), dpi)
+/// The Copied header's capsules: Pause/Resume steady in the right corner, Clear (only with clips) 8 to its left.
+pub fn copied_button(dpi: u32, pause: bool) -> Bounds {
+    let x = if pause { 264.0 } else { 192.0 };
+    scaled_bounds((PAD + x, 8.0, 64.0, 22.0), dpi)
 }
-pub fn clear_button_at(
+pub fn copied_button_at(
     window_width: i32,
     dpi: u32,
     progress: f32,
     media: bool,
     (x, y): (i32, i32),
+    pause: bool,
 ) -> bool {
-    on_slot(clear_button(dpi), window_width, dpi, progress, media, x, y)
+    let slot = copied_button(dpi, pause);
+    on_slot(slot, window_width, dpi, progress, media, x, y)
 }
 pub fn shelf_action_at(
     window_width: i32,

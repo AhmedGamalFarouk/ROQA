@@ -1736,6 +1736,11 @@ Other hooks stay. A copy of the file is kept.",
             },
         )
     }
+    /// The Copied header's Pause/Resume flipped copying: the switch follows.
+    pub fn set_clipboard(&mut self, on: bool) {
+        self.current.clipboard = on;
+        self.show(&self.current);
+    }
     /// Start at sign-in could not be changed: the switch goes back.
     pub fn set_autostart(&mut self, on: bool) {
         self.current.autostart = on;

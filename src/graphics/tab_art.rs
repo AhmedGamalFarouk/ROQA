@@ -819,15 +819,30 @@ fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
 /// Secondary actions appear on page hover, away from the focal row.
 fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
     if scene.clips {
-        // Nothing copied yet has nothing to clear.
-        if !scene.shelf.is_empty() {
-            let slot = g.slot(layout::clear_button(scene.dpi));
-            g.fill(slot, None, g.ink(HOVER))?;
+        // Pause holds the corner in every state; nothing copied yet has nothing to clear. Paused is the
+        // held SELECTED fill at full ink, never Lamp: it is not the page's primary action.
+        let (pause, ink, fill) = if scene.clips_paused {
+            ("Resume", 1.0, SELECTED)
+        } else {
+            ("Pause", STRONG, HOVER)
+        };
+        let clear = (!scene.shelf.is_empty()).then_some(("Clear", false, STRONG, HOVER));
+        for (label, at, ink, fill) in clear.into_iter().chain([(pause, true, ink, fill)]) {
+            let slot = g.slot(layout::copied_button(scene.dpi, at));
+            g.fill(slot, None, g.ink(fill))?;
             g.text(
-                "Clear",
+                label,
                 &g.font(CAPTION, NORMAL, MIDDLE),
                 slot,
-                g.text_ink(STRONG, crate::theme::TextSurface::Hover),
+                g.text_ink(ink, crate::theme::TextSurface::Hover),
+            )?;
+        }
+        if scene.clips_paused && !scene.shelf.is_empty() {
+            g.text(
+                "Paused. New copies stay out.",
+                &g.font(CAPTION, NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING),
+                g.at(layout::PAD + 192.0, 88.0, 136.0, 24.0),
+                g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
             )?;
         }
     } else {
@@ -944,18 +959,24 @@ fn copied_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.icon(STRONG),
         )?;
         let at = |dy: f32, h: f32| g.at(layout::PAD + 48.0, layout::BODY_Y + dy, 270.0, h);
+        let (title, line) = if scene.clips_paused {
+            ("Copying paused.", "New copies stay out.")
+        } else {
+            ("Nothing copied yet.", "Copy some text. It waits here.")
+        };
         g.text(
-            "Nothing copied yet.",
+            title,
             &g.font(LABEL, SEMI, LEAD),
             at(9.0, 18.0),
             g.text_ink(STRONG, crate::theme::TextSurface::Raised),
         )?;
-        return g.text(
-            "Copy some text. It waits here.",
+        g.text(
+            line,
             &g.font(CAPTION, NORMAL, LEAD),
             at(28.0, 16.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
-        );
+        )?;
+        return shelf_tools(g, scene);
     }
     shelf_tools(g, scene)?;
     shelf_row(g.context, scene, g.body, g.scale, g.p)

@@ -67,3 +67,18 @@ fn every_page_control_sits_inside_the_band_and_the_margins() {
         }
     }
 }
+
+/// The Copied header (not the Weather page, but the same header row): Files | Copied, Clear, Pause never overlap.
+#[test]
+fn the_copied_header_switch_clear_and_pause_never_overlap() {
+    for dpi in [96, 120, 144, 192] {
+        let switch = shelf_switch(dpi, 1);
+        let (clear, pause) = (copied_button(dpi, false), copied_button(dpi, true));
+        assert!(switch.x + switch.width < clear.x, "{dpi}");
+        assert!(clear.x + clear.width < pause.x, "{dpi}");
+        assert!(
+            pause.x + pause.width <= scaled(NOTCH_EXPANDED.width - PAD, dpi),
+            "{dpi}"
+        );
+    }
+}

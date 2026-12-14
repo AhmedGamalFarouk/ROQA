@@ -368,6 +368,7 @@ impl Desktop {
             self.refresh_widget_popup(Button::Calendar);
         }
         self.pages.pill_low = self.settings.widgets.pill_low;
+        self.pages.clips_paused = !self.settings.clipboard;
         let tabs_changed =
             old.tabs != self.settings.tabs || old.page_order != self.settings.page_order;
         if tabs_changed {

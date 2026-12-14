@@ -283,6 +283,8 @@ pub struct NotchScene<'a> {
     pub shelf_all: Option<ShelfAll>,
     /// The Shelf shows its Copied list: `shelf` then holds copied text (an empty list is the empty state).
     pub clips: bool,
+    /// Copying is paused (`settings.clipboard` off): the Copied header reads Resume and the list says so.
+    pub clips_paused: bool,
     /// The page the open panel shows. Media is the media and clock panel; the others draw their own content.
     pub tab: Tab,
     pub low_battery: bool,

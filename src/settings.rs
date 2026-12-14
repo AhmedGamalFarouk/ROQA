@@ -70,7 +70,8 @@ pub struct Settings {
     pub agent_status: bool,
     /// The mic and camera dots (features B5); off closes the registry watch.
     pub privacy: bool,
-    /// Remember text copied to the Windows clipboard on the Shelf's Copied list; off removes the listener.
+    /// Remember text copied to the Windows clipboard on the Shelf's Copied list; off skips the read (the listener
+    /// stays, screenshots need it). The Copied header's Pause flips it.
     pub clipboard: bool,
     /// Windows notifications peek on the notch row (`toast.rs`); off removes the window hook.
     pub notifications: bool,

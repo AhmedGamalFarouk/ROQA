@@ -19,8 +19,9 @@ use windows::{
 
 /// `CF_UNICODETEXT`.
 const TEXT: u32 = 13;
-/// Longest text read, in UTF-16 units: a few times `clipboard::MAX_CHARS`, so a huge copy is never scanned.
-const READ_UNITS: usize = 2048;
+/// Longest text read, in UTF-16 units: one past `clipboard::MAX_UNITS`, so `Clips::add` sees a longer copy as
+/// cut and a huge copy is never scanned.
+const READ_UNITS: usize = crate::clipboard::MAX_UNITS + 1;
 
 /// Starts (or stops) `WM_CLIPBOARDUPDATE` for `hwnd`. Repeating either is harmless.
 pub fn watch(hwnd: HWND, on: bool) {
