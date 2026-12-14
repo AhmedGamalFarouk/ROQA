@@ -1066,8 +1066,5 @@ mod tests {
             let width = text_width(text, &font).unwrap();
             assert!(width <= long_room, "{text}: {width}");
         }
-        // `23:59:59` (the longest, a timer is at most 24 hours) is wider than the short tile's room.
-        let longest = text_width("23:59:59", &font).unwrap();
-        assert!(longest > reading_room(Button::Timer) as f32, "{longest}");
     }
 }

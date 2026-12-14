@@ -1004,31 +1004,22 @@ fn width_grows_by_each_button_and_none_keeps_the_old_dock() {
     let base = width_px(N, 3, 96);
     assert_eq!(base, PAD_DIPS * 2 + SLOT_DIPS * 3);
     // Lead buttons share one separator; the tail has one separator, the hidden-icons chevron and the strip.
-    assert_eq!(
-        width_px(only(Button::Start), 3, 96),
-        base + BTN_DIPS + SEP_DIPS
-    );
+    // A button beside a hairline reaches INNER_DIPS into its room.
+    let sep = SEP_DIPS - INNER_DIPS;
+    assert_eq!(width_px(only(Button::Start), 3, 96), base + BTN_DIPS + sep);
     assert_eq!(
         width_px(only(Button::TaskView), 3, 96),
-        base + BTN_DIPS + SEP_DIPS
+        base + BTN_DIPS + sep
     );
-    assert_eq!(
-        width_px(only(Button::Tray), 3, 96),
-        base + SEP_DIPS + BTN_DIPS
-    );
+    assert_eq!(width_px(only(Button::Tray), 3, 96), base + sep + BTN_DIPS);
     assert_eq!(
         width_px(only(Button::Desktop), 3, 96),
-        base - PAD_DIPS + SEP_DIPS + STRIP_DIPS
+        base - PAD_DIPS + sep + STRIP_DIPS
     );
     assert_eq!(
         width_px(ALL, 3, 96),
-        PAD_DIPS
-            + 4 * BTN_DIPS
-            + SEP_DIPS
-            + SLOT_DIPS * 3
-            + SEP_DIPS
-            + 2 * BTN_DIPS
-            + GROUP_DIPS
+        PAD_DIPS + 4 * BTN_DIPS + sep + SLOT_DIPS * 3 + sep + 2 * BTN_DIPS + GROUP_DIPS
+            - 2 * INNER_DIPS
             + STRIP_DIPS
     );
     assert_eq!(
@@ -1092,9 +1083,30 @@ fn widgets_fit_in_order_and_hit_the_same_cells_in_both_directions() {
 }
 
 #[test]
+fn dock_spacing_and_tiles_follow_the_four_dip_grid() {
+    let sizes = [
+        SLOT_DIPS,
+        PAD_DIPS,
+        ICON_DIPS,
+        HEIGHT_DIPS,
+        RADIUS_DIPS,
+        BTN_DIPS,
+        SEP_DIPS,
+        GROUP_DIPS,
+        INNER_DIPS,
+        STRIP_DIPS,
+        i32::from(TIMER_LONG_DIPS),
+    ];
+    for size in sizes.into_iter().chain(Button::WIDGETS.map(button_dips)) {
+        assert_eq!(px(size, 96) % 4, 0);
+    }
+    assert_eq!((SEP_DIPS, GROUP_DIPS), (8, 8));
+}
+
+#[test]
 fn a_widget_tile_is_as_wide_as_its_short_reading() {
     let dips = Button::WIDGETS.map(button_dips);
-    assert_eq!(dips, [72, 124, 66, 76, BTN_DIPS, 86]);
+    assert_eq!(dips, [72, 124, 68, 76, BTN_DIPS, 88]);
     // The glyph-only System tile is a plain button; every reading tile has room for glyph and text.
     assert!(dips.iter().all(|&width| width >= BTN_DIPS));
     assert_eq!(button_width(Button::Weather, 192), 144);
@@ -1175,7 +1187,8 @@ fn a_dock_too_narrow_for_the_long_tile_never_admits_it() {
 
 #[test]
 fn hit_testing_maps_buttons_slots_and_gaps() {
-    // 96 dpi, Start + Search + hidden-icons chevron + strip, 2 slots: pad 8, buttons 44, sep 8, slots 56.
+    // 96 dpi, Start + Search + hidden-icons chevron + strip, 2 slots: pad 8, buttons 44, room 4 (8 less the
+    // button's inner 4), slots 56.
     let b = Buttons::of([true, true, false, true, false, false, true]);
     let width = width_px(b, 2, 96);
     let at = |x| hit_at(b, x, width, 96, 2);
@@ -1183,9 +1196,11 @@ fn hit_testing_maps_buttons_slots_and_gaps() {
     assert_eq!(at(8), Some(Hit::Button(Button::Start)));
     assert_eq!(at(8 + 44), Some(Hit::Button(Button::Search)));
     assert_eq!(at(8 + 88), None); // the separator
-    assert_eq!(at(8 + 88 + 8), Some(Hit::Slot(0)));
-    assert_eq!(at(8 + 88 + 8 + 56), Some(Hit::Slot(1)));
-    assert_eq!(at(8 + 88 + 8 + 112), None); // the tail separator
+    assert_eq!(at(8 + 88 + 3), None);
+    assert_eq!(at(8 + 88 + 4), Some(Hit::Slot(0)));
+    assert_eq!(at(8 + 88 + 4 + 56), Some(Hit::Slot(1)));
+    assert_eq!(at(8 + 88 + 4 + 112), None); // the tail separator
+    assert_eq!(at(8 + 88 + 4 + 112 + 4), Some(Hit::Button(Button::Tray)));
     assert_eq!(at(width - STRIP_DIPS - 44), Some(Hit::Button(Button::Tray)));
     assert_eq!(at(width - STRIP_DIPS), Some(Hit::Button(Button::Desktop)));
     assert_eq!(at(width - 1), Some(Hit::Button(Button::Desktop)));
@@ -1214,18 +1229,18 @@ fn hit_testing_maps_buttons_slots_and_gaps() {
 #[test]
 fn slot_centres_and_drops_follow_the_lead_buttons() {
     let b = Buttons::of([true, true, false, false, false, false, false]);
-    // pad 8 + two buttons 88 + separator 8 = 104; slot 1 centre = 104 + 56 + 28.
+    // pad 8 + two buttons 88 + room 4 = 100; slot 1 centre = 100 + 56 + 28.
     let width = width_px(b, 6, 96);
-    assert_eq!(slot_center_x(1000, b, width, 1, 96), 1000 + 104 + 56 + 28);
+    assert_eq!(slot_center_x(1000, b, width, 1, 96), 1000 + 100 + 56 + 28);
     assert_eq!(slot_center_x(1000, N, 0, 0, 96), 1000 + 8 + 28);
-    assert_eq!(drop_index(b, 104 + 56, width, 96, 6, 3), Some(1));
+    assert_eq!(drop_index(b, 100 + 56, width, 96, 6, 3), Some(1));
     assert_eq!(drop_index(b, 0, width, 96, 6, 3), Some(0));
     // A wide bar centres its slots: a drop reads the same shifted columns the icons are drawn in.
     let wide = Buttons { centre: 3, ..b };
     let room = width + 400;
     let shift = centre_px(wide, room, 96);
     assert!(shift > 0);
-    assert_eq!(drop_index(wide, 104 + shift + 56, room, 96, 6, 3), Some(1));
+    assert_eq!(drop_index(wide, 100 + shift + 56, room, 96, 6, 3), Some(1));
 }
 
 #[test]
@@ -1296,20 +1311,25 @@ fn a_hairline_marks_each_gap_between_tail_sets() {
     let width = width_px(shown, 2, 96);
     let lines: Vec<i32> = group_lines(shown, width, 96).collect();
     let (quick, _) = span(shown, width, 96, Hit::Button(Button::Quick));
-    assert_eq!((lines.len(), lines[0]), (2, quick - GROUP_DIPS / 2));
+    assert_eq!(
+        (lines.len(), lines[0]),
+        (2, quick - (GROUP_DIPS - 2 * INNER_DIPS) / 2)
+    );
 }
 
 #[test]
 fn separators_sit_between_the_button_groups_and_the_slots() {
     let width = width_px(Buttons::default(), 2, 96);
-    // Lead: pad 8 + two buttons 88 = 96, then half of the 8 separator.
+    // Lead: pad 8 + two buttons 88 = 96; the last button reaches 4 into the 8 room, so the hairline is on its edge.
     let [lead, tail] = separators(Buttons::default(), width, 96);
-    assert_eq!(lead, Some(8 + 88 + 2));
-    // Tail: separator 8, quick settings 44, hidden icons 44, the desktop control at the right edge.
-    assert_eq!(
-        tail,
-        Some(width - (8 + 44 + GROUP_DIPS + 44 + STRIP_DIPS) + 8)
-    );
+    assert_eq!(lead, Some(8 + 88));
+    // Tail: room 4, quick settings 44, hidden icons 44, the desktop control at the right edge.
+    assert_eq!(tail, Some(width - (4 + 44 + 44 + STRIP_DIPS) + 4));
+    // 12 from hairline to a centred 20 DIP glyph (44 cell) and to a 40 DIP icon (56 slot), on both sides.
+    let (slot, _) = span(Buttons::default(), width, 96, Hit::Slot(0));
+    let (quick, _) = span(Buttons::default(), width, 96, Hit::Button(Button::Quick));
+    assert_eq!(lead.map(|x| slot + 8 - x), Some((BTN_DIPS - 20) / 2));
+    assert_eq!(tail.map(|x| quick + (BTN_DIPS - 20) / 2 - x), Some(12));
     assert_eq!(separators(N, width, 96), [None, None]);
     assert_eq!(separators(only(Button::Start), width, 96)[1], None);
     assert_eq!(separators(only(Button::Desktop), width, 96)[0], None);

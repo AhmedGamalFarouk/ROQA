@@ -271,11 +271,15 @@ pub fn items_with_pins(model: &WindowModel, pins: &Pins, desktop_only: bool) -> 
 /// slots; quick settings, the hidden-icons chevron and the show-desktop pill sit at the right end.
 const BTN_DIPS: i32 = 44;
 /// The Timer tile: wide enough for `59:59`, and for `h:mm:ss` once an hour or more is left.
-pub const TIMER_DIPS: u16 = 86;
+pub const TIMER_DIPS: u16 = 88;
 pub const TIMER_LONG_DIPS: u16 = 96;
+/// The room, with a hairline centred in it, between the lead or tail buttons and the slots.
 const SEP_DIPS: i32 = 8;
-/// The extra room, with a hairline in it, between the tail's sets.
-const GROUP_DIPS: i32 = 10;
+/// The room, with a hairline centred in it, between the tail's sets.
+const GROUP_DIPS: i32 = 8;
+/// A button beside a hairline reaches this far into its room, so its 20 DIP glyph sits 12 from the hairline,
+/// the same as an app icon's edge (40 in a 56 slot) on the other side.
+const INNER_DIPS: i32 = 4;
 /// The show-desktop cell: a full button plus the end pad. Its pill hugs the dock's end and the click target runs
 /// to the edge.
 const STRIP_DIPS: i32 = BTN_DIPS + PAD_DIPS;
@@ -503,15 +507,15 @@ impl Buttons {
     fn has_tail(self) -> bool {
         self.tail().next().is_some()
     }
-    /// Each tail button with the extra DIPs before it: a group gap where its set (readings, controls, system)
-    /// differs from the previous shown button's, none before the first.
-    fn tail_gaps(self) -> impl Iterator<Item = (Button, i32)> {
+    /// Each tail button and whether a group hairline comes before it: its set (readings, controls, system)
+    /// differs from the previous shown button's, never before the first.
+    fn tail_gaps(self) -> impl Iterator<Item = (Button, bool)> {
         let mut before = None;
         self.tail().map(move |button| {
             let set = button.set();
-            let gap = before.map_or(0, |last| if last == set { 0 } else { GROUP_DIPS });
+            let line = before.is_some_and(|last| last != set);
             before = Some(set);
-            (button, gap)
+            (button, line)
         })
     }
     /// Glanceable readings, device controls, then Windows shortcuts.
@@ -630,7 +634,7 @@ fn lead_px(buttons: Buttons, dpi: u32) -> i32 {
     let lead = buttons.lead().count() as i32;
     px(PAD_DIPS, dpi)
         + if lead > 0 {
-            lead * px(BTN_DIPS, dpi) + px(SEP_DIPS, dpi)
+            lead * px(BTN_DIPS, dpi) + px(SEP_DIPS - INNER_DIPS, dpi)
         } else {
             0
         }
@@ -640,11 +644,11 @@ fn tail_px(buttons: Buttons, dpi: u32) -> i32 {
     if !buttons.has_tail() {
         return px(PAD_DIPS, dpi);
     }
-    px(SEP_DIPS, dpi)
+    px(SEP_DIPS - INNER_DIPS, dpi)
         + buttons
             .tail_gaps()
-            .map(|(button, gap)| {
-                px(gap, dpi)
+            .map(|(button, line)| {
+                gap_px(line, dpi)
                     + if button == Button::Desktop {
                         0
                     } else {
@@ -711,7 +715,7 @@ fn ltr_x(buttons: Buttons, x_px: i32, width_px: i32) -> i32 {
 fn button_dips(button: Button) -> i32 {
     match button {
         Button::Weather => 72,
-        Button::Calendar => 66,
+        Button::Calendar => 68,
         Button::Water => 76,
         Button::Timer => TIMER_DIPS as i32,
         Button::Prayer => 124,
@@ -765,8 +769,8 @@ fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
                 .tail_gaps()
                 .skip_while(|(b, _)| *b != button)
                 .skip(1)
-                .map(|(next, gap)| {
-                    px(gap, dpi)
+                .map(|(next, line)| {
+                    gap_px(line, dpi)
                         + if next == Button::Desktop {
                             0
                         } else {
@@ -827,24 +831,33 @@ pub fn hit_at(buttons: Buttons, x_px: i32, width_px: i32, dpi: u32, slots: usize
 /// for the groups that exist.
 pub fn separators(buttons: Buttons, width_px: i32, dpi: u32) -> [Option<i32>; 2] {
     let at = |x| if buttons.rtl { width_px - x } else { x };
-    // Each hairline sits midway between the two neighbours' visible edges: glyphs have wider margins than
-    // 40 DIP icons, so it leans toward the buttons on the lead side and falls on the cell start on the tail.
+    // The neighbouring button reaches INNER_DIPS into the room, so the hairline is on its cell edge.
+    let room = px(SEP_DIPS - INNER_DIPS, dpi);
     [
-        (buttons.lead().count() > 0).then(|| at(lead_px(buttons, dpi) - px(6, dpi))),
+        (buttons.lead().count() > 0).then(|| at(lead_px(buttons, dpi) - room)),
         buttons
             .has_tail()
-            .then(|| at(width_px - tail_px(buttons, dpi) + px(SEP_DIPS, dpi))),
+            .then(|| at(width_px - tail_px(buttons, dpi) + room)),
     ]
+}
+
+/// The pixels between two tail cells: none in a set; the group room less both neighbours' inner reach.
+fn gap_px(line: bool, dpi: u32) -> i32 {
+    if line {
+        px(GROUP_DIPS - 2 * INNER_DIPS, dpi)
+    } else {
+        0
+    }
 }
 
 /// Window x of the hairline in each gap between the tail's sets, mirrored like `separators`.
 pub fn group_lines(buttons: Buttons, width_px: i32, dpi: u32) -> impl Iterator<Item = i32> {
     buttons
         .tail_gaps()
-        .filter(|(_, gap)| *gap > 0)
-        .map(move |(button, gap)| {
+        .filter(|(_, line)| *line)
+        .map(move |(button, _)| {
             let (left, _) = ltr_span(buttons, width_px, dpi, Hit::Button(button));
-            let x = left - px(gap, dpi) / 2;
+            let x = left - gap_px(true, dpi) / 2;
             if buttons.rtl { width_px - x } else { x }
         })
 }
