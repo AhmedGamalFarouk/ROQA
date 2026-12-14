@@ -58,6 +58,9 @@ unsafe extern "system" fn changed(
     _: u32,
     time: u32,
 ) {
+    if event == EVENT_OBJECT_CREATE {
+        crate::keys::created(hwnd, object);
+    }
     if event < EVENT_OBJECT_CREATE || (object == 0 && child == 0) {
         crate::anchored::event(event, hwnd, time);
         if event == EVENT_OBJECT_SHOW && !crate::anchored::tray_opening() {

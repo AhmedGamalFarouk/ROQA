@@ -1,8 +1,9 @@
 //! The keyboard language and Caps Lock pills, event-only: ROQA never sees an ordinary key press (no keyboard hook,
 //! no raw input). Language: one out-of-context WinEvent for a new foreground window (the input switcher's flyout
-//! is one, and so is the window it hands the focus back to) says "look again"; the answer is the foreground
-//! thread's keyboard layout. Caps Lock: one `RegisterHotKey` for that key alone; when it fires the key is handed
-//! back with `SendInput`, so it still toggles, and the pill says the new state.
+//! is one, and so is the window it hands the focus back to), or a caret or IME window made anew in the focused app
+//! (a switch that keeps the window: Alt+Shift, the taskbar's language) says "look again"; the answer is the
+//! foreground thread's keyboard layout. Caps Lock: one `RegisterHotKey` for that key alone; when it fires the key
+//! is handed back with `SendInput`, so it still toggles, and the pill says the new state.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::{
@@ -21,8 +22,8 @@ use windows::Win32::{
             SendInput, UnregisterHotKey, VK_CAPITAL,
         },
         WindowsAndMessaging::{
-            EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetWindowThreadProcessId,
-            WINEVENT_OUTOFCONTEXT, WM_APP,
+            EVENT_SYSTEM_FOREGROUND, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+            OBJID_CARET, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WM_APP,
         },
     },
 };
@@ -42,9 +43,40 @@ unsafe extern "system" fn foreground(
     _: u32,
     _: u32,
 ) {
+    wake();
+}
+
+/// Posts one "look again" to the host until it reads it.
+fn wake() {
     let host = HOST.load(Relaxed);
     if host != 0 && !LOOKING.swap(true, Relaxed) && !crate::native_window::post_wake(host, LOOK) {
         LOOKING.store(false, Relaxed);
+    }
+}
+
+/// The class of the IME window Windows makes anew in the focused thread at each input-language switch.
+const IME_UI: &str = "MSCTFIME UI";
+
+fn is_ime_ui(class: &[u16]) -> bool {
+    class.iter().copied().eq(IME_UI.encode_utf16())
+}
+
+/// Whether a created object is a sign of a switch that keeps the window: a caret (text boxes make theirs anew for the
+/// new language) or the IME window. `class` is asked only for a window.
+fn switch_sign(object: i32, class: impl FnOnce() -> bool) -> bool {
+    object == OBJID_CARET.0 || (object == OBJID_WINDOW.0 && class())
+}
+
+/// An object was created (the catalog's `EVENT_OBJECT_CREATE`, on the host thread): a switch sign asks for a look.
+pub fn created(window: HWND, object: i32) {
+    let ime = || {
+        let mut class = [0u16; 16];
+        // SAFETY: a class-name read into a bounded local buffer.
+        let length = unsafe { GetClassNameW(window, &mut class) };
+        is_ime_ui(&class[..length.max(0) as usize])
+    };
+    if switch_sign(object, ime) {
+        wake();
     }
 }
 
@@ -193,6 +225,11 @@ pub fn caps_text() -> String {
     format!("Caps Lock {}", if caps_on() { "on" } else { "off" })
 }
 
+fn changed(last: &mut Option<isize>, layout: isize) -> bool {
+    let language = layout & 0xFFFF;
+    language != 0 && last.replace(language).is_some_and(|old| old != language)
+}
+
 /// The Caps Lock key and the foreground layout, watched without seeing any other key.
 pub struct Keys {
     hook: HWINEVENTHOOK,
@@ -218,8 +255,9 @@ impl Keys {
                 WINEVENT_OUTOFCONTEXT,
             )
         };
-        grip();
-        Self { hook, layout: None }
+        let mut keys = Self { hook, layout: None };
+        let _ = keys.looked();
+        keys
     }
 
     /// Whether `WM_HOTKEY`'s id is the Caps Lock key.
@@ -227,21 +265,20 @@ impl Keys {
         id == CAPS as usize
     }
 
-    /// The foreground window changed: re-grips Caps Lock for the new foreground window, and returns the language's name
-    /// when the foreground layout is not the one last reported (the first read only records it).
+    /// The foreground window or its language changed: re-grips Caps Lock for the foreground window, and returns the
+    /// language's name when the foreground layout is not the one last reported (the first read only records it).
     pub fn looked(&mut self) -> Option<String> {
         LOOKING.store(false, Relaxed);
         grip();
         // SAFETY: scalar queries of the foreground window's thread and its layout.
         let layout = unsafe {
             let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            if thread == 0 {
+                return None;
+            }
             GetKeyboardLayout(thread).0 as isize
         };
-        let changed = self
-            .layout
-            .replace(layout)
-            .is_some_and(|before| before & 0xFFFF != layout & 0xFFFF);
-        changed.then(|| language_name(layout))
+        changed(&mut self.layout, layout).then(|| language_name(layout))
     }
 }
 
@@ -274,6 +311,31 @@ mod tests {
             arabic.chars().all(|c| ('\u{600}'..='\u{6FF}').contains(&c)),
             "{arabic}"
         );
+    }
+
+    #[test]
+    fn only_a_new_language_is_said() {
+        let mut last = None;
+        assert!(!changed(&mut last, 0x0409_0409));
+        assert!(!changed(&mut last, 0));
+        assert!(!changed(&mut last, 0xF001_0409));
+        assert!(changed(&mut last, 0x0401_0C01));
+        assert!(!changed(&mut last, 0x0401_0C01));
+    }
+
+    #[test]
+    fn a_new_caret_or_ime_window_is_a_switch_sign() {
+        assert!(switch_sign(OBJID_CARET.0, || unreachable!(
+            "a caret needs no class"
+        )));
+        assert!(switch_sign(OBJID_WINDOW.0, || true));
+        assert!(!switch_sign(OBJID_WINDOW.0, || false), "any other window");
+        use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
+        assert!(!switch_sign(OBJID_CLIENT.0, || unreachable!(
+            "not a window"
+        )));
+        let class: Vec<u16> = IME_UI.encode_utf16().collect();
+        assert!(is_ime_ui(&class) && !is_ime_ui(&class[..4]));
     }
 
     #[test]
