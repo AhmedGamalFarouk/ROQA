@@ -29,6 +29,11 @@ static ERROR: AtomicBool = AtomicBool::new(false);
 /// The "Buds connected." lines of headphones that connected since the host last read, and when the latest did.
 static ARRIVALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ARRIVED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The "Buds battery low. 15%." lines not yet shown.
+static LOWS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// A headset at or below this percent is warned once; above `RECHARGED` it may be warned again.
+const LOW: u8 = 15;
+const RECHARGED: u8 = 20;
 /// A device's identifier starts like this for an audio output (a render endpoint): what a headset adds when it connects.
 const RENDER_ENDPOINT: &str = "swd\\mmdevapi\\{0.0.0.";
 /// A name longer than this is cut with an ellipsis in the pill.
@@ -121,19 +126,48 @@ fn headsets(
 /// `Buds Pro connected.`, with `80%` after it when the device reported its battery; a long name is cut, a blank one
 /// says "Headphones".
 fn arrival_line(name: &str, percent: Option<u8>) -> String {
+    let name = short_name(name);
+    percent.map_or_else(
+        || format!("{name} connected."),
+        |percent| format!("{name} connected. {percent}%."),
+    )
+}
+
+fn short_name(name: &str) -> String {
     let name = name.trim();
-    let name = if name.is_empty() {
+    if name.is_empty() {
         "Headphones".to_owned()
     } else if name.chars().count() > NAME_CHARS {
         let kept: String = name.chars().take(NAME_CHARS - 1).collect();
         format!("{}\u{2026}", kept.trim_end())
     } else {
         name.to_owned()
-    };
-    percent.map_or_else(
-        || format!("{name} connected."),
-        |percent| format!("{name} connected. {percent}%."),
-    )
+    }
+}
+
+/// Which headsets have been warned this discharge: one warning at `LOW` or below, reset once above `RECHARGED`.
+#[derive(Default)]
+struct Lows {
+    warned: BTreeSet<String>,
+}
+impl Lows {
+    /// The ids, of `readings` (headset id, percent), to warn about now.
+    fn next(&mut self, readings: &[(String, u8)]) -> Vec<String> {
+        let mut warn = Vec::new();
+        for (id, percent) in readings {
+            if *percent > RECHARGED {
+                self.warned.remove(id);
+            } else if *percent <= LOW && self.warned.insert(id.clone()) {
+                warn.push(id.clone());
+            }
+        }
+        warn
+    }
+}
+
+/// The low-battery lines of headsets that reached `LOW` since the last call.
+pub fn lows() -> Vec<String> {
+    std::mem::take(&mut *LOWS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Which headsets just connected: the first reading only learns who is already there, so start-up says nothing.
@@ -241,6 +275,7 @@ struct Catalog {
     devices: BTreeMap<String, Report>,
     complete: [bool; 2],
     arrivals: Arrivals,
+    lows: Lows,
 }
 impl Catalog {
     fn insert(&mut self, container: bool, info: DeviceInformation, fresh: bool) -> Result<()> {
@@ -300,9 +335,35 @@ impl Catalog {
         if !self.complete.into_iter().all(|complete| complete) {
             return;
         }
+        let headsets = headsets(&self.containers, &self.devices);
+        let readings: Vec<(String, u8)> = headsets
+            .iter()
+            .filter_map(|id| {
+                let percent = percent_of(id, &self.containers[id], &self.devices).0?;
+                Some((id.clone(), percent))
+            })
+            .collect();
+        let low: Vec<String> = self
+            .lows
+            .next(&readings)
+            .into_iter()
+            .filter_map(|id| {
+                let percent = readings.iter().find(|r| r.0 == id)?.1;
+                Some(format!(
+                    "{} battery low. {percent}%.",
+                    short_name(&self.containers[&id].name)
+                ))
+            })
+            .collect();
+        if !low.is_empty() {
+            LOWS.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(low);
+            wake(host);
+        }
         let lines: Vec<String> = self
             .arrivals
-            .next(headsets(&self.containers, &self.devices))
+            .next(headsets)
             .into_iter()
             .map(|id| {
                 let container = &self.containers[&id];

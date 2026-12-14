@@ -247,3 +247,20 @@ fn the_arrival_line_names_the_device_and_adds_only_a_known_battery() {
     let long = arrival_line("Sony WH-1000XM5 Wireless Headphones", None);
     assert_eq!(long, "Sony WH-1000XM5 Wirel\u{2026} connected.");
 }
+
+#[test]
+fn a_headset_is_warned_once_per_discharge_at_fifteen_percent() {
+    let mut lows = Lows::default();
+    let at = |percent: u8| vec![("buds".to_owned(), percent)];
+    assert!(lows.next(&at(40)).is_empty());
+    assert_eq!(lows.next(&at(15)), ["buds"]);
+    assert!(lows.next(&at(10)).is_empty(), "once per discharge");
+    assert!(lows.next(&at(20)).is_empty(), "20% is not yet recharged");
+    assert!(lows.next(&at(14)).is_empty());
+    assert!(lows.next(&at(21)).is_empty());
+    assert_eq!(
+        lows.next(&at(12)),
+        ["buds"],
+        "warned again after charging above 20%"
+    );
+}

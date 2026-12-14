@@ -104,6 +104,13 @@ impl Desktop {
         for line in crate::device_battery::arrivals() {
             self.show_headphones(line);
         }
+        for line in crate::device_battery::lows() {
+            self.pill_with(
+                Some(line),
+                DEVICE_NOTICE,
+                power::Extra::Peek(power::Mark::Battery),
+            );
+        }
         if let Some((first, count)) = crate::downloads::saved() {
             self.show_saved(&first, count);
         }

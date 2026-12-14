@@ -1,17 +1,25 @@
-//! External-monitor brightness over DDC/CI (dxva2), for the left-edge slider.
+//! Monitor brightness for the left-edge slider: external monitors over DDC/CI (dxva2), a laptop's built-in panel
+//! over the video driver's brightness IOCTLs on `\\.\LCD`.
 //!
 //! The calls take tens to hundreds of milliseconds and may hang on a flaky monitor, so they run on one
 //! lazily started worker thread behind a small bounded queue; the host never waits for them. The worker
 //! opens the monitor's physical handles for each job and destroys them before the next, so none is held.
-//! Laptop panels (WMI `WmiMonitorBrightnessMethods`) are deferred: they report "not supported" here.
+//! Only a monitor DisplayConfig calls embedded takes the panel path, so an external screen never moves the panel.
+//! A driver that refuses the IOCTLs reports "not supported", as before (WMI is the fallback if that proves common).
 use crate::chan::{Receiver, Sender, channel};
 use windows::Win32::{
     Devices::Display::{
-        DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
-        GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED,
+        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
+        DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY, DestroyPhysicalMonitors, DisplayConfigGetDeviceInfo,
+        GetDisplayConfigBufferSizes, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+        GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, QDC_ONLY_ACTIVE_PATHS,
+        QueryDisplayConfig, SetMonitorBrightness,
     },
-    Foundation::POINT,
-    Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint},
+    Foundation::{GENERIC_READ, GENERIC_WRITE, POINT},
+    Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONULL, MonitorFromPoint},
     UI::WindowsAndMessaging::WM_APP,
 };
 
@@ -174,8 +182,12 @@ fn with_monitor<T>(
     }
 }
 
-/// `(current, min, max)` raw values of the first physical monitor that answers DDC/CI, else `None`.
+/// `(current, min, max)` raw values: the built-in panel's percent, else the first physical monitor that answers
+/// DDC/CI, else `None`.
 fn read_raw(target: Target) -> Option<(u32, u32, u32)> {
+    if embedded_at(target) {
+        return panel_read().map(|level| (u32::from(level), 0, 100));
+    }
     with_monitor(target, |monitor| {
         let (mut min, mut current, mut max) = (0, 0, 0);
         // SAFETY: a valid physical-monitor handle and three local outputs.
@@ -190,6 +202,12 @@ fn read_raw(target: Target) -> Option<(u32, u32, u32)> {
 
 /// Writes to every physical monitor of the display; logs when none accepted it.
 fn write_raw(target: Target, value: u32) {
+    if embedded_at(target) {
+        if !panel_write(value.min(100) as u8) {
+            eprintln!("Brightness: panel write failed");
+        }
+        return;
+    }
     let written = with_monitor(target, |monitor| {
         // SAFETY: a valid physical-monitor handle and a scalar.
         (unsafe { SetMonitorBrightness(monitor.hPhysicalMonitor, value) } != 0).then_some(())
@@ -197,6 +215,129 @@ fn write_raw(target: Target, value: u32) {
     if written.is_empty() {
         eprintln!("Brightness: write failed");
     }
+}
+
+/// The video IOCTLs (`ntddvdeo.h`): supported levels, current levels, set levels.
+const QUERY_SUPPORTED: u32 = 0x0023_0494;
+const QUERY_LEVEL: u32 = 0x0023_0498;
+const SET_LEVEL: u32 = 0x0023_049C;
+/// `DISPLAY_BRIGHTNESS.ucDisplayPolicy`: the level applies on mains and on battery.
+const POLICY_BOTH: u8 = 3;
+
+/// Whether the monitor at `target` is a built-in panel (a laptop's screen), by its DisplayConfig output technology.
+fn embedded_at(target: Target) -> bool {
+    // SAFETY: a monitor lookup by point; no pointers.
+    let monitor = unsafe {
+        MonitorFromPoint(
+            POINT {
+                x: target.0,
+                y: target.1,
+            },
+            MONITOR_DEFAULTTONULL,
+        )
+    };
+    !monitor.is_invalid() && embedded_sources(monitor)
+}
+
+fn embedded_sources(monitor: HMONITOR) -> bool {
+    let Ok(info) = crate::native_window::monitor_info(monitor) else {
+        return false;
+    };
+    let device = until_nul(&info.szDevice);
+    let (mut path_count, mut mode_count) = (0, 0);
+    // SAFETY: documented DisplayConfig calls; both arrays hold the counts passed with them, and each device-name
+    // packet states its own size.
+    unsafe {
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+            .is_err()
+        {
+            return false;
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        paths.truncate(path_count as usize);
+        paths.iter().any(|path| {
+            if !embedded(path.targetInfo.outputTechnology) {
+                return false;
+            }
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: path.sourceInfo.adapterId,
+                    id: path.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            DisplayConfigGetDeviceInfo(&mut name.header) == 0
+                && until_nul(&name.viewGdiDeviceName) == device
+        })
+    }
+}
+
+fn embedded(technology: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
+    [
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED,
+    ]
+    .contains(&technology)
+}
+
+fn until_nul(wide: &[u16]) -> &[u16] {
+    &wide[..wide
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(wide.len())]
+}
+
+fn open_panel() -> Option<crate::ipc::OwnedHandle> {
+    crate::system_os::open_device(r"\\.\LCD", GENERIC_READ.0 | GENERIC_WRITE.0)
+}
+
+/// The panel's level, 0 to 100: the mains level on mains power, else the battery level.
+fn panel_read() -> Option<u8> {
+    let panel = open_panel()?;
+    let mut levels = [0u8; 3];
+    (crate::system_os::control(panel.0, QUERY_LEVEL, &[], &mut levels)? == 3).then_some(())?;
+    let on_battery = crate::power::Raw::read().is_some_and(|raw| raw.ac == 0);
+    Some(levels[if on_battery { 2 } else { 1 }].min(100))
+}
+
+/// Sets the panel to the supported level nearest `percent`; false when the driver refused.
+fn panel_write(percent: u8) -> bool {
+    let Some(panel) = open_panel() else {
+        return false;
+    };
+    let mut supported = [0u8; 256];
+    let Some(count) = crate::system_os::control(panel.0, QUERY_SUPPORTED, &[], &mut supported)
+    else {
+        return false;
+    };
+    let Some(level) = nearest(&supported[..count], percent) else {
+        return false;
+    };
+    crate::system_os::control(panel.0, SET_LEVEL, &[POLICY_BOTH, level, level], &mut []).is_some()
+}
+
+/// The supported level closest to `percent` (the lower on a tie); `None` for an empty table.
+fn nearest(levels: &[u8], percent: u8) -> Option<u8> {
+    levels
+        .iter()
+        .copied()
+        .min_by_key(|&level| (level.abs_diff(percent), level))
 }
 
 #[cfg(test)]
@@ -230,6 +371,30 @@ mod tests {
         for percent in 0..=100u8 {
             assert_eq!(percent_of(scale(percent, 0, 100), 0, 100), percent);
         }
+    }
+
+    #[test]
+    fn a_panel_takes_its_nearest_supported_level_and_only_embedded_outputs_route_to_it() {
+        let levels = [0, 10, 25, 50, 75, 100];
+        assert_eq!(nearest(&levels, 0), Some(0));
+        assert_eq!(nearest(&levels, 30), Some(25));
+        assert_eq!(nearest(&levels, 63), Some(75));
+        assert_eq!(
+            nearest(&[10, 20], 15),
+            Some(10),
+            "a tie takes the lower level"
+        );
+        assert_eq!(nearest(&[], 50), None);
+        assert!(embedded(DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL));
+        assert!(embedded(
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED
+        ));
+        assert!(
+            !embedded(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY(10)),
+            "external DisplayPort"
+        );
+        assert!(!embedded(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY(5)), "HDMI");
+        assert_eq!(until_nul(&[65, 66, 0, 67]), [65, 66]);
     }
 
     #[test]

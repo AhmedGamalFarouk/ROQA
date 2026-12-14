@@ -211,7 +211,7 @@ fn release(volume: HANDLE) -> bool {
 }
 
 /// One `DeviceIoControl` on `handle`: the bytes written to `output`, or `None` when Windows refused.
-fn control(handle: HANDLE, code: u32, input: &[u8], output: &mut [u8]) -> Option<usize> {
+pub(crate) fn control(handle: HANDLE, code: u32, input: &[u8], output: &mut [u8]) -> Option<usize> {
     let mut returned = 0;
     // SAFETY: both buffers are live slices and the call passes the lengths they state; the call is synchronous.
     let done = unsafe {
@@ -229,8 +229,9 @@ fn control(handle: HANDLE, code: u32, input: &[u8], output: &mut [u8]) -> Option
     (done != 0).then_some(returned as usize)
 }
 
-/// Opens a volume (`\\.\E:` or `\\?\Volume{GUID}` with no trailing backslash) for `access` (0: queries only).
-fn open_volume(path: &str, access: u32) -> Option<crate::ipc::OwnedHandle> {
+/// Opens a device: a volume (`\\.\E:` or `\\?\Volume{GUID}` with no trailing backslash) or the laptop panel
+/// (`\\.\LCD`), for `access` (0: queries only).
+pub(crate) fn open_device(path: &str, access: u32) -> Option<crate::ipc::OwnedHandle> {
     // SAFETY: the path outlives the call; the handle is owned (closed on drop).
     unsafe {
         CreateFileW(
@@ -344,7 +345,7 @@ fn all_volumes() -> Option<Vec<Option<Disk>>> {
         let end = name.iter().position(|c| *c == 0).unwrap_or(0);
         let path = String::from_utf16_lossy(&name[..end]);
         disks.push(
-            open_volume(path.trim_end_matches('\\'), 0)
+            open_device(path.trim_end_matches('\\'), 0)
                 .and_then(|volume| probe(volume.0).map(|probe| probe.disk)),
         );
         // SAFETY: as above.
@@ -369,7 +370,7 @@ pub fn usb_volume(letter: char) -> Option<Volume> {
     let guid = String::from_utf16_lossy(&name[..end])
         .trim_end_matches('\\')
         .to_owned();
-    let probe = probe(open_volume(&guid, 0)?.0).filter(|probe| probe.usb)?;
+    let probe = probe(open_device(&guid, 0)?.0).filter(|probe| probe.usb)?;
     sole_volume(probe.disk, &all_volumes()?).then_some(Volume {
         letter,
         guid,
@@ -401,7 +402,7 @@ impl Ejected {
 /// Ejects the volume `volume` names. The GUID is opened (never the letter), and on that very handle the identity is
 /// compared with what was captured before any lock; the single-volume rule is read again too.
 fn eject_volume(volume: &Volume) -> Ejected {
-    let Some(handle) = open_volume(&volume.guid, GENERIC_READ.0 | GENERIC_WRITE.0) else {
+    let Some(handle) = open_device(&volume.guid, GENERIC_READ.0 | GENERIC_WRITE.0) else {
         return Ejected::Changed;
     };
     let now = probe(handle.0);

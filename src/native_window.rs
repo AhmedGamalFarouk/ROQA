@@ -638,7 +638,7 @@ fn taskbar_hides_at_bottom() -> bool {
 }
 
 /// Geometry and device name of one monitor; fails once its HMONITOR no longer exists.
-fn monitor_info(handle: HMONITOR) -> Result<MONITORINFOEXW> {
+pub(crate) fn monitor_info(handle: HMONITOR) -> Result<MONITORINFOEXW> {
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     // SAFETY: cbSize selects the MONITORINFOEXW layout, which begins with MONITORINFO.
