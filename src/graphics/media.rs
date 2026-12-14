@@ -86,7 +86,16 @@ pub(super) fn media_page(
             context,
             view,
             body,
-            (scale, gap),
+            // The Keep awake mark takes 18 DIP at the pill's left: the pill widens by that on each side.
+            (
+                scale,
+                gap,
+                if scene.low_battery {
+                    0.0
+                } else {
+                    scene.privacy[3] * 18.0
+                },
+            ),
             (1.0 - open / 0.4).max(0.0),
             p,
         )?;
@@ -213,7 +222,7 @@ fn sysbar_wings(
     context: &ID2D1DeviceContext,
     view: &crate::sysbar::View,
     body: &D2D_RECT_F,
-    (scale, gap): (f32, f32),
+    (scale, gap, mark): (f32, f32, f32),
     alpha: f32,
     p: &Palette,
 ) -> Result<()> {
@@ -228,7 +237,7 @@ fn sysbar_wings(
     for text in crate::sysbar::WIDEST {
         widest = widest.max(text_width(text, &font)? / scale);
     }
-    layout::set_sysbar_width((2.0 * (gap + widest + 14.0)).ceil() as u16);
+    layout::set_sysbar_width((2.0 * (gap + widest + 14.0 + mark)).ceil() as u16);
     if alpha <= 0.0 {
         return Ok(());
     }

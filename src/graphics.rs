@@ -291,8 +291,9 @@ pub struct NotchScene<'a> {
     pub rail: Option<RailScene<'a>>,
     /// The mascot's frame (`None` with the setting off); alpha 0 at rest, when the pill shows only the time.
     pub eyes: Option<Frame>,
-    /// Opacity of the microphone (orange), camera (green) and muted-mic (accent) dots at the right of the pill and header.
-    pub privacy: [f32; 3],
+    /// Opacity of the microphone (orange), camera (green) and muted-mic (accent) dots at the right of the pill and header,
+    /// and of the Keep awake mark at the pill's left.
+    pub privacy: [f32; 4],
     /// The volume bar's pointer state: the thumb grows on hover and press, and a press shows the percent.
     pub grip: Grip,
     /// The wash behind the Media page's glance line, 0 to 1 (hover; drawn only behind a glance).
@@ -1157,6 +1158,7 @@ fn notch_text(
         tab_art::draw_eyes(context, scene, frame, &glance, scale, p)?;
     }
     tab_art::draw_privacy(context, scene, &glance, scale, p)?;
+    tab_art::draw_awake(context, scene, &glance, scale, p)?;
     tab_art::draw_low(context, scene, &glance, scale, p)?;
     if scene.tab == Tab::Media {
         media_page(context, scene, &glance, scale, art, status, p)?;

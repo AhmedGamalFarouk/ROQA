@@ -617,10 +617,18 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
         )?;
         let bar = g.at(sx + 54.0, top + 5.0, sw - 54.0 - 12.0, 4.0);
+        let Some(width) = meter_width(meter, bar.right - bar.left, 4.0 * g.scale) else {
+            // No sample yet: a word, not an empty track that would read as 0%.
+            g.text(
+                "Measuring",
+                &g.font(CAPTION, NORMAL, LEAD),
+                g.at(sx + 54.0, top, sw - 54.0 - 12.0, 14.0),
+                g.text_ink(TERTIARY, crate::theme::TextSurface::Raised),
+            )?;
+            continue;
+        };
         g.fill(bar, None, g.ink(SELECTED))?;
-        if let Some(percent) = meter.filter(|&percent| percent > 0) {
-            let width =
-                ((bar.right - bar.left) * f32::from(percent.min(100)) / 100.0).max(4.0 * g.scale);
+        if width > 0.0 {
             g.fill(
                 D2D_RECT_F {
                     right: bar.left + width,
@@ -632,6 +640,15 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A Today meter's fill over a `track` wide bar: `None` before the first sample, 0 for a real 0% (the empty
+/// track), else at least `min` so a low reading still shows.
+fn meter_width(meter: Option<u8>, track: f32, min: f32) -> Option<f32> {
+    meter.map(|percent| match percent {
+        0 => 0.0,
+        _ => (track * f32::from(percent.min(100)) / 100.0).max(min),
+    })
 }
 
 /// The Timer page. Running or paused: the digits at the left, the controls right of them, the progress capsule
@@ -2155,6 +2172,45 @@ pub(super) fn draw_privacy(
     Ok(())
 }
 
+/// The Keep awake mark: the tile's 16 DIP sun centred 18 from the closed pill's left, on the privacy dots' middle
+/// line, in secondary ink (never Lamp: the eyes own it). Only on the plain or readings pill: media, a notice, the
+/// screenshot pill, the low-battery bolt (same slot), the open panel and the full-screen strip hide it.
+pub(super) fn draw_awake(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    body: &D2D_RECT_F,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let alpha = scene.privacy[3] * (1.0 - scene.progress * 4.0).max(0.0) * (1.0 - scene.slim);
+    if alpha <= 0.0
+        || scene.track.is_some()
+        || scene.notice.is_some()
+        || scene.shot.is_some()
+        || scene.low_battery
+    {
+        return Ok(());
+    }
+    let middle = (layout::notch_shape(scene.progress, false).height / 2.0).min(15.0);
+    let (x, y, r) = (
+        body.left + 18.0 * scale,
+        body.top + middle * scale,
+        8.0 * scale,
+    );
+    let rect = D2D_RECT_F {
+        left: x - r,
+        top: y - r,
+        right: x + r,
+        bottom: y + r,
+    };
+    glyphs::draw(
+        context,
+        rect,
+        Glyph::Sun,
+        with_alpha(p.ink, p.ink_alpha(SECONDARY * alpha)),
+    )
+}
+
 /// Side of a shelf icon inside its capsule, in DIPs.
 const SHELF_ICON: f32 = 16.0;
 
@@ -2338,6 +2394,14 @@ pub(super) fn strip_mark(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_meter_reads_measuring_until_sampled_and_zero_is_an_empty_track() {
+        assert_eq!(super::meter_width(None, 100.0, 4.0), None);
+        assert_eq!(super::meter_width(Some(0), 100.0, 4.0), Some(0.0));
+        assert_eq!(super::meter_width(Some(1), 100.0, 4.0), Some(4.0));
+        assert_eq!(super::meter_width(Some(150), 100.0, 4.0), Some(100.0));
+    }
+
     use super::*;
 
     #[test]

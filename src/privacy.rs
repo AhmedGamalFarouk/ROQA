@@ -55,12 +55,14 @@ const LEVELS: u8 = 3;
 const STEP: Duration = Duration::from_millis(60);
 
 /// The dots' fade: each dot's level climbs or falls one step per 60 ms (3 steps), only while it is changing. The
-/// third is the muted mic's dot (`mic.rs`), which shows whether or not the privacy dots are on.
+/// third is the muted mic's dot (`mic.rs`), which shows whether or not the privacy dots are on; the fourth is the
+/// Keep awake mark (`host/command_center.rs`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Dots {
     target: Use,
     muted: bool,
-    level: [u8; 3],
+    awake: bool,
+    level: [u8; 4],
     next: Option<Instant>,
 }
 
@@ -83,13 +85,22 @@ impl Dots {
         self.next = Some(now);
         self.tick(now)
     }
+    /// Sets whether Keep awake is on; true when the mark needs a repaint now.
+    pub fn set_awake(&mut self, awake: bool, now: Instant) -> bool {
+        if awake == self.awake {
+            return false;
+        }
+        self.awake = awake;
+        self.next = Some(now);
+        self.tick(now)
+    }
     /// Steps the fade when due; true when the drawn levels changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         if self.next.is_none_or(|next| now < next) {
             return false;
         }
-        let goal =
-            [self.target.mic, self.target.cam, self.muted].map(|on| if on { LEVELS } else { 0 });
+        let goal = [self.target.mic, self.target.cam, self.muted, self.awake]
+            .map(|on| if on { LEVELS } else { 0 });
         for (level, goal) in self.level.iter_mut().zip(goal) {
             if *level < goal {
                 *level += 1;
@@ -107,8 +118,8 @@ impl Dots {
     pub fn due(&self) -> Option<Instant> {
         self.next
     }
-    /// Opacity of the microphone, camera and muted-mic dots, 0 to 1.
-    pub fn alpha(&self) -> [f32; 3] {
+    /// Opacity of the microphone, camera and muted-mic dots and the Keep awake mark, 0 to 1.
+    pub fn alpha(&self) -> [f32; 4] {
         self.level.map(|level| f32::from(level) / f32::from(LEVELS))
     }
 }
@@ -286,19 +297,19 @@ mod tests {
             },
             t0
         ));
-        assert_eq!(dots.alpha(), [1.0 / 3.0, 0.0, 0.0]);
+        assert_eq!(dots.alpha(), [1.0 / 3.0, 0.0, 0.0, 0.0]);
         let mut now = t0;
         while let Some(due) = dots.due() {
             now = due;
             assert!(dots.tick(now));
         }
-        assert_eq!(dots.alpha(), [1.0, 0.0, 0.0]);
+        assert_eq!(dots.alpha(), [1.0, 0.0, 0.0, 0.0]);
         assert!(now - t0 <= STEP * 2, "three levels in two waits");
         assert!(dots.set(Use::default(), now));
         while let Some(due) = dots.due() {
             dots.tick(due);
         }
-        assert_eq!(dots.alpha(), [0.0, 0.0, 0.0]);
+        assert_eq!(dots.alpha(), [0.0, 0.0, 0.0, 0.0]);
         assert!(dots.due().is_none());
         // The muted dot fades the same way, on its own.
         assert!(!dots.set_muted(false, now));
@@ -306,7 +317,14 @@ mod tests {
         while let Some(due) = dots.due() {
             dots.tick(due);
         }
-        assert_eq!(dots.alpha(), [0.0, 0.0, 1.0]);
+        assert_eq!(dots.alpha(), [0.0, 0.0, 1.0, 0.0]);
+        // So does the Keep awake mark.
+        assert!(!dots.set_awake(false, now));
+        assert!(dots.set_awake(true, now));
+        while let Some(due) = dots.due() {
+            dots.tick(due);
+        }
+        assert_eq!(dots.alpha(), [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]

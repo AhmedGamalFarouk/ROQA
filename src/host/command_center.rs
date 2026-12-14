@@ -13,6 +13,51 @@ pub(super) struct Center {
     refused: bool,
 }
 
+/// Keep awake from the Command Center: a tap cycles Off, for 1 hour, until I stop, Off. Not stored: Windows
+/// drops the request when ROQA quits; lock does not end it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Awake {
+    #[default]
+    Off,
+    /// Until this instant, which the user's clock reads as these local seconds of the day.
+    Until(Instant, i32),
+    Always,
+}
+
+const AWAKE_HOUR: Duration = Duration::from_secs(3600);
+
+impl Awake {
+    fn next(self, now: Instant, secs: i32) -> Self {
+        match self {
+            Self::Off => Self::Until(now + AWAKE_HOUR, secs + 3600),
+            Self::Until(..) => Self::Always,
+            Self::Always => Self::Off,
+        }
+    }
+    pub(super) fn on(self) -> bool {
+        self != Self::Off
+    }
+    /// The one deadline: the hour's end, none in the other states.
+    fn due(self) -> Option<Instant> {
+        match self {
+            Self::Until(end, _) => Some(end),
+            _ => None,
+        }
+    }
+    /// The hour has run out: the request is released and the tile reads Off.
+    fn ended(self, now: Instant) -> bool {
+        self.due().is_some_and(|end| now >= end)
+    }
+    /// The tile's state line: the end time, never a countdown, so it does not redraw while shown.
+    fn state(self) -> String {
+        match self {
+            Self::Off => "Off".into(),
+            Self::Until(_, secs) => format!("Until {}", crate::prayer_os::clock_label(secs)),
+            Self::Always => "Until I stop".into(),
+        }
+    }
+}
+
 /// One network page: its header, a note, the rows (saved networks connect), then the settings link.
 fn page_rows(page: Page, found: Option<&[networks::Row]>, refused: bool) -> Vec<(Item, String)> {
     let wifi = page == Page::WiFi;
@@ -142,8 +187,8 @@ impl Desktop {
         tile(
             Quick::KeepAwake,
             "Keep awake",
-            if self.keep_awake { "On" } else { "Off" },
-            self.keep_awake,
+            &self.keep_awake.state(),
+            self.keep_awake.on(),
             false,
         );
         let theme = self.settings.theme;
@@ -278,8 +323,10 @@ impl Desktop {
             }
             Quick::Power => quick::next_mode(),
             Quick::KeepAwake => {
-                self.keep_awake = !self.keep_awake;
-                crate::system_os::keep_awake(self.keep_awake);
+                self.set_awake(
+                    self.keep_awake
+                        .next(Instant::now(), crate::prayer_os::local_now().secs),
+                );
             }
             Quick::Theme => {
                 // `clamped` remembers the dark theme being left (`dark_theme`, stored).
@@ -314,9 +361,48 @@ impl Desktop {
     }
 }
 
+impl Desktop {
+    fn set_awake(&mut self, awake: Awake) {
+        self.keep_awake = awake;
+        crate::system_os::keep_awake(awake.on());
+        if self.pages.dots.set_awake(awake.on(), Instant::now()) {
+            self.request_notches(Repaint::Full, |_| true);
+        }
+    }
+    /// Ends the hour at its deadline and releases the keep-awake request; the wait until then, else `INFINITE`.
+    pub(super) fn refresh_awake(&mut self) -> u32 {
+        let now = Instant::now();
+        if self.keep_awake.ended(now) {
+            self.set_awake(Awake::Off);
+            self.refresh_quick_menu();
+        }
+        self.keep_awake
+            .due()
+            .map_or(INFINITE, |end| milliseconds_until(end, now))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_awake_cycles_hour_until_stop_off() {
+        let now = Instant::now();
+        let hour = Awake::Off.next(now, 14 * 3600 + 40 * 60);
+        assert_eq!(hour, Awake::Until(now + AWAKE_HOUR, 15 * 3600 + 40 * 60));
+        assert!(hour.on());
+        assert_eq!(hour.due(), Some(now + AWAKE_HOUR));
+        assert!(hour.state().starts_with("Until "));
+        assert!(!hour.ended(now + AWAKE_HOUR - Duration::from_millis(1)));
+        assert!(hour.ended(now + AWAKE_HOUR));
+        let stop = hour.next(now, 0);
+        assert_eq!((stop, stop.due()), (Awake::Always, None));
+        assert_eq!(stop.state(), "Until I stop");
+        let off = stop.next(now, 0);
+        assert_eq!((off, off.on(), off.due()), (Awake::Off, false, None));
+        assert_eq!(off.state(), "Off");
+    }
 
     fn row(name: &str, saved: bool) -> networks::Row {
         networks::Row {

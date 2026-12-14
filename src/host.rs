@@ -1489,8 +1489,8 @@ struct Desktop {
     tuck: dock_tuck::Tuck,
     tuck_notch: dock_tuck::Tuck,
     tuck_generation: Option<u64>,
-    /// Keep awake from the quick settings is on (not stored: Windows drops it when ROQA quits).
-    keep_awake: bool,
+    /// Keep awake from the Command Center (`command_center::Awake`).
+    keep_awake: command_center::Awake,
     /// A new song opened the notch on its own: when it closes again, and the song it showed.
     peek: Option<Instant>,
     peek_title: Option<String>,
@@ -1751,7 +1751,7 @@ impl Desktop {
             tuck: dock_tuck::Tuck::default(),
             tuck_notch: dock_tuck::Tuck::top(),
             tuck_generation: None,
-            keep_awake: false,
+            keep_awake: command_center::Awake::Off,
             peek: None,
             peek_title: None,
             places: Vec::new(),
@@ -4251,6 +4251,7 @@ impl Desktop {
         self.refresh_widget_readings()?;
         self.refresh_today();
         self.paint_requested()?;
+            .min(self.refresh_awake())
         if self
             .settings_window
             .as_ref()
