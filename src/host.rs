@@ -18,6 +18,7 @@ mod settings_bridge;
 mod shots;
 mod sysbar_feed;
 mod taskbar_trial;
+mod timer_held;
 mod update_feed;
 mod weather_feed;
 use crate::{
@@ -1646,6 +1647,7 @@ struct Desktop {
     /// When the next water reminder is due; `None` until `refresh_water` computes it.
     water_due: Option<Instant>,
     adhkar: adhkar::Adhkar,
+    timer_held: Option<(i32, Instant)>,
 }
 /// The reminder schedule for the day, the last pass it was checked at, and the MCI sound while one plays.
 #[derive(Default)]
@@ -1846,6 +1848,7 @@ impl Desktop {
             pills: Default::default(),
             water_due: None,
             adhkar: Default::default(),
+            timer_held: None,
         };
         desktop.hotkeys.sync(desktop.settings.hotkeys);
         if desktop.settings.notch {
@@ -4302,6 +4305,7 @@ impl Desktop {
             .min(self.refresh_prayer())
             .min(self.refresh_water())
             .min(self.refresh_dhikr())
+            .min(self.refresh_timer_held())
             .min(self.refresh_reminders())
             .min(close_wait)
             .min(notice_wait)

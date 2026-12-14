@@ -60,18 +60,40 @@ pub fn saved() -> Option<(String, usize)> {
     Some((first, count))
 }
 
-/// The pill shown last: its line, what a click on it opens, and whether that is one file to select in its folder.
-static LAST: Mutex<Option<(String, String, bool)>> = Mutex::new(None);
+/// A pill's line, what a click on it opens, and whether that is one file to select in its folder.
+type Target = (String, String, bool);
+/// Pills that may still show: a queued one keeps its own target when a later download arrives.
+/// The notice queue holds 3 plain lines, plus the one showing.
+const TARGETS: usize = 4;
+static TARGETS_KEPT: Mutex<Vec<Target>> = Mutex::new(Vec::new());
 
 pub fn remember(text: &str, path: String, select: bool) {
-    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some((text.to_owned(), path, select));
+    keep(
+        &mut TARGETS_KEPT.lock().unwrap_or_else(PoisonError::into_inner),
+        (text.to_owned(), path, select),
+    );
 }
 
-/// What a click on the row showing `text` opens, when it is the pill `remember` made.
+/// Adds `entry`, replacing only one with the same line; past `TARGETS` the oldest goes.
+fn keep(list: &mut Vec<Target>, entry: Target) {
+    list.retain(|(shown, ..)| *shown != entry.0);
+    if list.len() == TARGETS {
+        list.remove(0);
+    }
+    list.push(entry);
+}
+
+/// What a click on the row showing `text` opens, when it is a pill `remember` made.
 pub fn target(text: &str) -> Option<(String, bool)> {
-    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    last.as_ref()
-        .filter(|(shown, ..)| shown == text)
+    find(
+        &TARGETS_KEPT.lock().unwrap_or_else(PoisonError::into_inner),
+        text,
+    )
+}
+
+fn find(list: &[Target], text: &str) -> Option<(String, bool)> {
+    list.iter()
+        .find(|(shown, ..)| shown == text)
         .map(|(_, path, select)| (path.clone(), *select))
 }
 
@@ -311,6 +333,46 @@ impl Drop for Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(text: &str, path: &str) -> Target {
+        (text.to_owned(), path.to_owned(), true)
+    }
+
+    #[test]
+    fn a_later_download_keeps_the_earlier_target() {
+        let mut list = Vec::new();
+        keep(&mut list, entry("A.pdf saved.", "C:\\A.pdf"));
+        keep(&mut list, entry("B.pdf saved.", "C:\\B.pdf"));
+        assert_eq!(
+            find(&list, "A.pdf saved."),
+            Some(("C:\\A.pdf".into(), true))
+        );
+        assert_eq!(
+            find(&list, "B.pdf saved."),
+            Some(("C:\\B.pdf".into(), true))
+        );
+        // The same line again replaces its own entry only.
+        keep(&mut list, entry("A.pdf saved.", "C:\\A2.pdf"));
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            find(&list, "A.pdf saved."),
+            Some(("C:\\A2.pdf".into(), true))
+        );
+    }
+
+    #[test]
+    fn past_the_bound_the_oldest_target_goes() {
+        let mut list = Vec::new();
+        for n in 0..=TARGETS {
+            keep(
+                &mut list,
+                entry(&format!("{n} saved."), &format!("C:\\{n}")),
+            );
+        }
+        assert_eq!(list.len(), TARGETS);
+        assert_eq!(find(&list, "0 saved."), None);
+        assert!(find(&list, &format!("{TARGETS} saved.")).is_some());
+    }
 
     fn record(action: u32, name: &str, last: bool) -> Vec<u8> {
         let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();

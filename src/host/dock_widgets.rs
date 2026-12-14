@@ -50,6 +50,7 @@ impl Desktop {
         if timer_page && let Some(eyes) = self.pages.eyes.as_mut() {
             eyes.rearm();
         }
+        self.hold_timer_done();
         self.open_notches_in(Duration::ZERO);
         if self.settings.timer_beeps() {
             chime();
