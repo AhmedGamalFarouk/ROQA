@@ -3450,7 +3450,7 @@ impl Desktop {
         let (x, y) = point(lparam);
         let progress = surface.motion.value(Instant::now());
         let media = self.pages.track(&self.media).is_some();
-        if self.page() != Tab::Shelf {
+        if !shots::shelf_rows_live(self.page(), self.shelf.copied) {
             return None;
         }
         layout::shelf_at(

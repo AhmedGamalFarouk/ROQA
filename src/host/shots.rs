@@ -200,9 +200,25 @@ pub(super) fn scene(
         })
 }
 
+/// Shelf file rows take presses only on the Files view; Copied clips sit over the same slots and copy on click,
+/// so a press there arms no file or shot drag (the chip drag does not use the rows).
+pub(super) fn shelf_rows_live(page: Tab, copied: bool) -> bool {
+    page == Tab::Shelf && !copied
+}
+
 #[cfg(test)]
 mod tests {
-    use super::past_threshold;
+    use super::{Tab, past_threshold, shelf_rows_live};
+
+    #[test]
+    fn shelf_rows_take_presses_only_on_the_files_view() {
+        assert!(shelf_rows_live(Tab::Shelf, false));
+        assert!(
+            !shelf_rows_live(Tab::Shelf, true),
+            "Copied rows arm no drag"
+        );
+        assert!(!shelf_rows_live(Tab::Media, false));
+    }
 
     #[test]
     fn a_press_drags_only_past_the_threshold_on_either_axis() {
