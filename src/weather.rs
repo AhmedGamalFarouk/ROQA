@@ -872,13 +872,13 @@ fn age_text(age: u64) -> Option<String> {
     }
 }
 
-/// The page for the feed's state at `wall` on the local Unix day `today` (only later days show). `label`
-/// formats an hour of the day the way the user's locale does.
+/// The page for the feed's state at `wall` on the local Unix day `today` (only later days show, and only the hours
+/// still `ahead` in the user's `offset_min`). `label` formats an hour of the day the way the user's locale does.
 pub fn view(
     feed: &Feed,
     configured: bool,
     fahrenheit: bool,
-    (wall, today, now): (u64, i32, Instant),
+    (wall, today, offset_min, now): (u64, i32, i32, Instant),
     label: &dyn Fn(u8) -> String,
 ) -> View {
     let (Some(report), Some(place)) = (&feed.report, &feed.place) else {
@@ -916,8 +916,7 @@ pub fn view(
         icon,
         range: format!("H {}  L {}", temp(report.hi), temp(report.lo)),
         cond: icon.label(),
-        hours: report
-            .hours
+        hours: ahead(report, wall, offset_min)
             .iter()
             .map(|h| Cell {
                 label: label(h.hour),
@@ -1072,6 +1071,34 @@ mod tests {
     }
 
     #[test]
+    fn the_page_lists_only_the_hours_still_ahead() {
+        // Fetched at 1 pm UTC: the stored hours start at 2, 3, 4 and 5 pm.
+        let at = 20_000 * 86_400 + 13 * 3600;
+        let mut data = report(at);
+        data.hours = (14..18)
+            .map(|hour| Hour {
+                hour,
+                tenths: 200,
+                code: 0,
+                at: at + (u64::from(hour) - 13) * 3600,
+            })
+            .collect();
+        let feed = Feed::new(Some(place()), Some(data), false);
+        let label = |h: u8| h.to_string();
+        let shown = |wall: u64| -> Vec<String> {
+            view(&feed, true, false, (wall, 0, 0, Instant::now()), &label)
+                .hours
+                .into_iter()
+                .map(|cell| cell.label)
+                .collect()
+        };
+        assert_eq!(shown(at + 30 * 60), ["14", "15", "16", "17"]);
+        // At 4:30 pm the 2 and 3 pm cells (and the 4 pm one, begun) are gone.
+        assert_eq!(shown(at + 3 * 3600 + 30 * 60), ["17"]);
+        assert!(shown(at + 5 * 3600).is_empty());
+    }
+
+    #[test]
     fn the_days_tile_names_later_days_only_in_the_chosen_units() {
         let mut data = report(1_000);
         data.days = (20_788..20_794)
@@ -1084,7 +1111,13 @@ mod tests {
             .collect();
         let feed = Feed::new(Some(place()), Some(data), false);
         let label = |h: u8| h.to_string();
-        let page = view(&feed, true, false, (1_000, 20_788, Instant::now()), &label);
+        let page = view(
+            &feed,
+            true,
+            false,
+            (1_000, 20_788, 0, Instant::now()),
+            &label,
+        );
         let cells: Vec<_> = page
             .days
             .iter()
@@ -1101,7 +1134,13 @@ mod tests {
         );
         assert_eq!(page.days[0].icon, Icon::Rain);
         // A report cached two days ago: the days gone by drop out.
-        let later = view(&feed, true, true, (1_000, 20_791, Instant::now()), &label);
+        let later = view(
+            &feed,
+            true,
+            true,
+            (1_000, 20_791, 0, Instant::now()),
+            &label,
+        );
         assert_eq!(later.days.len(), 2);
         assert_eq!(
             (later.days[0].label, later.days[0].hi.as_str()),
@@ -1528,8 +1567,9 @@ mod tests {
         assert!(failed.refresh_shown(wall), "fresh data but a failed read");
         // W5 to W7: no report; the page offers Refresh (busy while a read runs) or Set city.
         let label = |h: u8| h.to_string();
-        let page =
-            |feed: &Feed, configured| view(feed, configured, false, (wall, 0, t0), &label).action;
+        let page = |feed: &Feed, configured| {
+            view(feed, configured, false, (wall, 0, 0, t0), &label).action
+        };
         let mut none = Feed::new(None, None, false);
         assert!(none.status(wall, t0).is_none() && none.refresh_shown(wall));
         assert_eq!(page(&none, true), Action::Refresh(false));
@@ -1560,7 +1600,7 @@ mod tests {
             &failed,
             true,
             false,
-            (wall, 0, t0 + Duration::from_secs(23 * 60)),
+            (wall, 0, 0, t0 + Duration::from_secs(23 * 60)),
             &label,
         )
         .footer;
@@ -1768,7 +1808,7 @@ mod tests {
         );
         assert!(feed.place.is_none() && feed.report.is_none());
         let label = |h: u8| h.to_string();
-        let page = view(&feed, true, false, (0, 0, Instant::now()), &label);
+        let page = view(&feed, true, false, (0, 0, 0, Instant::now()), &label);
         assert_eq!(page.action, Action::SetCity);
         assert_eq!(page.message, Some("Location not found"));
     }
@@ -1778,19 +1818,19 @@ mod tests {
         let label = |hour: u8| format!("{hour}h");
         let empty = Feed::new(None, None, false);
         assert_eq!(
-            view(&empty, false, false, (0, 0, Instant::now()), &label).message,
+            view(&empty, false, false, (0, 0, 0, Instant::now()), &label).message,
             Some("Set a city for local weather")
         );
         assert_eq!(
-            view(&empty, true, false, (0, 0, Instant::now()), &label).message,
+            view(&empty, true, false, (0, 0, 0, Instant::now()), &label).message,
             Some("Loading the weather.")
         );
         assert_eq!(
-            view(&empty, false, false, (0, 0, Instant::now()), &label).action,
+            view(&empty, false, false, (0, 0, 0, Instant::now()), &label).action,
             Action::SetCity
         );
         assert_eq!(
-            view(&empty, true, false, (0, 0, Instant::now()), &label).action,
+            view(&empty, true, false, (0, 0, 0, Instant::now()), &label).action,
             Action::Refresh(false)
         );
         let mut failed = Feed::new(None, None, false);
@@ -1804,18 +1844,18 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(
-            view(&failed, true, false, (0, 0, Instant::now()), &label).message,
+            view(&failed, true, false, (0, 0, 0, Instant::now()), &label).message,
             Some("No weather yet. Trying again soon.")
         );
 
         assert_eq!(
-            view(&failed, true, false, (0, 0, Instant::now()), &label).action,
+            view(&failed, true, false, (0, 0, 0, Instant::now()), &label).action,
             Action::Refresh(false)
         );
         let revision = failed.rev;
         failed.start(Instant::now() + Duration::from_secs(900), false, "x");
         assert_ne!(failed.rev, revision);
-        let retrying = view(&failed, true, false, (0, 0, Instant::now()), &label);
+        let retrying = view(&failed, true, false, (0, 0, 0, Instant::now()), &label);
         assert_eq!(retrying.message, Some("Trying again now."));
         assert_eq!(retrying.action, Action::Refresh(true));
 
@@ -1824,14 +1864,14 @@ mod tests {
             hour: 15,
             tenths: -55,
             code: 61,
-            at: 0,
+            at: 1_000 + 3 * 3600, // still ahead of the page's wall
         }];
         let feed = Feed::new(Some(place()), Some(data), false);
         let page = view(
             &feed,
             true,
             false,
-            (1_000 + 2 * 3600 + 5, 0, Instant::now()),
+            (1_000 + 2 * 3600 + 5, 0, 0, Instant::now()),
             &label,
         );
         assert_eq!(page.action, Action::None);
@@ -1848,7 +1888,7 @@ mod tests {
             ),
             ("15h", "-5°", Icon::Rain)
         );
-        let fahrenheit = view(&feed, true, true, (1_000, 0, Instant::now()), &label);
+        let fahrenheit = view(&feed, true, true, (1_000, 0, 0, Instant::now()), &label);
         assert_eq!(
             (fahrenheit.temp.as_str(), fahrenheit.range.as_str()),
             ("68°", "H 77°  L 59°")

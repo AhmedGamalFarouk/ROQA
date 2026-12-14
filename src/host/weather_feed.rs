@@ -74,7 +74,12 @@ impl Desktop {
                 &self.weather,
                 configured,
                 fahrenheit,
-                (ctx.wall, weather_os::today(), now),
+                (
+                    ctx.wall,
+                    weather_os::today(),
+                    prayer_os::local_now().offset_min,
+                    now,
+                ),
                 &weather_os::hour_label,
             );
             self.pages.weather_key = Some((self.weather.rev, self.clock.clone()));
@@ -197,7 +202,8 @@ pub(super) fn weather_card(
             .filter(|_| fresh),
             page.icon,
             (i32::from(report.tenths) + 5).div_euclid(10),
-        );
+        )
+        .filter(|_| feed.tile_reads(wall)); // past `TILE_STALE` the sky and heat are no longer now
         rows.extend(line.map(|line| (Item::Note, line)));
         let hours = weather::band(report, wall, local.offset_min, fahrenheit, label)
             .into_iter()
@@ -323,7 +329,13 @@ mod tests {
     }
     fn card(feed: &Feed, configured: bool, now: Instant) -> Vec<(Item, String)> {
         let label = |hour: u8| format!("{hour}h");
-        let page = weather::view(feed, configured, false, (WALL, 0, now), &label);
+        let page = weather::view(
+            feed,
+            configured,
+            false,
+            (WALL, 0, local().offset_min, now),
+            &label,
+        );
         weather_card(feed, &page, (WALL, now), local(), false, &label)
     }
     fn kinds(rows: &[(Item, String)]) -> Vec<&'static str> {
@@ -385,6 +397,24 @@ mod tests {
             !said(&card(&wet(2 * 3600), true, now)),
             "an old forecast cannot say it"
         );
+    }
+
+    #[test]
+    fn the_advice_line_goes_quiet_at_six_hours() {
+        let now = Instant::now();
+        let hot = |age| {
+            let mut data = report(age);
+            data.tenths = 360;
+            Feed::new(Some(place()), Some(data), false)
+        };
+        let said = |rows: &[(Item, String)]| {
+            rows.iter()
+                .any(|(_, text)| text == "Hot out. Drink some water.")
+        };
+        assert!(said(&card(&hot(30 * 60), true, now)));
+        assert!(said(&card(&hot(6 * 3600 - 1), true, now)));
+        assert!(!said(&card(&hot(6 * 3600), true, now)));
+        assert!(!said(&card(&hot(7 * 3600), true, now)));
     }
 
     #[test]
