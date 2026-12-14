@@ -955,6 +955,26 @@ pub(super) const PAGES: &[Page] = &[
                     r(RESET_YES, Kind::Btn, "Reset", ""),
                 ],
             },
+            Card {
+                label: "Remove ROQA",
+                rows: &[
+                    r(
+                        REMOVE,
+                        Kind::Btn,
+                        "Remove ROQA",
+                        "Puts Windows back as it was.",
+                    ),
+                    r(REMOVE_TEXT, Kind::Note, "", ""),
+                    r(
+                        REMOVE_DATA,
+                        Kind::Check,
+                        "Also delete my settings and pins",
+                        "Off keeps them for next time.",
+                    ),
+                    r(REMOVE_KEEP, Kind::Btn, "Keep", "Remove ROQA from this PC?"),
+                    r(REMOVE_YES, Kind::Btn, "Remove", ""),
+                ],
+            },
         ],
     },
 ];
@@ -1078,6 +1098,10 @@ mod tests {
                     RESET,
                     RESET_KEEP,
                     RESET_YES,
+                    REMOVE,
+                    REMOVE_DATA,
+                    REMOVE_KEEP,
+                    REMOVE_YES,
                 ],
             ),
         ]
@@ -1101,7 +1125,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 163);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 167);
     }
 
     #[test]

@@ -501,18 +501,6 @@ fn select(combo: HWND, row: Option<usize>) {
     }
 }
 /// The selected row of a drop-down list; `None` when nothing is chosen.
-/// The local date and time, for the name of an agent file's backup copy.
-fn backup_stamp() -> String {
-    let now = prayer_os::local_now();
-    let (y, m, d) = now.ymd;
-    format!(
-        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
-        now.secs / 3600,
-        now.secs / 60 % 60,
-        now.secs % 60
-    )
-}
-
 fn chosen_row(combo: HWND) -> Option<usize> {
     // SAFETY: scalar query of our own combo box.
     usize::try_from(unsafe { SendMessageW(combo, CB_GETCURSEL, None, None) }.0).ok()
@@ -852,7 +840,7 @@ Other hooks stay. A copy of the file is kept.",
             )
         };
         if self.ask(spec.label, &body) {
-            let stamp = backup_stamp();
+            let stamp = prayer_os::stamp();
             // The file may have changed while the box was open: write only the change the user was shown.
             let result = match make() {
                 Ok(again) if plan.same_as(&again) => agent_hooks::apply(&plan, &stamp),
@@ -890,7 +878,7 @@ Other hooks stay. A copy of the file is kept.",
         if todo.is_empty() || !self.ask("Add all hooks", &body) {
             return;
         }
-        let stamp = backup_stamp();
+        let stamp = prayer_os::stamp();
         let mut problems = Vec::new();
         for spec in &todo {
             let result = agent_hooks::plan(spec, &home, &exe, true)
@@ -1388,8 +1376,8 @@ Other hooks stay. A copy of the file is kept.",
                 }));
             }
         }
-        // Leaving the page answers Keep to an open Reset question.
-        if page != self.page && std::mem::take(&mut self.extras.reset) {
+        // Leaving the page answers Keep to an open Reset or Remove question.
+        if page != self.page && self.extras.leave() {
             self.refresh_extra_visibility();
         }
         if page != self.page
@@ -1821,7 +1809,7 @@ Other hooks stay. A copy of the file is kept.",
                 let id = message.wParam.0 & 0xffff;
                 let notification = (message.wParam.0 >> 16) as u32;
                 let kind = self.items.iter().find(|i| i.id == id).map(|i| i.kind);
-                if ((notification == BN_CLICKED && kind == Some(Kind::Btn))
+                if ((notification == BN_CLICKED && matches!(kind, Some(Kind::Btn | Kind::Check)))
                     || (id == PAGE_PICK && notification == CBN_SELCHANGE))
                     && self.extra_click(id)?
                 {
@@ -2467,7 +2455,10 @@ mod tests {
                     && flag(&mut s, DBTN + button.index()).is_some()
             );
         }
-        for row in rows().iter().filter(|r| r.kind == Kind::Check) {
+        for row in rows()
+            .iter()
+            .filter(|r| r.kind == Kind::Check && r.id != REMOVE_DATA)
+        {
             assert!(flag(&mut s, row.id).is_some(), "{}", row.title);
         }
         assert!(flag(&mut s, DBTN + 7).is_none() && flag(&mut s, MONITOR).is_none());

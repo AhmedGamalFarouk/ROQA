@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     backup::{self, PinConfig, Preview, Undo},
     backup_io::{Done, Job, Task},
+    removal::{self, Step},
     settings_window::{BackupView, ExtraAction},
 };
 
@@ -100,6 +101,8 @@ pub(super) struct Preferences {
     result: String,
     export_status: String,
     undo_target: Option<(Settings, PinConfig, Vec<String>)>,
+    /// Remove ROQA while its worker runs: the steps, and the store path held back so nothing saves meanwhile.
+    removal: Option<(removal::Job, Vec<Step>, Option<std::path::PathBuf>)>,
 }
 impl Preferences {
     pub fn new(first_run: bool) -> Self {
@@ -116,6 +119,7 @@ impl Preferences {
             result: String::new(),
             export_status: String::new(),
             undo_target: None,
+            removal: None,
         }
     }
     pub fn owner_opened(&mut self) {
@@ -423,6 +427,9 @@ impl Desktop {
             }
             ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
             ExtraAction::Update => self.update_click(),
+            ExtraAction::Remove if self.preferences.removal.is_none() => self.start_removal()?,
+            // SAFETY: a scalar quit request to this thread's own message loop; quitting drops the taskbar guard.
+            ExtraAction::QuitAnyway => unsafe { PostQuitMessage(0) },
             ExtraAction::Export if self.preferences.preview.is_none() => self.backup_job(
                 Purpose::Export,
                 Task::Export(Box::new((self.settings.clone(), self.pins.clone()))),
@@ -478,7 +485,75 @@ impl Desktop {
         let _ = catalog;
         Ok(())
     }
+    /// Remove ROQA (`cook/design/remove-roqa.md`): the steps Settings asked for run on one short worker.
+    fn start_removal(&mut self) -> Result<()> {
+        let Some((steps, delete)) = self
+            .settings_window
+            .as_ref()
+            .and_then(SettingsWindow::remove_request)
+        else {
+            return Ok(());
+        };
+        // Deleting settings: no save may write the folder back, from now through quit.
+        let held = if delete { self.store_path.take() } else { None };
+        let at = removal::Places {
+            home: crate::agent_hooks::home(),
+            exe: std::env::current_exe().unwrap_or_default(),
+            store: store::default_path().and_then(|p| p.parent().map(Into::into)),
+            delete,
+            stamp: crate::prayer_os::stamp(),
+            startup_off: || crate::system_os::set_autostart(false),
+        };
+        match removal::Job::start(steps.clone(), at) {
+            Ok(job) => self.preferences.removal = Some((job, steps, held)),
+            Err(error) => {
+                eprintln!("Removal worker: {error}");
+                self.store_path = self.store_path.take().or(held);
+                let failed: Vec<_> = steps.iter().map(|&s| (s, false)).collect();
+                if let Some(window) = &mut self.settings_window {
+                    window.set_remove_done(&failed)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// The worker finished. What it undid is kept in the settings (a kept store must not put startup or the hidden
+    /// taskbar back on the next start), the taskbar comes back here, and ROQA quits when every step finished.
+    fn finish_removal(&mut self, catalog: &mut Catalog) -> Result<()> {
+        let Some(done) = self
+            .preferences
+            .removal
+            .as_ref()
+            .and_then(|(job, steps, _)| job.take(steps))
+        else {
+            return Ok(());
+        };
+        let Some((_, _, held)) = self.preferences.removal.take() else {
+            return Ok(());
+        };
+        let ok = |step| done.contains(&(step, true));
+        if done.contains(&(Step::Settings, false)) {
+            self.store_path = self.store_path.take().or(held);
+        }
+        let mut next = self.settings.clone();
+        next.autostart &= !ok(Step::Startup);
+        next.hide_taskbar &= !ok(Step::Taskbar);
+        let (autostart, hide) = (next.autostart, next.hide_taskbar);
+        self.apply_settings(next, catalog)?;
+        if let Some(window) = &mut self.settings_window {
+            window.set_autostart(autostart);
+            window.set_hide_taskbar(hide);
+        }
+        if done.iter().all(|&(_, ok)| ok) {
+            // SAFETY: a scalar quit request to this thread's own message loop.
+            unsafe { PostQuitMessage(0) };
+        } else if let Some(window) = &mut self.settings_window {
+            window.set_remove_done(&done)?;
+        }
+        Ok(())
+    }
     pub(super) fn poll_preferences(&mut self, catalog: &mut Catalog) -> Result<()> {
+        self.finish_removal(catalog)?;
         // Owner identity survives HWND reuse. Closing Settings cancels a reader and discards only its preview.
         let owner = self
             .settings_window

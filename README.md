@@ -181,6 +181,10 @@ The `run.ps1` wrapper supports `start`, `quit`, `show-notch`, `hide-notch`, `sho
 
 ## Clean Removal
 
+The easy way is **Settings > About > Remove ROQA**. It lists only what applies on your PC, then undoes agent hooks, stops starting with Windows, removes its own Start menu shortcut and shows the taskbar again. Your settings and pins stay unless you switch on deleting them. ROQA then quits and opens File Explorer with `roqa.exe` selected, for you to delete. If a step fails, ROQA keeps running and says which one.
+
+From PowerShell instead:
+
 ```powershell
 # Preview removal actions
 ./scripts/uninstall.ps1 -DryRun
@@ -192,4 +196,4 @@ The `run.ps1` wrapper supports `start`, `quit`, `show-notch`, `hide-notch`, `sho
 ./scripts/uninstall.ps1 -KeepData
 ```
 
-`uninstall.ps1` shuts down ROQA cleanly, removes any `Start with Windows` Run entry, audits for leftover registry keys, scheduled tasks, or services, and checks whether any coding agent config files still reference `roqa` hooks (click **Undo** in ROQA's *Agents* settings before uninstalling if needed). Delete `%AppData%\Microsoft\Windows\Start Menu\Programs\ROQA.lnk` if you also want to remove the Start menu shortcut.
+`uninstall.ps1` shuts down ROQA cleanly, removes any `Start with Windows` Run entry, audits for leftover registry keys, scheduled tasks, or services, and checks whether any coding agent config files still reference `roqa` hooks (click **Undo** in ROQA's *Agents* settings before uninstalling if needed). It also removes `%AppData%\Microsoft\Windows\Start Menu\Programs\ROQA.lnk` when that shortcut points at a `roqa.exe`.

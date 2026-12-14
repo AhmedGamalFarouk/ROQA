@@ -157,7 +157,7 @@ impl SettingsWindow {
                 }
                 if matches!(
                     item.id,
-                    BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH | RESET_YES
+                    BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH | RESET_YES | REMOVE_YES
                 ) {
                     continue; // These share the preceding navigation/action row.
                 }
@@ -221,8 +221,9 @@ impl SettingsWindow {
                 }
                 let (height, field) = self.row(item, scale, (px(16), width - px(16)), y, dc)?;
                 item.row.set((y, y + height));
-                if item.id == RESET_KEEP
-                    && let Some(yes) = self.items.iter().find(|i| i.id == RESET_YES)
+                let pair = [(RESET_KEEP, RESET_YES), (REMOVE_KEEP, REMOVE_YES)];
+                if let Some(&(_, yes)) = pair.iter().find(|p| p.0 == item.id)
+                    && let Some(yes) = self.items.iter().find(|i| i.id == yes)
                 {
                     yes.row.set((y, y + height));
                 }
@@ -430,8 +431,16 @@ impl SettingsWindow {
                 // SAFETY: measures a local buffer on the caller's live DC.
                 unsafe { DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE) };
                 // Keep and Reset share one place: 84 each, 8 apart.
+                // Remove's pair grows with its words ("Quit anyway"): two equal halves, each text plus 32, never under 84.
                 let width = if item.id == RESET_KEEP {
                     px(176).min(b - a)
+                } else if item.id == REMOVE_KEEP {
+                    let mut yes: Vec<u16> = text(self.h(REMOVE_YES), 64).encode_utf16().collect();
+                    let mut other = RECT::default();
+                    // SAFETY: measures a local buffer on the caller's live DC.
+                    unsafe { DrawTextW(dc, &mut yes, &mut other, DT_CALCRECT | DT_SINGLELINE) };
+                    let half = (measured.right.max(other.right) + px(32)).max(px(84));
+                    (half * 2 + px(8)).min(b - a)
                 } else {
                     (measured.right + px(32))
                         .max(px(if item.id >= 0x200 { 112 } else { 96 }))
@@ -454,11 +463,15 @@ impl SettingsWindow {
                     },
                     if stacked { b - a } else { width },
                 );
-                if item.id == RESET_KEEP {
+                if item.id == RESET_KEEP || item.id == REMOVE_KEEP {
                     let half = (w - px(8)) / 2;
                     put(item.h, x, top, half, px(BOX))?;
                     put(
-                        self.h(RESET_YES),
+                        self.h(if item.id == RESET_KEEP {
+                            RESET_YES
+                        } else {
+                            REMOVE_YES
+                        }),
                         x + half + px(8),
                         top,
                         w - half - px(8),

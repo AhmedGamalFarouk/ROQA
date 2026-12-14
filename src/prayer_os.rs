@@ -18,6 +18,18 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
+/// The local date and time, for the name of an agent file's backup copy.
+pub fn stamp() -> String {
+    let now = local_now();
+    let (y, m, d) = now.ymd;
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        now.secs / 3600,
+        now.secs / 60 % 60,
+        now.secs % 60
+    )
+}
+
 /// The local date and time and the offset from UTC (DST included) at this moment.
 pub fn local_now() -> Local {
     // SAFETY: plain clock reads into value results.

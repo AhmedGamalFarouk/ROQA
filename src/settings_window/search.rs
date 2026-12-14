@@ -314,6 +314,9 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         | BACKUP_KEEP
                         | RESET_KEEP
                         | RESET_YES
+                        | REMOVE_DATA
+                        | REMOVE_KEEP
+                        | REMOVE_YES
                 ) {
                     continue;
                 }

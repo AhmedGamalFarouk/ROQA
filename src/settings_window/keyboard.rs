@@ -105,12 +105,20 @@ impl SettingsWindow {
             if key == Some(VK_ESCAPE.0) && self.foot_escape() {
                 return Ok(true);
             }
-            if self.is_foot(h) && message.lParam.0 & (1 << 30) != 0 {
+            let remove = [REMOVE, REMOVE_KEEP, REMOVE_YES].map(|id| self.h(id));
+            if (self.is_foot(h) || remove.contains(&h)) && message.lParam.0 & (1 << 30) != 0 {
                 return Ok(true);
             }
             // An open Reset question is the innermost thing Esc closes, before Settings itself.
             if key == Some(VK_ESCAPE.0) && self.extras.reset && !self.any_combo_dropped() {
                 self.confirm_reset(false)?;
+                return Ok(true);
+            }
+            if key == Some(VK_ESCAPE.0)
+                && self.extras.remove.as_ref().is_some_and(|r| !r.working)
+                && !self.any_combo_dropped()
+            {
+                self.confirm_remove(false)?;
                 return Ok(true);
             }
             if h == self.search.edit {

@@ -187,6 +187,16 @@ if ($RemoveBinaries -or $InstallDirectory) {
     }
 }
 
+# 3b. The Start menu shortcut ROQA writes, only when it points at a roqa.exe (a link to another exe is someone else's).
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'ROQA.lnk'
+if (Test-Path -LiteralPath $shortcut) {
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+    if ($target -match '(?i)\\roqa\.exe$') {
+        if ($DryRun) { Write-Host "[DryRun] Would remove Start menu shortcut: $shortcut" }
+        else { Remove-Item -LiteralPath $shortcut -Force; Write-Host "Removed Start menu shortcut: $shortcut" }
+    }
+}
+
 # 4. System Audits (Registry, Tasks, Services, Taskbar)
 Write-Host "Performing system state audit..."
 

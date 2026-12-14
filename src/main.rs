@@ -63,6 +63,7 @@ mod privacy;
 mod quick;
 mod remind;
 mod remind_box;
+mod removal;
 mod settings;
 mod settings_window;
 mod shelf;

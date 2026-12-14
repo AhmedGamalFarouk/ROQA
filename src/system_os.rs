@@ -26,8 +26,8 @@ use windows::{
                 SetThreadExecutionState,
             },
             Registry::{
-                HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
-                RegOpenKeyExW, RegSetValueExW,
+                HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey,
+                RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
             },
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
@@ -56,42 +56,79 @@ pub fn ensure_start_shortcut() {
 }
 
 fn write_start_shortcut() -> windows::core::Result<()> {
-    let (Ok(exe), Some(local), Some(programs)) = (
-        std::env::current_exe(),
-        known_folder(&FOLDERID_LocalAppData),
-        known_folder(&FOLDERID_Programs),
-    ) else {
+    let (Ok(exe), Some(shortcut)) = (std::env::current_exe(), start_shortcut()) else {
         return Ok(());
     };
-    if redirected(std::env::var_os("LOCALAPPDATA").as_deref(), &local) {
-        return Ok(());
-    }
-    let shortcut = HSTRING::from(programs.join("ROQA.lnk").as_os_str());
-    // SAFETY: this worker's own apartment, balanced below; the link objects are dropped before it ends, and the
-    // path buffer is sized and terminated by GetPath.
+    let shortcut = HSTRING::from(shortcut.as_os_str());
+    with_link(|link, file| {
+        if !needs_write(link_target(link, file, &shortcut).as_deref(), &exe) {
+            return Ok(());
+        }
+        // SAFETY: live link objects on this thread's apartment.
+        unsafe {
+            link.SetPath(&HSTRING::from(exe.as_os_str()))?;
+            file.Save(&shortcut, true)
+        }
+    })
+}
+
+/// ROQA.lnk in the user's Start menu, or `None` for a test profile (the scripts point LOCALAPPDATA elsewhere).
+fn start_shortcut() -> Option<PathBuf> {
+    let (local, programs) = (
+        known_folder(&FOLDERID_LocalAppData)?,
+        known_folder(&FOLDERID_Programs)?,
+    );
+    (!redirected(std::env::var_os("LOCALAPPDATA").as_deref(), &local))
+        .then(|| programs.join("ROQA.lnk"))
+}
+
+/// Runs `f` on a shell link object in this thread's apartment, balanced here.
+fn with_link<T>(
+    f: impl FnOnce(&IShellLinkW, &IPersistFile) -> windows::core::Result<T>,
+) -> windows::core::Result<T> {
+    // SAFETY: the apartment is balanced below and the link objects are dropped before it ends.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             let file: IPersistFile = link.cast()?;
-            let current = file.Load(&shortcut, STGM_READ).ok().and_then(|()| {
-                let mut path = [0u16; 32768];
-                link.GetPath(&mut path, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
-                    .ok()?;
-                let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
-                Some(PathBuf::from(String::from_utf16_lossy(&path[..len])))
-            });
-            if !needs_write(current.as_deref(), &exe) {
-                return Ok(());
-            }
-            link.SetPath(&HSTRING::from(exe.as_os_str()))?;
-            file.Save(&shortcut, true)
+            f(&link, &file)
         })();
         if com {
             CoUninitialize();
         }
         result
     }
+}
+
+/// The exe a saved link points at, or `None` when it is missing or unreadable.
+fn link_target(link: &IShellLinkW, file: &IPersistFile, shortcut: &HSTRING) -> Option<PathBuf> {
+    // SAFETY: live link objects; the path buffer is sized and terminated by GetPath.
+    unsafe {
+        file.Load(shortcut, STGM_READ).ok()?;
+        let mut path = [0u16; 32768];
+        link.GetPath(&mut path, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+            .ok()?;
+        let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&path[..len])))
+    }
+}
+
+/// ROQA.lnk when it points at this exe (a link to another exe is someone else's). Never for a dev build or a test
+/// profile, the same guards as writing it.
+pub fn own_start_shortcut() -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    let (exe, shortcut) = (std::env::current_exe().ok()?, start_shortcut()?);
+    let wide = HSTRING::from(shortcut.as_os_str());
+    let target = with_link(|link, file| Ok(link_target(link, file, &wide))).ok()??;
+    (!needs_write(Some(&target), &exe)).then_some(shortcut)
+}
+
+/// Removes ROQA's own Start menu shortcut; true when it is gone (or was never ROQA's to remove).
+pub fn remove_start_shortcut() -> bool {
+    own_start_shortcut().is_none_or(|path| std::fs::remove_file(path).is_ok())
 }
 
 fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
@@ -123,6 +160,22 @@ pub fn repair_autostart() {
         .is_none_or(|real| redirected(std::env::var_os("LOCALAPPDATA").as_deref(), real));
     if !cfg!(debug_assertions) && !test_profile {
         let _ = set_autostart(true);
+    }
+}
+
+/// Whether ROQA's value is under the user's Run key.
+pub fn autostart_present() -> bool {
+    // SAFETY: terminated key and value names; only the presence is read, no buffer.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            w!("ROQA"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        ) == ERROR_SUCCESS
     }
 }
 
