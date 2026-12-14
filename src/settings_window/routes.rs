@@ -945,12 +945,17 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Reset",
                 rows: &[
-                    r(RESET, Kind::Btn, "Reset settings", "Your pins stay."),
+                    r(
+                        RESET,
+                        Kind::Btn,
+                        "Reset settings",
+                        "Pins, displays, taskbar and startup stay.",
+                    ),
                     r(
                         RESET_KEEP,
                         Kind::Btn,
                         "Keep",
-                        "Reset every setting? Pins stay.",
+                        "Reset settings? Pins, displays and startup stay.",
                     ),
                     r(RESET_YES, Kind::Btn, "Reset", ""),
                 ],

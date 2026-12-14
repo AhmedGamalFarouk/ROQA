@@ -1718,9 +1718,9 @@ Other hooks stay. A copy of the file is kept.",
     }
 
     /// Every setting back to its default, applied like any change. The notch page order is not a control, so it
-    /// is set here too; the pins are not settings and stay.
+    /// is set here too; pins, display choices, the hidden taskbar and Start with Windows stay.
     fn reset(&mut self) -> Result<()> {
-        self.show(&Settings::default());
+        self.show(&self.current.reset());
         self.commit()?;
         let order = Settings::default().page_order;
         if self.current.page_order != order {
