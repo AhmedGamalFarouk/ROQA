@@ -96,8 +96,10 @@ pub enum Glyph {
     Hotspot,
     MoonTheme,
     Sliders,
-    /// The Weather page's hours/days switch.
+    /// The dock's Calendar tile: a box with a rule and ticks.
     Calendar,
+    /// The Weather page's hours/days switch: a sun with leading rays and a chevron to later days.
+    Ahead,
     /// The dock's Water tile: an empty glass (`glass_fill` raises the water in it).
     Glass,
     /// The dock's System tile: a gauge with its hub.
@@ -111,7 +113,7 @@ pub enum Glyph {
     Lock,
     Power,
 }
-const ALL: [Glyph; 66] = [
+const ALL: [Glyph; 67] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -171,6 +173,7 @@ const ALL: [Glyph; 66] = [
     Glyph::MoonTheme,
     Glyph::Sliders,
     Glyph::Calendar,
+    Glyph::Ahead,
     Glyph::Glass,
     Glyph::Gauge,
     Glyph::Refresh,
@@ -319,6 +322,9 @@ impl Glyph {
             }
             Glyph::Calendar => {
                 "M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 10h18"
+            }
+            Glyph::Ahead => {
+                "M5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0zM8.5 3.5v1.5M8.5 19v1.5M1.5 12h1.5M4.26 7.76l-1.06 -1.06M4.26 16.24l-1.06 1.06M16 7l5 5l-5 5"
             }
             Glyph::Gauge => {
                 "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1zM15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"

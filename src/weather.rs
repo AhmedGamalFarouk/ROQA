@@ -843,7 +843,10 @@ pub struct View {
     pub temp: String,
     pub icon: Icon,
     pub range: String,
-    pub cond: &'static str,
+    /// The condition, or `From 9 h ago` once the report is `stale`.
+    pub cond: String,
+    /// The report is `TILE_STALE` old or more: the hero dims and the range hides.
+    pub stale: bool,
     pub hours: Vec<Cell>,
     pub days: Vec<DayCell>,
     pub footer: String,
@@ -904,18 +907,35 @@ pub fn view(
     let temp = |tenths| format!("{}°", degrees(tenths, fahrenheit));
     let icon = Icon::from_wmo(report.code);
     let mut footer = String::from("Open-Meteo");
-    if let Some(at) = feed.failed_at.filter(|_| feed.last_fail.is_some()) {
+    let age = feed.age(wall).and_then(age_text);
+    if feed.last_fail == Some(Fail::Network) {
+        // Offline: the report's age is what matters, not when the read failed.
+        footer.push_str(" · offline");
+        if let Some(age) = &age {
+            let _ = write!(footer, ", updated {age}");
+        }
+    } else if let Some(at) = feed.failed_at.filter(|_| feed.last_fail.is_some()) {
         let since = now.saturating_duration_since(at).as_secs();
         let _ = write!(footer, " · failed, {}", crate::limits::ago(since));
-    } else if let Some(age) = feed.age(wall).and_then(age_text) {
+    } else if let Some(age) = &age {
         let _ = write!(footer, " · updated {age}");
     }
+    let stale = !feed.tile_reads(wall);
     View {
         title: place.name.clone(),
         temp: temp(report.tenths),
         icon,
-        range: format!("H {}  L {}", temp(report.hi), temp(report.lo)),
-        cond: icon.label(),
+        // The range was that day's, not today's.
+        range: if stale {
+            String::new()
+        } else {
+            format!("H {}  L {}", temp(report.hi), temp(report.lo))
+        },
+        cond: match &age {
+            Some(age) if stale => format!("From {age}"),
+            _ => icon.label().to_owned(),
+        },
+        stale,
         hours: ahead(report, wall, offset_min)
             .iter()
             .map(|h| Cell {
@@ -942,6 +962,21 @@ pub fn view(
         message: None,
         action: Action::None,
     }
+}
+
+/// The Calendar's line for a picked `day` tomorrow to `DAYS` ahead of `today` (Unix day numbers) that the report
+/// holds: `Light rain\tH 24°  L 15°`. Days are dated, so a stale report still gives it, like the page's days tile.
+pub fn day_forecast(report: &Report, day: i64, today: i64, fahrenheit: bool) -> Option<String> {
+    if !(1..=DAYS as i64).contains(&(day - today)) {
+        return None;
+    }
+    let found = report.days.iter().find(|d| i64::from(d.day) == day)?;
+    Some(format!(
+        "{}\tH {}°  L {}°",
+        Icon::from_wmo(found.code).label(),
+        degrees(found.hi, fahrenheit),
+        degrees(found.lo, fahrenheit)
+    ))
 }
 
 /// The hours of the last report that still lie ahead at `wall`: those whose own start (`Hour::at`, so gaps and the
@@ -1604,7 +1639,78 @@ mod tests {
             &label,
         )
         .footer;
-        assert_eq!(footer, "Open-Meteo · failed, 23 min ago");
+        assert_eq!(footer, "Open-Meteo · offline");
+    }
+
+    #[test]
+    fn a_report_six_hours_old_reads_stale() {
+        let wall = 10_000_000;
+        let label = |h: u8| h.to_string();
+        let page = |feed: &Feed| view(feed, true, false, (wall, 0, 0, Instant::now()), &label);
+        let at = |age: u64| Feed::new(Some(place()), Some(report(wall - age)), false);
+        let fresh = page(&at(5 * 3600));
+        assert!(!fresh.stale);
+        assert_eq!(
+            (fresh.cond.as_str(), fresh.range.as_str()),
+            ("Clear", "H 25°  L 15°")
+        );
+        let stale = page(&at(7 * 3600));
+        assert!(stale.stale && stale.range.is_empty() && stale.hours.is_empty());
+        assert_eq!(stale.cond, "From 7 h ago");
+        assert!(page(&at(6 * 3600)).stale, "the boundary is stale");
+        assert!(!page(&at(6 * 3600 - 1)).stale);
+        assert_eq!(page(&at(50 * 3600)).cond, "From 2 d ago");
+    }
+
+    #[test]
+    fn a_picked_day_reads_its_forecast_tomorrow_to_four_days_ahead() {
+        let today = 20_000;
+        let mut data = report(0);
+        data.days = (1..=6)
+            .map(|ahead| Day {
+                day: today + ahead,
+                hi: 240,
+                lo: 150,
+                code: 61,
+            })
+            .collect();
+        let today = i64::from(today);
+        let row = |day: i64| day_forecast(&data, day, today, false);
+        assert_eq!(row(today + 1).as_deref(), Some("Rain\tH 24°  L 15°"));
+        assert!(row(today + 4).is_some());
+        assert_eq!(
+            day_forecast(&data, today + 1, today, true).as_deref(),
+            Some("Rain\tH 75°  L 59°")
+        );
+        // Today (the page hero has it), past days, +5 and later: no row; nor a day the report lacks.
+        for day in [today, today - 1, today + 5, today + 6] {
+            assert_eq!(row(day), None, "{}", day - today);
+        }
+        data.days.remove(1);
+        assert_eq!(day_forecast(&data, today + 2, today, false), None);
+    }
+
+    #[test]
+    fn the_footer_reads_offline_by_the_reports_age() {
+        let wall = 10_000_000;
+        let t0 = Instant::now();
+        let label = |h: u8| h.to_string();
+        let footer = |fail: Fail| {
+            let mut feed = Feed::new(Some(place()), Some(report(wall - 9 * 3600)), false);
+            let job = feed.start(t0, false, "Cairo");
+            let outcome = Outcome {
+                place: None,
+                result: Err(fail),
+            };
+            feed.finish(job.id, outcome, t0);
+            let now = t0 + Duration::from_secs(23 * 60);
+            view(&feed, true, false, (wall, 0, 0, now), &label).footer
+        };
+        assert_eq!(
+            footer(Fail::Network),
+            "Open-Meteo · offline, updated 9 h ago"
+        );
+        assert_eq!(footer(Fail::Data), "Open-Meteo · failed, 23 min ago");
     }
 
     #[test]

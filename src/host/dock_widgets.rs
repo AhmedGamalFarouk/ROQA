@@ -592,6 +592,8 @@ impl Desktop {
                         local.offset_min,
                         &|secs| prayer_os::time_label(secs),
                     ));
+                    // The picked day's forecast sits under its head: it is about the whole day.
+                    rows.splice(start + 1..start + 1, self.calendar_forecast(selection));
                     // The date row's right side names the Hijri day or days instead of the distance.
                     if two != 0
                         && let (Some(caption), Some((_, head))) = (

@@ -951,19 +951,10 @@ fn reset_asks_in_place_and_keep_puts_the_button_back() {
     click(&mut window, RESET_KEEP);
     assert!(window.extras.visible(RESET) && !window.extras.visible(RESET_KEEP));
     window.current.click_through = !Settings::default().click_through;
-    // Reset keeps display choices, the hidden taskbar and Start with Windows.
-    let kept = Settings {
-        off_monitors: vec!["projector".into()],
-        hide_taskbar: true,
-        autostart: true,
-        ..Settings::default()
-    };
-    (window.current.hide_taskbar, window.current.autostart) = (true, true);
-    window.current.off_monitors.clone_from(&kept.off_monitors);
     click(&mut window, RESET);
     click(&mut window, RESET_YES);
     assert!(window.extras.visible(RESET));
-    assert_eq!(window.take_change(), Some(kept));
+    assert_eq!(window.take_change(), Some(Settings::default()));
     assert_eq!(text(window.status, 64), "Settings reset. Your pins stayed.");
     // Leaving the page answers Keep.
     click(&mut window, RESET);

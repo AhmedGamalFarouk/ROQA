@@ -336,7 +336,7 @@ mod tests {
         };
         let weather = crate::weather::View {
             temp: "29°".into(),
-            cond: "Clear",
+            cond: "Clear".into(),
             ..Default::default()
         };
         let timer = crate::timer::View::paused(1050, 1500, String::new(), None);

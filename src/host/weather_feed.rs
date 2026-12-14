@@ -12,6 +12,23 @@ use crate::{
 };
 
 impl Desktop {
+    /// The Calendar's forecast row for one picked day, after its head, while Weather is on (tab or fitted tile).
+    pub(super) fn calendar_forecast(
+        &self,
+        (day, end): (i64, Option<i64>),
+    ) -> Option<(Item, String)> {
+        let on = self.pages.tabs.on(Tab::Weather) || self.fitted_dock_widgets()[0];
+        let report = self
+            .weather
+            .report
+            .as_ref()
+            .filter(|_| on && end.is_none())?;
+        let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+        let fahrenheit = self.settings.units.fahrenheit(&self.region);
+        let text = weather::day_forecast(report, day, today, fahrenheit)?;
+        Some((Item::Pair, text))
+    }
+
     /// Applies every finished worker answer; true when one was taken.
     fn take_weather_answers(&mut self, now: Instant) {
         while let Some((id, outcome)) = self.weather_io.poll() {
@@ -185,7 +202,7 @@ pub(super) fn weather_card(
     }
     rows.push((
         Item::Hero(page.icon),
-        format!("{}\t{}\t{}", page.temp, page.title, page.cond),
+        format!("{}\t{}\t{}", page.temp, page.title, page.icon.label()),
     ));
     rows.extend(feed.status(wall, now).map(|status| (Item::Note, status)));
     if let Some(report) = &feed.report {

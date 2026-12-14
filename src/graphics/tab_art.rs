@@ -1058,7 +1058,7 @@ fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
         b: mix(from.b, to.b),
         a: mix(from.a, to.a),
     };
-    glyphs::draw(g.context, square, Glyph::Calendar, colour)
+    glyphs::draw(g.context, square, Glyph::Ahead, colour)
 }
 
 fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
@@ -1068,20 +1068,22 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if let Some(message) = view.message {
         return g.message(message, view.action);
     }
+    // A report 6 h old or more dims to the secondary ink.
+    let hero = if view.stale { SECONDARY } else { 1.0 };
     glyphs::draw(
         g.context,
         g.at(layout::PAD, 40.0, 36.0, 36.0),
         Glyph::weather(view.icon),
-        g.icon(1.0),
+        g.icon(hero),
     )?;
     g.text(
         &view.temp,
         &g.display(HERO_L, BOLD, LEAD),
         g.at(60.0, 36.0, 108.0, 42.0),
-        g.text_ink(1.0, crate::theme::TextSurface::Body),
+        g.text_ink(hero, crate::theme::TextSurface::Body),
     )?;
     g.text(
-        view.cond,
+        &view.cond,
         &g.font(BODY, NORMAL, LEAD),
         g.at(layout::PAD, 84.0, 96.0, 16.0),
         g.text_ink(STRONG, crate::theme::TextSurface::Body),
@@ -1153,21 +1155,37 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
             ),
         )?;
     }
-    let shift = 8.0 * (1.0 - days);
-    if days > 0.0 && view.days.is_empty() {
-        g.text(
+    // An empty side says why in the tile, in the side's own fade.
+    for (shown, empty, x, line) in [
+        (
+            hours,
+            view.hours.is_empty(),
+            shift,
+            "Hours return on next update",
+        ),
+        (
+            days,
+            view.days.is_empty(),
+            8.0 * (1.0 - days),
             "Days arrive on next update",
-            &g.font(CAPTION, NORMAL, MIDDLE),
-            g.at(tile_x + shift, 68.0, TILE_W, 16.0),
-            text_ink(
-                g.p,
-                SECONDARY,
-                g.reveal * days,
-                crate::theme::TextSurface::Raised,
-                false,
-            ),
-        )?;
+        ),
+    ] {
+        if shown > 0.0 && empty {
+            g.text(
+                line,
+                &g.font(CAPTION, NORMAL, MIDDLE),
+                g.at(tile_x + x, 68.0, TILE_W, 16.0),
+                text_ink(
+                    g.p,
+                    SECONDARY,
+                    g.reveal * shown,
+                    crate::theme::TextSurface::Raised,
+                    false,
+                ),
+            )?;
+        }
     }
+    let shift = 8.0 * (1.0 - days);
     for (index, cell) in view.days.iter().take(4).enumerate().filter(|_| days > 0.0) {
         let x = tile_x + pitch(view.days.len()) * index as f32 + shift;
         let row = |y: f32, h: f32| g.at(x, y, pitch(view.days.len()), h);
