@@ -618,9 +618,9 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         let bar = g.at(sx + 54.0, top + 5.0, sw - 54.0 - 12.0, 4.0);
         let Some(width) = meter_width(meter, bar.right - bar.left, 4.0 * g.scale) else {
-            // No sample yet: a word, not an empty track that would read as 0%.
+            // No sample yet: an ellipsis, not an empty track that would read as 0%.
             g.text(
-                "Measuring",
+                MEASURING,
                 &g.font(CAPTION, NORMAL, LEAD),
                 g.at(sx + 54.0, top, sw - 54.0 - 12.0, 14.0),
                 g.text_ink(TERTIARY, crate::theme::TextSurface::Raised),
@@ -642,6 +642,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     Ok(())
 }
 
+const MEASURING: &str = "\u{2026}"; // fits the 38 DIPs beside the label (tested)
 /// A Today meter's fill over a `track` wide bar: `None` before the first sample, 0 for a real 0% (the empty
 /// track), else at least `min` so a low reading still shows.
 fn meter_width(meter: Option<u8>, track: f32, min: f32) -> Option<f32> {
@@ -2435,6 +2436,16 @@ mod tests {
         assert_eq!(super::meter_width(Some(0), 100.0, 4.0), Some(0.0));
         assert_eq!(super::meter_width(Some(1), 100.0, 4.0), Some(4.0));
         assert_eq!(super::meter_width(Some(150), 100.0, 4.0), Some(100.0));
+        let font = super::Font {
+            family: super::TEXT_FONT,
+            size: super::CAPTION,
+            weight: super::DWRITE_FONT_WEIGHT_NORMAL,
+            designator: 1.0,
+            align: super::DWRITE_TEXT_ALIGNMENT_LEADING,
+        };
+        let room = super::layout::TODAY_TILES[2].2 - 54.0 - 12.0;
+        let width = super::text_width(super::MEASURING, &font).unwrap();
+        assert!(width <= room, "{width} > {room}");
     }
 
     use super::*;
