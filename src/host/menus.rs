@@ -127,7 +127,7 @@ impl Desktop {
                     .cloned();
                 self.hover_popup = None;
                 if let Some(member) = member {
-                    self.open_item_menu(hwnd, slot, member);
+                    self.open_item_menu(hwnd, slot, member, dock::foreground_key());
                 }
                 true
             }
@@ -288,9 +288,14 @@ impl Desktop {
     }
     fn open_status_menu(&mut self, hwnd: HWND, button: Button) {
         self.dismiss_preview();
-        self.close_menu();
+        let (old, return_to) = self.hand_over_menu();
+        let opened = self.status_menu(hwnd, button, return_to);
+        hand_back(old, return_to, opened);
+    }
+    /// True when the menu opened and holds the foreground.
+    fn status_menu(&mut self, hwnd: HWND, button: Button, return_to: Option<WindowKey>) -> bool {
         let Some(dock) = self.dock_at(hwnd).filter(|dock| dock.visible) else {
-            return;
+            return false;
         };
         let (bounds, dpi, monitor, buttons) = (
             dock.bounds,
@@ -298,14 +303,13 @@ impl Desktop {
             dock.monitor.clone(),
             dock.dock_buttons,
         );
-        let return_to = dock::foreground_key();
         let Some(work) = self
             .monitors
             .iter()
             .find(|m| m.device == monitor)
             .map(|m| m.work)
         else {
-            return;
+            return false;
         };
         let (items, titles) = match button {
             Button::Start => (
@@ -319,10 +323,10 @@ impl Desktop {
                 let titles = crate::device_battery::titles();
                 (vec![Item::Battery; titles.len()], titles)
             }
-            _ => return,
+            _ => return false,
         };
         if items.is_empty() {
-            return;
+            return false;
         }
         let (left, width) = dock::span(buttons, bounds.width, dpi, Hit::Button(button));
         let spec = dock_menu::Spec {
@@ -347,10 +351,14 @@ impl Desktop {
             return_to,
         };
         match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
-            Ok(menu) if take_foreground(menu.hwnd()) => self.menu = Some(menu),
+            Ok(menu) if take_foreground(menu.hwnd()) => {
+                self.menu = Some(menu);
+                return true;
+            }
             Ok(_) => eprintln!("Dock status: Windows kept another app in front; not opened"),
             Err(error) => eprintln!("Dock status: {error}"),
         }
+        false
     }
     /// The Places button's popup above it: the Recycle Bin and each drive as the shell reports them now, read on a
     /// worker (`stack_ready` opens it); a click opens that place in Explorer.
@@ -862,23 +870,27 @@ impl Desktop {
             return self.open_app_menu(hwnd, lparam);
         }
         self.dismiss_preview();
-        self.close_menu();
-        let Some((_, slot)) = self
+        let (old, return_to) = self.hand_over_menu();
+        let target = self
             .dock_at(hwnd)
             .zip(slot)
             .filter(|(dock, _)| dock.visible)
-        else {
-            return;
-        };
-        let Some(item) = self.dock_items.get(slot).cloned() else {
-            return;
-        };
-        self.open_item_menu(hwnd, slot, item);
+            .and_then(|(_, slot)| Some((slot, self.dock_items.get(slot).cloned()?)));
+        let opened =
+            target.is_some_and(|(slot, item)| self.open_item_menu(hwnd, slot, item, return_to));
+        hand_back(old, return_to, opened);
     }
-    fn open_item_menu(&mut self, hwnd: HWND, slot: usize, item: DockItem) {
+    /// True when the menu opened and holds the foreground.
+    fn open_item_menu(
+        &mut self,
+        hwnd: HWND,
+        slot: usize,
+        item: DockItem,
+        return_to: Option<WindowKey>,
+    ) -> bool {
         self.hover_popup = None;
         let Some(dock) = self.dock_at(hwnd) else {
-            return;
+            return false;
         };
         let Some(work) = self
             .monitors
@@ -886,7 +898,7 @@ impl Desktop {
             .find(|m| m.device == dock.monitor)
             .map(|m| m.work)
         else {
-            return;
+            return false;
         };
         let spec = dock_menu::Spec {
             dock: hwnd,
@@ -912,13 +924,17 @@ impl Desktop {
                 dock.dpi,
             ),
             below: None,
-            return_to: dock::foreground_key(),
+            return_to,
         };
         match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
-            Ok(menu) if take_foreground(menu.hwnd()) => self.menu = Some(menu),
+            Ok(menu) if take_foreground(menu.hwnd()) => {
+                self.menu = Some(menu);
+                return true;
+            }
             Ok(_) => eprintln!("Dock menu: Windows kept another app in front; not opened"),
             Err(error) => eprintln!("Dock menu: {error}"),
         }
+        false
     }
     /// The pin `identity` stands for when it joins a folder: its pin, else itself.
     fn group_source(&self, identity: &Identity) -> Identity {
@@ -959,13 +975,24 @@ impl Desktop {
         shelf: Option<(Item, String)>,
     ) {
         self.dismiss_preview();
-        self.close_menu();
+        let (old, return_to) = self.hand_over_menu();
+        let opened = self.context_menu(hwnd, lparam, shelf, return_to);
+        hand_back(old, return_to, opened);
+    }
+    /// True when the menu opened and holds the foreground.
+    fn context_menu(
+        &mut self,
+        hwnd: HWND,
+        lparam: LPARAM,
+        shelf: Option<(Item, String)>,
+        return_to: Option<WindowKey>,
+    ) -> bool {
         let Some(surface) = self
             .surfaces
             .iter()
             .find(|s| s.window.0 == hwnd && s.visible)
         else {
-            return;
+            return false;
         };
         let Some(work) = self
             .monitors
@@ -973,7 +1000,7 @@ impl Desktop {
             .find(|m| m.device == surface.monitor)
             .map(|m| m.work)
         else {
-            return;
+            return false;
         };
         let below = (surface.kind() == SurfaceKind::Notch).then(|| {
             let media = self.pages.track(&self.media).is_some();
@@ -1009,7 +1036,7 @@ impl Desktop {
             icons: Vec::new(),
             x: surface.bounds.x + point(lparam).0,
             below,
-            return_to: dock::foreground_key(),
+            return_to,
         };
         match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
             Ok(menu) if take_foreground(menu.hwnd()) => {
@@ -1018,10 +1045,12 @@ impl Desktop {
                 self.surfaces
                     .iter_mut()
                     .for_each(|s| s.set_notch_hover(false));
+                return true;
             }
             Ok(_) => eprintln!("App menu: Windows kept another app in front; not opened"),
             Err(error) => eprintln!("App menu: {error}"),
         }
+        false
     }
     /// Shelf > Copied right-click: a clip under the pointer offers its QR code. The clip's text rides in the menu's
     /// identity, so a copy arriving meanwhile cannot shift which clip is meant. Memory only, never logged.
@@ -1092,6 +1121,19 @@ impl Desktop {
             }
         }
     }
+    /// A menu about to be replaced: it keeps the foreground until the new one takes it, and passes on where the
+    /// foreground goes back to. Handing it back first can raise an always-on-top window over the dock and leave
+    /// Windows refusing the new menu.
+    fn hand_over_menu(&mut self) -> (Option<dock_menu::Menu>, Option<WindowKey>) {
+        if self.pending_popup.take().is_some() {
+            crate::places::invalidate();
+        }
+        let old = self.menu.take();
+        let return_to = old
+            .as_ref()
+            .map_or_else(dock::foreground_key, |menu| menu.return_to);
+        (old, return_to)
+    }
     /// Ends the open menu, giving the foreground back to the window it came from if the menu still holds it.
     fn close_menu(&mut self) {
         if self.pending_popup.take().is_some() {
@@ -1111,6 +1153,14 @@ impl Desktop {
         match menu.message(message) {
             Event::Ignored => false,
             Event::Consumed | Event::Level(..) | Event::Mute(_) => true,
+            // A right press on the dock opens the next menu on its release: this one keeps the foreground until
+            // then (`hand_over_menu`), or the window it returns to (always-on-top) can rise over the dock and
+            // take that release.
+            Event::Dismiss
+                if message.message == WM_RBUTTONDOWN && self.dock_at(message.hwnd).is_some() =>
+            {
+                false
+            }
             Event::Dismiss => {
                 let hit = self
                     .dock_at(message.hwnd)
@@ -1481,6 +1531,14 @@ pub(super) fn add_pin(pins: &mut Pins, identity: Identity, full: &mut bool) -> b
         }
     }
 }
+/// Ends a menu `hand_over_menu` took out: once a new menu holds the foreground it just closes; otherwise the
+/// foreground goes back where it came from.
+fn hand_back(old: Option<dock_menu::Menu>, return_to: Option<WindowKey>, opened: bool) {
+    if let Some(old) = old.filter(|_| !opened) {
+        dock::restore_foreground(old.hwnd(), return_to);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
