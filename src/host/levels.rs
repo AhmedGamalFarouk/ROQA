@@ -9,6 +9,14 @@ use crate::{
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
+/// Restrict the scrolling device list to the work area below the whole notch window.
+/// Its rail can expand, and lyrics or a notice can grow the body while the list is open.
+fn output_room(notch: Bounds, work: Bounds) -> Option<Bounds> {
+    let y = (notch.y + notch.height).max(work.y);
+    let height = work.y + work.height - y;
+    (height > 0).then_some(Bounds { y, height, ..work })
+}
+
 /// What a monitor's brightness is known to be.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Know {
@@ -241,6 +249,9 @@ impl Desktop {
         else {
             return;
         };
+        let Some(work) = output_room(surface.bounds, work) else {
+            return;
+        };
         let devices = self.audio.devices();
         if devices.len() < 2 {
             return;
@@ -274,7 +285,7 @@ impl Desktop {
             titles,
             icons,
             x,
-            below: Some(bounds.y + body.height),
+            below: Some(work.y),
             return_to: None,
         };
         match dock_menu::Menu::open_levels(
@@ -501,6 +512,24 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_rows_cannot_shift_up_over_the_page_buttons_on_a_short_monitor() {
+        let work = Bounds {
+            x: -1280,
+            y: -120,
+            width: 1280,
+            height: 720,
+        };
+        for dpi in [96, 120, 144, 192] {
+            let notch = layout::placement(work, dpi, SurfaceKind::Notch, 0);
+            let room = output_room(notch, work).unwrap();
+            assert_eq!(room.y, notch.y + notch.height);
+            assert_eq!(room.y + room.height, work.y + work.height);
+            assert_eq!((room.x, room.width), (work.x, work.width));
+            assert!(output_room(notch, notch).is_none());
+        }
+    }
 
     fn screen(name: &str, know: Know) -> Screen {
         Screen {
