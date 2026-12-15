@@ -1813,6 +1813,42 @@ mod tests {
         }
     }
 
+    /// A dock button's glyph, centred in its 44 DIP cell, inks 20 wide, so it sits 12 from a hairline on the cell's
+    /// edge like an app icon. Left as drawn: the chevron, the search loupe and the one-wave speaker, whose art is narrower.
+    #[test]
+    fn every_full_width_dock_glyph_sits_12_from_its_cell_edge() {
+        for glyph in [
+            Glyph::TaskView,
+            Glyph::Sliders,
+            Glyph::Drive,
+            Glyph::Battery,
+            Glyph::Limits,
+            Glyph::Speaker,
+            Glyph::Muted,
+            Glyph::Sun,
+        ] {
+            let (cell, side) = (44, super::super::DOCK_GLYPH);
+            let at = (cell - side) / 2;
+            let pixels = sample(cell, |dc, _| {
+                let rect = windows::Win32::Foundation::RECT {
+                    left: at,
+                    top: at,
+                    right: at + side,
+                    bottom: at + side,
+                };
+                draw_gdi(dc, rect, glyph, 0xffffff);
+            });
+            // The visible edge: the first and last columns with a pixel at least half covered.
+            let inked = |x: i32| (0..cell).any(|y| pixels[(y * cell + x) as usize] >> 24 >= 128);
+            let left = (0..cell).find(|&x| inked(x)).expect("ink");
+            let right = cell - 1 - (0..cell).rev().find(|&x| inked(x)).expect("ink");
+            assert!(
+                (11..=13).contains(&left) && (11..=13).contains(&right),
+                "{glyph:?}: {left} and {right} from the cell edges"
+            );
+        }
+    }
+
     #[test]
     fn palette_fills_preserve_alpha_and_source_over_compositing() {
         use crate::theme::{Rgba, Theme};

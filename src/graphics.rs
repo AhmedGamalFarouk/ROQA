@@ -1711,8 +1711,8 @@ fn paint_slots(
     Ok(())
 }
 
-/// The one box (DIPs) every dock button glyph is stroked in: about 19 DIPs of ink beside the 40 DIP icons.
-const DOCK_GLYPH: i32 = 26;
+/// The one box (DIPs) every dock button glyph is stroked in: a full-grid glyph inks 20, so it sits 12 from a hairline.
+const DOCK_GLYPH: i32 = 22;
 
 /// One taskbar button: the hover chip, then its glyph.
 fn draw_button(
