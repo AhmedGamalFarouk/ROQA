@@ -1715,8 +1715,8 @@ fn paint_slots(
     Ok(())
 }
 
-/// The one box (DIPs) every dock button glyph is stroked in: a full-grid glyph inks 20, so it sits 12 from a hairline.
-const DOCK_GLYPH: i32 = 22;
+/// The one box (DIPs) every dock button glyph is stroked in: a full-grid glyph inks 28, so it sits 12 from a hairline.
+const DOCK_GLYPH: i32 = 30;
 
 /// One taskbar button: the hover chip, then its glyph.
 fn draw_button(
@@ -1748,14 +1748,7 @@ fn draw_button(
         (cell.top + cell.bottom) / 2.0,
     );
     let has_reading = reading.is_some_and(|text| !text.is_empty());
-    // The Settings cog is drawn in the 20 DIP box (its design), like the readings' glyphs.
-    let side = px(if button == dock::Button::Start {
-        18
-    } else if reading.is_some() || matches!(button, dock::Button::Settings | dock::Button::Hide) {
-        20
-    } else {
-        DOCK_GLYPH
-    });
+    let side = px(if reading.is_some() { 20 } else { DOCK_GLYPH });
     let left = if has_reading {
         cell.left + px(9)
     } else {

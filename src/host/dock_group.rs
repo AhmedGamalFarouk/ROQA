@@ -398,7 +398,7 @@ mod tests {
             };
             let width = dock::width_px(buttons, 3, 96);
             let (left, size) = dock::span(buttons, width, 96, Hit::Button(Button::Group));
-            assert_eq!(size, dock::px(44, 96));
+            assert_eq!(size, dock::px(dock::BTN_DIPS, 96));
             assert_eq!(
                 dock::hit_at(buttons, left + size / 2, width, 96, 3),
                 Some(Hit::Button(Button::Group))

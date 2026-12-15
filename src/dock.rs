@@ -269,7 +269,7 @@ pub fn items_with_pins(model: &WindowModel, pins: &Pins, desktop_only: bool) -> 
 
 /// Taskbar-style buttons beside the app slots (features D2). Start, Search and Task View sit left of the
 /// slots; quick settings, the hidden-icons chevron and the show-desktop pill sit at the right end.
-const BTN_DIPS: i32 = 44;
+pub(crate) const BTN_DIPS: i32 = 52;
 /// The Timer tile: wide enough for `59:59`, and for `h:mm:ss` once an hour or more is left.
 pub const TIMER_DIPS: u16 = 88;
 pub const TIMER_LONG_DIPS: u16 = 96;
@@ -277,7 +277,7 @@ pub const TIMER_LONG_DIPS: u16 = 96;
 const SEP_DIPS: i32 = 8;
 /// The room, with a hairline centred in it, between the tail's sets.
 const GROUP_DIPS: i32 = 8;
-/// A button beside a hairline reaches this far into its room, so its 20 DIP glyph sits 12 from the hairline,
+/// A button beside a hairline reaches this far into its room, so its 28 DIP glyph sits 12 from the hairline,
 /// the same as an app icon's edge (40 in a 56 slot) on the other side.
 const INNER_DIPS: i32 = 4;
 /// The show-desktop cell: a full button plus the end pad. Its pill hugs the dock's end and the click target runs

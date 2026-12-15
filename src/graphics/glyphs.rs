@@ -1335,7 +1335,7 @@ pub(super) fn windows_logo(
     centre: (f32, f32),
     px: &dyn Fn(i32) -> f32,
 ) -> Result<()> {
-    let side = px(18).round();
+    let side = px(28).round();
     let gap = (side / 9.0).round().max(1.0);
     let square = ((side - gap) / 2.0).floor();
     let origin = (
@@ -1813,7 +1813,7 @@ mod tests {
         }
     }
 
-    /// A dock button's glyph, centred in its 44 DIP cell, inks 20 wide, so it sits 12 from a hairline on the cell's
+    /// A dock button's glyph, centred in its 52 DIP cell, inks 28 wide, so it sits 12 from a hairline on the cell's
     /// edge like an app icon. Left as drawn: the chevron, the search loupe and the one-wave speaker, whose art is narrower.
     #[test]
     fn every_full_width_dock_glyph_sits_12_from_its_cell_edge() {
@@ -1827,7 +1827,7 @@ mod tests {
             Glyph::Muted,
             Glyph::Sun,
         ] {
-            let (cell, side) = (44, super::super::DOCK_GLYPH);
+            let (cell, side) = (crate::dock::BTN_DIPS, super::super::DOCK_GLYPH);
             let at = (cell - side) / 2;
             let pixels = sample(cell, |dc, _| {
                 let rect = windows::Win32::Foundation::RECT {
