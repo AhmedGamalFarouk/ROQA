@@ -976,13 +976,22 @@ fn water_line(drank: u8, goal: u16) -> &'static str {
 }
 
 /// The Weather card's line, first match: rain coming within the hour (the minutes are known), rain in the picture,
-/// heat at 35 degrees or more, cold at 10 or less; nothing otherwise. `celsius` is whole degrees Celsius.
-pub(super) fn weather_line(rain_soon: Option<String>, icon: Icon, celsius: i32) -> Option<String> {
+/// rain from a later hour the card shows (`weather::rain_from`), heat at 35 degrees or more, cold at 10 or less;
+/// nothing otherwise. `celsius` is whole degrees Celsius.
+pub(super) fn weather_line(
+    rain_soon: Option<String>,
+    rain_from: Option<String>,
+    icon: Icon,
+    celsius: i32,
+) -> Option<String> {
     if let Some(soon) = rain_soon {
         return Some(format!("{soon}. Pack a coat."));
     }
-    match icon {
-        Icon::Drizzle | Icon::Rain | Icon::Storm => Some("Rain soon. Take an umbrella.".into()),
+    match (icon, rain_from) {
+        (Icon::Drizzle | Icon::Rain | Icon::Storm, _) => {
+            Some("Rain soon. Take an umbrella.".into())
+        }
+        (_, Some(from)) => Some(format!("{from}. Take an umbrella.")),
         _ if celsius >= 35 => Some("Hot out. Drink some water.".into()),
         _ if celsius <= 10 => Some("Cold out. Wear a layer.".into()),
         _ => None,
@@ -1227,27 +1236,33 @@ mod tests {
     #[test]
     fn the_weather_card_speaks_once_by_the_first_rule_that_matches() {
         let rain = || Some("Rain in 40 min".to_owned());
+        let from = || Some("Rain from 4 pm".to_owned());
         assert_eq!(
-            weather_line(rain(), Icon::Clear, 40).as_deref(),
+            weather_line(rain(), from(), Icon::Clear, 40).as_deref(),
             Some("Rain in 40 min. Pack a coat.")
         );
         assert_eq!(
-            weather_line(None, Icon::Storm, 20).as_deref(),
+            weather_line(None, from(), Icon::Storm, 20).as_deref(),
             Some("Rain soon. Take an umbrella.")
         );
         assert_eq!(
-            weather_line(None, Icon::Clear, 35).as_deref(),
+            weather_line(None, from(), Icon::Clear, 35).as_deref(),
+            Some("Rain from 4 pm. Take an umbrella.")
+        );
+        assert_eq!(
+            weather_line(None, None, Icon::Clear, 35).as_deref(),
             Some("Hot out. Drink some water.")
         );
         assert_eq!(
-            weather_line(None, Icon::Cloud, 10).as_deref(),
+            weather_line(None, None, Icon::Cloud, 10).as_deref(),
             Some("Cold out. Wear a layer.")
         );
-        assert_eq!(weather_line(None, Icon::PartlyCloudy, 29), None);
-        assert_eq!(weather_line(None, Icon::Fog, 11), None);
+        assert_eq!(weather_line(None, None, Icon::PartlyCloudy, 29), None);
+        assert_eq!(weather_line(None, None, Icon::Fog, 11), None);
         for line in [
             "Rain in 40 min. Pack a coat.",
             "Rain soon. Take an umbrella.",
+            "Rain from 12 pm. Take an umbrella.",
             "Hot out. Drink some water.",
             "Cold out. Wear a layer.",
         ] {

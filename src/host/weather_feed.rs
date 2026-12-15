@@ -217,6 +217,7 @@ pub(super) fn weather_card(
             )
             .map(|(_, text)| text)
             .filter(|_| fresh),
+            weather::rain_from(report, wall, local.offset_min, label),
             page.icon,
             (i32::from(report.tenths) + 5).div_euclid(10),
         )

@@ -1061,6 +1061,11 @@ fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
     glyphs::draw(g.context, square, Glyph::Ahead, colour)
 }
 
+/// Whether the range still fits after the condition on the 148 DIP left of the hours tile, 8 between them.
+fn range_fits(cond: f32, range: f32) -> bool {
+    cond + 8.0 + range <= 148.0
+}
+
 fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.weather else {
         return Ok(());
@@ -1082,26 +1087,38 @@ fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.at(60.0, 36.0, 108.0, 42.0),
         g.text_ink(hero, crate::theme::TextSurface::Body),
     )?;
-    g.text(
-        &view.cond,
-        &g.font(BODY, NORMAL, LEAD),
-        g.at(layout::PAD, 84.0, 96.0, 16.0),
-        g.text_ink(STRONG, crate::theme::TextSurface::Body),
-    )?;
     // The hours (or the days) sit together on one soft tile filling the band, so the strip reads as a unit.
     const TILE_W: f32 = 168.0;
     let tile_x = layout::PAD + 328.0 - TILE_W;
-    // The range shares the condition's line, ending 12 before the tile.
+    // The range shares the condition's line, ending 12 before the tile. A condition that leaves it no room (a long
+    // rain line) keeps its whole text and the range hides: the days tile still has it.
+    let cond_font = g.font(BODY, NORMAL, LEAD);
+    let range_font = g.font(
+        CAPTION,
+        NORMAL,
+        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+    );
+    let range_w = super::text_width(&view.range, &range_font)? / g.scale;
+    let cond_w = super::text_width(&view.cond, &cond_font)? / g.scale;
+    let range_shows = !view.range.is_empty() && range_fits(cond_w, range_w);
+    let cond_end = tile_x - 12.0 - if range_shows { range_w + 8.0 } else { 0.0 };
     g.text(
-        &view.range,
-        &g.font(
-            CAPTION,
-            NORMAL,
-            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+        &view.cond,
+        &cond_font,
+        g.at(layout::PAD, 84.0, cond_end - layout::PAD, 16.0),
+        g.text_ink(
+            if view.rain { 1.0 } else { STRONG },
+            crate::theme::TextSurface::Body,
         ),
-        g.at(tile_x - 12.0 - 60.0, 84.0, 60.0, 16.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
     )?;
+    if range_shows {
+        g.text(
+            &view.range,
+            &range_font,
+            g.at(tile_x - 12.0 - 60.0, 84.0, 60.0, 16.0),
+            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+        )?;
+    }
     g.tile(g.at(
         tile_x,
         layout::BODY_Y,
@@ -2421,6 +2438,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_long_rain_line_hides_the_range_rather_than_trim() {
+        // Widths measured in Segoe UI Variable (cook/design/rain-chance.md).
+        assert!(range_fits(86.0, 51.0), "Rain from 12 pm and H 31°  L 19°");
+        assert!(!range_fits(86.0, 61.0), "and H -12°  L -20°");
+    }
 
     #[test]
     fn a_paused_focus_round_keeps_its_cue_and_offers_resume_first() {

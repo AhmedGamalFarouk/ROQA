@@ -122,22 +122,12 @@ impl Icon {
 /// report's own code), else, for a report cached before that, the next hour of the day read from the local `hour`
 /// and `minute`.
 pub fn rain_soon(report: &Report, wall: u64, hour: u8, minute: u8) -> Option<(u64, String)> {
-    let wet = |code| {
-        matches!(
-            Icon::from_wmo(code),
-            Icon::Drizzle | Icon::Rain | Icon::Storm
-        )
-    };
     if report.hours.first().is_some_and(|row| row.at != 0) {
         let next = report
             .hours
             .iter()
             .find(|row| row.at > wall && row.at - wall <= 3600)?;
-        let now = report
-            .hours
-            .iter()
-            .find(|row| row.at <= wall && wall - row.at < 3600)
-            .map_or(report.code, |row| row.code);
+        let now = code_now(report, wall);
         return (!wet(now) && wet(next.code)).then(|| {
             (
                 next.at,
@@ -159,6 +149,40 @@ pub fn rain_soon(report: &Report, wall: u64, hour: u8, minute: u8) -> Option<(u6
             format!("Rain in {} min", 60 - u16::from(minute.min(59))),
         )
     })
+}
+
+/// `Rain from 4 pm`: the first wet hour among those the page and card show (at most four still `ahead`), when the
+/// hour now is dry. `label` is the tile's own, so the line never names an hour the tile does not show.
+pub fn rain_from(
+    report: &Report,
+    wall: u64,
+    offset_min: i32,
+    label: &dyn Fn(u8) -> String,
+) -> Option<String> {
+    if wet(code_now(report, wall)) {
+        return None;
+    }
+    ahead(report, wall, offset_min)
+        .iter()
+        .take(4)
+        .find(|hour| wet(hour.code))
+        .map(|hour| format!("Rain from {}", label(hour.hour)))
+}
+
+fn wet(code: u8) -> bool {
+    matches!(
+        Icon::from_wmo(code),
+        Icon::Drizzle | Icon::Rain | Icon::Storm
+    )
+}
+
+/// The sky now: the dated hour that holds `wall`, else the report's own code.
+fn code_now(report: &Report, wall: u64) -> u8 {
+    report
+        .hours
+        .iter()
+        .find(|row| row.at != 0 && row.at <= wall && wall - row.at < 3600)
+        .map_or(report.code, |row| row.code)
 }
 
 /// A place in 1e-4 degrees (about 11 m), and whether the device located it (else it was geocoded).
@@ -847,6 +871,8 @@ pub struct View {
     pub cond: String,
     /// The report is `TILE_STALE` old or more: the hero dims and the range hides.
     pub stale: bool,
+    /// `cond` says when rain starts (`rain_from`), so it takes the primary ink.
+    pub rain: bool,
     pub hours: Vec<Cell>,
     pub days: Vec<DayCell>,
     pub footer: String,
@@ -921,6 +947,10 @@ pub fn view(
         let _ = write!(footer, " · updated {age}");
     }
     let stale = !feed.tile_reads(wall);
+    // Old hours are past: a stale report names no rain hour.
+    let rain = (!stale)
+        .then(|| rain_from(report, wall, offset_min, label))
+        .flatten();
     View {
         title: place.name.clone(),
         temp: temp(report.tenths),
@@ -933,9 +963,10 @@ pub fn view(
         },
         cond: match &age {
             Some(age) if stale => format!("From {age}"),
-            _ => icon.label().to_owned(),
+            _ => rain.clone().unwrap_or_else(|| icon.label().to_owned()),
         },
         stale,
+        rain: rain.is_some(),
         hours: ahead(report, wall, offset_min)
             .iter()
             .map(|h| Cell {
@@ -1660,6 +1691,61 @@ mod tests {
         assert!(page(&at(6 * 3600)).stale, "the boundary is stale");
         assert!(!page(&at(6 * 3600 - 1)).stale);
         assert_eq!(page(&at(50 * 3600)).cond, "From 2 d ago");
+    }
+
+    #[test]
+    fn rain_from_names_the_first_wet_hour_the_tile_shows() {
+        const WALL: u64 = 1_800_000_000; // on an hour
+        let row = |n: u64, code| Hour {
+            hour: (13 + n) as u8,
+            tenths: 200,
+            code,
+            at: WALL + n * 3600,
+        };
+        let pm = |h: u8| format!("{} pm", h - 12);
+        let mut forecast = report(WALL);
+        let at = WALL + 20 * 60;
+        // Dry now, the 2nd hour ahead is wet.
+        forecast.hours = vec![row(0, 0), row(1, 0), row(2, 61), row(3, 0)];
+        assert_eq!(
+            rain_from(&forecast, at, 0, &pm).as_deref(),
+            Some("Rain from 3 pm")
+        );
+        // A 24-hour locale: the tile's own label.
+        let clock = |h: u8| format!("{h}:00");
+        assert_eq!(
+            rain_from(&forecast, at, 0, &clock).as_deref(),
+            Some("Rain from 15:00")
+        );
+        // Raining now: the condition word says it.
+        forecast.hours[0].code = 63;
+        assert_eq!(rain_from(&forecast, at, 0, &pm), None);
+        // Nothing wet in the hours shown; a 5th hour ahead is past the tile.
+        forecast.hours = (0..=5)
+            .map(|n| row(n, if n == 5 { 61 } else { 0 }))
+            .collect();
+        assert_eq!(rain_from(&forecast, at, 0, &pm), None);
+        // Only two hours left: the rule reads what is there.
+        forecast.hours = vec![row(0, 0), row(1, 0), row(2, 95)];
+        assert_eq!(
+            rain_from(&forecast, at, 0, &pm).as_deref(),
+            Some("Rain from 3 pm")
+        );
+        // The page: primary-ink rain line while fresh, the age line once stale.
+        let place = || Some(place());
+        let page = |age: u64, forecast: &Report| {
+            let mut forecast = forecast.clone();
+            forecast.at = at - age;
+            let feed = Feed::new(place(), Some(forecast), false);
+            view(&feed, true, false, (at, 0, 0, Instant::now()), &pm)
+        };
+        let fresh = page(0, &forecast);
+        assert_eq!((fresh.cond.as_str(), fresh.rain), ("Rain from 3 pm", true));
+        let stale = page(TILE_STALE, &forecast);
+        assert!(!stale.rain && stale.cond.starts_with("From "));
+        forecast.hours[2].code = 0;
+        let dry = page(0, &forecast);
+        assert_eq!((dry.cond.as_str(), dry.rain), ("Clear", false));
     }
 
     #[test]
