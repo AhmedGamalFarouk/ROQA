@@ -236,7 +236,11 @@ pub fn glance(
     });
     let ready = tabs.on(Tab::Weather) && weather.message.is_none() && !weather.temp.is_empty();
     let weather = ready.then(|| {
-        let text = format!("{}, {}", weather.temp, weather.cond.to_lowercase());
+        let text = if weather.stale {
+            weather.temp.clone()
+        } else {
+            format!("{}, {}", weather.temp, weather.cond.to_lowercase())
+        };
         (text, Tab::Weather)
     });
     timer.or(reminder).or(prayer).or(weather)
@@ -360,6 +364,16 @@ mod tests {
         assert_eq!(
             text(&quiet, Some(&timer), &prayer),
             Some(("29°, clear".into(), Tab::Weather))
+        );
+        let stale = crate::weather::View {
+            stale: true,
+            cond: "From 9 h ago".into(),
+            temp: weather.temp.clone(),
+            ..Default::default()
+        };
+        assert_eq!(
+            glance(&quiet, None, &prayer, &stale, None),
+            Some((weather.temp.clone(), Tab::Weather))
         );
         flags[Tab::Weather.index()] = false;
         assert_eq!(text(&Tabs::new(flags, Tab::Media), None, &prayer), None);
