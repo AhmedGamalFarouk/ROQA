@@ -390,6 +390,80 @@ fn every_page_has_a_row_for_each_connected_display() {
 }
 
 #[test]
+fn general_groups_the_native_switches_and_reveals_the_last_privacy_control() {
+    let mut window = sample(2200, 1600);
+    window
+        .refresh_monitors(&[monitor(1, 0), monitor(2, -1920), monitor(3, 1920)])
+        .unwrap();
+    let px = |dip| (f64::from(dip) * window.font.as_ref().unwrap().scale).round() as i32;
+    let dock = rect(window.h(DOCK));
+    let notch = rect(window.h(NOTCH));
+    assert_eq!(dock.bottom - dock.top, px(46));
+    assert_eq!(dock.bottom, notch.top);
+    let first = rect(window.h(MONITOR + 1));
+    let second = rect(window.h(MONITOR));
+    let third = rect(window.h(MONITOR + 2));
+    assert_eq!(second.left - first.right, px(12));
+    assert_eq!(third.top - first.bottom, px(12));
+    assert_eq!(third.left, first.left);
+    assert!(third.bottom < rect(window.h(AUTOSTART)).top);
+    let close = rect(window.close);
+    let last = window.h(CLICK_KEY);
+    window.reveal_control(last).unwrap();
+    assert!(window.scroll > 0);
+    assert!(rect(last).bottom <= rect(window.viewport).bottom);
+    assert_eq!(rect(window.close), close);
+    assert!(window.take_change().is_none());
+}
+
+#[test]
+fn general_fills_keep_high_contrast_and_the_users_accent() {
+    for (theme, card, selected, on) in [
+        (Theme::Classic, 0x171719, 0x29292d, 0x171719),
+        (Theme::Light, 0xdde1e7, 0xcfd4dc, 0xffffff),
+    ] {
+        let settings = Settings {
+            theme,
+            ..Settings::default()
+        };
+        let mut base = palette(&settings);
+        base.contrast = false;
+        base.dark = theme == Theme::Classic;
+        let general = base.general(&settings);
+        assert_eq!(
+            (general.card, general.sel, general.on_accent),
+            (card, selected, on)
+        );
+        assert_eq!(general.accent, base.accent);
+        base.contrast = true;
+        let accessible = base.general(&settings);
+        assert_eq!((accessible.card, accessible.sel), (base.card, base.sel));
+    }
+}
+
+#[test]
+fn both_close_buttons_take_the_dialog_close_route() {
+    for header in [false, true] {
+        let mut window = sample(1400, 900);
+        let button = if header { window.dismiss } else { window.close };
+        if header && window.pal.contrast {
+            assert!(
+                !visible_style(button),
+                "Windows provides high contrast Close"
+            );
+            continue;
+        }
+        assert!(visible_style(button));
+        // SAFETY: native click on our hidden test dialog's own child.
+        unsafe { SendMessageW(button, BM_CLICK, None, None) };
+        for message in drain(window.window) {
+            window.message(&message).unwrap();
+        }
+        assert!(window.closed());
+    }
+}
+
+#[test]
 fn display_tiles_follow_physical_order_and_the_last_active_tile_stays_on() {
     let mut window = sample(1400, 900);
     window

@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// A rail row: a 40 high capsule (12 in from each side) with the destination's glyph and name; the selected one
+/// A rail row: a 38 high capsule (12 in from each side) with the destination's glyph and name; the selected one
 /// is a lighter fill with its glyph in the accent.
 fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
     let px = |v: i32| (v as f64 * p.scale).round() as i32;
@@ -13,20 +13,28 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
     let (dc, row) = (item.hDC, item.rcItem);
     let cell = RECT {
         left: row.left + px(12),
-        top: row.top + px(2),
+        top: row.top + px(3),
         right: row.right - px(12),
-        bottom: row.bottom - px(2),
+        bottom: row.bottom - px(3),
     };
     let middle = (cell.top + cell.bottom) / 2;
     let tile = RECT {
-        left: cell.left + px(12),
+        left: cell.left + px(14),
         top: middle - px(10),
-        right: cell.left + px(32),
+        right: cell.left + px(34),
         bottom: middle + px(10),
     };
     let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
     let focused = selected && focus_ring(item.hwndItem);
-    let ink = if selected { p.pal.accent } else { p.pal.text };
+    let ink = if selected && p.pal.contrast {
+        p.pal.seltext
+    } else if selected {
+        p.pal.accent
+    } else if p.pal.contrast {
+        p.pal.text
+    } else {
+        p.pal.dim
+    };
     // SAFETY: the DC and rectangle come from this owner-draw message.
     unsafe {
         fill(dc, row, p.pal.side);
@@ -36,7 +44,7 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
             }
             b.glyph(tile, route.glyph, swap(ink));
         });
-        SelectObject(dc, p.font.into());
+        SelectObject(dc, if selected { p.bold } else { p.font }.into());
         let name = RECT {
             left: tile.right + px(12),
             right: cell.right - px(6),
@@ -96,15 +104,57 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     } else {
         (r.top + r.bottom) / 2
     };
-    let pill = RECT {
-        left: r.right - px(42),
-        top: mid - px(12),
-        right: r.right,
-        bottom: mid + px(12),
+    let pill = if p.geometry.display_hint.is_some() {
+        switch_rect(r.right, mid, p.scale)
+    } else {
+        RECT {
+            left: r.right - px(42),
+            top: mid - px(12),
+            right: r.right,
+            bottom: mid + px(12),
+        }
     };
-    // A 16 DIP circle, 4 in from the pill's ends and edges (rounded per side, so it is never 21 x 20 px).
-    let knob_side = px(16);
-    let (off_at, on_at) = (pill.left + px(4), pill.right - px(4) - knob_side);
+    let title = RECT {
+        right: pill.left - px(8),
+        bottom: if tall { r.top + px(28) } else { r.bottom },
+        ..r
+    };
+    // SAFETY: the DC and rectangle come from this custom-draw notification.
+    unsafe {
+        fill(dc, r, p.pal.card);
+        batch_gdi(dc, r, |b| switch(b, pill, h, on, live, focus_ring(h), p));
+        SetBkMode(dc, TRANSPARENT);
+        SelectObject(dc, p.font.into());
+        let ink = if live { p.pal.text } else { p.pal.disabled };
+        write(dc, &text(h, 256), title, ink, DT_LEFT);
+    }
+}
+
+pub(super) fn switch_rect(right: i32, mid: i32, scale: f64) -> RECT {
+    let px = |dip| (f64::from(dip) * scale).round() as i32;
+    let top = mid - px(23) / 2;
+    RECT {
+        left: right - px(40),
+        right,
+        top,
+        bottom: top + px(23),
+    }
+}
+
+pub(super) fn switch(
+    b: &GdiBatch<'_>,
+    pill: RECT,
+    h: HWND,
+    on: bool,
+    live: bool,
+    focused: bool,
+    p: &Paint,
+) {
+    let px = |dip| (f64::from(dip) * p.scale).round() as i32;
+    let general = p.geometry.display_hint.is_some();
+    let knob_side = px(if general { 17 } else { 16 });
+    let inset = (pill.bottom - pill.top - knob_side) / 2;
+    let (off_at, on_at) = (pill.left + inset, pill.right - inset - knob_side);
     // The thumb slides 150 ms when the state changes: the control remembers (state, start tick) in a window
     // property, and while it moves the toggle invalidates itself, so nothing runs once it settles.
     let thumb = {
@@ -135,37 +185,22 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
         let (from, to) = if on { (off_at, on_at) } else { (on_at, off_at) };
         from + ((to - from) as f32 * motion::smooth(t)).round() as i32
     };
-    let title = RECT {
-        right: pill.left - px(8),
-        bottom: if tall { r.top + px(28) } else { r.bottom },
-        ..r
+    let track = if on && live { p.pal.accent } else { p.pal.off };
+    let knob = RECT {
+        left: thumb,
+        top: pill.top + inset,
+        right: thumb + knob_side,
+        bottom: pill.top + inset + knob_side,
     };
-    // SAFETY: the DC and rectangle come from this custom-draw notification.
-    unsafe {
-        fill(dc, r, p.pal.card);
-        let track = if on && live { p.pal.accent } else { p.pal.off };
-        let knob = RECT {
-            left: thumb,
-            top: mid - px(8),
-            right: thumb + knob_side,
-            bottom: mid + px(8),
-        };
-        let focused = focus_ring(h);
-        batch_gdi(dc, r, |b| {
-            ringed_in(b, pill, px(12), track, focused, p);
-            // One knob rule in every theme: the same knob on and off, only the track changes.
-            let knob_colour = swap(if live || p.pal.contrast {
-                p.pal.thumb
-            } else {
-                p.pal.disabled
-            });
-            b.round(knob, px(8), knob_colour, knob_colour);
-        });
-        SetBkMode(dc, TRANSPARENT);
-        SelectObject(dc, p.font.into());
-        let ink = if live { p.pal.text } else { p.pal.disabled };
-        write(dc, &text(h, 256), title, ink, DT_LEFT);
-    }
+    ringed_in(b, pill, px(12), track, focused, p);
+    let knob_colour = swap(if !live && !p.pal.contrast {
+        p.pal.disabled
+    } else if general && on && !p.pal.contrast {
+        p.pal.on_accent
+    } else {
+        p.pal.thumb
+    });
+    b.round(knob, (knob_side + 1) / 2, knob_colour, knob_colour);
 }
 
 /// A drop-down row, owner-drawn: the list rows on the raised tone (its own surface, as the list has no border),
@@ -233,6 +268,32 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let h = note.hdr.hwndFrom;
     // SAFETY: scalar query of this live child control.
     let id = unsafe { GetDlgCtrlID(h) } as usize;
+    if id == DISMISS {
+        let (dc, rect) = (note.hdc, note.rc);
+        let size = (24.0 * p.scale).round() as i32;
+        let left = (rect.left + rect.right - size) / 2;
+        let top = (rect.top + rect.bottom - size) / 2;
+        let icon = RECT {
+            left,
+            top,
+            right: left + size,
+            bottom: top + size,
+        };
+        // SAFETY: the owner-draw message supplies this button's live DC.
+        unsafe { fill(dc, rect, p.pal.content) };
+        batch_gdi(dc, rect, |b| {
+            if note.uItemState.0 & (CDIS_HOT.0 | CDIS_SELECTED.0) != 0 {
+                b.round(
+                    rect,
+                    (rect.bottom - rect.top) / 2,
+                    swap(p.pal.sel),
+                    swap(p.pal.sel),
+                );
+            }
+            b.glyph(icon, Glyph::Close, swap(p.pal.text));
+        });
+        return;
+    }
     let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY)
         || (id == foot::ACT && text(h, 64) == "Keep")
         || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
@@ -262,7 +323,8 @@ fn push_face(note: &NMCUSTOMDRAW, p: &Paint, primary: bool, back: u32) {
         fill(dc, r, back);
         ringed(dc, r, (r.bottom - r.top) / 2, fill_colour, focus_ring(h), p);
         SetBkMode(dc, TRANSPARENT);
-        SelectObject(dc, p.font.into());
+        let close = GetDlgCtrlID(h) as usize == CLOSE;
+        SelectObject(dc, if close { p.bold } else { p.font }.into());
         write(
             dc,
             &text(h, 256),
@@ -329,8 +391,35 @@ pub(super) unsafe extern "system" fn settings_proc(
         let guard = cell.try_borrow().ok()?;
         let p = guard.as_ref()?;
         match message {
+            WM_NCHITTEST if !p.pal.contrast => {
+                let mut at = windows::Win32::Foundation::POINT {
+                    x: i32::from(lparam.0 as i16),
+                    y: i32::from((lparam.0 >> 16) as i16),
+                };
+                // SAFETY: convert screen coordinates on this live dialog and return
+                // its hit code in DWLP_MSGRESULT. Leave all child targets to Windows.
+                unsafe {
+                    if !ScreenToClient(hwnd, &mut at).as_bool() || !p.frame.draggable(at.x, at.y) {
+                        return None;
+                    }
+                    SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), HTCAPTION as isize);
+                }
+                Some(1)
+            }
             WM_ERASEBKGND => {
                 paint(HDC(wparam.0 as *mut _), hwnd, p);
+                Some(1)
+            }
+            WM_LBUTTONDOWN
+                if (p.frame.search.left..p.frame.search.right)
+                    .contains(&i32::from(lparam.0 as i16))
+                    && (p.frame.search.top..p.frame.search.bottom)
+                        .contains(&i32::from((lparam.0 >> 16) as i16)) =>
+            {
+                // SAFETY: the search icon and padding share the live edit's focus target.
+                unsafe {
+                    let _ = SetFocus(Some(GetDlgItem(Some(hwnd), search::EDIT as i32).ok()?));
+                }
                 Some(1)
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_LBUTTONUP | WM_CANCELMODE
@@ -603,7 +692,7 @@ impl Look {
             title_font: font,
             bold: font,
             display_meta: font,
-            display_number: font,
+            brand_font: font,
             title: "",
             caption: "",
             frame: Default::default(),

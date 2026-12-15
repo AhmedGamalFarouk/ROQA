@@ -1,6 +1,6 @@
 //! The footer's taskbar slot (`cook/design/desktop-safety.md`): the "Keep this desktop?" trial with Restore and
 //! Keep, the way back a second launch offers, and their outcome lines. Also the "Hide Windows taskbar" caption
-//! and the display map's taskbar state, which the host pushes as a `Bar`. Nothing here keeps time: the host
+//! and the Displays note, which follows the host's `Bar`. Nothing here keeps time: the host
 //! sends each new second.
 
 use super::*;
@@ -138,6 +138,12 @@ impl SettingsWindow {
                 status.right = status.right.min(second.left - px(8));
             }
         }
+        if foot == Foot::Plain
+            && status.right - status.left >= px(180)
+            && text(self.status, 128) == DEFAULT_STATUS
+        {
+            status.top = (status.top + status.bottom - px(20)) / 2;
+        }
         // SAFETY: our own live children, moved and shown or hidden.
         unsafe {
             for (h, r) in [
@@ -246,7 +252,7 @@ impl SettingsWindow {
         self.show(&self.current);
     }
 
-    /// The switch's caption and the map follow the taskbar's state; the page is laid out again only when it changed.
+    /// The switch's caption and the Displays note follow the taskbar state.
     pub fn set_bar(&mut self, bar: Bar) {
         self.footer.bar = bar;
         let laid = (

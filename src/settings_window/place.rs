@@ -13,9 +13,7 @@ pub(super) struct Geometry {
     pub displays: Vec<displays::Face>,
     pub display_hint: Option<RECT>,
     pub display_empty: Option<RECT>,
-    /// The map's legend (with whether the taskbar is hidden) and the line under the card about its scope.
-    pub display_legend: Option<(RECT, bool)>,
-    pub display_note: (RECT, Option<&'static str>),
+    pub display_note: Option<(RECT, &'static str)>,
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
@@ -104,7 +102,8 @@ impl SettingsWindow {
     fn place_at(&self, page: usize, scale: f64, width: i32, dc: HDC) -> Result<(Geometry, i32)> {
         let px = |v: i32| (f64::from(v) * scale).round() as i32;
         let mut geometry = Geometry::default();
-        let mut y = px(4);
+        let general = page == 0;
+        let mut y = px(if general { 6 } else { 4 });
         for (index, card) in PAGES[page].cards.iter().enumerate() {
             geometry.labels.push((
                 RECT {
@@ -115,15 +114,15 @@ impl SettingsWindow {
                 },
                 card.label,
             ));
-            y += px(20 + 8);
+            y += px(if general { 30 } else { 28 });
             if page == 0 && index == DISPLAYS_CARD {
                 geometry.display_hint = Some(RECT {
                     left: 0,
-                    top: y - px(2),
+                    top: y - px(4),
                     right: width,
-                    bottom: y + px(14),
+                    bottom: y + px(16),
                 });
-                y += px(20);
+                y += px(27);
                 let top = y;
                 y = self.place_displays(width, y, scale, dc, &mut geometry)?;
                 geometry.cards.push(RECT {
@@ -132,20 +131,12 @@ impl SettingsWindow {
                     right: width,
                     bottom: y,
                 });
-                if geometry.display_note.1.is_some() {
-                    geometry.display_note.0 = RECT {
-                        left: 0,
-                        top: y + px(8),
-                        right: width,
-                        bottom: y + px(24),
-                    };
-                    y += px(24);
-                }
-                y += px(16);
+                y += px(24);
                 continue;
             }
-            let top = y;
-            y += px(4);
+            let mut top = y;
+            let pad = if general { 0 } else { px(4) };
+            y += pad;
             let rows = self
                 .items
                 .iter()
@@ -219,7 +210,19 @@ impl SettingsWindow {
                     geometry.inner_labels.push((heading, title));
                     y += heading_height + px(10);
                 }
-                let (height, field) = self.row(item, scale, (px(16), width - px(16)), y, dc)?;
+                if item.id == HIDE_CAPTURE {
+                    // Keep startup separate from the privacy controls below the fold.
+                    geometry.cards.push(RECT {
+                        left: 0,
+                        top,
+                        right: width,
+                        bottom: y,
+                    });
+                    y += px(22);
+                    top = y;
+                }
+                let inset = px(if general { 18 } else { 16 });
+                let (height, field) = self.row(item, scale, (inset, width - inset), y, dc)?;
                 item.row.set((y, y + height));
                 let pair = [(RESET_KEEP, RESET_YES), (REMOVE_KEEP, REMOVE_YES)];
                 if let Some(&(_, yes)) = pair.iter().find(|p| p.0 == item.id)
@@ -230,16 +233,16 @@ impl SettingsWindow {
                 geometry.fields.extend(field);
                 y += height;
             }
-            y += px(4);
+            y += pad;
             geometry.cards.push(RECT {
                 left: 0,
                 top,
                 right: width,
                 bottom: y,
             });
-            y += px(16);
+            y += px(if general { 22 } else { 16 });
         }
-        Ok((geometry, y - px(16) + px(12)))
+        Ok((geometry, y - px(if general { 10 } else { 4 })))
     }
 
     fn place_actions(&self, ids: &[usize], y: i32, width: i32, scale: f64, dc: HDC) -> Result<i32> {
@@ -261,7 +264,7 @@ impl SettingsWindow {
             .collect();
         let total = actions.iter().map(|(_, w)| w).sum::<i32>()
             + gap * actions.len().saturating_sub(1) as i32;
-        let stacked = total > b - a;
+        let stacked = width < px(320) || total > b - a;
         let mut x = b - total;
         for (i, (item, w)) in actions.iter().enumerate() {
             let top = y
@@ -350,6 +353,10 @@ impl SettingsWindow {
                 let top = if cap > 0 { px(6) } else { 0 };
                 let height = if cap > 0 {
                     (px(32) + cap).max(px(56))
+                } else if matches!(item.id, DOCK | NOTCH) {
+                    px(46)
+                } else if item.id == AUTOSTART {
+                    px(58)
                 } else {
                     px(44)
                 };

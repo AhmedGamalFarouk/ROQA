@@ -4,6 +4,45 @@
 
 use super::*;
 
+impl Pal {
+    /// The Glance fills are local to General. Keep the live accent and
+    /// Windows high contrast, and leave other themes' materials alone.
+    pub(super) fn general(mut self, settings: &Settings) -> Self {
+        if self.contrast {
+            return self;
+        }
+        let (body, side, group, selected, text, dim, off) = match settings.theme {
+            Theme::Classic => (
+                0x000000, 0x111113, 0x171719, 0x29292d, 0xffffff, 0xb5b5bd, 0x484850,
+            ),
+            Theme::Light => (
+                0xeceef2, 0xe1e5eb, 0xdde1e7, 0xcfd4dc, 0x14161a, 0x50545c, 0x868d98,
+            ),
+            _ => return self,
+        };
+        self.content = body;
+        self.side = side;
+        self.card = group;
+        self.line = group;
+        self.sel = selected;
+        self.well = group;
+        self.text = text;
+        self.dim = dim;
+        self.off = off;
+        if !settings.match_accent {
+            self.on_accent = if self.dark { group } else { 0xffffff };
+        }
+        if settings.text_contrast {
+            let unpack = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+            let fills = [body, side, group, selected].map(unpack);
+            let (r, g, b) = crate::theme::readable_text(unpack(dim), 1.0, &fills);
+            self.dim = u32::from_be_bytes([0, r, g, b]);
+        }
+        self.seltext = text;
+        self
+    }
+}
+
 /// The clip box of `dc` limited to `client`, or all of `client` when the box is unusable.
 fn dirty_in(dc: HDC, client: RECT) -> RECT {
     let mut dirty = RECT::default();
@@ -67,21 +106,21 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
             // The brand: two still eyes and the name, in the rail's top.
             let eye = |x: i32| RECT {
                 left: px(x),
-                top: px(22),
-                right: px(x + 8),
-                bottom: px(38),
+                top: px(26),
+                right: px(x + 9),
+                bottom: px(44),
             };
             batch_gdi(dc, dirty, |b| {
-                for x in [22, 34] {
-                    b.round(eye(x), px(4), swap(p.pal.accent), swap(p.pal.accent));
+                for x in [24, 48] {
+                    b.round(eye(x), px(5), swap(p.pal.accent), swap(p.pal.accent));
                 }
             });
-            SelectObject(dc, p.bold.into());
+            SelectObject(dc, p.brand_font.into());
             let name = RECT {
-                left: px(54),
-                top: px(18),
+                left: px(69),
+                top: px(20),
                 right: f.rail.right,
-                bottom: px(42),
+                bottom: px(50),
             };
             write(dc, "roqa", name, p.pal.text, DT_LEFT | DT_NOPREFIX);
         }
@@ -96,9 +135,9 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
         if touches(f.search, dirty) {
             let focused = GetDlgItem(Some(window), search::EDIT as i32).is_ok_and(focus_ring);
             batch_gdi(dc, dirty, |batch| {
-                ringed_in(batch, f.search, px(16), p.pal.well, focused, p);
-                let left = f.search.left + px(7);
-                let top = f.search.top + px(6);
+                ringed_in(batch, f.search, px(17), p.pal.well, focused, p);
+                let left = f.search.left + px(12);
+                let top = f.search.top + px(7);
                 batch.glyph(
                     RECT {
                         left,
@@ -113,7 +152,11 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
         }
         if p.bar.scrolls() && touches(p.bar.track, dirty) {
             batch_gdi(dc, dirty, |b| {
-                scroll::draw_bar(b, &p.bar, p.pal.card, p.pal.off);
+                if p.geometry.display_hint.is_some() && !p.pal.contrast {
+                    scroll::draw_bar(b, &p.bar, p.pal.content, p.pal.sel);
+                } else {
+                    scroll::draw_bar(b, &p.bar, p.pal.card, p.pal.off);
+                }
             });
         }
     }
@@ -145,14 +188,19 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
             }
         }
         if let Some(hint) = p.geometry.display_hint.filter(|rect| touches(*rect, dirty)) {
-            SelectObject(dc, p.display_meta.into());
+            SelectObject(dc, p.font.into());
             write(dc, displays::HINT, hint, p.pal.dim, DT_LEFT | DT_NOPREFIX);
         }
         let line = if p.pal.dark { p.pal.card } else { p.pal.line };
+        let radius = px(if p.geometry.display_hint.is_some() {
+            18
+        } else {
+            16
+        });
         batch_gdi(dc, dirty, |b| {
             for rect in &p.geometry.cards {
                 if touches(*rect, dirty) {
-                    b.round(*rect, px(16), swap(p.pal.card), swap(line));
+                    b.round(*rect, radius, swap(p.pal.card), swap(line));
                 }
             }
             for field in &p.geometry.fields {
@@ -178,18 +226,27 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                 );
             }
         }
-        if let (rect, Some(note)) = p.geometry.display_note
-            && touches(rect, dirty)
-        {
-            SelectObject(dc, p.display_meta.into());
-            write(dc, note, rect, p.pal.dim, DT_LEFT | DT_NOPREFIX);
-        }
-        if let Some((legend, hidden)) = p
-            .geometry
-            .display_legend
-            .filter(|(rect, _)| touches(*rect, dirty))
-        {
-            displays::legend(dc, legend, hidden, p);
+        if let Some((mut rect, note)) = p.geometry.display_note {
+            let icon = RECT {
+                left: rect.left - px(28),
+                right: rect.left - px(10),
+                top: rect.top + px(2),
+                bottom: rect.top + px(20),
+            };
+            if touches(icon, dirty) {
+                batch_gdi(dc, dirty, |b| b.glyph(icon, Glyph::Info, swap(p.pal.dim)));
+            }
+            if touches(rect, dirty) {
+                SelectObject(dc, p.font.into());
+                let mut words: Vec<_> = note.encode_utf16().collect();
+                SetTextColor(dc, rgb(p.pal.text));
+                DrawTextW(
+                    dc,
+                    &mut words,
+                    &mut rect,
+                    DT_LEFT | DT_NOPREFIX | DT_WORDBREAK,
+                );
+            }
         }
         if let Some(empty) = p
             .geometry

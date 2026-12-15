@@ -1,4 +1,4 @@
-//! The Weather page's hours/days disc (`days_button`): its slot and its target.
+//! Shared page controls and hit targets.
 
 use super::*;
 
@@ -34,13 +34,41 @@ fn the_days_disc_takes_the_header_corner_and_its_target_clears_the_header() {
 }
 
 #[test]
+fn idle_timer_hits_each_preset_and_mode_but_leaves_the_gaps_clear() {
+    for dpi in [96, 120, 144, 192] {
+        let width = scaled(440.0, dpi);
+        let left = notch_body(width, dpi, notch_shape(1.0, false)).left;
+        let point = |x, y| (left + scaled(x, dpi), scaled(y, dpi));
+        let hit = |p| page_button_at(width, dpi, 1.0, false, (5, false), p);
+        for i in 0..4 {
+            let x = 20.0 + 82.0 * i as f32;
+            assert_eq!(hit(point(x + 1.0, 42.0)), Some(i));
+            assert_eq!(hit(point(x + 73.0, 72.0)), Some(i));
+            assert_eq!(hit(point(x + 78.0, 57.0)), None);
+        }
+        assert_eq!(hit(point(40.0, 98.0)), Some(4));
+        assert_eq!(hit(point(40.0, 79.0)), None);
+        let modes = [
+            (145.0, true, false),
+            (223.0, false, false),
+            (250.0, false, true),
+        ];
+        for (x, remind, watch) in modes {
+            let p = point(x, 98.0);
+            assert_eq!(hit(p), None);
+            assert_eq!(remind_button_at(width, dpi, 1.0, false, p), remind);
+            assert_eq!(watch_button_at(width, dpi, 1.0, false, p), watch);
+        }
+    }
+}
+
+#[test]
 fn every_page_control_sits_inside_the_band_and_the_margins() {
     // `cook/design/notch-spacing.md`: content from `BODY_Y` to `BODY_END`, 16 in from each side.
     for dpi in [96, 144, 192] {
         let dips = |(x, y, w, h): (f32, f32, f32, f32)| scaled_bounds((x, y, w, h), dpi);
-        let mut all: Vec<Bounds> = (0..5).map(|i| prayer_chip(i, dpi)).collect();
-        all.extend((0..4).map(|i| dips(dhikr::chip(i))));
-        all.push(dips(dhikr::BEAD));
+        // Prayer and Dhikr have their own taller rows, checked in layout/dhikr.rs.
+        let mut all = Vec::new();
         all.extend((0..5).map(|i| page_button(i, 0, dpi)));
         all.extend((0..2).map(|i| page_button(i, 2, dpi)));
         all.extend([remind_button(dpi), watch_button(dpi), shelf_zone(dpi)]);
@@ -80,5 +108,29 @@ fn the_copied_header_switch_clear_and_pause_never_overlap() {
             pause.x + pause.width <= scaled(NOTCH_EXPANDED.width - PAD, dpi),
             "{dpi}"
         );
+    }
+}
+
+#[test]
+fn adjacent_tabs_share_a_boundary_even_at_fractional_scale() {
+    for dpi in [96, 110, 120, 144, 168, 192] {
+        let width = scaled(NOTCH_WINDOW.0 as f32, dpi);
+        let mut rail = Rail {
+            count: 7,
+            active: 3,
+            expansion: [0.0; 7],
+        };
+        for amount in [0.0, 0.42, 1.0] {
+            rail.expansion[3] = amount;
+            let row = rail_bounds(width, dpi, 1.0, false, rail).unwrap();
+            let first = rail_item(row, dpi, rail, 0);
+            let last = rail_item(row, dpi, rail, 6);
+            for x in first.x..last.x + last.width {
+                assert!(
+                    rail_tab_at(width, dpi, 1.0, false, rail, (x, row.y + row.height / 2))
+                        .is_some()
+                );
+            }
+        }
     }
 }

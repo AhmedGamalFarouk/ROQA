@@ -178,13 +178,14 @@ const NAV: usize = 97;
 const TABPICK: usize = 99;
 const TABBTN: usize = 330;
 const OK: usize = 1;
+const DISMISS: usize = 95;
 /// `SS_NOTIFY`: the footer message takes clicks, so scrolled rows cannot be hit under it.
 const SS_NOTIFY: u32 = 0x100;
 const SS_NOPREFIX: u32 = 0x80;
 /// Timer length shown when the window opens.
 const FIRST_TIMER: &str = "5";
 /// The footer's line when nothing needs saying.
-const DEFAULT_STATUS: &str = "Changes apply as you go.";
+const DEFAULT_STATUS: &str = "Changes apply as you go";
 /// DIPs: the window's preferred client size.
 const DESIGN_W: i32 = 880;
 const DESIGN_H: i32 = 680;
@@ -225,6 +226,7 @@ pub struct SettingsWindow {
     pick: HWND,
     status: HWND,
     close: HWND,
+    dismiss: HWND,
     footer: foot::Footer,
     items: Vec<Item>,
     /// The page shown (an index into `PAGES`), its destination, and the page last shown on each destination.
@@ -298,10 +300,10 @@ struct Paint {
     scale: f64,
     font: HFONT,
     title_font: HFONT,
-    /// The body font in semibold (group headings, the name beside the eyes).
+    /// The body font in semibold (group headings and display names).
     bold: HFONT,
     display_meta: HFONT,
-    display_number: HFONT,
+    brand_font: HFONT,
     /// The destination's name and caption, under the eyes' rail.
     title: &'static str,
     caption: &'static str,
@@ -700,6 +702,7 @@ impl SettingsWindow {
             pick: none,
             status: none,
             close: none,
+            dismiss: none,
             footer: Default::default(),
             items: Vec::new(),
             page: 0,
@@ -1318,6 +1321,14 @@ Other hooks stay. A copy of the file is kept.",
             WS_CLIPSIBLINGS.0 | BS_OWNERDRAW as u32,
             flat,
         )?;
+        self.dismiss = control(
+            window,
+            w!("Button"),
+            "Close",
+            DISMISS,
+            WS_CLIPSIBLINGS.0 | BS_OWNERDRAW as u32,
+            flat,
+        )?;
         self.build_foot()?;
         self.tab_stops();
         self.refresh_agents();
@@ -1693,8 +1704,9 @@ Other hooks stay. A copy of the file is kept.",
             }
         }
         if next != self.current {
-            let restyle =
-                next.theme != self.current.theme || next.match_accent != self.current.match_accent;
+            let restyle = next.theme != self.current.theme
+                || next.match_accent != self.current.match_accent
+                || next.text_contrast != self.current.text_contrast;
             self.current = next.clone();
             self.change = Some(next);
             if restyle {
@@ -1722,14 +1734,17 @@ Other hooks stay. A copy of the file is kept.",
 
     /// The footer's line; empty gives its resting words.
     pub fn say(&self, status: &str) -> Result<()> {
-        set_text(
-            self.status,
-            if status.is_empty() {
-                DEFAULT_STATUS
-            } else {
-                status
-            },
-        )
+        let words = if status.is_empty() {
+            DEFAULT_STATUS
+        } else {
+            status
+        };
+        let was_default = text(self.status, 128) == DEFAULT_STATUS;
+        set_text(self.status, words)?;
+        if was_default != (words == DEFAULT_STATUS) {
+            self.place_foot()?;
+        }
+        Ok(())
     }
     /// The Copied header's Pause/Resume flipped copying: the switch follows.
     pub fn set_clipboard(&mut self, on: bool) {
@@ -1888,7 +1903,7 @@ Other hooks stay. A copy of the file is kept.",
                         self.reset()?;
                         self.say("Settings reset. Your pins stayed.")?;
                     }
-                    (CLOSE, _) => {
+                    (CLOSE | DISMISS, _) => {
                         self.commit()?; // an edit still being typed is kept
                         self.closed = true;
                         restore_foreground(self.window, self.return_to);
@@ -2002,37 +2017,7 @@ Other hooks stay. A copy of the file is kept.",
         }
         let scale = font.scale;
         self.font = Some(font);
-        let px = |v: i32| (f64::from(v) * scale).round() as i32;
-        let mut outer = RECT {
-            right: px(DESIGN_W),
-            bottom: px(DESIGN_H),
-            ..Default::default()
-        };
-        // SAFETY: fills the local RECT for the dialog's fixed style at this DPI; positions only our own window.
-        unsafe {
-            AdjustWindowRectExForDpi(
-                &mut outer,
-                WINDOW_STYLE(DIALOG_STYLE),
-                false,
-                WINDOW_EX_STYLE(0),
-                dpi,
-            )?;
-            // The preferred size, kept 12 DIPs inside the work area when it can be, never larger than the area.
-            let room = |size: i32, area: i32| size.min(area - 2 * px(12)).min(area).max(1);
-            let width = room(outer.right - outer.left, work.width);
-            let height = room(outer.bottom - outer.top, work.height);
-            let style = GetWindowLongPtrW(self.window, GWL_STYLE);
-            SetWindowLongPtrW(self.window, GWL_STYLE, style | WS_CLIPCHILDREN.0 as isize);
-            SetWindowPos(
-                self.window,
-                None,
-                work.x + (work.width - width) / 2,
-                work.y + (work.height - height) / 2,
-                width,
-                height,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            )?;
-        }
+        self.size_frame(work, dpi, scale)?;
         // Its repaint comes after PAINT has the new tokens, not during WM_SETFONT with the old ones.
         self.layout()
     }
@@ -2167,12 +2152,14 @@ Other hooks stay. A copy of the file is kept.",
                 Some(Stop::Tab) => _ = SetFocus(Some(self.tabs[self.page])),
                 None => {}
             }
+            show(self.dismiss, !self.pal.contrast);
+            put(self.dismiss, frame.dismiss)?;
             put(self.viewport, frame.viewport)?;
             put(
                 self.search.edit,
                 RECT {
-                    left: frame.search.left + px(31),
-                    top: frame.search.top + px(6),
+                    left: frame.search.left + px(40),
+                    top: frame.search.top + px(7),
                     right: frame.search.right - px(10),
                     bottom: frame.search.bottom - px(5),
                 },
@@ -2189,19 +2176,16 @@ Other hooks stay. A copy of the file is kept.",
             self.place_foot()?;
             // The title font is made once per body font (a scroll never needs it).
             let old = PAINT.with(|p| p.take());
-            let (title_font, bold, display_meta, display_number) = match &old {
-                Some(old) if old.font == handle => (
-                    old.title_font,
-                    old.bold,
-                    old.display_meta,
-                    old.display_number,
-                ),
+            let (title_font, bold, display_meta, brand_font) = match &old {
+                Some(old) if old.font == handle => {
+                    (old.title_font, old.bold, old.display_meta, old.brand_font)
+                }
                 _ => {
                     if let Some(old) = &old {
                         let _ = DeleteObject(old.title_font.into());
                         let _ = DeleteObject(old.bold.into());
                         let _ = DeleteObject(old.display_meta.into());
-                        let _ = DeleteObject(old.display_number.into());
+                        let _ = DeleteObject(old.brand_font.into());
                     }
                     let mut face = LOGFONTW::default();
                     GetObjectW(
@@ -2209,32 +2193,37 @@ Other hooks stay. A copy of the file is kept.",
                         size_of::<LOGFONTW>() as i32,
                         Some((&mut face as *mut LOGFONTW).cast()),
                     );
-                    face.lfHeight = -px(12);
+                    if !self.pal.contrast {
+                        let name = "Segoe UI Variable Text\0".encode_utf16();
+                        for (slot, ch) in face.lfFaceName.iter_mut().zip(name) {
+                            *slot = ch;
+                        }
+                    }
+                    face.lfHeight = -px(13);
                     let display_meta = CreateFontIndirectW(&face);
                     face.lfWeight = 600;
-                    face.lfHeight = -px(26);
-                    let display_number = CreateFontIndirectW(&face);
+                    face.lfHeight = -px(20);
+                    let brand_font = CreateFontIndirectW(&face);
                     face.lfHeight = -px(15);
                     let bold = CreateFontIndirectW(&face);
-                    face.lfHeight *= 2;
-                    (
-                        CreateFontIndirectW(&face),
-                        bold,
-                        display_meta,
-                        display_number,
-                    )
+                    face.lfHeight = -px(28);
+                    (CreateFontIndirectW(&face), bold, display_meta, brand_font)
                 }
             };
             let route = &ROUTES[self.route];
             PAINT.with(|p| {
                 p.replace(Some(Paint {
-                    pal: self.pal,
+                    pal: if self.page == 0 && results.is_none() {
+                        self.pal.general(&self.current)
+                    } else {
+                        self.pal
+                    },
                     scale,
                     font: handle,
                     title_font,
                     bold,
                     display_meta,
-                    display_number,
+                    brand_font,
                     title: route.name,
                     caption: route.caption,
                     frame,
@@ -2255,7 +2244,7 @@ impl Drop for SettingsWindow {
                 paint.title_font,
                 paint.bold,
                 paint.display_meta,
-                paint.display_number,
+                paint.brand_font,
             ] {
                 // SAFETY: this owned font is no longer available to the painter.
                 let _ = unsafe { DeleteObject(font.into()) };

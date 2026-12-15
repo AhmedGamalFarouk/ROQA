@@ -21,6 +21,7 @@ pub(super) struct Frame {
     pub title: RECT,
     pub caption: RECT,
     pub search: RECT,
+    pub dismiss: RECT,
     pub tabs: RECT,
     pub viewport: RECT,
     /// The scroll bar's track: 14 DIP wide beside the viewport, inset 4 at both ends.
@@ -31,6 +32,20 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    pub fn draggable(&self, x: i32, y: i32) -> bool {
+        let inside = |r: RECT| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
+        let bottom = if self.compact {
+            self.picker.bottom
+        } else {
+            self.rail.top
+        };
+        (0..self.foot.right).contains(&x)
+            && (0..bottom).contains(&y)
+            && ![self.picker, self.search, self.dismiss]
+                .into_iter()
+                .any(inside)
+    }
+
     /// The viewport and its bar: where a wheel turn scrolls the page.
     pub fn scrolls_at(&self, x: i32, y: i32) -> bool {
         (self.viewport.left..self.gutter.right).contains(&x)
@@ -47,23 +62,28 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
     let compact = dw < 720 || dh < 600;
     let short = dh < 400;
     let margin = match (compact, dw < 400) {
-        (false, _) => 24,
+        (false, _) => 28,
         (true, false) => 16,
         (true, true) => 12,
     };
     let left = if compact { margin } else { 184 + margin };
     let right = (dw - margin).max(left + 1);
     let stacked = right - left < 360;
-    let foot_top = (dh - if stacked { 94 } else { 56 }).max(1);
+    let foot_top = (dh - if stacked { 94 } else { 58 }).max(1);
     // The band under the heading: the caption, then the local tabs, then the viewport.
     let (mut band, gap) = if compact {
         (if short { 60 } else { 84 }, 8)
     } else {
-        (88, 12)
+        (96, 12)
     };
     let search_stacked = compact || right - left < 490;
-    let search_left = if search_stacked { left } else { right - 232 };
-    let search_top = if search_stacked { band } else { 24 };
+    let search_right = if search_stacked { right } else { right - 36 };
+    let search_left = if search_stacked {
+        left
+    } else {
+        search_right - 221
+    };
+    let search_top = if search_stacked { band } else { 28 };
     if search_stacked {
         band += 40;
     }
@@ -79,9 +99,15 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
     let none = RECT::default();
     Frame {
         compact,
-        rail: if compact { none } else { rect(0, 62, 184, dh) },
+        rail: if compact {
+            none
+        } else {
+            let mut rail = rect(0, 71, 184, dh);
+            rail.top = rail.top.min(rail.bottom - px(44) * ROUTES.len() as i32);
+            rail
+        },
         picker: if compact {
-            rect(margin, 16, dw - margin, 52)
+            rect(margin, 16, right - 44, 52)
         } else {
             none
         },
@@ -92,7 +118,7 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
                 left,
                 24,
                 if search_stacked {
-                    right
+                    right - 36
                 } else {
                     search_left - 16
                 },
@@ -101,10 +127,13 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
         },
         caption: if short && compact {
             none
-        } else {
+        } else if compact {
             rect(left, 60, right, 76)
+        } else {
+            rect(left, 62, right, 84)
         },
-        search: rect(search_left, search_top, right, search_top + 32),
+        search: rect(search_left, search_top, search_right, search_top + 34),
+        dismiss: rect(dw - 50, 7, dw - 16, 41),
         tabs: if tabs {
             rect(left, band, right, band + 32)
         } else {
@@ -113,18 +142,80 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
         viewport: rect(left, top, right, foot_top),
         // The bar sits inside the right margin, so the content edge mirrors the left one.
         gutter: rect(
-            right,
+            if compact { right } else { right + 8 },
             top + 4,
-            (right + 14).min(dw),
+            (right + if compact { 14 } else { 22 }).min(dw),
             (foot_top - 4).max(top + 4),
         ),
         foot: rect(if compact { 0 } else { 184 }, foot_top, dw, dh),
         status: if stacked {
             rect(left, foot_top + 8, right, dh - 48)
         } else {
-            rect(left, foot_top + 8, right - 100, dh - 8)
+            rect(left, foot_top + 8, right - 114, dh - 8)
         },
-        close: rect((right - 84).max(left), dh - 44, right, dh - 12),
+        close: rect((right - 98).max(left), dh - 46, right, dh - 12),
+    }
+}
+
+impl SettingsWindow {
+    pub(super) fn size_frame(&self, work: Bounds, dpi: u32, scale: f64) -> Result<()> {
+        use windows::Win32::Graphics::Dwm::{
+            DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
+            DWMWCP_ROUND,
+        };
+        let px = |v: i32| (f64::from(v) * scale).round() as i32;
+        let mut outer = RECT {
+            right: px(DESIGN_W),
+            bottom: px(DESIGN_H),
+            ..Default::default()
+        };
+        // SAFETY: fills the local RECT for the dialog's fixed style at this DPI; positions only our own window.
+        unsafe {
+            // In high contrast Windows supplies the title bar and its Close button.
+            let frame = if self.pal.contrast {
+                DIALOG_STYLE
+            } else {
+                DIALOG_STYLE & !WS_CAPTION.0
+            };
+            AdjustWindowRectExForDpi(
+                &mut outer,
+                WINDOW_STYLE(frame),
+                false,
+                WINDOW_EX_STYLE(0),
+                dpi,
+            )?;
+            // The preferred size, kept 12 DIPs inside the work area when it can be, never larger than the area.
+            let room = |size: i32, area: i32| size.min(area - 2 * px(12)).min(area).max(1);
+            let width = room(outer.right - outer.left, work.width);
+            let height = room(outer.bottom - outer.top, work.height);
+            let style = GetWindowLongPtrW(self.window, GWL_STYLE);
+            SetWindowLongPtrW(
+                self.window,
+                GWL_STYLE,
+                (style & !(WS_CAPTION.0 as isize)) | (frame | WS_CLIPCHILDREN.0) as isize,
+            );
+            let corners = if self.pal.contrast {
+                DWMWCP_DEFAULT
+            } else {
+                DWMWCP_ROUND
+            };
+            let _ = DwmSetWindowAttribute(
+                self.window,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corners as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+                size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+            );
+            SetWindowPos(
+                self.window,
+                None,
+                work.x + (work.width - width) / 2,
+                work.y + (work.height - height) / 2,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -293,14 +384,18 @@ mod tests {
             right: r,
             bottom: b,
         };
-        assert_eq!(f.viewport, r(208, 88, 856, 624));
-        assert_eq!(f.gutter, r(856, 92, 870, 620));
-        assert_eq!(f.rail, r(0, 62, 184, 680));
-        assert_eq!(f.title, r(208, 24, 608, 56));
-        assert_eq!(f.search, r(624, 24, 856, 56));
-        assert_eq!(f.caption, r(208, 60, 856, 76));
-        assert_eq!(f.foot, r(184, 624, 880, 680));
-        assert_eq!(f.close, r(772, 636, 856, 668));
+        assert_eq!(f.viewport, r(212, 96, 852, 622));
+        assert_eq!(f.gutter, r(860, 100, 874, 618));
+        assert_eq!(f.rail, r(0, 71, 184, 680));
+        assert_eq!(f.title, r(212, 24, 579, 56));
+        assert_eq!(f.search, r(595, 28, 816, 62));
+        assert_eq!(f.caption, r(212, 62, 852, 84));
+        assert_eq!(f.dismiss, r(830, 7, 864, 41));
+        assert!(f.draggable(262, 40));
+        assert!(!f.draggable(613, 44), "the search icon takes clicks");
+        assert!(!f.draggable(847, 24), "Close takes clicks");
+        assert_eq!(f.foot, r(184, 622, 880, 680));
+        assert_eq!(f.close, r(754, 634, 852, 668));
         assert_eq!(
             880 - f.viewport.right,
             f.viewport.left - 184,
@@ -316,8 +411,8 @@ mod tests {
         );
         // Local tabs push the viewport down 44 and take a 32 high band.
         let tabbed = frame(880, 680, 1.0, true);
-        assert_eq!(tabbed.tabs, r(208, 88, 856, 120));
-        assert_eq!(tabbed.viewport.top, 132);
+        assert_eq!(tabbed.tabs, r(212, 96, 852, 128));
+        assert_eq!(tabbed.viewport.top, 140);
     }
 
     #[test]
@@ -330,7 +425,11 @@ mod tests {
                 );
                 for tabs in [false, true] {
                     let f = frame(cw, ch, scale, tabs);
-                    for part in [f.search, f.viewport, f.gutter, f.foot, f.status, f.close] {
+                    assert!(f.search.top >= f.dismiss.bottom || f.search.right <= f.dismiss.left);
+                    assert!(f.picker.right <= f.dismiss.left);
+                    for part in [
+                        f.search, f.dismiss, f.viewport, f.gutter, f.foot, f.status, f.close,
+                    ] {
                         assert!(
                             part.right > part.left && part.bottom >= part.top,
                             "{w}x{h} at {scale}: {part:?}"

@@ -4,8 +4,8 @@
 use super::*;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
-/// The middle of the plain Media page's last line: the Hijri date, and the status on its baseline.
-const LINE: f32 = 101.0;
+use layout::NOW_STATUS as LINE;
+
 /// The Media page, and the pill every page starts from: the media track or the plain clock, date and status.
 pub(super) fn media_page(
     context: &ID2D1DeviceContext,
@@ -36,9 +36,9 @@ pub(super) fn media_page(
     // from the pill's middle to the margin.
     let zone = 130.0 * open;
     let row = |middle: f32, half: f32| D2D_RECT_F {
-        left: body.left + layout::PAD * scale,
+        left: body.left + layout::NOW_PAD * scale,
         top: body.top + (middle - half) * scale,
-        right: body.right - (layout::PAD + zone) * scale,
+        right: body.right - (layout::NOW_PAD + zone) * scale,
         bottom: body.top + (middle + half) * scale,
     };
     // off-ladder: the pill clock grows from the title size to 32 as the panel opens.
@@ -54,7 +54,7 @@ pub(super) fn media_page(
     // A box exactly the clock's width (1 DIP of slack each side), centred in the pill and on the margin open.
     let width = text_width(scene.time, &clock)? + 2.0 * scale;
     let centred = (body.right - body.left - width) / 2.0;
-    let left = body.left + centred + ((layout::PAD - 1.0) * scale - centred) * open;
+    let left = body.left + centred + ((layout::NOW_PAD - 1.0) * scale - centred) * open;
     draw_text(
         context,
         scene.time,
@@ -107,7 +107,7 @@ pub(super) fn media_page(
     }
     let font = Font {
         family: TEXT_FONT,
-        size: LABEL * scale,
+        size: 14.0 * scale,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -116,7 +116,10 @@ pub(super) fn media_page(
         context,
         scene.date,
         &font,
-        row(85.0 - 6.0 * (1.0 - date), 10.0),
+        D2D_RECT_F {
+            right: body.right - layout::NOW_PAD * scale,
+            ..row(86.0 - 6.0 * (1.0 - date), 10.0)
+        },
         text_ink(p, SECONDARY, date, crate::theme::TextSurface::Body, false),
     )?;
     if !scene.hijri.is_empty() {
@@ -124,11 +127,11 @@ pub(super) fn media_page(
             context,
             scene.hijri,
             &Font {
-                size: CAPTION * scale,
+                size: 12.0 * scale,
                 ..font
             },
             row(LINE - 6.0 * (1.0 - date), 9.0),
-            text_ink(p, TERTIARY, date, crate::theme::TextSurface::Body, false),
+            text_ink(p, SECONDARY, date, crate::theme::TextSurface::Body, false),
         )?;
     }
     // The shared header: the page's title at the left (the tune disc takes the right).
@@ -137,13 +140,13 @@ pub(super) fn media_page(
         context,
         crate::tabs::IDLE_NAME,
         &Font {
-            size: LABEL * scale,
+            size: TITLE * scale,
             weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
             ..font
         },
         D2D_RECT_F {
-            left: body.left + title.x as f32,
+            left: body.left + layout::NOW_PAD * scale,
             top: body.top + title.y as f32,
             right: body.left + (title.x + title.width) as f32,
             bottom: body.top + (title.y + title.height) as f32,
@@ -152,7 +155,7 @@ pub(super) fn media_page(
     )?;
     // The mascot rests at the right margin, even with its shows off (then a still pair), the status line under it.
     let rest = crate::eyes::eye(Mood::Idle, Pose::Rest);
-    let right = layout::NOTCH_EXPANDED.width - layout::PAD;
+    let right = layout::NOTCH_EXPANDED.width - layout::NOW_PAD;
     let centre = right - (crate::eyes::GAP + rest.w) / 2.0;
     let frame = scene.eyes.unwrap_or(Frame {
         mood: Mood::Idle,
@@ -173,7 +176,8 @@ pub(super) fn media_page(
         return Ok(());
     };
     let font = Font {
-        size: CAPTION * scale,
+        size: 12.0 * scale,
+        weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
         ..font
     };
     if wash > 0.0 {
@@ -205,13 +209,7 @@ pub(super) fn media_page(
             right: body.left + right * scale,
             bottom: body.top + (LINE + 8.0) * scale,
         },
-        text_ink(
-            p,
-            SECONDARY + (1.0 - SECONDARY) * wash,
-            date,
-            crate::theme::TextSurface::Raised,
-            false,
-        ),
+        text_ink(p, 1.0, date, crate::theme::TextSurface::Raised, false),
     )
 }
 

@@ -4,6 +4,11 @@
 /// Focus, short break and long break minutes, and the focus sessions before a long break.
 pub type Config = [u16; 4];
 pub const DEFAULT: Config = [25, 5, 15, 4];
+
+pub fn focus_summary([work, rest, ..]: Config) -> String {
+    format!("Focus · {work} min work, {rest} min rest")
+}
+
 pub const LABELS: [&str; 4] = [
     "Focus (minutes)",
     "Short break (minutes)",
@@ -143,6 +148,14 @@ impl Pomo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_summary_uses_the_configured_work_and_short_break() {
+        assert_eq!(
+            focus_summary([120, 60, 90, 3]),
+            "Focus · 120 min work, 60 min rest"
+        );
+    }
 
     #[test]
     fn four_focus_sessions_then_a_long_break_then_round_again() {

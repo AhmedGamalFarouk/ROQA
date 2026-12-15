@@ -188,17 +188,17 @@ fn items(
             let (rest_ink, strength) = if marked {
                 (p.on_ink, 1.0)
             } else if active {
-                (p.rail_selected_ink(), 1.0)
+                (p.accent_text_ink(), 1.0)
             } else {
-                (p.ink, TERTIARY)
+                (p.ink, SECONDARY)
             };
             let middle = (cell.left + cell.right) / 2.0;
             glyphs::draw(
                 context,
                 pixel_square(
-                    middle - 7.0 * scale,
-                    (cell.top + cell.bottom) / 2.0 - 7.0 * scale,
-                    14.0 * scale,
+                    middle - 8.0 * scale,
+                    (cell.top + cell.bottom) / 2.0 - 9.0 * scale,
+                    16.0 * scale,
                 ),
                 glyph,
                 with_alpha(rest_ink, p.ink_alpha(strength * fade * reveal)),
@@ -244,16 +244,12 @@ fn items(
         handle.layout,
         handle.ind,
     ));
-    // At rest the selected glyph's own ink marks it: a blob over the glyph would hide it.
-    if indicator.bottom - indicator.top <= 9.0 * scale {
-        return Ok(());
-    }
-    // A 14 x 3 dash, 1.5 DIPs above the rail's bottom edge: clear of its rounded corners.
+    // Leave room between the moving dash and both the icon and the rounded edge.
     let middle = (indicator.left + indicator.right) / 2.0;
-    indicator.bottom = surface.top + (hang.y + hang.height) as f32 - 1.5 * scale;
-    indicator.top = indicator.bottom - 3.0 * scale;
-    indicator.left = middle - 7.0 * scale;
-    indicator.right = middle + 7.0 * scale;
+    indicator.bottom = surface.top + (hang.y + hang.height) as f32 - 3.0 * scale;
+    indicator.top = indicator.bottom - 2.0 * scale;
+    indicator.left = middle - 6.0 * scale;
+    indicator.right = middle + 6.0 * scale;
     let press = 1.0 - 0.07 * handle.press;
     capsule(
         squashed(indicator, ((1.06 - 0.06 * handle.pop) * press, press)),
@@ -282,6 +278,19 @@ const BOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_BOLD;
 impl Page<'_> {
     fn ink(&self, alpha: f32) -> D2D1_COLOR_F {
         with_alpha(self.p.ink, self.p.ink_alpha(alpha * self.reveal))
+    }
+    fn choice_fill(&self, selected: bool) -> D2D1_COLOR_F {
+        // Neutral surfaces have their own Light tones, independent of the faint-ink contrast lift.
+        let colours = match self.p.body {
+            crate::theme::Rgba(236, 238, 242, _) if self.p.high_contrast.is_none() => {
+                [(221, 225, 231), (207, 212, 220)]
+            }
+            crate::theme::Rgba(0, 0, 0, _) if self.p.high_contrast.is_none() => {
+                [(23, 23, 25), (41, 41, 45)]
+            }
+            _ => return self.ink(if selected { SELECTED } else { RAISED }),
+        };
+        with_alpha(colours[usize::from(selected)], self.reveal)
     }
     fn text_ink(&self, alpha: f32, surface: crate::theme::TextSurface) -> TextPaint {
         text_ink(self.p, alpha, self.reveal, surface, false)
@@ -366,16 +375,9 @@ impl Page<'_> {
     /// A page button: a filled capsule. The one primary action of a page is a solid accent capsule with dark ink;
     /// the others are a faint ink fill with ink text.
     fn chip(&self, rect: D2D_RECT_F, label: &str) -> Result<()> {
-        // Presets (Focus among them) are equal choices; only a running timer's Pause or Resume leads.
         let primary = matches!(label, "Pause" | "Resume");
         let (fill, ink) = if primary {
             (self.accent(1.0), self.on_accent())
-        } else if matches!(label, "Focus" | "Remind" | "Stopwatch") {
-            // The modes sit a step quieter than the plain times.
-            (
-                self.ink(RAISED),
-                self.text_ink(STRONG, crate::theme::TextSurface::Raised),
-            )
         } else {
             (
                 self.ink(SELECTED),
@@ -395,7 +397,7 @@ impl Page<'_> {
             self.at(layout::PAD, layout::BODY_Y, 328.0, 18.0),
             self.text_ink(STRONG, crate::theme::TextSurface::Body),
         )?;
-        let slot = self.slot(layout::page_button(0, 0, self.dpi));
+        let slot = self.slot(layout::recovery_button(self.dpi));
         match action {
             Action::None => {}
             Action::SetCity => self.chip(slot, "Set city")?,
@@ -475,6 +477,26 @@ pub(super) fn page(
     {
         return reading_page(&g, read);
     }
+    if tab == Tab::Timer && scene.timer.is_none() {
+        g.text(
+            tab.name(),
+            &g.font(15.0, SEMI, LEAD),
+            g.at(20.0, 12.0, 96.0, 20.0),
+            g.text_ink(1.0, crate::theme::TextSurface::Body),
+        )?;
+        g.text(
+            scene.focus_summary,
+            &g.font(
+                BODY,
+                NORMAL,
+                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+            ),
+            g.at(120.0, 12.0, 220.0, 20.0),
+            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+        )?;
+        slide(0.25);
+        return timer_page(&g, scene);
+    }
     let cue = focus_cue(scene.timer).filter(|_| tab == Tab::Timer);
     let title = match scene.weather.filter(|_| tab == Tab::Weather) {
         Some(view) => view.title.as_str(),
@@ -486,9 +508,11 @@ pub(super) fn page(
             None => tab.name(),
         },
     };
+    let own_header = tab == Tab::Dhikr
+        || (tab == Tab::Prayer && scene.prayer.is_some_and(|view| view.message.is_none()));
     if tab == Tab::Shelf {
         shelf_switch(&g, scene)?;
-    } else {
+    } else if !own_header {
         g.text(
             title,
             &g.font(LABEL, SEMI, LEAD),
@@ -497,12 +521,7 @@ pub(super) fn page(
         )?;
     }
     // The mascot keeps a small watch in the header's middle, leaning to a running countdown.
-    // Without prayer times the Dhikr header's message takes the eyes' place (`dhikr_entry`).
-    let said = tab == Tab::Dhikr
-        && scene
-            .dhikr
-            .is_some_and(|view| matches!(view.entry, crate::dhikr::Entry::Message(..)));
-    if let Some(frame) = scene.eyes.filter(|_| !said) {
+    if let Some(frame) = scene.eyes.filter(|_| !own_header) {
         let toward =
             if tab == Tab::Timer && scene.timer.is_some_and(|view| !view.done && !view.paused) {
                 -5.0
@@ -516,14 +535,8 @@ pub(super) fn page(
     if tab == Tab::Weather && scene.weather.is_some_and(|view| view.message.is_none()) {
         days_disc(&g, scene)?;
     }
-    // The idle Timer's header names what Focus does (or that the last one finished): the chips ask "How long?".
-    let idle = match scene.timer {
-        _ if tab != Tab::Timer => None,
-        Some(view) if view.done => Some("Done. Rest a little."),
-        Some(_) => None,
-        None => Some("25 min work, 5 min rest."),
-    };
-    if let Some(cue) = cue.as_deref().or(idle) {
+    let done = tab == Tab::Timer && scene.timer.is_some_and(|view| view.done);
+    if let Some(cue) = cue.as_deref().or(done.then_some("Done. Rest a little.")) {
         g.text(
             cue,
             &g.font(
@@ -659,13 +672,38 @@ fn meter_width(meter: Option<u8>, track: f32, min: f32) -> Option<f32> {
 /// break) and the countdown's full length under it. Idle or just finished: one line and the presets as capsules.
 fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.timer.filter(|view| !view.done) else {
-        // Idle, or the last one just finished: the preset buttons start the next (the header says which).
-        for (index, control) in crate::timer::controls(scene.timer).iter().enumerate() {
-            let slot = layout::page_button(index, 0, scene.dpi);
-            g.chip(g.slot(slot), &control.label())?;
+        let controls = crate::timer::controls(scene.timer);
+        for (index, control) in controls[..4].iter().enumerate() {
+            let rect = g.slot(layout::page_button(index, 0, scene.dpi));
+            g.fill(rect, None, g.choice_fill(true))?;
+            g.text(
+                &control.label(),
+                &g.font(14.0, SEMI, MIDDLE),
+                rect,
+                g.text_ink(1.0, crate::theme::TextSurface::Selected),
+            )?;
         }
-        g.chip(g.slot(layout::remind_button(scene.dpi)), "Remind")?;
-        g.chip(g.slot(layout::watch_button(scene.dpi)), "Stopwatch")?;
+        let focus = layout::page_button(4, 0, scene.dpi);
+        for (slot, glyph, label) in [
+            (focus, Glyph::Focus, "Focus"),
+            (layout::remind_button(scene.dpi), Glyph::Bell, "Remind"),
+            (layout::watch_button(scene.dpi), Glyph::Timer, "Stopwatch"),
+        ] {
+            let mut rect = g.slot(slot);
+            let icon = pixel_square(
+                rect.left + 7.0 * g.scale,
+                (rect.top + rect.bottom) / 2.0 - 9.0 * g.scale,
+                18.0 * g.scale,
+            );
+            glyphs::draw(g.context, icon, glyph, g.icon(SECONDARY))?;
+            rect.left += 30.0 * g.scale;
+            g.text(
+                label,
+                &g.font(LABEL, SEMI, LEAD),
+                rect,
+                g.text_ink(1.0, crate::theme::TextSurface::Body),
+            )?;
+        }
         return reminder_rows(g, scene);
     };
     g.text(
@@ -1043,9 +1081,25 @@ fn drop_zone(
 /// The footer line's size (DIPs): the CAPTION step of the type ladder, in a 13 DIP row (`layout::footer`).
 const FOOTER_SIZE: f32 = CAPTION;
 
-/// The Prayer page: the next prayer's name and the countdown as the hero at the left with the Hijri date under
-/// them, the sun arc across its five stops at the right, and the five times as capsule chips along the bottom
-/// (the next one in the accent wash, the current one brighter).
+/// Prayer and Dhikr share the same selection indicator below their two-line choices.
+fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<()> {
+    g.fill(rect, None, g.choice_fill(selected))?;
+    if selected {
+        let middle = (rect.left + rect.right) / 2.0;
+        g.fill(
+            D2D_RECT_F {
+                left: middle - 10.0 * g.scale,
+                top: rect.bottom + 2.0 * g.scale,
+                right: middle + 10.0 * g.scale,
+                bottom: rect.bottom + 5.0 * g.scale,
+            },
+            None,
+            g.accent(1.0),
+        )?;
+    }
+    Ok(())
+}
+
 fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.prayer else {
         return Ok(());
@@ -1054,25 +1108,31 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return g.message(message, view.action);
     }
     g.text(
+        "Up next",
+        &g.font(LABEL, SEMI, LEAD),
+        g.at(20.0, 10.0, 120.0, 18.0),
+        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+    )?;
+    g.text(
         &view.next,
         &g.display(HERO_M, BOLD, LEAD),
-        g.at(layout::PAD, 35.0, 176.0, 26.0),
+        g.at(20.0, 28.0, 176.0, 29.0),
         g.text_ink(1.0, crate::theme::TextSurface::Body),
     )?;
     g.text(
         &view.left,
         &g.display(LABEL, SEMI, LEAD),
-        g.at(layout::PAD, 61.0, 176.0, 18.0),
+        g.at(20.0, 56.0, 176.0, 18.0),
         g.text_ink(STRONG, crate::theme::TextSurface::Body),
     )?;
     g.text(
         &view.hijri,
         &g.font(
-            10.5,
+            12.0,
             NORMAL,
             windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
         ),
-        g.slot(layout::header_cue(scene.dpi)),
+        g.at(144.0, 10.0, 196.0, 18.0),
         g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
     )?;
     match &view.fast {
@@ -1082,26 +1142,8 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     for (index, row) in view.rows.iter().enumerate() {
         let chip = g.slot(layout::prayer_chip(index, scene.dpi));
         let next = view.chip == Some(index);
-        let fill = if next {
-            g.ink(SELECTED)
-        } else if row.current {
-            g.ink(HOVER)
-        } else {
-            g.ink(RAISED)
-        };
-        g.fill(chip, None, fill)?;
-        if next {
-            // The selected indicator: a 14 x 3 Lamp dash under the next chip.
-            let middle = (chip.left + chip.right) / 2.0;
-            let dash = D2D_RECT_F {
-                left: middle - 7.0 * g.scale,
-                top: chip.bottom + 1.0 * g.scale,
-                right: middle + 7.0 * g.scale,
-                bottom: chip.bottom + 4.0 * g.scale,
-            };
-            g.fill(dash, None, g.accent(1.0))?;
-        }
-        let alpha = if row.current || next { 1.0 } else { SECONDARY };
+        choice_chip(g, chip, next)?;
+        let alpha = if next { 1.0 } else { SECONDARY };
         let (left, top) = (chip.left, chip.top);
         let line = |dy: f32, h: f32| D2D_RECT_F {
             left,
@@ -1111,17 +1153,16 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         };
         g.text(
             row.name,
-            &g.font(CAPTION, NORMAL, MIDDLE),
-            line(3.0, 12.0),
+            &g.font(11.0, if next { SEMI } else { NORMAL }, MIDDLE),
+            line(2.0, 14.0),
             g.text_ink(alpha, crate::theme::TextSurface::Selected),
         )?;
-        let weight = if row.current { SEMI } else { NORMAL };
         g.text(
             &row.time,
-            &g.font(CAPTION, weight, MIDDLE),
-            line(13.0, 13.0),
+            &g.display(12.0, if next { BOLD } else { NORMAL }, MIDDLE),
+            line(17.0, 16.0),
             g.text_ink(
-                if row.current { 1.0 } else { STRONG },
+                if next || row.current { 1.0 } else { SECONDARY },
                 crate::theme::TextSurface::Selected,
             ),
         )?;
@@ -1129,7 +1170,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             // Left of the centred time, on its line (the name above stays clear).
             let (x, y) = (
                 (chip.left + chip.right) / 2.0 - 22.0 * g.scale,
-                top + 19.5 * g.scale,
+                top + 25.0 * g.scale,
             );
             track_mark(
                 g,
@@ -1242,7 +1283,7 @@ fn glyph_in(
 /// anywhere to count. Beads show the repeats (Lamp once counted, a capsule fill past ten); the chevrons are quiet and
 /// not mirrored, and the Arabic is its own right-to-left line. Lamp is only ever a count's fill.
 fn reading_page(g: &Page, view: &crate::dhikr::ReadView) -> Result<()> {
-    use crate::layout::dhikr::{BACK, CARD, NEXT, PREV, RESET};
+    use crate::layout::dhikr::{BACK, CARD, NEXT, PREV, READ_RESET};
     let (body, raised) = (
         crate::theme::TextSurface::Body,
         crate::theme::TextSurface::Raised,
@@ -1257,7 +1298,7 @@ fn reading_page(g: &Page, view: &crate::dhikr::ReadView) -> Result<()> {
         g.text_ink(1.0, body),
     )?;
     if view.counting {
-        let reset = at(RESET);
+        let reset = at(READ_RESET);
         g.fill(reset, None, g.ink(RAISED))?;
         g.text(
             "Reset",
@@ -1422,57 +1463,82 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return Ok(());
     };
     let on = crate::theme::TextSurface::Body;
-    // The count and the helper cross-fade on settle; at rest, or when the text did not change, only one is drawn.
+    g.text(
+        "Dhikr",
+        &g.font(15.0, SEMI, LEAD),
+        g.at(20.0, 10.0, 54.0, 20.0),
+        g.text_ink(1.0, on),
+    )?;
     let swap = view.swap.clamp(0.0, 1.0);
-    let fade = |old: &str, new: &str| {
-        if swap >= 1.0 || old == new {
-            vec![(new.to_owned(), 1.0)]
+    let fade = |same| {
+        if same || swap >= 1.0 {
+            [0.0, 1.0]
         } else {
-            vec![(old.to_owned(), 1.0 - swap), (new.to_owned(), swap)]
+            [1.0 - swap, swap]
         }
     };
-    let big = g.display(34.0, SEMI, LEAD);
-    for (text, alpha) in fade(&view.old_count, &view.count) {
+    let counts = [&view.old_count, &view.count];
+    for (text, alpha) in counts.into_iter().zip(fade(view.old_count == view.count)) {
+        if alpha == 0.0 {
+            continue;
+        }
+        // Long counts (up to 99,999) put the goal below the number, clear of the bead.
+        let stacked = text.len() >= 4 || (!view.track && text.len() == 3);
+        let big = g.display(if stacked { 24.0 } else { 30.0 }, BOLD, LEAD);
+        let (number, goal) = if stacked {
+            (g.at(20.0, 29.0, 100.0, 28.0), g.at(20.0, 56.0, 100.0, 16.0))
+        } else {
+            let after = super::text_width(text, &big)? / g.scale + 8.0;
+            (
+                g.at(20.0, 31.0, 100.0, 38.0),
+                g.at(20.0 + after, 45.0, 100.0 - after, 18.0),
+            )
+        };
+        g.text(text, &big, number, g.text_ink(alpha, on))?;
         g.text(
-            &text,
-            &big,
-            g.at(layout::PAD, 33.0, 112.0, 42.0),
-            g.text_ink(alpha, on),
+            &view.caption,
+            &g.font(LABEL, NORMAL, LEAD),
+            goal,
+            g.text_ink(SECONDARY * alpha, on),
         )?;
     }
-    // The unit beside the value, 8 after it, on its baseline (the 42 box puts the big baseline near 69).
-    let after = super::text_width(&view.count, &big)? / g.scale + 8.0;
-    g.text(
-        &view.caption,
-        &g.font(CAPTION, NORMAL, LEAD),
-        g.at(layout::PAD + after, 58.0, 112.0 - after, 14.0),
-        g.text_ink(SECONDARY, on),
-    )?;
     let bead = g.at(BEAD.0, BEAD.1, BEAD.2, BEAD.3);
-    g.fill(
-        bead,
-        None,
-        g.ink(RAISED + (SELECTED - RAISED) * view.press.clamp(0.0, 1.0)),
-    )?;
+    g.fill(bead, None, g.choice_fill(false))?;
+    if view.press > 0.0 {
+        let mut pressed = g.choice_fill(true);
+        pressed.a *= view.press.min(1.0);
+        g.fill(bead, None, pressed)?;
+    }
     let raised = crate::theme::TextSurface::Raised;
+    let helper_visible = !view.helper.is_empty() || (!view.old_helper.is_empty() && swap < 1.0);
     g.text(
         view.name,
-        &g.font(LABEL, SEMI, MIDDLE),
-        g.at(BEAD.0, BEAD.1 + 4.0, BEAD.2, 18.0),
+        &g.font(14.0, SEMI, MIDDLE),
+        if view.track || helper_visible {
+            let y = if helper_visible { 1.0 } else { 6.0 };
+            g.at(BEAD.0, BEAD.1 + y, BEAD.2, 18.0)
+        } else {
+            bead
+        },
         g.text_ink(1.0, raised),
     )?;
-    // The helper ("Done. Tap to go on.") takes the track's line while it shows.
-    for (text, alpha) in fade(view.old_helper, view.helper) {
-        g.text(
-            &text,
-            &g.font(CAPTION, NORMAL, MIDDLE),
-            g.at(BEAD.0, BEAD.1 + BEAD.3 - 15.0, BEAD.2, 13.0),
-            g.text_ink(SECONDARY * alpha, raised),
-        )?;
+    let helpers = [view.old_helper, view.helper];
+    for (text, alpha) in helpers
+        .into_iter()
+        .zip(fade(view.old_helper == view.helper))
+    {
+        if !text.is_empty() && alpha > 0.0 {
+            g.text(
+                text,
+                &g.font(CAPTION, NORMAL, MIDDLE),
+                g.at(BEAD.0, BEAD.1 + 18.0, BEAD.2, 13.0),
+                g.text_ink(SECONDARY * alpha, raised),
+            )?;
+        }
     }
-    if view.track && view.helper.is_empty() {
-        let track = g.at(BEAD.0 + 36.0, BEAD.1 + BEAD.3 - 10.0, BEAD.2 - 72.0, 3.0);
-        g.fill(track, None, g.ink(SELECTED))?;
+    if view.track && !helper_visible {
+        let track = g.at(BEAD.0 + 37.0, BEAD.1 + 27.0, BEAD.2 - 74.0, 3.0);
+        g.fill(track, None, g.choice_fill(true))?;
         let width = (track.right - track.left) * view.fill.clamp(0.0, 1.0);
         if width > 0.0 {
             g.fill(
@@ -1487,7 +1553,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     }
     if view.counting {
         let reset = g.at(RESET.0, RESET.1, RESET.2, RESET.3);
-        g.fill(reset, None, g.ink(RAISED))?;
+        g.fill(reset, None, g.choice_fill(false))?;
         g.text(
             "Reset",
             &g.font(CAPTION, NORMAL, MIDDLE),
@@ -1497,52 +1563,32 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     }
     dhikr_entry(g, view.entry)?;
     for (index, (name, target)) in crate::dhikr::PHRASES.iter().enumerate() {
-        let rect = g.at(chip(index).0, chip(index).1, chip(index).2, chip(index).3);
+        let (x, y, w, h) = chip(index);
         let chosen = index == view.chosen;
-        g.fill(rect, None, g.ink(if chosen { SELECTED } else { RAISED }))?;
-        if chosen {
-            // The selected indicator: the 14 x 3 Lamp dash under the chip.
-            let middle = (rect.left + rect.right) / 2.0;
-            g.fill(
-                D2D_RECT_F {
-                    left: middle - 7.0 * g.scale,
-                    top: rect.bottom + 1.0 * g.scale,
-                    right: middle + 7.0 * g.scale,
-                    bottom: rect.bottom + 4.0 * g.scale,
-                },
-                None,
-                g.accent(1.0),
-            )?;
-        }
-        let alpha = if chosen { 1.0 } else { SECONDARY };
-        let line = |dy: f32, h: f32| D2D_RECT_F {
-            top: rect.top + dy * g.scale,
-            bottom: rect.top + (dy + h) * g.scale,
-            ..rect
-        };
+        choice_chip(g, g.at(x, y, w, h), chosen)?;
         let selected = crate::theme::TextSurface::Selected;
         g.text(
             name,
-            &g.font(CAPTION, NORMAL, MIDDLE),
-            line(3.0, 12.0),
-            g.text_ink(alpha, selected),
+            &g.font(11.5, if chosen { SEMI } else { NORMAL }, MIDDLE),
+            g.at(x, y + 2.0, w, 15.0),
+            g.text_ink(1.0, selected),
         )?;
         let target = if *target == 0 {
-            "any".to_owned()
+            "Any".to_owned()
         } else {
             target.to_string()
         };
         g.text(
             &target,
-            &g.font(CAPTION, NORMAL, MIDDLE),
-            line(13.0, 13.0),
-            g.text_ink(alpha, selected),
+            &g.font(12.0, SEMI, MIDDLE),
+            g.at(x, y + 20.0, w, 15.0),
+            g.text_ink(SECONDARY, selected),
         )?;
     }
     Ok(())
 }
 
-/// The header capsule beside Reset: Morning or Evening adhkar while the prayers say it is their time, or, without
+/// The header link beside Reset: Morning or Evening adhkar while the prayers say it is their time, or, without
 /// prayer times, the Prayer tab's own message and its action (Set city, Refresh).
 fn dhikr_entry(g: &Page, entry: crate::dhikr::Entry) -> Result<()> {
     use crate::dhikr::Entry;
@@ -1553,29 +1599,31 @@ fn dhikr_entry(g: &Page, entry: crate::dhikr::Entry) -> Result<()> {
         Entry::None => Ok(()),
         Entry::Open(evening) => {
             let slot = g.at(ENTRY.0, ENTRY.1, ENTRY.2, ENTRY.3);
-            g.fill(slot, None, g.ink(RAISED))?;
             g.text(
                 if evening {
                     "Evening adhkar"
                 } else {
                     "Morning adhkar"
                 },
-                &g.font(CAPTION, NORMAL, LEAD),
+                &g.font(
+                    LABEL,
+                    SEMI,
+                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+                ),
                 D2D_RECT_F {
-                    left: slot.left + 10.0 * g.scale,
+                    right: slot.right - 12.0 * g.scale,
                     ..slot
                 },
-                g.text_ink(STRONG, raised),
+                g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
             )?;
             glyph_in(
                 g,
                 Glyph::Forward,
                 D2D_RECT_F {
-                    left: slot.right - 20.0 * g.scale,
-                    right: slot.right - 6.0 * g.scale,
+                    left: slot.right - 8.0 * g.scale,
                     ..slot
                 },
-                12.0,
+                9.0,
                 g.ink(SECONDARY),
             )
         }
@@ -1583,7 +1631,7 @@ fn dhikr_entry(g: &Page, entry: crate::dhikr::Entry) -> Result<()> {
             let slot = g.at(MESSAGE.0, MESSAGE.1, MESSAGE.2, MESSAGE.3);
             let live = matches!(action, Action::SetCity | Action::Refresh(false));
             if live {
-                g.fill(slot, None, g.ink(RAISED))?;
+                g.fill(slot, None, g.choice_fill(false))?;
             }
             g.text(
                 text,
@@ -1607,7 +1655,7 @@ fn fast_strip(
         g.text(
             text,
             &g.font(10.5, NORMAL, align),
-            g.at(206.0, 39.0, 130.0, 12.0),
+            g.at(206.0, 28.0, 130.0, 12.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
         )
     };
@@ -1620,10 +1668,10 @@ fn fast_strip(
     } else {
         caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
     }
-    g.fill(g.at(206.0, 50.0, 130.0, 6.0), None, g.ink(SELECTED))?;
+    g.fill(g.at(206.0, 43.0, 130.0, 6.0), None, g.choice_fill(true))?;
     if share > 0.0 {
         let width = (130.0 * share).max(6.0);
-        g.fill(g.at(206.0, 50.0, width, 6.0), None, g.accent(1.0))?;
+        g.fill(g.at(206.0, 43.0, width, 6.0), None, g.accent(1.0))?;
     }
     if fast.sunset {
         // The one moment of the sun: it sets on the track's end at Iftar.
@@ -1634,7 +1682,7 @@ fn fast_strip(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
                         X: g.body.left + 333.0 * g.scale,
-                        Y: g.body.top + 53.0 * g.scale,
+                        Y: g.body.top + 46.0 * g.scale,
                     },
                     radiusX: 5.0 * g.scale,
                     radiusY: 5.0 * g.scale,
@@ -1715,20 +1763,19 @@ fn fast_strip(
     )
 }
 
-/// The five prayer stops on a shallow arc beside the hero, with the sun on it: the part it has passed in the
-/// accent, the rest faint. The sun is the one glow in the system (a halo under the disc).
+/// The sun follows the five prayer times across a shallow arc.
 fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
-    // Stop `u` (0 to 1) along the arc: x from 206 to 336, y a parabola 22 DIP high over a base at 72.
     let point = |u: f32| Vector2 {
-        X: g.body.left + (206.0 + u * 130.0) * g.scale,
-        Y: g.body.top + (72.0 - 22.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
+        X: g.body.left + (204.0 + u * 130.0) * g.scale,
+        Y: g.body.top + (66.0 - 22.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
     };
     let sun = view.sun.clamp(0.0, 1.0);
     // SAFETY: brushes and shapes live for this draw on the frame's own device context.
     unsafe {
         let (passed, ahead) = (
-            g.context.CreateSolidColorBrush(&g.accent(0.6), None)?,
-            g.context.CreateSolidColorBrush(&g.ink(SELECTED), None)?,
+            g.context.CreateSolidColorBrush(&g.accent(1.0), None)?,
+            g.context
+                .CreateSolidColorBrush(&g.choice_fill(true), None)?,
         );
         // One round-capped stroke per part: separate flat-capped lines notch every bend of the curve.
         let factory = g.context.GetFactory()?;
@@ -1749,29 +1796,14 @@ fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
             g.context
                 .DrawGeometry(&path, brush, 2.0 * g.scale, Some(&style));
         }
-        for stop in 0..5 {
-            let u = stop as f32 / 4.0;
-            g.context.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: point(u),
-                    radiusX: 3.0 * g.scale,
-                    radiusY: 3.0 * g.scale,
-                },
-                if u <= sun { &passed } else { &ahead },
-            );
-        }
-        let at = point(sun);
-        for (radius, alpha) in [(9.0, 0.18), (4.0, 1.0)] {
-            let brush = g.context.CreateSolidColorBrush(&g.accent(alpha), None)?;
-            g.context.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: at,
-                    radiusX: radius * g.scale,
-                    radiusY: radius * g.scale,
-                },
-                &brush,
-            );
-        }
+        g.context.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: point(sun),
+                radiusX: 6.0 * g.scale,
+                radiusY: 6.0 * g.scale,
+            },
+            &passed,
+        );
     }
     Ok(())
 }

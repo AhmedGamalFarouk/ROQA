@@ -74,8 +74,8 @@ const C: Kind = Kind::Check;
 pub(super) const ROUTES: [Route; 12] = [
     Route {
         name: "General",
-        caption: "Where ROQA shows up.",
-        glyph: Glyph::Gear,
+        caption: "Where ROQA shows up",
+        glyph: Glyph::Cog,
     },
     Route {
         name: "Appearance",
@@ -154,12 +154,7 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Startup and privacy",
                 rows: &[
-                    r(
-                        AUTOSTART,
-                        C,
-                        "Start with Windows",
-                        "Open ROQA when you sign in.",
-                    ),
+                    r(AUTOSTART, C, "Start with Windows", ""),
                     r(
                         HIDE_CAPTURE,
                         C,

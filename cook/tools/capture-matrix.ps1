@@ -39,7 +39,7 @@ if (-not $OnlyThemes) {
             if ($tab -eq 'media') {
                 # The hovered rail cell grows to show its name: the shelf's cell, by name.
                 [Mouse07]::Move((Tab-X 'shelf'), 135); Wait-Ms 600
-                Shot '13-rail-hover' -Settle -Mask @(500, 0, 100, 32) -NoRecord; Text-Cue '13-rail-hover' 'media' 'hover shelf' 'shelf' @(220, 118, 360, 34)
+                Shot '13-rail-hover' -Settle -Mask @(500, 0, 100, 32) -NoRecord; Text-Cue '13-rail-hover' 'media' 'hover shelf' 'shelf' @(220, 128, 360, 36)
             }
         } finally {
             Stop-Roqa $process

@@ -847,7 +847,7 @@ impl Desktop {
             let counting = self.reading_counting();
             let parts = [
                 (dhikr::BACK, true),
-                (dhikr::RESET, counting),
+                (dhikr::READ_RESET, counting),
                 (dhikr::CARD, true),
             ];
             (parts
@@ -942,7 +942,7 @@ impl Desktop {
             _ => {}
         }
         if city {
-            stops.push(layout::page_button(0, 0, dpi));
+            stops.push(layout::recovery_button(dpi));
         }
         stops.into_iter().map(|b| (b, false)).collect()
     }

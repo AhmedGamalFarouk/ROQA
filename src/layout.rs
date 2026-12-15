@@ -91,7 +91,7 @@ pub fn set_notice_ask(ask: bool) {
 pub fn notice_ask() -> bool {
     NOTICE_ASK.load(Relaxed)
 }
-/// The Prayer page's selection dash ends at y 124, below its chips; the plain panel's notice row sits `DASH_ROOM`
+/// The Prayer page's selection dash ends at y 120, below its chips; the plain panel's notice row sits `DASH_ROOM`
 /// lower there (and the panel grows by it) so a button never covers the dash. Set by the host with the notice.
 const DASH_ROOM: f32 = 10.0;
 static NOTICE_BELOW_DASH: AtomicBool = AtomicBool::new(false);
@@ -496,14 +496,12 @@ pub fn volume_fraction(window_width: i32, dpi: u32, progress: f32, x: i32) -> Op
 
 /// Five chips across the content width.
 pub fn prayer_chip(index: usize, dpi: u32) -> Bounds {
-    const WIDTH: f32 = (NOTCH_EXPANDED.width - 2.0 * PAD - 4.0 * GUTTER) / 5.0;
-    let x = PAD + (WIDTH + GUTTER) * index as f32;
-    scaled_bounds((x, BODY_END - 28.0, WIDTH, 28.0), dpi)
+    scaled_bounds((PAD + 67.0 * index as f32, 79.0, 60.0, 36.0), dpi)
 }
 
 /// The Prayer page's fasting tick chip in Ramadan mode (x, y, width, height in DIPs from the body's corner), under
 /// the strip's track.
-pub const FAST_TICK: (f32, f32, f32, f32) = (206.0, 64.0, 130.0, 22.0);
+pub const FAST_TICK: (f32, f32, f32, f32) = (206.0, 54.0, 130.0, 22.0);
 pub fn fast_tick(dpi: u32) -> Bounds {
     scaled_bounds(FAST_TICK, dpi)
 }
@@ -639,9 +637,10 @@ pub fn shelf_take_all(dpi: u32, hit: bool) -> Bounds {
     scaled_bounds((x, y, 88.0, 24.0 + 2.0 * pad), dpi)
 }
 
-/// The page buttons (the timer's presets, the empty Weather and Prayer "Set city"): 76 x 24 capsules 84
-/// apart from x 16, y 48, in DIPs from the body's left and top edges, four across the content width; the idle
-/// Timer's fifth (Focus) starts the mode row (y 80), with Remind and Stopwatch: the two rows are centred in the band.
+pub fn recovery_button(dpi: u32) -> Bounds {
+    scaled_bounds((PAD, 48.0, 76.0, CHIP_H), dpi)
+}
+/// Four Timer presets above Focus, Remind and Stopwatch.
 /// `beside` (the row's control count, 0 for none): the Timer page's controls while a countdown shows, 56 x 24
 /// capsules 64 apart at y 52, right of the digits and right-aligned to the content edge.
 pub fn page_button(index: usize, beside: usize, dpi: u32) -> Bounds {
@@ -655,9 +654,9 @@ pub fn page_button(index: usize, beside: usize, dpi: u32) -> Bounds {
                 CHIP_H,
             )
         } else if index >= 4 {
-            (PAD, MODE_ROW, 56.0, CHIP_H)
+            (24.0, 86.0, 74.0, CHIP_H)
         } else {
-            (PAD + 84.0 * index as f32, 48.0, 76.0, CHIP_H)
+            (20.0 + 82.0 * index as f32, 41.0, 74.0, 32.0)
         },
         dpi,
     )
@@ -671,19 +670,23 @@ pub fn page_button_at(
     (count, beside): (usize, bool),
     (x, y): (i32, i32),
 ) -> Option<usize> {
-    let vertical_padding = scaled(3.0, dpi);
     (0..count).find(|&i| {
-        let mut target = page_button(i, if beside { count } else { 0 }, dpi);
-        target.y -= vertical_padding;
-        target.height += 2 * vertical_padding;
+        let mut target = if count == 1 && !beside {
+            recovery_button(dpi)
+        } else {
+            page_button(i, if beside { count } else { 0 }, dpi)
+        };
+        if beside || count == 1 {
+            target.y -= scaled(3.0, dpi);
+            target.height += 2 * scaled(3.0, dpi);
+        }
         on_slot(target, window_width, dpi, progress, media, x, y)
     })
 }
-/// The idle Timer page's mode row (Focus, Remind, Stopwatch): chips 8 apart at y 80.
+/// Running Timer detail below the digits.
 pub const MODE_ROW: f32 = 80.0;
-/// The idle Timer page's "Stopwatch" chip: 84 x 24, after Remind on the mode row.
 pub fn watch_button(dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 64.0 + 72.0, MODE_ROW, 84.0, CHIP_H), dpi)
+    scaled_bounds((234.0, 86.0, 102.0, CHIP_H), dpi)
 }
 /// The header's right text (Focus round cue and hint, Prayer's Hijri date), right-aligned at the margin.
 pub fn header_cue(dpi: u32) -> Bounds {
@@ -699,11 +702,7 @@ pub fn watch_button_at(
     media: bool,
     (x, y): (i32, i32),
 ) -> bool {
-    let vertical_padding = scaled(3.0, dpi);
-    let mut target = watch_button(dpi);
-    target.y -= vertical_padding;
-    target.height += 2 * vertical_padding;
-    on_slot(target, window_width, dpi, progress, media, x, y)
+    on_slot(watch_button(dpi), window_width, dpi, progress, media, x, y)
 }
 pub fn on_slot(
     button: Bounds,
@@ -923,16 +922,17 @@ pub fn notice_row_at(
     panel_offset_in(window_width, dpi, progress, media, row, (x, y)).is_some()
 }
 
-/// The plain Media page's status line under the eyes (`graphics::media_page`), 24 high so the 11 DIP line is
-/// easy to click: it opens the tab its glance came from.
+pub const NOW_PAD: f32 = 20.0;
+pub const NOW_STATUS: f32 = 106.0;
+/// The line under the eyes opens the tab its glance came from.
 pub fn glance_at(window_width: i32, dpi: u32, progress: f32, (x, y): (i32, i32)) -> bool {
-    let line = scaled_bounds((NOTCH_EXPANDED.width - 128.0, 89.0, 112.0, 24.0), dpi);
+    let left = NOTCH_EXPANDED.width - NOW_PAD - 112.0;
+    let line = scaled_bounds((left, NOW_STATUS - 12.0, 112.0, 24.0), dpi);
     on_slot(line, window_width, dpi, progress, false, x, y)
 }
 
-/// The idle Timer page's "Remind" chip: 64 x 24 after Focus on the mode row.
 pub fn remind_button(dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 64.0, MODE_ROW, 64.0, CHIP_H), dpi)
+    scaled_bounds((129.0, 86.0, 84.0, CHIP_H), dpi)
 }
 pub fn remind_button_at(
     window_width: i32,
@@ -941,14 +941,10 @@ pub fn remind_button_at(
     media: bool,
     (x, y): (i32, i32),
 ) -> bool {
-    let vertical_padding = scaled(3.0, dpi);
-    let mut target = remind_button(dpi);
-    target.y -= vertical_padding;
-    target.height += 2 * vertical_padding;
-    on_slot(target, window_width, dpi, progress, media, x, y)
+    on_slot(remind_button(dpi), window_width, dpi, progress, media, x, y)
 }
 
-/// The idle Timer page lists the reminders waiting, at most `REMIND_ROWS`: 16 high rows from y 98, each with its
+/// The idle Timer page lists the reminders waiting, at most `REMIND_ROWS`: 16 high rows from y 120, each with its
 /// time, its label and a quiet cancel at the right end. The page grows to hold them, plus the 22 the notice row needs
 /// under the last, so a list is never taller than three rows.
 pub const REMIND_ROWS: usize = 3;
@@ -1148,24 +1144,24 @@ pub struct Rail {
 }
 
 pub const RAIL_EARS: f32 = 3.0;
-const RAIL_PAD_X: f32 = 8.0;
+const RAIL_PAD_X: f32 = 15.0;
 const RAIL_PAD_Y: f32 = 4.0;
-const RAIL_GAP: f32 = 10.0;
+const RAIL_GAP: f32 = 8.0;
+const RAIL_REST: f32 = 22.0;
 const RAIL_HEIGHT: f32 = 24.0;
 
 fn rail_width(rail: Rail, index: usize) -> f32 {
-    // A resting tab is its 14 DIP glyph in a 16 wide slot (`cook/design/lumabar-redesign.md`).
-    let rest = 16.0;
-    rest + (86.0 - rest) * rail.expansion[index].clamp(0.0, 1.08)
+    RAIL_REST + (86.0 - RAIL_REST) * rail.expansion[index].clamp(0.0, 1.08)
 }
 
 fn rail_height(rail: Rail) -> f32 {
-    7.0 + (RAIL_HEIGHT - 7.0)
-        * rail.expansion[..rail.count]
-            .iter()
-            .copied()
-            .fold(0.0, f32::max)
-            .clamp(0.0, 1.0)
+    RAIL_REST
+        + (RAIL_HEIGHT - RAIL_REST)
+            * rail.expansion[..rail.count]
+                .iter()
+                .copied()
+                .fold(0.0, f32::max)
+                .clamp(0.0, 1.0)
 }
 
 /// Only the hovered dot borrows room for a name; neighbours move with its width.
@@ -1218,7 +1214,7 @@ pub fn rail_item(handle: Bounds, dpi: u32, rail: Rail, index: usize) -> Bounds {
         + (0..index)
             .map(|i| rail_width(rail, i) + RAIL_GAP)
             .sum::<f32>();
-    let height = 7.0 + (RAIL_HEIGHT - 7.0) * rail.expansion[index].clamp(0.0, 1.0);
+    let height = RAIL_REST + (RAIL_HEIGHT - RAIL_REST) * rail.expansion[index].clamp(0.0, 1.0);
     Bounds {
         x: handle.x + scaled(x, dpi),
         y: handle.y + scaled(RAIL_PAD_Y + (rail_height(rail) - height) / 2.0, dpi),
@@ -1259,10 +1255,14 @@ pub fn rail_tab_at(
     if !(hang.y..hang.y + hang.height).contains(&y) {
         return None;
     }
-    let half_gap = scaled(RAIL_GAP, dpi) / 2;
+    // Round each shared boundary once so fractional DPI never leaves a dead pixel.
+    let mut edge = RAIL_PAD_X - RAIL_GAP / 2.0;
+    if x < hang.x + scaled(edge, dpi) {
+        return None;
+    }
     (0..rail.count).find(|&index| {
-        let item = rail_item(hang, dpi, rail, index);
-        (item.x - half_gap..item.x + item.width + half_gap).contains(&x)
+        edge += rail_width(rail, index) + RAIL_GAP;
+        x < hang.x + scaled(edge, dpi)
     })
 }
 
@@ -2215,7 +2215,7 @@ mod tests {
 
     #[test]
     fn prayer_notice_buttons_stay_below_the_selection_dash_with_and_without_media() {
-        // The dash ends at y 124 DIP; Eject (one line) and Allow/Deny (two) sit in the notice slot.
+        // The dash ends at y 120 DIP; Eject (one line) and Allow/Deny (two) sit in the notice slot.
         for dpi in [96, 144, 192] {
             for (media, ask) in [(false, false), (false, true), (true, false), (true, true)] {
                 let slot = notice_slot(media, 0, ask, true, dpi);
@@ -2244,7 +2244,7 @@ mod tests {
             let old = notice_slot(false, 0, false, false, dpi);
             assert!(
                 old.y + (old.height - scaled(22.0, dpi)) / 2 < scaled(124.0, dpi),
-                "without the move the plain row collides"
+                "without the move the plain row lacks 4 DIPs of clearance"
             );
         }
     }
@@ -2477,9 +2477,9 @@ mod tests {
     #[test]
     fn the_glyph_rail_reserves_only_its_resting_width() {
         let (six_w, six_h) = rail_size(rail(6, 0));
-        assert_eq!((six_w, six_h), (162.0, 15.0));
+        assert_eq!((six_w, six_h), (202.0, 30.0));
         let (seven_w, seven_h) = rail_size(rail(7, 0));
-        assert_eq!((seven_w, seven_h), (188.0, 15.0));
+        assert_eq!((seven_w, seven_h), (232.0, 30.0));
         assert!(seven_w < NOTCH_WINDOW.0 as f32);
         assert!(rail_size(rail(3, 0)).0 < rail_size(rail(5, 0)).0);
     }
@@ -2619,7 +2619,7 @@ mod tests {
                         r.expansion[hovered] = amount;
                         let bounds = rail_bounds(width, dpi, 1.0, false, r).unwrap();
                         assert!(bounds.width >= rest.width);
-                        assert!(bounds.width <= scaled(266.0, dpi));
+                        assert!(bounds.width <= scaled(302.0, dpi));
                         assert!((bounds.x + bounds.width / 2).abs_diff(width / 2) <= 1);
                         let mut right = bounds.x;
                         for index in 0..r.count {
@@ -2698,7 +2698,8 @@ mod tests {
             assert!((last.x + last.width - scaled(NOTCH_EXPANDED.width - PAD, dpi)).abs() <= 1);
             for index in 0..5 {
                 let chip = prayer_chip(index, dpi);
-                assert_eq!(chip.height, scaled(28.0, dpi));
+                assert_eq!(chip.height, scaled(36.0, dpi));
+                assert_eq!(chip.y, scaled(79.0, dpi));
                 assert!(
                     !overlap(dips(chip, dpi), dips(header, dpi)),
                     "{dpi}: {index}"

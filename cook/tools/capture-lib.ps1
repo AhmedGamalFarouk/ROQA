@@ -268,14 +268,14 @@ function Find-OcrLine($path, $x, $y, $w, $h, $regex) {
 }
 
 # ---- Notch tabs: by name -----------------------------------------------------------------------------------------
-# A resting rail cell is 16 wide with 10 between (src/layout.rs rail_item), so cell centres sit 26 apart around the
+# A resting rail cell is 22 wide with 8 between (src/layout.rs rail_item), so cell centres sit 30 apart around the
 # window centre however many tabs show; the tab's place comes from its name in the visible order, never a fixed slot.
 function Tab-Slot($tab) {
     $i = [array]::IndexOf($script:VisibleTabs, $tab)
     if ($i -lt 0) { throw "Notch tab '$tab' is not shown in this store (shown: $($script:VisibleTabs -join ', '))" }
     $i
 }
-function Tab-X($tab) { [int]($screen.Bounds.Width / 2 + 26 * ((Tab-Slot $tab) - ($script:VisibleTabs.Count - 1) / 2.0)) }
+function Tab-X($tab) { [int]($screen.Bounds.Width / 2 + 30 * ((Tab-Slot $tab) - ($script:VisibleTabs.Count - 1) / 2.0)) }
 function Select-Tab($tab) {
     $x = Tab-X $tab
     [Mouse07]::Move($x, 135)
@@ -289,8 +289,8 @@ function Select-Tab($tab) {
 function Test-NotchTab($path, $tab) {
     $slot = Tab-Slot $tab
     $n = $script:VisibleTabs.Count
-    $centres = @(0..($n - 1) | ForEach-Object { [int](400 + 26 * ($_ - ($n - 1) / 2.0)) })
-    $counts = [Cap]::WarmCells($path, 124, 24, [int[]]$centres, 12, ($script:Theme -eq 'light'))
+    $centres = @(0..($n - 1) | ForEach-Object { [int](400 + 30 * ($_ - ($n - 1) / 2.0)) })
+    $counts = [Cap]::WarmCells($path, 130, 26, [int[]]$centres, 12, $false)
     $best = [array]::IndexOf($counts, [int]($counts | Measure-Object -Maximum).Maximum)
     $second = @($counts | Sort-Object -Descending)[1]
     if ($counts[$best] -lt 6 -or $best -ne $slot -or ($second -gt 0 -and $counts[$best] -lt 1.5 * $second)) {

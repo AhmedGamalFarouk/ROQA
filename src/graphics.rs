@@ -266,6 +266,7 @@ pub struct NotchScene<'a> {
     pub bars: [i32; BARS],
     /// The soonest countdown timer (S5, PROVISIONAL); `None` draws nothing.
     pub timer: Option<&'a timer::View>,
+    pub focus_summary: &'a str,
     /// The idle Timer page's waiting reminders as (time, words), at most `layout::REMIND_ROWS`.
     pub reminders: &'a [(String, String)],
     /// The power pill's text (features B1), drawn in the open panel; `None` draws nothing.

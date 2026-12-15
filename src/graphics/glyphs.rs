@@ -47,6 +47,7 @@ pub enum Glyph {
     Storm,
     Prayer,
     Timer,
+    Focus,
     Shelf,
     Limits,
     /// A grid of nine dots: the stand-in for a folder tile's missing app icon.
@@ -113,7 +114,7 @@ pub enum Glyph {
     Lock,
     Power,
 }
-const ALL: [Glyph; 67] = [
+const ALL: [Glyph; 68] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -137,6 +138,7 @@ const ALL: [Glyph; 67] = [
     Glyph::Storm,
     Glyph::Prayer,
     Glyph::Timer,
+    Glyph::Focus,
     Glyph::Shelf,
     Glyph::Limits,
     Glyph::Apps,
@@ -289,6 +291,9 @@ impl Glyph {
                 "M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973M13 12l-3 5h4l-3 5"
             }
             Glyph::Timer => "M10 2L14 2M12 14L15 11M4 14a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z",
+            Glyph::Focus => {
+                "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z"
+            }
             Glyph::Shelf => {
                 "M22 12L16 12L14 15L10 15L8 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2 -2v-6l-3.45 -6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0 -1.79 1.11z"
             }

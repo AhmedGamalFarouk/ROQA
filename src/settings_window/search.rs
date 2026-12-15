@@ -228,7 +228,12 @@ fn cue(edit: HWND) {
             let dc = GetDC(Some(edit));
             let previous = SelectObject(dc, p.font.into());
             SetBkMode(dc, TRANSPARENT);
-            write(dc, "Search settings", at, p.pal.text, DT_LEFT | DT_NOPREFIX);
+            let ink = if p.pal.contrast {
+                p.pal.text
+            } else {
+                p.pal.dim
+            };
+            write(dc, "Search settings", at, ink, DT_LEFT | DT_NOPREFIX);
             SelectObject(dc, previous);
             ReleaseDC(Some(edit), dc);
         }

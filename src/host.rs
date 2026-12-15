@@ -231,6 +231,7 @@ struct Pages {
     practice: practice::Practice,
     /// The Pomodoro's phase rules; its running phase is a tagged timer in `Desktop::timers`.
     pomo: pomo::Pomo,
+    focus_summary: String,
     /// A paused plain countdown: seconds left and its full length (stored, like a paused Pomodoro).
     held: Option<(u64, u64)>,
     /// The Timer page's stopwatch: shown when no countdown is.
@@ -281,6 +282,7 @@ impl Pages {
             today: Default::default(),
             practice: practice::Practice::default(),
             pomo: pomo::Pomo::default(),
+            focus_summary: pomo::focus_summary(settings.pomo_cfg),
             held: None,
             stopwatch: Stopwatch::default(),
             call: false,
@@ -964,6 +966,7 @@ impl Surface {
             volume: audio.level(),
             bars: self.bars,
             timer: timer.as_ref(),
+            focus_summary: &pages.focus_summary,
             reminders: &reminders,
             notice,
             extra,
