@@ -385,6 +385,15 @@ impl Power {
         self.offer(text, now, hold, extra, false)
     }
 
+    /// Wait even for a brief key pill. Repeated expiries need only one place in the queue.
+    pub fn queue_awake_end(&mut self, hold: Duration) {
+        const TEXT: &str = "Keep awake has ended";
+        if self.text() != Some(TEXT) && !self.next.iter().any(|q| q.0 == TEXT) {
+            self.next
+                .push((TEXT.into(), hold, Extra::Peek(Mark::Clock)));
+        }
+    }
+
     /// A prayer's notice: it takes the row from a plain notice or a screenshot pill that is not held, and when
     /// a button row keeps the row it waits first in line.
     pub fn announce_prayer(&mut self, text: String, now: Instant, hold: Duration) -> bool {
@@ -608,6 +617,23 @@ impl Power {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn awake_expiry_waits_behind_a_key_pill_and_shows_once() {
+        let now = Instant::now();
+        let mut power = Power::new(None);
+        power.announce("Caps lock".into(), now, Duration::from_secs(1), Extra::None);
+        power.queue_awake_end(NOTICE);
+        power.queue_awake_end(NOTICE);
+        assert!(!power.promote(now));
+        assert_eq!(power.text(), Some("Caps lock"));
+        power.clear();
+        assert!(power.promote(now));
+        assert_eq!(power.text(), Some("Keep awake has ended"));
+        assert_eq!(power.extra(), Extra::Peek(Mark::Clock));
+        power.clear();
+        assert!(!power.promote(now));
+    }
 
     #[test]
     fn updates_wait_behind_a_timer_and_keep_one_current_queued_step() {

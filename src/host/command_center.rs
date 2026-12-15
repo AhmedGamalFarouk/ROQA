@@ -375,6 +375,10 @@ impl Desktop {
         if self.keep_awake.ended(now) {
             self.set_awake(Awake::Off);
             self.refresh_quick_menu();
+            self.power.queue_awake_end(DEVICE_NOTICE);
+            if self.promote_notice(now) {
+                self.present_notice();
+            }
         }
         self.keep_awake
             .due()
