@@ -75,8 +75,8 @@ const MISSED: u64 = 40 * 60;
 struct Timer {
     deadline: Instant,
     expiry: u64,
-    /// The countdown's full length in seconds, for the progress capsule. Not stored: after a restart it is the
-    /// time left then, so the capsule starts empty (shortcut: store it if that matters).
+    /// The countdown's full length in seconds, for the progress capsule; stored beside the expiry, so the capsule
+    /// resumes after a restart (from a file without it, the time left then).
     total: u64,
     /// A Pomodoro phase's name (the store's `pomo=` line names its expiry, `tag` restores it).
     tag: Option<&'static str>,
@@ -177,17 +177,17 @@ pub fn clock(secs: u64) -> String {
 }
 
 impl Timers {
-    /// Rebuilds timers from stored expiries after a start. Expired, absurdly distant and surplus ones
+    /// Rebuilds timers from stored expiries and full lengths (0: unknown) after a start. Expired, absurdly distant and surplus ones
     /// are dropped; the newest that ran out in the last `MISSED` seconds is returned so a line can say so.
-    pub fn restore(expiries: &[u64], wall: u64, now: Instant) -> (Self, Option<u64>) {
+    pub fn restore(expiries: &[(u64, u64)], wall: u64, now: Instant) -> (Self, Option<u64>) {
         let missed = expiries
             .iter()
-            .copied()
+            .map(|&(expiry, _)| expiry)
             .filter(|&expiry| expiry <= wall && wall - expiry < MISSED)
             .max();
         let mut list: Vec<Timer> = expiries
             .iter()
-            .filter_map(|&expiry| {
+            .filter_map(|&(expiry, total)| {
                 let left = expiry
                     .checked_sub(wall)
                     .filter(|left| (1..=MAX_SECONDS).contains(left))?;
@@ -195,7 +195,7 @@ impl Timers {
                 Some(Timer {
                     deadline,
                     expiry,
-                    total: left,
+                    total: total.max(left),
                     tag: None,
                 })
             })
@@ -360,7 +360,7 @@ impl Timers {
 
     /// Mirrors the timers into the store's section and marks it dirty only when it changed.
     pub fn write_to(&self, store: &mut Store, pending: &mut Pending, now: Instant) {
-        let expiries: Vec<u64> = self.list.iter().map(|timer| timer.expiry).collect();
+        let expiries: Vec<(u64, u64)> = self.list.iter().map(|t| (t.expiry, t.total)).collect();
         if store.timers != expiries {
             store.timers = expiries;
             pending.mark(now);
@@ -430,12 +430,12 @@ mod tests {
         let now = Instant::now();
         let (timers, missed) = Timers::restore(
             &[
-                WALL + 300,
-                WALL + 60,
-                WALL,                   // already expired
-                WALL - 5,               // expired earlier
-                WALL + MAX_SECONDS + 1, // clock set back or corrupt
-                u64::MAX,               // must not overflow
+                (WALL + 300, 0),
+                (WALL + 60, 0),
+                (WALL, 0),                   // already expired
+                (WALL - 5, 0),               // expired earlier
+                (WALL + MAX_SECONDS + 1, 0), // clock set back or corrupt
+                (u64::MAX, u64::MAX),        // must not overflow
             ],
             WALL,
             now,
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(timers.list.len(), MAX);
         assert!(timers.list[0].deadline <= timers.list[1].deadline);
         // Restoring a file with surplus timers keeps only the first MAX valid ones.
-        let many: Vec<u64> = (1..=10).map(|n| WALL + n * 60).collect();
+        let many: Vec<(u64, u64)> = (1..=10).map(|n| (WALL + n * 60, 0)).collect();
         assert_eq!(Timers::restore(&many, WALL, now).0.list.len(), MAX);
     }
 
@@ -497,7 +497,7 @@ mod tests {
         assert!(timers.start(900, WALL, now) && timers.start(120, WALL, now));
         let (mut store, mut pending) = (Store::default(), Pending::default());
         timers.write_to(&mut store, &mut pending, now);
-        assert_eq!(store.timers, [WALL + 120, WALL + 900]);
+        assert_eq!(store.timers, [(WALL + 120, 120), (WALL + 900, 900)]);
         assert_ne!(pending.decision(now), crate::store::Flush::Idle);
         let path =
             std::env::temp_dir().join(format!("roqa-timer-test-{}.roqa", std::process::id()));
@@ -515,6 +515,9 @@ mod tests {
             .map(|t| secs_left(t.deadline, later))
             .collect();
         assert_eq!(left, [20, 800]);
+        // The bar resumes: the soonest is 100 s into its 120.
+        let view = restored.view(later).unwrap();
+        assert_eq!((view.left, view.total), (20, 120));
         // One that ran out while closed is dropped from the list and reported once, with no alert.
         let (expired, missed) = Timers::restore(&loaded.timers, WALL + 121, later);
         assert_eq!(expired.list.len(), 1);
@@ -545,7 +548,7 @@ mod tests {
         // The write marks the store dirty only when the expiry actually changed.
         let (mut store, mut pending) = (Store::default(), Pending::default());
         timers.write_to(&mut store, &mut pending, t);
-        assert_eq!(store.timers, [WALL - 7200 + 590]);
+        assert_eq!(store.timers, [(WALL - 7200 + 590, 600)]);
         pending.written();
         timers.write_to(&mut store, &mut pending, t);
         assert_eq!(pending.decision(t), crate::store::Flush::Idle);
@@ -685,8 +688,8 @@ mod tests {
         let view = timers.view(now + secs(150)).unwrap();
         assert_eq!((view.left, view.total), (450, 600));
         assert!((view.elapsed() - 0.25).abs() < 0.001);
-        // A restored timer has no stored length: it starts at its time left.
-        let (restored, _) = Timers::restore(&[WALL + 90], WALL, now);
+        // A timer from a file without its length starts at its time left.
+        let (restored, _) = Timers::restore(&[(WALL + 90, 0)], WALL, now);
         assert_eq!(restored.view(now).unwrap().elapsed(), 0.0);
         assert_eq!(
             View::paused(30, 0, String::new(), Some((0, 8))).elapsed(),
@@ -717,12 +720,16 @@ mod tests {
     #[test]
     fn a_timer_that_ended_while_off_is_reported_only_within_forty_minutes() {
         let now = Instant::now();
-        let five_ago = Timers::restore(&[WALL - 300], WALL, now);
+        let five_ago = Timers::restore(&[(WALL - 300, 0)], WALL, now);
         assert!(five_ago.0.list.is_empty());
         assert_eq!(five_ago.1, Some(WALL - 300));
-        assert_eq!(Timers::restore(&[WALL - 41 * 60], WALL, now).1, None);
+        assert_eq!(Timers::restore(&[(WALL - 41 * 60, 0)], WALL, now).1, None);
         // A mix keeps the running one and reports the newest expired one.
-        let (mix, missed) = Timers::restore(&[WALL - 600, WALL + 60, WALL - 120], WALL, now);
+        let (mix, missed) = Timers::restore(
+            &[(WALL - 600, 0), (WALL + 60, 0), (WALL - 120, 0)],
+            WALL,
+            now,
+        );
         assert_eq!(mix.list.len(), 1);
         assert_eq!(missed, Some(WALL - 120));
     }
@@ -730,7 +737,7 @@ mod tests {
     #[test]
     fn a_restored_pomodoro_phase_is_tagged_by_its_expiry() {
         let now = Instant::now();
-        let (mut timers, _) = Timers::restore(&[WALL + 60, WALL + 900], WALL, now);
+        let (mut timers, _) = Timers::restore(&[(WALL + 60, 0), (WALL + 900, 0)], WALL, now);
         assert_eq!(timers.tagged_expiry(), None);
         assert!(!timers.tag(WALL + 61, "Focus"), "no countdown ends then");
         assert!(timers.tag(WALL + 900, "Focus"));

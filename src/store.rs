@@ -32,8 +32,9 @@ pub struct Store {
     pub hidden: Vec<String>,
     /// File-shelf references, in display order.
     pub shelf: Vec<String>,
-    /// Running countdown timers as absolute wall-clock expiries (Unix seconds), soonest first.
-    pub timers: Vec<u64>,
+    /// Running countdown timers: the absolute wall-clock expiry (Unix seconds) and the full length in seconds (0 from
+    /// a file without `timertotal=`, which an older ROQA ignores), soonest first.
+    pub timers: Vec<(u64, u64)>,
     /// A Pomodoro in progress: its phase, focus sessions done, the running phase's expiry (one of `timers`, 0 while
     /// paused) and a paused phase's seconds left (0 while running).
     pub pomo: Option<(u8, u16, u64, u64)>,
@@ -283,7 +284,16 @@ fn parse(text: &str) -> Option<Store> {
             Some(("folder", value)) if !value.is_empty() => store.folders.push(value.into()),
             Some(("hide", value)) if !value.is_empty() => store.hidden.push(value.into()),
             Some(("shelf", value)) if !value.is_empty() => store.shelf.push(value.into()),
-            Some(("timer", value)) => store.timers.extend(value.parse::<u64>()),
+            Some(("timer", value)) => store.timers.extend(value.parse().map(|expiry| (expiry, 0))),
+            Some(("timertotal", value)) => {
+                let pair = value.split_once(',');
+                let (expiry, total) = pair
+                    .and_then(|(e, t)| Some((e.parse::<u64>().ok()?, t.parse().ok()?)))
+                    .unwrap_or_default();
+                if let Some(timer) = store.timers.iter_mut().find(|t| t.0 == expiry) {
+                    timer.1 = total;
+                }
+            }
             Some(("pomo", value)) => {
                 let n: Option<Vec<u64>> = value.split(',').map(|n| n.parse().ok()).collect();
                 if let Some([phase, done, expiry, left]) = n.as_deref() {
@@ -373,8 +383,12 @@ impl Store {
                 out.push('\n');
             }
         }
-        for expiry in &self.timers {
+        for (expiry, _) in &self.timers {
             out.push_str(&format!("timer={expiry}\n"));
+        }
+        // Its own line, after the `timer=` it names: an older ROQA skips it and reads the expiry as before.
+        for (expiry, total) in self.timers.iter().filter(|t| t.1 > 0) {
+            out.push_str(&format!("timertotal={expiry},{total}\n"));
         }
         if let Some((phase, done, expiry, left)) = self.pomo {
             out.push_str(&format!("pomo={phase},{done},{expiry},{left}\n"));
@@ -572,7 +586,7 @@ mod tests {
             ],
             hidden: vec!["app:Hidden.One".into(), r"exe:c:\apps\h.exe".into()],
             shelf: vec![r"C:\Users\me\doc.txt".into()],
-            timers: vec![1_800_000_000, 1_800_000_060],
+            timers: vec![(1_800_000_000, 600), (1_800_000_060, 0)],
             pomo: Some((1, 2, 1_800_000_060, 0)),
             held: Some((754, 1500)),
             reminders: vec![(1_800_000_300, "call mum, 17:30".into())],
@@ -721,7 +735,7 @@ mod tests {
 
     #[test]
     fn unknown_fields_and_junk_lines_are_ignored() {
-        let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\npomo=1,x,2,3\nheld=5\nfuture2=x=y\nend\nafter end=ignored\n";
+        let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\ntimertotal=77,300\ntimertotal=78,5\ntimertotal=x\npomo=1,x,2,3\nheld=5\nfuture2=x=y\nend\nafter end=ignored\n";
         assert_eq!(
             parse(text),
             Some(Store {
@@ -730,8 +744,8 @@ mod tests {
                 hidden: Vec::new(),
                 pins: vec!["a".into()],
                 shelf: vec!["b".into()],
-                timers: vec![77], // unparsable timer values are skipped
-                pomo: None,       // as are junk Pomodoro and paused lines
+                timers: vec![(77, 300)], // unparsable timer values and totals of no timer are skipped
+                pomo: None,              // as are junk Pomodoro and paused lines
                 held: None,
                 reminders: Vec::new(),
                 settings: Settings::default(),

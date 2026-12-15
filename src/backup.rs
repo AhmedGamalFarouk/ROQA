@@ -1113,6 +1113,7 @@ mod tests {
             "guideseen=",
             "shelf=",
             "remind=",
+            "timertotal=",
             "wxdata=",
             "wdrank=",
             "lasttab=",
