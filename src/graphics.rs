@@ -289,6 +289,8 @@ pub struct NotchScene<'a> {
     pub tab: Tab,
     pub low_battery: bool,
     pub rail: Option<RailScene<'a>>,
+    /// The keyboard focus ring's control in window pixels (`media::focus_ring`); none without keys.
+    pub ring: Option<Bounds>,
     /// The mascot's frame (`None` with the setting off); alpha 0 at rest, when the pill shows only the time.
     pub eyes: Option<Frame>,
     /// Opacity of the microphone (orange), camera (green) and muted-mic (accent) dots at the right of the pill and header,
@@ -611,10 +613,10 @@ impl Canvas {
             }
             notice_footer::draw(context, scene, &body, &outline, &p)?;
             // The handle hangs below the body, so it is drawn outside the body's clip.
-            match &scene.rail {
-                Some(handle) => tab_art::rail(context, scene, handle, rect, &p),
-                None => Ok(()),
+            if let Some(handle) = &scene.rail {
+                tab_art::rail(context, scene, handle, rect, &p)?;
             }
+            media::focus_ring(context, scene, rect, &p)
         })
     }
     /// The volume slider's device list: a panel of rows, the current device marked with an accent dot

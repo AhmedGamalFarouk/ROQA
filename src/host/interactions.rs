@@ -1,5 +1,10 @@
-//! Anchored interaction ownership, dismissal and surface visibility.
+//! Anchored interaction ownership, dismissal and surface visibility, and the notch's keys mode.
 use super::*;
+use crate::notch_keys::{self, Focus, Key, Step};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_SPACE, VK_TAB, VK_UP,
+};
 
 /// The click-through key fades the dock and notch by this much, over `motion::SETTLE_TIME`.
 const CLICK_THROUGH_FADE: f32 = 0.45;
@@ -135,7 +140,7 @@ impl Desktop {
         true
     }
     /// The same ownership snapshot governs tuck, notch dismissal and visibility.
-    pub(super) fn interaction_owners(&self) -> [Option<HWND>; 7] {
+    pub(super) fn interaction_owners(&self) -> [Option<HWND>; 8] {
         [
             self.menu.as_ref().map(|m| m.dock()),
             self.hover_popup.as_ref().map(|m| m.dock()),
@@ -149,6 +154,7 @@ impl Desktop {
             self.native_popup.owner().map(|owner| owner.0),
             self.pending_popup.map(|(owner, _)| owner.0),
             self.snip.as_ref().and_then(|snip| snip.owner),
+            self.notch_keys.as_ref().map(|keys| keys.notch),
         ]
     }
     /// The click-through key: raw key input is read only while the switch is on and something shows; while the
@@ -549,5 +555,241 @@ mod tests {
         // A was removed and B slid into slot 0, or the dock is another one.
         assert!(!drag.holds(dock, &[item("B")]));
         assert!(!drag.holds(HWND(8 as *mut _), &[item("A"), item("B")]));
+    }
+}
+
+/// Keyboard control of one notch (`cook/design/notch-keys.md`): Ctrl+Alt+N gave it the foreground, so keys arrive
+/// as its own `WM_KEYDOWN`; no hook, no timer.
+pub(super) struct KeysMode {
+    notch: HWND,
+    focus: Focus,
+    /// The window in front before; Esc and the shortcut give it the foreground back.
+    previous: HWND,
+}
+
+/// What the focus ring surrounds: a rail cell, or a page control in pixels from the body's corner.
+#[derive(Clone, Copy)]
+pub(super) enum Ring {
+    Rail(usize),
+    Body(Bounds),
+}
+
+impl Ring {
+    /// The ring's control in window pixels at `progress`; none while it is not drawn.
+    pub(super) fn window(
+        self,
+        (width, dpi): (i32, u32),
+        progress: f32,
+        media: bool,
+        rail: Option<layout::Rail>,
+    ) -> Option<Bounds> {
+        match self {
+            Ring::Rail(index) => {
+                let rail = rail?;
+                layout::rail_bounds(width, dpi, progress, media, rail)
+                    .map(|hang| layout::rail_item(hang, dpi, rail, index))
+            }
+            Ring::Body(control) => (motion::reveal(progress) >= 1.0).then(|| {
+                let body = layout::notch_body(width, dpi, layout::notch_shape(progress, media));
+                Bounds {
+                    x: control.x + body.left,
+                    ..control
+                }
+            }),
+        }
+    }
+}
+
+impl Desktop {
+    /// Ctrl+Alt+N: while keys mode holds, closes the notch and gives the earlier window the foreground back.
+    /// Otherwise it toggles the notches as before, and an opening gives the notch on the foreground window's
+    /// monitor the keys (never one hidden, under a full-screen app or showing the strip).
+    pub(super) fn notch_shortcut(&mut self) {
+        // SAFETY: scalar foreground query.
+        let front = unsafe { GetForegroundWindow() };
+        if self
+            .notch_keys
+            .as_ref()
+            .is_some_and(|keys| keys.notch == front)
+        {
+            self.leave_keys(true);
+            return self.toggle_notch();
+        }
+        self.leave_keys(false);
+        let open = |s: &Surface| s.kind() == SurfaceKind::Notch && s.motion.target() >= 1.0;
+        let was_open = self.surfaces.iter().any(open);
+        self.toggle_notch();
+        if was_open {
+            return;
+        }
+        let device = dock::foreground_key().and_then(native_window::foreground_monitor);
+        let notches: Vec<&Surface> = (self.surfaces.iter())
+            .filter(|s| open(s) && s.visible && !matches!(s.role, Role::Notch { strip: true, .. }))
+            .collect();
+        // The foreground window's monitor; with none known, only a single notch is unambiguous.
+        let notch = (notches.iter())
+            .find(|s| Some(&s.monitor) == device.as_ref())
+            .or(notches.first().filter(|_| notches.len() == 1))
+            .map(|s| s.window.0);
+        let Some(notch) = notch.filter(|&notch| take_foreground(notch)) else {
+            return;
+        };
+        let (active, _) = self.rail_place();
+        self.notch_keys = Some(KeysMode {
+            notch,
+            focus: Focus::Rail(active),
+            previous: front,
+        });
+        self.show_focus();
+    }
+    /// The shown page's rail position and the rail's cell count (one with no rail).
+    fn rail_place(&self) -> (usize, usize) {
+        let live = self.pages.track(&self.media).is_some();
+        self.pages
+            .rail(live)
+            .map_or((0, 1), |rail| (rail.active, rail.count))
+    }
+    /// Ends keys mode: the ring goes, and with `restore` the earlier window gets the foreground back.
+    pub(super) fn leave_keys(&mut self, restore: bool) {
+        let Some(keys) = self.notch_keys.take() else {
+            return;
+        };
+        if let Some(surface) = self.surfaces.iter_mut().find(|s| s.window.0 == keys.notch) {
+            surface.ring = None;
+            surface.rail_fx.aim(surface.tab_hover);
+            surface.request(Repaint::Full);
+            surface.live = true;
+        }
+        // SAFETY: scalar calls; a closed window fails the check and is left alone. ROQA is in front, so Windows
+        // lets it hand the foreground back.
+        unsafe {
+            if restore && IsWindow(Some(keys.previous)).as_bool() {
+                let _ = SetForegroundWindow(keys.previous);
+            }
+        }
+    }
+    /// Draws the ring where the focus is, after clamping it to what the page shows now (the pointer may have
+    /// changed the page): the rail cell opens as on hover.
+    fn show_focus(&mut self) {
+        let Some(notch) = self.keys_notch() else {
+            return;
+        };
+        let targets = self.page_targets(notch);
+        let (active, _) = self.rail_place();
+        let Some(keys) = self.notch_keys.as_mut() else {
+            return;
+        };
+        keys.focus = match keys.focus {
+            Focus::Page(at) if at < targets.len() => Focus::Page(at),
+            _ => Focus::Rail(active),
+        };
+        let surface = &mut self.surfaces[notch];
+        let (ring, cell) = match keys.focus {
+            Focus::Rail(at) => (Ring::Rail(at), Some(at)),
+            Focus::Page(at) => (Ring::Body(targets[at].0), None),
+        };
+        surface.ring = Some(ring);
+        surface.rail_fx.aim(cell);
+        surface.request(Repaint::Full);
+        surface.live = true;
+    }
+    fn keys_notch(&self) -> Option<usize> {
+        let keys = self.notch_keys.as_ref()?;
+        self.surfaces.iter().position(|s| s.window.0 == keys.notch)
+    }
+    /// A message to the keys-mode notch: a key acts, the pointer hides the ring (the next key shows it where it
+    /// was), and losing the foreground ends keys mode.
+    pub(super) fn notch_key(&mut self, message: &MSG) -> bool {
+        if self
+            .notch_keys
+            .as_ref()
+            .is_none_or(|keys| keys.notch != message.hwnd)
+        {
+            return false;
+        }
+        let Some(notch) = self.keys_notch() else {
+            self.notch_keys = None;
+            return false;
+        };
+        match message.message {
+            native_window::DEACTIVATED => {
+                self.leave_keys(false);
+                return true;
+            }
+            WM_MOUSEMOVE if self.surfaces[notch].ring.is_some() => {
+                let surface = &mut self.surfaces[notch];
+                surface.ring = None;
+                surface.request(Repaint::Full);
+                return false;
+            }
+            WM_KEYDOWN => {}
+            // Now that the notch can have focus, Alt+F4 and Alt's window menu must not reach it.
+            WM_SYSKEYDOWN | WM_SYSCHAR => return true,
+            _ => return false,
+        }
+        // SAFETY: reads this thread's keyboard state as of the message being handled.
+        let shift = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+        let key = match VIRTUAL_KEY(message.wParam.0 as u16) {
+            VK_LEFT => Key::Left,
+            VK_RIGHT => Key::Right,
+            VK_UP => Key::Up,
+            VK_DOWN => Key::Down,
+            VK_TAB if shift => Key::BackTab,
+            VK_TAB => Key::Tab,
+            VK_RETURN | VK_SPACE => Key::Enter,
+            VK_ESCAPE => Key::Esc,
+            VK_HOME => Key::Home,
+            VK_END => Key::End,
+            _ => return true,
+        };
+        // Bit 30: the key was already down, a Windows auto-repeat. Enter and Space act once per press.
+        if key == Key::Enter && message.lParam.0 & (1 << 30) != 0 {
+            return true;
+        }
+        let targets = self.page_targets(notch);
+        let (active, rails) = self.rail_place();
+        let Some(focus) = self.notch_keys.as_ref().map(|keys| keys.focus) else {
+            return true;
+        };
+        let at = match focus {
+            Focus::Page(at) if at < targets.len() => Some(at),
+            _ => None,
+        };
+        let focus = at.map_or(Focus::Rail(active), Focus::Page);
+        let slider = at.is_some_and(|at| targets[at].1);
+        let next = match notch_keys::step(focus, key, active, rails, targets.len(), slider) {
+            Step::Move(Focus::Rail(cell)) => {
+                let visible = self.pages.tabs.visible();
+                if let Some(&tab) = visible.as_slice().get(cell).filter(|_| cell != active) {
+                    self.select_tab(tab);
+                }
+                Focus::Rail(cell)
+            }
+            Step::Move(page) => page,
+            Step::Press => {
+                if let Some(at) = at {
+                    self.press_target(notch, targets[at].0);
+                }
+                focus
+            }
+            Step::Adjust(by) => {
+                if let Some(level) = self.audio.level() {
+                    self.audio
+                        .set((f32::from(level.percent) / 100.0 + by).clamp(0.0, 1.0));
+                }
+                focus
+            }
+            Step::Close => {
+                self.leave_keys(true);
+                self.toggle_notch();
+                return true;
+            }
+            Step::Stay => focus,
+        };
+        if let Some(keys) = self.notch_keys.as_mut() {
+            keys.focus = next;
+        }
+        self.show_focus();
+        true
     }
 }

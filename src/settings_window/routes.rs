@@ -856,7 +856,12 @@ pub(super) const PAGES: &[Page] = &[
         cards: &[Card {
             label: "Shortcuts",
             rows: &[
-                r(HOTKEY, C, "Open or close the notch", "Ctrl+Alt+N"),
+                r(
+                    HOTKEY,
+                    C,
+                    "Open or close the notch",
+                    "Ctrl+Alt+N. Arrow keys move.",
+                ),
                 r(HOTKEY + 1, C, "Open dock apps by number", "Ctrl+Alt+1 to 9"),
                 r(HOTKEY + 2, C, "Hide or show the dock", "Ctrl+Alt+D"),
                 r(HOTKEY + 3, C, "Open hidden icons", "Ctrl+Alt+B"),

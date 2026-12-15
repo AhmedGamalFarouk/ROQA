@@ -154,6 +154,15 @@ mod tests {
     }
 
     #[test]
+    fn the_notch_shortcut_row_is_found_by_its_words() {
+        let hits = matches("open or close the notch", &[]);
+        assert!(
+            hits.first()
+                .is_some_and(|hit| hit.label == "Open or close the notch")
+        );
+    }
+
+    #[test]
     fn display_results_follow_device_identity_not_tile_number() {
         let devices = [String::from("first"), String::from("second")];
         let before = matches("display 2", &devices);

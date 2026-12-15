@@ -345,7 +345,7 @@ const MEDIA_CONTROLS: [(f32, f32, f32, f32); 4] = [
 /// The volume level bar's hit box, right of the mute toggle and ending at the right margin.
 const VOLUME_BAR: (f32, f32, f32, f32) = (272.0, 88.0, 72.0, 20.0);
 
-fn scaled_bounds((x, y, width, height): (f32, f32, f32, f32), dpi: u32) -> Bounds {
+pub fn scaled_bounds((x, y, width, height): (f32, f32, f32, f32), dpi: u32) -> Bounds {
     Bounds {
         x: scaled(x, dpi),
         y: scaled(y, dpi),
@@ -450,8 +450,9 @@ pub fn mode_at(
 }
 
 /// The Music page's cover (80 square at 16, 24) under a window point at `progress`; the click on it opens the player.
+pub const MEDIA_COVER: (f32, f32, f32, f32) = (16.0, 24.0, 80.0, 80.0);
 pub fn media_cover_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> bool {
-    let cover = scaled_bounds((16.0, 24.0, 80.0, 80.0), dpi);
+    let cover = scaled_bounds(MEDIA_COVER, dpi);
     panel_offset(window_width, dpi, progress, cover, (x, y)).is_some()
 }
 

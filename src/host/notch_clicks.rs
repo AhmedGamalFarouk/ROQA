@@ -148,6 +148,9 @@ impl Desktop {
         else {
             return false;
         };
+        if self.notch_key(message) {
+            return true;
+        }
         // Every button-up ends the chip press, whichever early return follows; only `click_control` may act on it.
         let armed = if message.message == WM_LBUTTONUP {
             self.surfaces[notch].recovery_press.take()
@@ -638,26 +641,18 @@ impl Desktop {
                 self.reading_click(hit);
                 return true;
             }
-        } else if page == Tab::Dhikr {
-            // The header capsule: a reading list, or the Prayer tab's own message when it is a live action.
-            let entry = match crate::dhikr::Entry::of(&self.pages.prayer) {
-                crate::dhikr::Entry::Open(_) => Some(false),
-                crate::dhikr::Entry::Message(_, Action::SetCity | Action::Refresh(false)) => {
-                    Some(true)
-                }
-                _ => None,
-            };
-            if let Some(hit) = layout::dhikr::hit_at(
+        } else if page == Tab::Dhikr
+            && let Some(hit) = layout::dhikr::hit_at(
                 width,
                 dpi,
                 progress,
                 live,
                 (x, y),
-                (self.store.dhikr.n > 0, entry),
-            ) {
-                self.dhikr_click(hit);
-                return true;
-            }
+                (self.store.dhikr.n > 0, self.dhikr_entry()),
+            )
+        {
+            self.dhikr_click(hit);
+            return true;
         }
         // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
         // "Set city" button opens Settings.
@@ -823,6 +818,147 @@ impl Desktop {
             return false;
         }
         true
+    }
+    /// The Dhikr header capsule: a reading list (`Some(false)`), or the Prayer tab's own message when it is a live
+    /// action (`Some(true)`, the wide slot).
+    fn dhikr_entry(&self) -> Option<bool> {
+        match crate::dhikr::Entry::of(&self.pages.prayer) {
+            crate::dhikr::Entry::Open(_) => Some(false),
+            crate::dhikr::Entry::Message(_, Action::SetCity | Action::Refresh(false)) => Some(true),
+            _ => None,
+        }
+    }
+    /// The shown page's keyboard stops in reading order (`cook/design/notch-keys.md`): each control's hit box in
+    /// pixels from the body's corner, and whether it is the volume slider. Only what `click_control` acts on.
+    pub(super) fn page_targets(&self, notch: usize) -> Vec<(Bounds, bool)> {
+        use layout::dhikr;
+        let dpi = self.surfaces[notch].dpi;
+        let at = |rect| layout::scaled_bounds(rect, dpi);
+        let track = self.pages.track(&self.media);
+        let page = self.page();
+        let mut stops = Vec::new();
+        let action = match page {
+            Tab::Weather => self.pages.weather.action,
+            Tab::Prayer => self.pages.prayer.action,
+            _ => Action::None,
+        };
+        let city = matches!(action, Action::SetCity | Action::Refresh(false));
+        if self.pages.practice.reading.is_some() {
+            let counting = self.reading_counting();
+            let parts = [
+                (dhikr::BACK, true),
+                (dhikr::RESET, counting),
+                (dhikr::CARD, true),
+            ];
+            (parts
+                .into_iter()
+                .chain([(dhikr::PREV, true), (dhikr::NEXT, true)]))
+            .filter(|&(_, on)| on)
+            .for_each(|(rect, _)| stops.push(at(rect)));
+            return stops.into_iter().map(|b| (b, false)).collect();
+        }
+        match (page, track) {
+            (Tab::Media, Some(track)) => {
+                let players = track.players.len();
+                stops.push(at(layout::MEDIA_COVER));
+                stops.extend(layout::media_controls(dpi));
+                let mut all: Vec<_> = stops.into_iter().map(|b| (b, false)).collect();
+                all.push((layout::volume_bar(dpi), true));
+                if self.audio.output().is_some() {
+                    all.push((layout::output_row(dpi, players), false));
+                }
+                if players >= 2 {
+                    all.extend((0..players).map(|i| (layout::player_chip(dpi, players, i), false)));
+                }
+                all.extend((0..2).map(|i| (layout::mode_chip(dpi, players, i), false)));
+                return all;
+            }
+            (Tab::Weather, _) => {
+                if self.pages.weather.message.is_none() {
+                    stops.push(layout::days_button(dpi));
+                }
+            }
+            (Tab::Prayer, _) => {
+                if (self.pages.prayer.fast.as_ref()).is_some_and(|f| f.tick.is_some()) {
+                    stops.push(at(layout::FAST_TICK));
+                }
+                if self.pages.prayer.tracking.is_some() {
+                    stops.extend((0..5).map(|i| layout::prayer_chip(i, dpi)));
+                }
+            }
+            (Tab::Timer, _) => {
+                let view = self.pages.timer_view(&self.timers, Instant::now());
+                let count = timer::controls(view.as_ref()).len();
+                let idle = view.as_ref().is_none_or(|view| view.done);
+                let beside = if idle { 0 } else { count };
+                stops.extend((0..count).map(|i| layout::page_button(i, beside, dpi)));
+                if idle {
+                    stops.extend([layout::remind_button(dpi), layout::watch_button(dpi)]);
+                    let waiting = self.pages.reminders.waiting().len();
+                    stops.extend(
+                        (0..waiting.min(layout::REMIND_ROWS))
+                            .map(|i| layout::remind_cancel(i, dpi)),
+                    );
+                }
+            }
+            (Tab::Shelf, _) => {
+                stops.extend((0..2).map(|i| layout::shelf_switch(dpi, i)));
+                let (count, more) = if self.shelf.copied {
+                    if !self.shelf.clips.is_empty() {
+                        stops.push(layout::copied_button(dpi, false));
+                    }
+                    stops.push(layout::copied_button(dpi, true));
+                    (
+                        self.shelf.clips.visible().len(),
+                        self.shelf.clips.has_more(),
+                    )
+                } else {
+                    stops.push(layout::shelf_action(dpi, false));
+                    if self.shelf.shelf.is_empty() {
+                        stops.push(layout::shelf_zone(dpi));
+                    }
+                    let files = &self.shelf.shelf;
+                    (files.visible().len(), files.overflow())
+                };
+                stops.extend((0..count).map(|i| layout::shelf_slot(false, i, dpi)));
+                if more {
+                    stops.push(layout::shelf_slot(false, crate::shelf::VISIBLE - 1, dpi));
+                }
+                if self.shelf.removed.is_some() && !self.shelf.copied {
+                    stops.push(layout::shelf_action(dpi, true));
+                }
+            }
+            (Tab::Widgets, _) => stops.push(at(layout::TODAY_PLUS)),
+            (Tab::Dhikr, _) => {
+                if let Some(wide) = self.dhikr_entry() {
+                    stops.push(at(if wide { dhikr::MESSAGE } else { dhikr::ENTRY }));
+                }
+                if self.store.dhikr.n > 0 {
+                    stops.push(at(dhikr::RESET));
+                }
+                stops.push(at(dhikr::BEAD));
+                stops.extend((0..4).map(|i| at(dhikr::chip(i))));
+            }
+            _ => {}
+        }
+        if city {
+            stops.push(layout::page_button(0, 0, dpi));
+        }
+        stops.into_iter().map(|b| (b, false)).collect()
+    }
+    /// A key pressed control `control` (from `page_targets`): the same click its middle would get.
+    pub(super) fn press_target(&mut self, notch: usize, control: Bounds) {
+        let surface = &self.surfaces[notch];
+        let media = self.pages.track(&self.media).is_some();
+        let shape = layout::notch_shape(surface.motion.value(Instant::now()), media);
+        let body = layout::notch_body(surface.bounds.width, surface.dpi, shape);
+        let x = body.left + control.x + control.width / 2;
+        let y = control.y + control.height / 2;
+        let lparam = LPARAM(((y as u16 as isize) << 16) | x as u16 as isize);
+        // A chip acts on a press and a release on it; a key is both.
+        self.surfaces[notch].recovery_press = self.recovery_chip_at(notch, lparam);
+        self.click_control(notch, lparam);
+        self.surfaces[notch].recovery_press = None;
     }
     /// Presses a shown media control or the mute toggle.
     pub(super) fn press(&mut self, control: usize) {

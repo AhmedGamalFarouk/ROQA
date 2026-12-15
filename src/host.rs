@@ -70,6 +70,7 @@ use crate::{
     window_catalog::{self, Catalog},
     window_model::{Identity, WindowKey, WindowModel},
 };
+use interactions::{KeysMode, Ring};
 use rail::RailFx;
 use std::{
     cell::Cell,
@@ -403,6 +404,8 @@ struct Surface {
     /// Notch: the tab cell under the pointer (a position in the visible tabs), for its hover wash.
     tab_hover: Option<usize>,
     rail_fx: RailFx,
+    /// Notch: the keyboard focus ring while keys mode shows it (`interactions::Ring`).
+    ring: Option<Ring>,
     /// Notch: the pointer on the volume bar (hover, and a captured drag).
     grip: Grip,
     /// Notch: the volume bar's drawn fill (percent), easing toward the real level; a drag sets it at once.
@@ -542,6 +545,7 @@ impl Surface {
             repaint: Repaint::Nothing,
             tab_hover: None,
             rail_fx: RailFx::new(),
+            ring: None,
             grip: Grip::default(),
             volume_fill: Tween::rest(0.0),
             page_at: 0,
@@ -979,6 +983,14 @@ impl Surface {
                 ind: self.rail_fx.ind.value(now),
                 pop: self.rail_fx.pop.value(now),
                 press: self.rail_fx.press.value(now),
+            }),
+            ring: self.ring.and_then(|ring| {
+                ring.window(
+                    (self.bounds.width, self.dpi),
+                    progress,
+                    track.is_some(),
+                    rail,
+                )
             }),
             eyes: pages.eyes.map(|eyes| eyes.scene()),
             privacy: pages.dots.alpha(),
@@ -1609,6 +1621,8 @@ struct Desktop {
     hover_popup: Option<dock_menu::Menu>,
     hover_spot: Option<(usize, Hit, Instant)>,
     native_popup: crate::anchored::Native,
+    /// Keyboard control of the notch, entered only from Ctrl+Alt+N (`interactions::KeysMode`).
+    notch_keys: Option<KeysMode>,
     pending_popup: Option<(crate::anchored::Owner, Instant)>,
     /// The dock button whose press just closed its own popup: its release ends that click (`swallow_release`).
     swallow_up: Option<(HWND, Button)>,
@@ -1826,6 +1840,7 @@ impl Desktop {
             hover_popup: None,
             hover_spot: None,
             native_popup: Default::default(),
+            notch_keys: None,
             pending_popup: None,
             swallow_up: None,
             press: None,
@@ -3320,7 +3335,7 @@ impl Desktop {
             return Ok(());
         };
         match group {
-            0 => self.toggle_notch(),
+            0 => self.notch_shortcut(),
             1 => self.activate(HWND::default(), Some(Hit::Slot(index)))?,
             2 => {
                 self.dock_away = !self.dock_away;

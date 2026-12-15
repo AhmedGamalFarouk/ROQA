@@ -111,6 +111,8 @@ impl Hotkeys {
                 None if keys.len() > 1 => {
                     format!("{} to {}", combo(keys[0]), keys[keys.len() - 1] as char)
                 }
+                // The notch shortcut also hands the open notch the keys (`notch_keys.rs`).
+                None if group == 0 => format!("{}. Arrow keys move.", combo(keys[0])),
                 None => combo(keys[0]),
             }
         })
@@ -162,7 +164,7 @@ mod tests {
     #[test]
     fn a_row_shows_its_keys_or_the_clash() {
         let mut keys = Hotkeys::default();
-        assert_eq!(keys.notes()[0], "Ctrl+Alt+N");
+        assert_eq!(keys.notes()[0], "Ctrl+Alt+N. Arrow keys move.");
         assert_eq!(keys.notes()[1], "Ctrl+Alt+1 to 9");
         keys.clash[1] = Some(b'3');
         assert_eq!(keys.notes()[1], "Ctrl+Alt+3 is taken by another app.");

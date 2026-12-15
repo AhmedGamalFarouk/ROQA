@@ -48,6 +48,7 @@ mod media;
 mod mic;
 mod motion;
 mod native_window;
+mod notch_keys;
 mod ocr;
 mod picker_font;
 mod pins;

@@ -1195,3 +1195,32 @@ fn media_text(
 
 #[cfg(test)]
 mod tests;
+
+/// The keyboard focus ring (`cook/design/notch-keys.md`): the icon stroke in Lamp, 2 outside the control and
+/// following its capsule; `scene.ring` is the control in window pixels.
+pub(super) fn focus_ring(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    surface: D2D_RECT_F,
+    p: &Palette,
+) -> Result<()> {
+    let Some(ring) = scene.ring else {
+        return Ok(());
+    };
+    let scale = scene.dpi as f32 / 96.0;
+    let gap = 2.0 * scale;
+    let cell = D2D_RECT_F {
+        left: surface.left + ring.x as f32 - gap,
+        top: surface.top + ring.y as f32 - gap,
+        right: surface.left + (ring.x + ring.width) as f32 + gap,
+        bottom: surface.top + (ring.y + ring.height) as f32 + gap,
+    };
+    // Capsules keep radius = height / 2; a tall target (the cover, a card) keeps a tile's corner.
+    let radius = (ring.height as f32 / 2.0).min(14.0 * scale) + gap;
+    // SAFETY: the brush and stroke belong to the live frame context.
+    unsafe {
+        let brush = context.CreateSolidColorBrush(&with_alpha(p.accent, 1.0), None)?;
+        context.DrawRoundedRectangle(&rounded(cell, radius), &brush, 1.75 * scale, None);
+    }
+    Ok(())
+}
