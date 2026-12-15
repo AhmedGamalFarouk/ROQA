@@ -11,7 +11,7 @@ use std::{
 pub const FORECAST_HOST: &str = "api.open-meteo.com";
 pub const GEOCODE_HOST: &str = "geocoding-api.open-meteo.com";
 /// The hours kept after "now", and the longest city the settings keep.
-const HOURS: usize = 4;
+pub(crate) const HOURS: usize = 6;
 /// The days after today kept for the Weather page's days tile.
 const DAYS: usize = 4;
 pub const MAX_CITY: usize = 64;
@@ -151,7 +151,7 @@ pub fn rain_soon(report: &Report, wall: u64, hour: u8, minute: u8) -> Option<(u6
     })
 }
 
-/// `Rain from 4 pm`: the first wet hour among those the page and card show (at most four still `ahead`), when the
+/// `Rain from 4 pm`: the first wet hour among the four hours shown on the dock card, when the
 /// hour now is dry. `label` is the tile's own, so the line never names an hour the tile does not show.
 pub fn rain_from(
     report: &Report,
@@ -159,12 +159,22 @@ pub fn rain_from(
     offset_min: i32,
     label: &dyn Fn(u8) -> String,
 ) -> Option<String> {
+    rain_within(report, wall, offset_min, label, 4)
+}
+
+fn rain_within(
+    report: &Report,
+    wall: u64,
+    offset_min: i32,
+    label: &dyn Fn(u8) -> String,
+    count: usize,
+) -> Option<String> {
     if wet(code_now(report, wall)) {
         return None;
     }
     ahead(report, wall, offset_min)
         .iter()
-        .take(4)
+        .take(count)
         .find(|hour| wet(hour.code))
         .map(|hour| format!("Rain from {}", label(hour.hour)))
 }
@@ -459,9 +469,10 @@ pub fn forecast_path(place: &Place) -> String {
     format!(
         "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day\
          &hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min\
-         &forecast_days=5&forecast_hours=6&timezone=auto",
+         &forecast_days=5&forecast_hours={}&timezone=auto",
         fixed(place.lat),
-        fixed(place.lon)
+        fixed(place.lon),
+        HOURS + 1 // Open-Meteo includes the current hour.
     )
 }
 
@@ -949,7 +960,7 @@ pub fn view(
     let stale = !feed.tile_reads(wall);
     // Old hours are past: a stale report names no rain hour.
     let rain = (!stale)
-        .then(|| rain_from(report, wall, offset_min, label))
+        .then(|| rain_within(report, wall, offset_min, label, HOURS))
         .flatten();
     View {
         title: place.name.clone(),
@@ -1059,8 +1070,8 @@ mod tests {
       "current_units":{"time":"iso8601","temperature_2m":"°C","weather_code":"wmo code"},
       "current":{"time":"2026-11-12T14:15","interval":900,"temperature_2m":24.3,"weather_code":2},
       "hourly_units":{"time":"iso8601"},
-      "hourly":{"time":["2026-11-12T14:00","2026-11-12T15:00","2026-11-12T16:00","2026-11-12T17:00","2026-11-12T18:00","2026-11-12T19:00"],
-        "temperature_2m":[24.0,25.1,25.6,23.2,21.0,19.4],"weather_code":[2,1,3,61,61,0]},
+      "hourly":{"time":["2026-11-12T14:00","2026-11-12T15:00","2026-11-12T16:00","2026-11-12T17:00","2026-11-12T18:00","2026-11-12T19:00","2026-11-12T20:00","2026-11-12T21:00"],
+        "temperature_2m":[24.0,25.1,25.6,23.2,21.0,19.4,18.8,18.1],"weather_code":[2,1,3,61,61,0,0,1]},
       "daily_units":{"temperature_2m_max":"°C"},
       "daily":{"time":["2026-11-12"],"temperature_2m_max":[29.1],"temperature_2m_min":[18.0]}}"#;
 
@@ -1078,7 +1089,7 @@ mod tests {
         let report = parse_forecast(FORECAST, 1000).unwrap();
         assert_eq!((report.at, report.tenths, report.code), (1000, 243, 2));
         assert_eq!((report.hi, report.lo), (291, 180));
-        // The current hour is not "next": the four after it, in order.
+        // The current hour is not "next": the six after it, in order.
         let hours: Vec<_> = report
             .hours
             .iter()
@@ -1086,7 +1097,14 @@ mod tests {
             .collect();
         assert_eq!(
             hours,
-            [(15, 251, 1), (16, 256, 3), (17, 232, 61), (18, 210, 61)]
+            [
+                (15, 251, 1),
+                (16, 256, 3),
+                (17, 232, 61),
+                (18, 210, 61),
+                (19, 194, 0),
+                (20, 188, 0)
+            ]
         );
         assert!(value(FORECAST, "latitude").unwrap().starts_with("30.0625,"));
         // `temperature_2m` in the units object is a string, not the reading.
@@ -1338,7 +1356,7 @@ mod tests {
         let path = forecast_path(&place);
         assert!(
             path.contains("daily=weather_code,temperature_2m_max,temperature_2m_min&")
-                && path.contains("&forecast_days=5&forecast_hours=6&"),
+                && path.contains("&forecast_days=5&forecast_hours=7&"),
             "{path}"
         );
         assert!(
@@ -1725,6 +1743,10 @@ mod tests {
             .map(|n| row(n, if n == 5 { 61 } else { 0 }))
             .collect();
         assert_eq!(rain_from(&forecast, at, 0, &pm), None);
+        let feed = Feed::new(Some(place()), Some(forecast.clone()), false);
+        let page = view(&feed, true, false, (at, 0, 0, Instant::now()), &pm);
+        assert_eq!(page.cond, "Rain from 6 pm");
+        assert_eq!(band(&forecast, at, 0, false, &pm).len(), 4);
         // Only two hours left: the rule reads what is there.
         forecast.hours = vec![row(0, 0), row(1, 0), row(2, 95)];
         assert_eq!(
@@ -1850,7 +1872,17 @@ mod tests {
         let start = |hour: u64| 20_769 * 86_400 + (hour - 2) * 3600;
         let report = parse_forecast(&zoned, 1000).unwrap();
         let begins: Vec<_> = report.hours.iter().map(|h| h.at).collect();
-        assert_eq!(begins, [start(15), start(16), start(17), start(18)]);
+        assert_eq!(
+            begins,
+            [
+                start(15),
+                start(16),
+                start(17),
+                start(18),
+                start(19),
+                start(20)
+            ]
+        );
         // The user's own offset (any) never matters once the starts are known.
         let starts = |report: &Report, wall| {
             ahead(report, wall, -300)
@@ -1858,16 +1890,20 @@ mod tests {
                 .map(|h| h.hour)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(starts(&report, start(15) + 1800), [16, 17, 18]);
-        assert_eq!(starts(&report, start(16)), [17, 18], "16:00 has begun");
-        assert!(starts(&report, start(18)).is_empty());
+        assert_eq!(starts(&report, start(15) + 1800), [16, 17, 18, 19, 20]);
+        assert_eq!(
+            starts(&report, start(16)),
+            [17, 18, 19, 20],
+            "16:00 has begun"
+        );
+        assert!(starts(&report, start(20)).is_empty());
         // A row with no reading leaves a gap, and the hour after it is not mistaken for the missing one.
         let gap = parse_forecast(&zoned.replace("25.1", "null"), 1000).unwrap();
         assert_eq!(
             gap.hours.iter().map(|h| h.hour).collect::<Vec<_>>(),
-            [16, 17, 18, 19]
+            [16, 17, 18, 19, 20, 21]
         );
-        assert_eq!(starts(&gap, start(15) + 1800), [16, 17, 18, 19]);
+        assert_eq!(starts(&gap, start(15) + 1800), [16, 17, 18, 19, 20, 21]);
         // A reply without an offset reads by position, as a report cached before the starts were kept does.
         let plain = parse_forecast(FORECAST, 1000).unwrap();
         assert!(plain.hours.iter().all(|h| h.at == 0));
