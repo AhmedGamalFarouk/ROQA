@@ -766,7 +766,7 @@ impl Desktop {
                 self.remind_box.take();
                 match self
                     .dialog_work_area()
-                    .and_then(|work| RemindBox::create(work, Some(day)))
+                    .and_then(|work| RemindBox::create(work, Some(day), &self.settings))
                 {
                     Ok(window) => self.remind_box = Some(window),
                     Err(error) => eprintln!("Reminder box: {error}"),

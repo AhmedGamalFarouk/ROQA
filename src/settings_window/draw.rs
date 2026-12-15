@@ -230,13 +230,24 @@ fn is_push(h: HWND) -> bool {
 /// A push button as a capsule: the few starting actions are solid accent with dark ink, the rest a quiet fill;
 /// lighter under the pointer, an ink ring while focused, dim text when disabled.
 fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
-    let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
-    let state = note.uItemState.0;
+    let h = note.hdr.hwndFrom;
     // SAFETY: scalar query of this live child control.
     let id = unsafe { GetDlgCtrlID(h) } as usize;
     let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY)
         || (id == foot::ACT && text(h, 64) == "Keep")
         || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
+    let back = if matches!(id, CLOSE | foot::RESTORE | foot::ACT) {
+        p.pal.side
+    } else {
+        p.pal.card
+    };
+    push_face(note, p, primary, back);
+}
+
+/// The push capsule itself, on `back` (the surface round its corners).
+fn push_face(note: &NMCUSTOMDRAW, p: &Paint, primary: bool, back: u32) {
+    let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
+    let state = note.uItemState.0;
     let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
         (p.pal.off, p.pal.disabled)
     } else if primary {
@@ -248,15 +259,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     };
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
-        fill(
-            dc,
-            r,
-            if matches!(id, CLOSE | foot::RESTORE | foot::ACT) {
-                p.pal.side
-            } else {
-                p.pal.card
-            },
-        );
+        fill(dc, r, back);
         ringed(dc, r, (r.bottom - r.top) / 2, fill_colour, focus_ring(h), p);
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, p.font.into());
@@ -584,5 +587,67 @@ fn paint_combo_buffered(dc: HDC, rect: RECT, draw: impl FnOnce(HDC)) {
             let _ = DeleteObject(bitmap.into());
         }
         let _ = DeleteDC(buffer);
+    }
+}
+
+/// Settings' own look lent to another ROQA dialog (the reminder box): the window's palette, its push capsule and
+/// the filled capsule an edit sits in.
+pub(crate) struct Look(Paint);
+
+impl Look {
+    pub(crate) fn new(settings: &Settings, font: HFONT, scale: f64) -> Self {
+        Self(Paint {
+            pal: palette(settings),
+            scale,
+            font,
+            title_font: font,
+            bold: font,
+            display_meta: font,
+            display_number: font,
+            title: "",
+            caption: "",
+            frame: Default::default(),
+            geometry: Default::default(),
+            results: None,
+            bar: Default::default(),
+        })
+    }
+
+    /// The same palette at a new DPI's font and scale.
+    pub(crate) fn resize(&mut self, font: HFONT, scale: f64) {
+        (self.0.font, self.0.scale) = (font, scale);
+    }
+
+    /// The dialog's surface, with `field` as a filled capsule (ringed while `focused` shows keyboard cues).
+    pub(crate) fn back(&self, dc: HDC, client: RECT, field: RECT, focused: bool) {
+        let p = &self.0;
+        // SAFETY: the caller's live DC of its own dialog.
+        unsafe {
+            fill(dc, client, p.pal.card);
+            let radius = (field.bottom - field.top) / 2;
+            ringed(dc, field, radius, p.pal.well, focused, p);
+        }
+    }
+
+    /// A push button drawn as Settings draws it; `primary` is the one Lamp action.
+    pub(crate) fn push(&self, note: &NMCUSTOMDRAW, primary: bool) {
+        push_face(note, &self.0, primary, self.0.pal.card);
+    }
+
+    /// Colours a static (`dim` for the secondary tier) or the edit in its field; returns the background brush.
+    pub(crate) fn ink(&self, dc: HDC, edit: bool, dim: bool) -> isize {
+        let pal = &self.0.pal;
+        let (text, back) = match (edit, dim) {
+            (true, _) => (pal.text, pal.well),
+            (false, true) => (pal.dim, pal.card),
+            (false, false) => (pal.text, pal.card),
+        };
+        // SAFETY: the DC is the one a WM_CTLCOLOR message carries.
+        unsafe {
+            SetTextColor(dc, rgb(text));
+            SetBkColor(dc, rgb(back));
+            SetDCBrushColor(dc, rgb(back));
+            GetStockObject(DC_BRUSH).0 as isize
+        }
     }
 }

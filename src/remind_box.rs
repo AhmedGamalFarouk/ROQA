@@ -1,19 +1,27 @@
 //! The reminder box: one line of plain words ("in 20 min stretch", "at 17:30 call mum") in a small modeless
-//! dialog like the window picker, because the notch never takes keyboard focus. Enter or Set sets it.
+//! dialog like the window picker, because the notch never takes keyboard focus. Enter or Set sets it. It wears the
+//! Settings look: a filled capsule field and capsule buttons, Cancel then Set at the right.
 
 use crate::{
     dialog::{ACTION, CLOSE, RELAYOUT, control, dialog_proc, empty_dialog, wide},
     layout::Bounds,
     picker_font::PickerFont,
     prayer_os, remind,
+    settings::Settings,
+    settings_window::Look,
 };
+use std::cell::RefCell;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Graphics::Gdi::{HDC, InvalidateRect},
         UI::{
-            Controls::EM_SETLIMITTEXT,
+            Controls::{
+                CDDS_PREPAINT, CDRF_SKIPDEFAULT, EM_SETLIMITTEXT, NM_CUSTOMDRAW, NMCUSTOMDRAW,
+                NMHDR,
+            },
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN},
+            Input::KeyboardAndMouse::{GetFocus, SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN},
             WindowsAndMessaging::*,
         },
     },
@@ -24,13 +32,100 @@ const LINE: usize = 100;
 const STATUS: usize = 102;
 const SET: usize = 1;
 
+thread_local! {
+    /// The open box's look and its field capsule (client pixels), for its dialog procedure.
+    static LOOK: RefCell<Option<(Look, RECT)>> = const { RefCell::new(None) };
+}
+
+/// Where each part goes in a `width` x `height` client, in pixels from `px` (DIPs): label, field capsule, status,
+/// Cancel, Set. 16 round the edge, 8 between the field and the hint, the buttons right-aligned 8 apart.
+fn places(width: i32, height: i32, px: impl Fn(f64) -> i32) -> [RECT; 5] {
+    let rect = |left, top, w, h| RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    };
+    let (margin, line, button) = (px(16.0), px(32.0), px(100.0));
+    let inner = (width - margin * 2).max(1);
+    let field = margin + px(28.0);
+    let buttons = height - margin - line;
+    let set = width - margin - button;
+    [
+        rect(margin, margin, inner, px(20.0)),
+        rect(margin, field, inner, line),
+        rect(margin, field + line + px(8.0), inner, px(20.0)),
+        rect(set - px(8.0) - button, buttons, button, line),
+        rect(set, buttons, button, line),
+    ]
+}
+
+/// The box's dialog procedure: the Settings surface, field, inks and buttons; everything else is the shared one.
+unsafe extern "system" fn remind_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> isize {
+    let handled = LOOK.with(|cell| {
+        let guard = cell.try_borrow().ok()?;
+        let (look, field) = guard.as_ref()?;
+        match message {
+            WM_ERASEBKGND => {
+                let mut client = RECT::default();
+                // SAFETY: our own live dialog; the DC is the one this message carries.
+                unsafe { GetClientRect(hwnd, &mut client) }.ok()?;
+                // SAFETY: scalar queries of our own field's edit.
+                let focused = unsafe {
+                    let edit = GetDlgItem(Some(hwnd), LINE as i32).ok()?;
+                    GetFocus() == edit
+                        && SendMessageW(edit, WM_QUERYUISTATE, None, None).0 as u32 & UISF_HIDEFOCUS
+                            == 0
+                };
+                look.back(HDC(wparam.0 as *mut _), client, *field, focused);
+                Some(1)
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
+                // SAFETY: scalar query of the child this message names.
+                let id = unsafe { GetDlgCtrlID(HWND(lparam.0 as *mut _)) } as usize;
+                let edit = message == WM_CTLCOLOREDIT;
+                Some(look.ink(HDC(wparam.0 as *mut _), edit, id == STATUS))
+            }
+            WM_NOTIFY => {
+                // SAFETY: for WM_NOTIFY lparam is an NMHDR that lives through this call; only a custom-draw
+                // notification (checked first) is an NMCUSTOMDRAW, and only buttons send one here.
+                if unsafe { (*(lparam.0 as *const NMHDR)).code } != NM_CUSTOMDRAW {
+                    return None;
+                }
+                // SAFETY: the code says this is an NMCUSTOMDRAW.
+                let note = unsafe { &*(lparam.0 as *const NMCUSTOMDRAW) };
+                if note.dwDrawStage != CDDS_PREPAINT {
+                    return None;
+                }
+                look.push(note, note.hdr.idFrom == SET);
+                // SAFETY: the result of this notification (DWLP_MSGRESULT, offset 0), on our own dialog.
+                unsafe {
+                    SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), CDRF_SKIPDEFAULT as isize)
+                };
+                Some(1)
+            }
+            _ => None,
+        }
+    });
+    match handled {
+        Some(result) => result,
+        // SAFETY: forwards the same arguments to the shared dialog procedure.
+        None => unsafe { dialog_proc(hwnd, message, wparam, lparam) },
+    }
+}
+
 pub struct RemindBox {
     window: HWND,
     label: HWND,
     line: HWND,
     status: HWND,
-    set: HWND,
     close: HWND,
+    set: HWND,
     font: Option<PickerFont>,
     /// The work area of the monitor it centres on.
     work: Bounds,
@@ -43,7 +138,7 @@ pub struct RemindBox {
 }
 
 impl RemindBox {
-    pub fn create(work: Bounds, day: Option<i64>) -> Result<Self> {
+    pub fn create(work: Bounds, day: Option<i64>, settings: &Settings) -> Result<Self> {
         let (prompt, hint) = if day.is_none() {
             (
                 "Say when, then what",
@@ -52,23 +147,20 @@ impl RemindBox {
         } else {
             ("What time, then what", "At 9:00 call mum.")
         };
-        let window = empty_dialog(300, 120, Some(dialog_proc), WINDOW_EX_STYLE(0))?;
+        // The look's font and scale are set by the first layout.
+        let look = Look::new(settings, Default::default(), 1.0);
+        LOOK.with(|cell| cell.replace(Some((look, RECT::default()))));
+        let window = empty_dialog(300, 120, Some(remind_proc), WINDOW_EX_STYLE(0))?;
         let text =
             |class, title, id, style, extended| control(window, class, title, id, style, extended);
         let none = WINDOW_EX_STYLE(0);
         let mut made = Self {
             window,
             label: text(w!("Static"), prompt, 99, 0, none)?,
-            line: text(
-                w!("Edit"),
-                "",
-                LINE,
-                ES_AUTOHSCROLL as u32 | WS_BORDER.0,
-                WS_EX_CLIENTEDGE,
-            )?,
+            line: text(w!("Edit"), "", LINE, ES_AUTOHSCROLL as u32, none)?,
             status: text(w!("Static"), hint, STATUS, 0, none)?,
-            set: text(w!("Button"), "Set", SET, BS_DEFPUSHBUTTON as u32, none)?,
             close: text(w!("Button"), "Cancel", CLOSE, 0, none)?,
+            set: text(w!("Button"), "Set", SET, BS_DEFPUSHBUTTON as u32, none)?,
             font: None,
             work,
             closed: false,
@@ -105,6 +197,11 @@ impl RemindBox {
             ACTION => match message.wParam.0 & 0xffff {
                 SET => self.submit(),
                 CLOSE => self.closed = true,
+                // The field's capsule wears the focus ring: repaint it when the edit gains or loses focus.
+                LINE => {
+                    // SAFETY: a repaint of our own live dialog.
+                    let _ = unsafe { InvalidateRect(Some(self.window), None, true) };
+                }
                 _ => {}
             },
             RELAYOUT => self.relayout()?,
@@ -163,7 +260,7 @@ impl RemindBox {
         let font = PickerFont::create(dpi, 1.0)?;
         let px = |value: f64| (value * font.scale).round() as i32;
         let (width, height) = (px(400.0).min(work.width), px(200.0).min(work.height));
-        let children = [self.label, self.line, self.status, self.set, self.close];
+        let children = [self.label, self.line, self.status, self.close, self.set];
         // SAFETY: only the owned dialog and its children are touched; resizing never activates.
         unsafe {
             for child in children {
@@ -185,24 +282,38 @@ impl RemindBox {
             )?;
             let mut client = RECT::default();
             GetClientRect(self.window, &mut client)?;
-            let (margin, line) = (px(16.0), px(30.0));
-            let inner = (client.right - margin * 2).max(1);
-            let buttons_y = client.bottom - margin - line;
-            for (child, x, y, w, h) in [
-                (self.label, margin, margin, inner, px(20.0)),
-                (self.line, margin, margin + px(28.0), inner, line),
-                (self.status, margin, margin + px(66.0), inner, px(40.0)),
-                (self.set, margin, buttons_y, px(100.0), line),
-                (
-                    self.close,
-                    client.right - margin - px(100.0),
-                    buttons_y,
-                    px(100.0),
-                    line,
-                ),
+            let [label, field, status, close, set] = places(client.right, client.bottom, px);
+            // The edit sits inside its capsule, inset as Settings' search box is.
+            let line = RECT {
+                left: field.left + px(10.0),
+                top: field.top + px(6.0),
+                right: field.right - px(10.0),
+                bottom: field.bottom - px(5.0),
+            };
+            for (child, r) in [
+                (self.label, label),
+                (self.line, line),
+                (self.status, status),
+                (self.close, close),
+                (self.set, set),
             ] {
-                SetWindowPos(child, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)?;
+                SetWindowPos(
+                    child,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )?;
             }
+            LOOK.with(|cell| {
+                if let Some((look, place)) = cell.borrow_mut().as_mut() {
+                    look.resize(font.handle, font.scale);
+                    *place = field;
+                }
+            });
+            let _ = InvalidateRect(Some(self.window), None, true);
             SendMessageW(
                 self.line,
                 EM_SETLIMITTEXT,
@@ -223,5 +334,28 @@ impl Drop for RemindBox {
                 eprintln!("Reminder box cleanup: {error}");
             }
         }
+        LOOK.with(|cell| cell.replace(None));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_sit_on_the_spacing_grid() {
+        let [label, field, status, close, set] = places(384, 161, |v| v as i32);
+        assert_eq!((label.left, label.top, label.bottom), (16, 16, 36));
+        assert_eq!((field.top, field.bottom, field.right), (44, 76, 368));
+        // The hint is one line, 8 under the field.
+        assert_eq!((status.top, status.bottom), (84, 104));
+        // Cancel then Set, right-aligned on the 16 margin, 8 apart, both 32 high.
+        assert_eq!(set.right, 384 - 16);
+        assert_eq!(set.left - close.right, 8);
+        assert_eq!(
+            (close.bottom - close.top, set.bottom, set.top),
+            (32, 145, 113)
+        );
+        assert!(status.bottom <= set.top);
     }
 }

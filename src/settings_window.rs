@@ -473,6 +473,7 @@ unsafe fn write(dc: HDC, text: &str, mut r: RECT, colour: u32, flags: DRAW_TEXT_
     }
 }
 
+pub(crate) use draw::Look;
 use draw::{Ink, settings_proc};
 use paint::paint;
 use place::Geometry;
