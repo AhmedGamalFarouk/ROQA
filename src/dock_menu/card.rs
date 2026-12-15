@@ -53,7 +53,7 @@ fn height(item: Item) -> i32 {
     match item {
         Item::Head => 30,
         Item::Hero(_) => 56,
-        Item::Hours => 74,
+        Item::Hours => 62, // band 6 down, 56 tall; the card's bottom or a button row's gap follows
         Item::Glass(..) => 92,
         Item::Ring(..) => 112,
         Item::Sun(_) => 28,
@@ -207,6 +207,14 @@ mod tests {
         assert!(!inert(Item::Widget(WidgetAction::WaterAdd)) && !inert(Item::Month(false)));
         assert!(!is_card(&[Item::Label, Item::Pair]));
         assert!(!is_card(&[]));
+    }
+
+    /// Spacing spec (cards): 24 under the last block's ink, so the hours band (6 down, 56 tall) ends 24 above the edge.
+    #[test]
+    fn the_weather_card_closes_24_under_the_hours_band() {
+        let items = [Item::Hero(crate::weather::Icon::Clear), Item::Hours];
+        let (_, panel, rects) = layout(96, &items);
+        assert_eq!(panel.y + panel.height - (rects[1].y + 6 + 56), 24);
     }
 
     #[test]
