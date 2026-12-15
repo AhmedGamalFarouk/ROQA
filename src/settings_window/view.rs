@@ -52,14 +52,14 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
         (true, true) => 12,
     };
     let left = if compact { margin } else { 184 + margin };
-    let right = (dw - margin - 14).max(left + 1);
+    let right = (dw - margin).max(left + 1);
     let stacked = right - left < 360;
-    let foot_top = (dh - if stacked { 90 } else { 52 }).max(1);
+    let foot_top = (dh - if stacked { 94 } else { 56 }).max(1);
     // The band under the heading: the caption, then the local tabs, then the viewport.
     let (mut band, gap) = if compact {
-        (if short { 52 } else { 86 }, 6)
+        (if short { 60 } else { 84 }, 8)
     } else {
-        (84, 12)
+        (88, 12)
     };
     let search_stacked = compact || right - left < 490;
     let search_left = if search_stacked { left } else { right - 232 };
@@ -81,7 +81,7 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
         compact,
         rail: if compact { none } else { rect(0, 62, 184, dh) },
         picker: if compact {
-            rect(margin, 8, dw - margin, 44)
+            rect(margin, 16, dw - margin, 52)
         } else {
             none
         },
@@ -90,19 +90,19 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
         } else {
             rect(
                 left,
-                22,
+                24,
                 if search_stacked {
                     right
                 } else {
                     search_left - 16
                 },
-                58,
+                56,
             )
         },
         caption: if short && compact {
             none
         } else {
-            rect(left, 60, right, 78)
+            rect(left, 60, right, 76)
         },
         search: rect(search_left, search_top, right, search_top + 32),
         tabs: if tabs {
@@ -111,14 +111,20 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
             none
         },
         viewport: rect(left, top, right, foot_top),
-        gutter: rect(right, top + 4, right + 14, (foot_top - 4).max(top + 4)),
+        // The bar sits inside the right margin, so the content edge mirrors the left one.
+        gutter: rect(
+            right,
+            top + 4,
+            (right + 14).min(dw),
+            (foot_top - 4).max(top + 4),
+        ),
         foot: rect(if compact { 0 } else { 184 }, foot_top, dw, dh),
         status: if stacked {
-            rect(left, foot_top + 8, right, dh - 46)
+            rect(left, foot_top + 8, right, dh - 48)
         } else {
             rect(left, foot_top + 8, right - 100, dh - 8)
         },
-        close: rect((right - 84).max(left), dh - 42, right, dh - 10),
+        close: rect((right - 84).max(left), dh - 44, right, dh - 12),
     }
 }
 
@@ -287,14 +293,19 @@ mod tests {
             right: r,
             bottom: b,
         };
-        assert_eq!(f.viewport, r(208, 84, 842, 628));
-        assert_eq!(f.gutter, r(842, 88, 856, 624));
+        assert_eq!(f.viewport, r(208, 88, 856, 624));
+        assert_eq!(f.gutter, r(856, 92, 870, 620));
         assert_eq!(f.rail, r(0, 62, 184, 680));
-        assert_eq!(f.title, r(208, 22, 594, 58));
-        assert_eq!(f.search, r(610, 24, 842, 56));
-        assert_eq!(f.caption, r(208, 60, 842, 78));
-        assert_eq!(f.foot, r(184, 628, 880, 680));
-        assert_eq!(f.close, r(758, 638, 842, 670));
+        assert_eq!(f.title, r(208, 24, 608, 56));
+        assert_eq!(f.search, r(624, 24, 856, 56));
+        assert_eq!(f.caption, r(208, 60, 856, 76));
+        assert_eq!(f.foot, r(184, 624, 880, 680));
+        assert_eq!(f.close, r(772, 636, 856, 668));
+        assert_eq!(
+            880 - f.viewport.right,
+            f.viewport.left - 184,
+            "right margin mirrors the left"
+        );
         assert_eq!(
             f.close.right, f.viewport.right,
             "Close trails the content edge"
@@ -305,8 +316,8 @@ mod tests {
         );
         // Local tabs push the viewport down 44 and take a 32 high band.
         let tabbed = frame(880, 680, 1.0, true);
-        assert_eq!(tabbed.tabs, r(208, 84, 842, 116));
-        assert_eq!(tabbed.viewport.top, 128);
+        assert_eq!(tabbed.tabs, r(208, 88, 856, 120));
+        assert_eq!(tabbed.viewport.top, 132);
     }
 
     #[test]
@@ -349,18 +360,19 @@ mod tests {
         assert!(frame(720, 599, 1.0, false).compact);
         let c = frame(600, 472, 1.0, true);
         assert_eq!(c.rail, RECT::default());
-        assert_eq!((c.picker.top, c.picker.bottom), (8, 44));
+        assert_eq!((c.picker.top, c.picker.bottom), (16, 52));
         assert_eq!(
             (c.caption.top, c.search.top, c.tabs.top, c.viewport.top),
-            (60, 86, 126, 164)
+            (60, 84, 124, 164)
         );
+        assert_eq!(600 - c.viewport.right, 16, "16 on the right too");
         assert_eq!(c.viewport.left, 16, "16 inline margin");
         let short = frame(600, 390, 1.0, false);
         assert_eq!(
             (short.caption, short.search.top, short.viewport.top),
-            (RECT::default(), 52, 92)
+            (RECT::default(), 60, 100)
         );
-        assert_eq!(frame(600, 390, 1.0, true).viewport.top, 130);
+        assert_eq!(frame(600, 390, 1.0, true).viewport.top, 140);
         assert_eq!(frame(390, 500, 1.0, false).viewport.left, 12);
     }
 

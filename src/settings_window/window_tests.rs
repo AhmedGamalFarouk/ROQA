@@ -206,7 +206,7 @@ fn replay_the_hello_asks_the_host_and_says_when_it_plays() {
 
 #[test]
 fn compact_preview_actions_stack_inside_the_panel() {
-    let mut window = sample(344, 640);
+    let mut window = sample(330, 640);
     let view = BackupView {
         preview: true,
         changed: true,

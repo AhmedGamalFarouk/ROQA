@@ -19,9 +19,9 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
     };
     let middle = (cell.top + cell.bottom) / 2;
     let tile = RECT {
-        left: cell.left + px(10),
+        left: cell.left + px(12),
         top: middle - px(10),
-        right: cell.left + px(30),
+        right: cell.left + px(32),
         bottom: middle + px(10),
     };
     let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
@@ -38,7 +38,7 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
         });
         SelectObject(dc, p.font.into());
         let name = RECT {
-            left: tile.right + px(10),
+            left: tile.right + px(12),
             right: cell.right - px(6),
             ..cell
         };

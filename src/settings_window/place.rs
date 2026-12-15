@@ -111,11 +111,11 @@ impl SettingsWindow {
                     left: 0,
                     top: y,
                     right: width,
-                    bottom: y + px(22),
+                    bottom: y + px(20),
                 },
                 card.label,
             ));
-            y += px(22 + 6);
+            y += px(20 + 8);
             if page == 0 && index == DISPLAYS_CARD {
                 geometry.display_hint = Some(RECT {
                     left: 0,
@@ -349,9 +349,9 @@ impl SettingsWindow {
                 let (w, cap) = (b - a - px(58), lines(item.cap, b - a - px(58)));
                 let top = if cap > 0 { px(6) } else { 0 };
                 let height = if cap > 0 {
-                    (px(32) + cap).max(px(52))
+                    (px(32) + cap).max(px(56))
                 } else {
-                    px(42)
+                    px(44)
                 };
                 put(item.h, a, y + top, b - a, height - top)?;
                 put(item.cap, a, y + px(30), w, cap)?;
@@ -381,8 +381,8 @@ impl SettingsWindow {
                 let (l, c) = (lines(item.label, wide).max(px(20)), lines(item.cap, wide));
                 let height = match (stacked, c > 0) {
                     (true, _) => px(8) + l + c + px(6) + px(BOX) + px(8),
-                    (false, true) => (px(10) + l + c).max(px(52)),
-                    (false, false) => (l + px(20)).max(px(42)),
+                    (false, true) => (px(12) + l + c).max(px(56)),
+                    (false, false) => (l + px(24)).max(px(44)),
                 };
                 let boxed = if stacked {
                     let top = y + height - px(8) - px(BOX);
@@ -452,7 +452,7 @@ impl SettingsWindow {
                 let height = if stacked {
                     l + px(BOX + 22)
                 } else {
-                    (l + px(20)).max(px(42))
+                    (l + px(24)).max(px(44))
                 };
                 let (x, top, w) = (
                     if stacked { a } else { b - width },
@@ -495,8 +495,8 @@ impl SettingsWindow {
             }
             Kind::Note => {
                 let l = lines(item.label, b - a).max(px(20));
-                put(item.label, a, y + px(11), b - a, l)?;
-                Ok(((l + px(22)).max(px(42)), None))
+                put(item.label, a, y + px(12), b - a, l)?;
+                Ok(((l + px(24)).max(px(44)), None))
             }
         }
     }
