@@ -1,10 +1,10 @@
-//! The Command Center's flow layout (`cook/design/command-center.md`): one panel, 308 DIPs wide, 8 in from each
+//! The Command Center's flow layout (`cook/design/command-center.md`): one panel, 304 DIPs wide (a card's width), 8 in from each
 //! side. State tiles and the Lock and Sleep tiles go in pairs, every other row spans the width. Pure geometry.
 use super::{Item, Quick};
 use crate::{dock::px, layout::Bounds};
 
 /// The panel's width, and its padding on every side, in DIPs.
-pub const WIDTH: i32 = 308;
+pub const WIDTH: i32 = super::card::WIDTH;
 const PAD: i32 = 8;
 /// What the Refused note says; the painter gives it a capsule.
 pub const REFUSED: &str = "Couldn't connect.";
@@ -62,14 +62,14 @@ fn gap(last: u8, section: u8) -> i32 {
     match (last, section) {
         (3, 3) => 4,
         (_, 4) => 8,
-        (0, 1) | (1, 2) => 10,
-        _ => 6,
+        (0, 1) | (1, 2) => 12,
+        _ => 8,
     }
 }
 
 /// The rows' rectangles in `panel`, and the panel's height, all in pixels.
 fn place(dpi: u32, width: i32, items: &[Item], page: bool) -> (Vec<Bounds>, i32) {
-    let (pad, gutter) = (px(PAD, dpi), px(6, dpi));
+    let (pad, gutter) = (px(PAD, dpi), px(8, dpi));
     let inner = width - 2 * pad;
     let half = (inner - gutter) / 2;
     let mut rects = Vec::with_capacity(items.len());
@@ -143,15 +143,15 @@ mod tests {
         let panel = Bounds {
             x: 0,
             y: 0,
-            width: 308,
+            width: WIDTH,
             height: 0,
         };
         let rects = rects(96, panel, &items, false);
-        // Two tiles share a line, the odd third one spans it, sliders follow 10 below.
-        assert_eq!((rects[0].width, rects[1].x), (143, 8 + 143 + 6));
-        assert_eq!((rects[2].x, rects[2].width), (8, 292));
-        assert_eq!(rects[3].y, 8 + 48 + 6 + 48 + 10);
-        assert_eq!(rects[7].x, rects[6].x + 143 + 6);
+        // Two tiles share a line, the odd third one spans it, sliders follow 12 below.
+        assert_eq!((rects[0].width, rects[1].x), (140, 8 + 140 + 8));
+        assert_eq!((rects[2].x, rects[2].width), (8, 288));
+        assert_eq!(rects[3].y, 8 + 48 + 8 + 48 + 12);
+        assert_eq!(rects[7].x, rects[6].x + 140 + 8);
         assert_eq!(height(96, &items, false), rects[7].y + 36 + 8);
     }
 
@@ -188,7 +188,7 @@ mod tests {
         let panel = Bounds {
             x: 0,
             y: 0,
-            width: 308,
+            width: WIDTH,
             height: 0,
         };
         let rects = rects(96, panel, &items, true);

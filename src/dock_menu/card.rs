@@ -1,13 +1,13 @@
 //! The widget popups' card layout (`cook/design/widgets-mixed.md`): one panel, 304 DIPs wide, whose content is a
-//! stack of blocks 252 DIPs wide, 26 in from each side. Pure geometry: nothing here draws or opens a window.
+//! stack of blocks 256 DIPs wide, 24 in from each side. Pure geometry: nothing here draws or opens a window.
 use super::{Item, WidgetAction};
 use crate::{dock::px, edge::list_layout, layout::Bounds};
 
 /// The panel's width and the content's side inset, in DIPs.
 pub const WIDTH: i32 = 304;
-const INSET: i32 = 26;
-const TOP: i32 = 18;
-const BOTTOM: i32 = 20;
+const INSET: i32 = 24;
+const TOP: i32 = 20;
+const BOTTOM: i32 = 24;
 /// The month bar's arrow capsules are this wide, at both ends.
 pub const ARROW: i32 = 32;
 /// A button's height, and the gap a button row keeps above itself and between two buttons.
@@ -148,14 +148,14 @@ mod tests {
         // The minus is a 44 DIP circle at the right edge of the content; the panel closes under the buttons.
         assert_eq!((rects[4].width, rects[4].height), (44, 44));
         assert_eq!(rects[3].height, 44);
-        assert_eq!(rects[4].x + rects[4].width, panel.x + 304 - 26);
+        assert_eq!(rects[4].x + rects[4].width, panel.x + 304 - 24);
         assert!(rects[4].y + rects[4].height < panel.y + panel.height);
         assert_eq!(size.0, panel.width + 2 * panel.x);
     }
 
-    /// The Water card is 238 DIPs tall: 18 + head 30 + glass 92 + note 26 + 8 and a 44 button row + 20.
+    /// The Water card is 244 DIPs tall: 20 + head 30 + glass 92 + note 26 + 8 and a 44 button row + 24.
     #[test]
-    fn the_water_card_is_238_dips_tall() {
+    fn the_water_card_is_244_dips_tall() {
         for glass in [Item::Glass(0, 8), Item::Glass(9, 8), Item::Glass(3, 30)] {
             let items = [
                 Item::Head,
@@ -165,7 +165,7 @@ mod tests {
             ];
             let (_, panel, rects) = layout(96, &items);
             assert_eq!((rects[1].height, rects[3].height), (92, 44));
-            assert_eq!(panel.height, 238);
+            assert_eq!(panel.height, 244);
         }
     }
 
@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(rects[1].width, rects[2].width);
         assert_eq!(rects[1].x + rects[1].width + 8, rects[2].x);
         let one = [Item::Head, Item::Widget(WidgetAction::WaterAdd)];
-        assert_eq!(layout(96, &one).2[1].width, 252);
+        assert_eq!(layout(96, &one).2[1].width, 256);
     }
 
     #[test]
@@ -190,14 +190,14 @@ mod tests {
             Item::Refresh(false),
         ];
         let (_, panel, rects) = layout(96, &items);
-        assert_eq!(rects[1].width, 252);
+        assert_eq!(rects[1].width, 256);
         assert_eq!(rects[1].height, 36);
         assert_eq!(height(Item::Refresh(true)), 44);
-        assert_eq!(rects[1].x, panel.x + 26);
+        assert_eq!(rects[1].x, panel.x + 24);
         // A lone button never pairs with the Refresh that follows a pair.
         let next = [Item::Widget(WidgetAction::SetCity), Item::Refresh(false)];
         let (_, _, rects) = layout(96, &next);
-        assert_eq!((rects[0].width, rects[1].width), (252, 252));
+        assert_eq!((rects[0].width, rects[1].width), (256, 256));
         assert!(rects[0].y + rects[0].height < rects[1].y);
     }
 
