@@ -111,6 +111,20 @@ const KEYS: &[&str] = &[
     "psound5",
     "tabdhikr",
     "hanafi",
+    "dockgroup",
+    "dockgroupstyle",
+];
+/// Kept on this PC: never exported. Every `Settings::write_lines` key is in exactly one list.
+#[cfg(test)]
+const LOCAL: &[&str] = &[
+    "autostart",
+    "off",
+    "diag",
+    "lyrics",
+    "sysbar",
+    "updchk",
+    "limcodex",
+    "limagy",
 ];
 /// The settings that name an audio file.
 const SOUND_KEYS: [&str; 7] = [
@@ -736,6 +750,7 @@ fn display(key: &str, value: &str) -> String {
         }
         "notchopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
         "hanafi" => return if value == "1" { "Hanafi" } else { "Standard" }.into(),
+        "dockgroupstyle" => return if value == "card" { "Card" } else { "Strip" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
     }
@@ -876,6 +891,8 @@ pub fn setting_name(key: &str) -> String {
         "ptrack" => return "Prayer tracking".into(),
         "tabdhikr" => return "Dhikr tab".into(),
         "hanafi" => return "Asr time".into(),
+        "dockgroup" => return "Dock group".into(),
+        "dockgroupstyle" => return "Dock group style".into(),
         "psound1" | "psound2" | "psound3" | "psound4" | "psound5" => {
             return format!(
                 "{} sound",
@@ -970,6 +987,44 @@ pub fn write(path: &Path, doc: &Document) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_setting_is_backed_up_or_kept_on_this_pc() {
+        let mut lines = String::new();
+        let listed = Settings {
+            off_monitors: vec!["projector".into()],
+            diagnostics: Some("diag.log".into()),
+            ..Settings::default()
+        };
+        listed.write_lines(&mut lines);
+        let unmarked: Vec<_> = lines
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, _)| k)
+            .filter(|k| KEYS.contains(k) == LOCAL.contains(k))
+            .collect();
+        // Each needs exactly one home: KEYS (backed up) or LOCAL (kept on this PC).
+        assert!(unmarked.is_empty(), "{unmarked:?}");
+    }
+    #[test]
+    fn the_dock_group_round_trips() {
+        let mut settings = Settings::default();
+        assert!(
+            set(&mut settings, "dockgroup", "1") && set(&mut settings, "dockgroupstyle", "card")
+        );
+        let saved = values(&settings);
+        assert_eq!(
+            saved.get("dockgroupstyle").map(String::as_str),
+            Some("card")
+        );
+        let mut restored = Settings::default();
+        for (key, value) in &saved {
+            set(&mut restored, key, value);
+        }
+        assert!(restored.dock_group && restored.dock_group_card);
+        assert_eq!(setting_name("dockgroupstyle"), "Dock group style");
+        assert_eq!(display("dockgroupstyle", "card"), "Card");
+    }
 
     #[test]
     fn the_import_line_says_what_changes() {

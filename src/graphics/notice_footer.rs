@@ -148,7 +148,7 @@ pub(super) fn draw(
             }
         } else {
             // No disc: the line starts where it would.
-            copy.left = plate.left + 16.0 * scale;
+            copy.left = plate.left + (if footer.compact { 8.0 } else { 16.0 }) * scale;
         }
         let font = Font {
             family: TEXT_FONT,
@@ -354,7 +354,7 @@ fn adhkar_row(
     }
     let middle = (plate.top + plate.bottom) / 2.0;
     let ring = pixel_square(
-        plate.left + 14.0 * scale,
+        plate.left + 12.0 * scale,
         middle - 12.0 * scale,
         24.0 * scale,
     );

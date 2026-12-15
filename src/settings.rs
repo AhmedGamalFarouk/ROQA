@@ -291,6 +291,13 @@ fn flag(value: &str) -> Option<bool> {
 }
 
 impl Settings {
+    /// Defaults for Reset: display choices, the hidden taskbar and Start with Windows stay.
+    pub fn reset(&self) -> Self {
+        let mut keep = Self::default();
+        keep.off_monitors.clone_from(&self.off_monitors);
+        (keep.hide_taskbar, keep.autostart) = (self.hide_taskbar, self.autostart);
+        keep
+    }
     /// Forces every field into range: at least one surface kind stays on, the shelf cap stays within its
     /// ceiling, and names and paths are bounded, single-line and free of the quotes a pasted path carries.
     pub fn clamped(mut self) -> Self {

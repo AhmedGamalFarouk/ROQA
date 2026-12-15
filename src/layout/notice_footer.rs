@@ -7,6 +7,8 @@ const INSET: f32 = super::PAD;
 const PRIMARY_WIDTH: f32 = 64.0;
 const QUIET_WIDTH: f32 = 72.0;
 const BUTTON_HEIGHT: f32 = 28.0;
+/// Between the two buttons, and from the text to the leftmost one.
+const GAP: f32 = 8.0;
 const COMPACT_ROW_HEIGHT: f32 = 40.0;
 /// The adhkar row holds an Arabic line over its meaning, so it is 12 DIP taller.
 const TALL_ROW_HEIGHT: f32 = 52.0;
@@ -144,7 +146,7 @@ impl NoticeFooter {
         buttons: u8,
     ) -> Self {
         let (inset, height, padding) = if compact {
-            (10.0, row_height(), 6.0)
+            (8.0, row_height(), 8.0)
         } else {
             (INSET, PLATE_HEIGHT, 8.0)
         };
@@ -168,7 +170,7 @@ impl NoticeFooter {
                 dpi,
             );
             slot.x = right - slot.width;
-            right = slot.x - scaled(6.0, dpi);
+            right = slot.x - scaled(GAP, dpi);
             slot
         };
         let button = (buttons > 0).then(|| {
@@ -181,11 +183,11 @@ impl NoticeFooter {
         let quiet = (buttons == 2).then(|| slot(QUIET_WIDTH));
         // The text ends 8 DIP before the leftmost button, or 12 before the row's end.
         let end = if buttons > 0 {
-            right - scaled(2.0, dpi)
+            right
         } else {
             plate.x + plate.width - scaled(12.0, dpi)
         };
-        let left = plate.x + scaled(46.0, dpi);
+        let left = plate.x + scaled(if compact { 48.0 } else { 46.0 }, dpi);
         let text = Bounds {
             x: left,
             width: end - left,
@@ -204,10 +206,10 @@ impl NoticeFooter {
         }
     }
 
-    /// The round icon disc: 30 DIP in the compact row, 28 on the open plate.
+    /// The round icon disc: 32 DIP in the compact row (16 from the body edge), 28 on the open plate.
     pub fn disc(self) -> Bounds {
         let (x, y, size) = if self.compact {
-            (6.0, 5.0, 30.0)
+            (8.0, 4.0, 32.0)
         } else {
             (8.0, 8.0, 28.0)
         };
@@ -320,6 +322,32 @@ mod tests {
             );
             assert!(!cropped.hit((x, y), Part::Primary));
         }
+    }
+
+    #[test]
+    fn the_compact_row_sits_on_the_spacing_grid() {
+        // The glance grows the notch to the row's own width (320 with no buttons set).
+        let shape = NotchShape {
+            width: compact_width(),
+            height: 74.0,
+            radius: 37.0,
+            ..NOTCH
+        };
+        let body = notch_body(440, 96, shape);
+        let row = NoticeFooter::new(body, 37.0, 440, 96, 28.0, true, 2);
+        let (primary, quiet, disc) = (row.button.unwrap(), row.quiet.unwrap(), row.disc());
+        let edge = (body.width - row.plate.width) / 2;
+        assert_eq!(edge, 8, "row inset");
+        assert_eq!(disc.x, 16, "disc 16 from the body edge");
+        assert_eq!((disc.width, disc.y - row.plate.y), (32, 4));
+        assert_eq!(row.text.x, 56);
+        assert_eq!(
+            body.width - (primary.x + primary.width),
+            16,
+            "buttons end 16 from the body edge"
+        );
+        assert_eq!(primary.x - (quiet.x + quiet.width), 8, "button gap");
+        assert_eq!(quiet.x - (row.text.x + row.text.width), 8, "text to button");
     }
 
     #[test]
