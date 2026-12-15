@@ -874,7 +874,7 @@ impl Surface {
             let at = rail.active as f32;
             if self.rail_fx.active != rail.active {
                 self.rail_fx.active = rail.active;
-                self.rail_fx.aim(self.tab_hover);
+                self.rail_fx.aim(Ring::open_cell(self.ring, self.tab_hover));
                 self.live = true;
             }
             let fx = &mut self.rail_fx;

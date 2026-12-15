@@ -1,6 +1,7 @@
 //! Anchored interaction ownership, dismissal and surface visibility, and the notch's keys mode.
 use super::*;
 use crate::notch_keys::{self, Focus, Key, Step};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
     VK_SPACE, VK_TAB, VK_UP,
@@ -450,6 +451,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keyboard_focus_keeps_its_rail_cell_open_when_the_page_changes() {
+        let body = Ring::Body(Bounds {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        });
+        assert_eq!(Ring::open_cell(Some(Ring::Rail(2)), None), Some(2));
+        assert_eq!(Ring::open_cell(Some(body), Some(1)), None);
+        assert_eq!(Ring::open_cell(None, Some(1)), Some(1));
+    }
+
+    #[test]
+    fn only_a_real_pointer_move_hides_the_ring() {
+        let mut last = POINT { x: 10, y: 20 };
+        // Windows repeats a move at the same spot when a window repaints under a resting pointer.
+        assert!(!pointer_moved(&mut last, POINT { x: 10, y: 20 }));
+        assert!(pointer_moved(&mut last, POINT { x: 11, y: 20 }));
+        assert!(!pointer_moved(&mut last, POINT { x: 11, y: 20 }));
+    }
+
+    #[test]
     fn the_strip_grows_only_after_the_reveal_delay_and_shrinks_once_closed() {
         let (now, ms) = (Instant::now(), Duration::from_millis);
         let delays = (ms(90), ms(400));
@@ -565,6 +588,14 @@ pub(super) struct KeysMode {
     focus: Focus,
     /// The window in front before; Esc and the shortcut give it the foreground back.
     previous: HWND,
+    /// Where the pointer was last seen, so a repeated move at the same spot keeps the ring.
+    pointer: POINT,
+}
+
+/// Whether `now` differs from the `last` pointer spot (which becomes `now`). Windows repeats a mouse-move at the
+/// same spot when a window repaints under a resting pointer: that is no move.
+fn pointer_moved(last: &mut POINT, now: POINT) -> bool {
+    std::mem::replace(last, now) != now
 }
 
 /// What the focus ring surrounds: a rail cell, or a page control in pixels from the body's corner.
@@ -575,6 +606,15 @@ pub(super) enum Ring {
 }
 
 impl Ring {
+    /// The rail cell that opens as on hover: the keyboard's cell while it has one, none while it is in the page,
+    /// the pointer's `hover` otherwise.
+    pub(super) fn open_cell(ring: Option<Ring>, hover: Option<usize>) -> Option<usize> {
+        match ring {
+            Some(Ring::Rail(at)) => Some(at),
+            Some(Ring::Body(_)) => None,
+            None => hover,
+        }
+    }
     /// The ring's control in window pixels at `progress`; none while it is not drawn.
     pub(super) fn window(
         self,
@@ -635,10 +675,14 @@ impl Desktop {
             return;
         };
         let (active, _) = self.rail_place();
+        let mut pointer = POINT::default();
+        // SAFETY: writes the cursor position into a local; on failure the first move hides the ring, as before.
+        let _ = unsafe { GetCursorPos(&mut pointer) };
         self.notch_keys = Some(KeysMode {
             notch,
             focus: Focus::Rail(active),
             previous: front,
+            pointer,
         });
         self.show_focus();
     }
@@ -716,10 +760,14 @@ impl Desktop {
                 self.leave_keys(false);
                 return true;
             }
-            WM_MOUSEMOVE if self.surfaces[notch].ring.is_some() => {
+            WM_MOUSEMOVE => {
+                let moved = (self.notch_keys.as_mut())
+                    .is_some_and(|keys| pointer_moved(&mut keys.pointer, message.pt));
                 let surface = &mut self.surfaces[notch];
-                surface.ring = None;
-                surface.request(Repaint::Full);
+                if moved && surface.ring.is_some() {
+                    surface.ring = None;
+                    surface.request(Repaint::Full);
+                }
                 return false;
             }
             WM_KEYDOWN => {}
