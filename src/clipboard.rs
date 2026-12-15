@@ -63,9 +63,9 @@ impl Clips {
             self.page = self.start() / PER_PAGE + 1;
         }
     }
-    /// A copy arrives: whitespace-only text is ignored, an equal older entry moves to the front, the list
-    /// stays within `MAX`, text past `MAX_UNITS` is cut and marked. False when nothing changed (the newest
-    /// already is this text).
+    /// A copy arrives: whitespace-only text is ignored, an older entry with the same text moves to the front
+    /// (cut if either was: a cut clip clicked back comes in whole), the list stays within `MAX`, text past
+    /// `MAX_UNITS` is cut and marked. False when nothing changed (the newest already is this text).
     pub fn add(&mut self, text: &str) -> bool {
         if text.trim().is_empty() {
             return false;
@@ -78,15 +78,14 @@ impl Clips {
                 units <= MAX_UNITS
             })
             .collect();
-        let clip = Clip {
-            cut: kept.len() < text.len(),
-            text: kept,
-        };
-        if self.items.first() == Some(&clip) {
+        let cut = kept.len() < text.len();
+        let at = self.items.iter().position(|c| c.text == kept);
+        if at == Some(0) {
+            self.items[0].cut |= cut;
             return false;
         }
-        self.items.retain(|c| *c != clip);
-        self.items.insert(0, clip);
+        let cut = cut || at.is_some_and(|at| self.items.remove(at).cut);
+        self.items.insert(0, Clip { text: kept, cut });
         self.items.truncate(MAX);
         self.page = 0;
         true
@@ -224,12 +223,16 @@ mod tests {
         );
         let long = "x".repeat(MAX_UNITS * 2);
         assert!(
-            clips.add(&long),
-            "a cut copy differs from the whole one at the cap"
+            !clips.add(&long),
+            "a long copy whose start is already the newest text adds nothing"
         );
         assert!(clips.items()[0].cut && clips.items()[0].text == at_cap);
         assert!(!clips.add(&long), "the same long copy dedupes");
-        assert!(clips.add(&at_cap) && texts(&clips).iter().filter(|t| **t == at_cap).count() == 2);
+        // A cut clip clicked back comes in whole: still one entry, still marked cut.
+        assert!(clips.add("z") && clips.add(&at_cap));
+        assert!(
+            clips.items()[0].cut && texts(&clips).iter().filter(|t| **t == at_cap).count() == 1
+        );
         // A surrogate pair never splits at the cap.
         assert!(clips.add(&format!("{}\u{1f600}", "x".repeat(MAX_UNITS - 1))));
         assert!(clips.items()[0].cut && clips.items()[0].text.len() == MAX_UNITS - 1);
