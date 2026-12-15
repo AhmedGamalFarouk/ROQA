@@ -169,7 +169,7 @@ impl Layout {
     /// title's right end: 8 before the close circle in a row, 8 from the tile's edge in a strip.
     fn text(self, cell: Bounds, hint: Option<i32>) -> (RECT, Option<RECT>) {
         let mut title = rect(cell);
-        title.left += self.px(if self.strip { 8 } else { 14 });
+        title.left += self.px(8);
         title.right -= self.px(8);
         if self.strip {
             title.top += self.px(if self.rows == 1 { 150 } else { 106 });
@@ -603,16 +603,15 @@ impl Panel {
                         continue;
                     };
                     let cell = layout.tile(slot);
-                    let fill = if self.hovered == Some(Hit::Activate(entry.key)) {
-                        hover
-                    } else {
-                        tile
-                    };
-                    draw.round_rgba(
-                        rect(cell),
-                        layout.px(if layout.strip { 12 } else { 18 }),
-                        fill,
-                    );
+                    let hovered = self.hovered == Some(Hit::Activate(entry.key));
+                    // One window: the panel is the surface, so its tile shows only as the hover capsule.
+                    if hovered || !(layout.strip && layout.rows == 1) {
+                        draw.round_rgba(
+                            rect(cell),
+                            layout.px(if layout.strip { 12 } else { 18 }),
+                            if hovered { hover } else { tile },
+                        );
+                    }
                     let (title, caption) = layout.text(cell, entry.elsewhere.then_some(self.hint));
                     if !layout.strip {
                         let close = layout.close(cell);
@@ -757,7 +756,7 @@ mod tests {
             let close = list.close(row);
             // Without a window on another screen the title keeps its place.
             let plain = RECT {
-                left: row.x + px(14),
+                left: px(16),
                 right: close.x - px(4),
                 ..rect(row)
             };
@@ -766,10 +765,7 @@ mod tests {
             let caption = caption.unwrap();
             assert_eq!(caption.right, close.x - px(8));
             assert_eq!(caption.right - caption.left, px(60));
-            assert_eq!(
-                (title.left, title.right),
-                (row.x + px(14), caption.left - px(8))
-            );
+            assert_eq!((title.left, title.right), (px(16), caption.left - px(8)));
             assert_eq!((caption.top, caption.bottom), (title.top, title.bottom));
             for count in [1, 3] {
                 let strip = Layout::strip(placement(dpi), count).unwrap();
@@ -783,6 +779,9 @@ mod tests {
                     (tile.x + px(8), caption.left - px(8))
                 );
                 assert_eq!((title.top, caption.top), (tile.y + band, tile.y + band));
+                // Title and thumbnail well sit 16 from the panel.
+                assert_eq!(title.left, px(16));
+                assert_eq!(inset(tile, px(8)).y, px(16));
             }
         }
     }
