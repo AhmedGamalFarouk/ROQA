@@ -58,6 +58,8 @@ const EXTERNAL: u32 = 4;
 const SESSIONS: u32 = 8;
 /// An app's level or mute changed outside ROQA: the mixer reads its rows again.
 const APP_LEVEL: u32 = 16;
+/// An output was added, removed or changed state: the media panel's output line reads the list again.
+const OUTPUTS: u32 = 32;
 /// Event context of ROQA's own changes. Their notifications wake nothing: the setter already
 /// queued its own re-read.
 const ECHO: GUID = GUID::from_u128(0x9d8f3897_b1df_4a66_add8_1c91eefc0f51);
@@ -191,6 +193,14 @@ unsafe fn playing_apps(device: &IMMDevice) -> Result<Vec<App>> {
 }
 
 /// `(id, name)` pairs as enumerated, bounded, with the one equal to `default` marked current.
+/// The output line's text: the default output's name while there are two or more to choose from.
+fn playing_on(devices: &[Device]) -> Option<String> {
+    let current = devices.iter().find(|device| device.current);
+    current
+        .filter(|_| devices.len() > 1)
+        .map(|device| device.name.clone())
+}
+
 fn mark_current(found: Vec<(String, String)>, default: Option<&str>) -> Vec<Device> {
     found
         .into_iter()
@@ -270,14 +280,17 @@ impl IMMNotificationClient_Impl for DeviceEvents_Impl {
     // other devices (capture, Bluetooth flurries) change nothing. A default switch is the next event.
     fn OnDeviceStateChanged(&self, id: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
         self.0.rebind_for(id);
+        self.0.raise(OUTPUTS);
         Ok(())
     }
     fn OnDeviceAdded(&self, id: &PCWSTR) -> Result<()> {
         self.0.rebind_for(id);
+        self.0.raise(OUTPUTS);
         Ok(())
     }
     fn OnDeviceRemoved(&self, id: &PCWSTR) -> Result<()> {
         self.0.rebind_for(id);
+        self.0.raise(OUTPUTS);
         Ok(())
     }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
@@ -563,6 +576,8 @@ pub struct Audio {
     last: Option<String>,
     /// Sound moved here (a short name) because the last endpoint went away; taken by `moved`.
     moved: Option<String>,
+    /// The output line's name (`playing_on`), read on device events only.
+    output: Option<String>,
     /// The last `BARS` peak samples, oldest first; zero while the visualizer is stopped.
     peaks: [f32; BARS],
     wake: Arc<Wake>,
@@ -581,6 +596,7 @@ impl Audio {
             elsewhere: false,
             last: None,
             moved: None,
+            output: None,
             peaks: [0.0; BARS],
             wake: Arc::new(Wake {
                 dirty: AtomicU32::new(0),
@@ -660,7 +676,7 @@ impl Audio {
     pub fn stop(&mut self) {
         self.peaks = [0.0; BARS];
     }
-    /// Applies pending notifications; returns whether the shown level changed. Without any it
+    /// Applies pending notifications; returns whether the shown level or output line changed. Without any it
     /// costs one atomic swap.
     pub fn refresh(&mut self) -> bool {
         self.elsewhere = false;
@@ -707,7 +723,17 @@ impl Audio {
         }
         let changed = before != self.level;
         self.elsewhere = changed && dirty & EXTERNAL != 0 && dirty & REBIND == 0;
-        changed
+        let mut output = false;
+        if dirty & (REBIND | OUTPUTS) != 0 {
+            let now = playing_on(&self.devices());
+            output = now != self.output;
+            self.output = now;
+        }
+        changed || output
+    }
+    /// The output line's device name; none with fewer than two outputs.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
     }
     /// The default output after the one sound played on went away (headphones unplugged); once per move.
     pub fn moved(&mut self) -> Option<String> {
@@ -852,6 +878,29 @@ mod tests {
     }
 
     #[test]
+    fn the_output_line_names_the_default_only_with_two_or_more_outputs() {
+        let device = |name: &str, current| Device {
+            id: name.into(),
+            name: name.into(),
+            current,
+        };
+        let long = "Headphones (WH-1000XM5 Wireless Noise Cancelling Stereo)";
+        assert_eq!(playing_on(&[]), None, "none");
+        assert_eq!(playing_on(&[device("Laptop speakers", true)]), None, "one");
+        let two = [device("Laptop speakers", false), device(long, true)];
+        assert_eq!(
+            playing_on(&two).as_deref(),
+            Some(long),
+            "whole name; drawing trims"
+        );
+        assert_eq!(
+            playing_on(&[device("A", false), device("B", false)]),
+            None,
+            "no default"
+        );
+    }
+
+    #[test]
     fn a_pill_name_is_the_part_before_or_inside_the_brackets_and_cut() {
         assert_eq!(short_name("Speakers (Realtek(R) Audio)", false), "Speakers");
         assert_eq!(
@@ -898,13 +947,13 @@ mod tests {
                 assert_eq!(take(&wake), 0);
             }
             client.OnDeviceRemoved(id).unwrap();
-            assert_eq!(take(&wake), REBIND);
+            assert_eq!(take(&wake), REBIND | OUTPUTS);
             client.OnDeviceAdded(id).unwrap();
-            assert_eq!(take(&wake), REBIND);
+            assert_eq!(take(&wake), REBIND | OUTPUTS);
             client
                 .OnDeviceStateChanged(id, DEVICE_STATE_UNPLUGGED)
                 .unwrap();
-            assert_eq!(take(&wake), REBIND);
+            assert_eq!(take(&wake), REBIND | OUTPUTS);
             client
                 .OnPropertyValueChanged(id, PROPERTYKEY::default())
                 .unwrap();
@@ -931,19 +980,20 @@ mod tests {
                 .unwrap();
             client.OnDeviceAdded(w!("{other}")).unwrap();
             client.OnDeviceRemoved(w!("{other}")).unwrap();
-            assert_eq!(take(&wake), 0);
+            // Only the output line reads the list again.
+            assert_eq!(take(&wake), OUTPUTS);
             client
                 .OnDeviceStateChanged(w!("{bound}"), DEVICE_STATE_UNPLUGGED)
                 .unwrap();
-            assert_eq!(take(&wake), REBIND);
+            assert_eq!(take(&wake), REBIND | OUTPUTS);
             client.OnDeviceRemoved(w!("{bound}")).unwrap();
-            assert_eq!(take(&wake), REBIND);
+            assert_eq!(take(&wake), REBIND | OUTPUTS);
         }
         // Nothing bound: any device may be the one to bind.
         wake.bound.store(0, Ordering::Relaxed);
         // SAFETY: as above.
         unsafe { client.OnDeviceAdded(w!("{other}")).unwrap() };
-        assert_eq!(take(&wake), REBIND);
+        assert_eq!(take(&wake), REBIND | OUTPUTS);
         // A start that never got an enumerator is tried again, with no wake queued.
         let mut audio = Audio::create();
         audio.started = true;

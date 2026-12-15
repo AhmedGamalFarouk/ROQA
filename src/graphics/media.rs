@@ -27,7 +27,8 @@ pub(super) fn media_page(
     if let Some(track) = scene.track {
         let font = media_clock(motion::smooth(scene.progress), scale);
         let clock = text_width(scene.time, &font)?;
-        return media_text(context, &media_plan(scene, track, body, clock), art, p);
+        media_text(context, &media_plan(scene, track, body, clock), art, p)?;
+        return output_line(context, scene, track, body, p);
     }
     let open = motion::smooth(scene.progress);
     // The clock, date and Hijri date sit on the left margin and the mascot at the right one with the status under
@@ -212,6 +213,77 @@ pub(super) fn media_page(
             false,
         ),
     )
+}
+
+/// The output line under the controls (`cook/design/media-output.md`): the device's name in secondary caption ink,
+/// cut with an ellipsis at its lane's end, and a 10 chevron 4 after it; on hover both turn primary over a raised
+/// capsule (`layout::output_row` is the click target). It reveals with the panel's other rows.
+fn output_line(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    track: &Track,
+    body: &D2D_RECT_F,
+    p: &Palette,
+) -> Result<()> {
+    let reveal = motion::reveal(scene.progress);
+    let Some(name) = scene.output.filter(|_| reveal > 0.0) else {
+        return Ok(());
+    };
+    let scale = scene.dpi as f32 / 96.0;
+    let row = layout::output_row(scene.dpi, track.players.len());
+    let (top, bottom) = (
+        body.top + row.y as f32,
+        body.top + (row.y + row.height) as f32,
+    );
+    let font = Font {
+        family: TEXT_FONT,
+        size: CAPTION * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    let left = body.left + layout::MEDIA_COLUMN * scale;
+    let lane = body.left + (row.x + row.width) as f32 - 14.0 * scale - left;
+    // 1 DIP of slack so a name that fits is never trimmed by rounding.
+    let text = (text_width(name, &font)? + scale).min(lane);
+    let wash = scene.line_wash;
+    if wash > 0.0 {
+        let capsule = D2D_RECT_F {
+            left: body.left + row.x as f32,
+            top,
+            right: left + text + 22.0 * scale,
+            bottom,
+        };
+        // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
+        unsafe {
+            let ink = with_alpha(p.ink, p.ink_alpha(HOVER * wash * reveal));
+            let brush = context.CreateSolidColorBrush(&ink, None)?;
+            context.FillRoundedRectangle(&rounded(capsule, (bottom - top) / 2.0), &brush);
+        }
+    }
+    let strength = SECONDARY + (1.0 - SECONDARY) * wash;
+    let surface = crate::theme::TextSurface::Raised;
+    let rect = D2D_RECT_F {
+        left,
+        top,
+        right: left + text,
+        bottom,
+    };
+    draw_text(
+        context,
+        name,
+        &font,
+        rect,
+        text_ink(p, strength, reveal, surface, false),
+    )?;
+    let size = (10.0 * scale).round();
+    let chevron = pixel_square(
+        left + text + 4.0 * scale,
+        ((top + bottom - size) / 2.0).round(),
+        size,
+    );
+    let ink = with_alpha(p.ink, p.ink_alpha(strength * reveal));
+    glyphs::draw(context, chevron, Glyph::Expand, ink)
 }
 
 /// The system capsule's wings either side of the pill's centre (`sysbar.rs`): the left one ends `gap` DIP (28 or
@@ -709,7 +781,7 @@ fn media_plan<'a>(
                 },
                 rect: row(
                     (body.left + 32.0 * scale, body.left + 328.0 * scale),
-                    layout::NOTCH_EXPANDED.height + 16.0 + rise,
+                    layout::NOTCH_EXPANDED.height + layout::output_room() + 16.0 + rise,
                     10.0,
                 ),
                 alpha: alpha * band * panel,
@@ -741,8 +813,10 @@ fn media_plan<'a>(
             .filter(|line| line.alpha > 0.0 && !line.text.is_empty())
             .collect(),
         band_clip: D2D_RECT_F {
-            top: body.top + layout::NOTCH_EXPANDED.height * scale,
-            bottom: body.top + (layout::NOTCH_EXPANDED.height + layout::LYRIC_BAND) * scale,
+            top: body.top + (layout::NOTCH_EXPANDED.height + layout::output_room()) * scale,
+            bottom: body.top
+                + (layout::NOTCH_EXPANDED.height + layout::output_room() + layout::LYRIC_BAND)
+                    * scale,
             ..*body
         },
     }

@@ -296,8 +296,10 @@ pub struct NotchScene<'a> {
     pub privacy: [f32; 4],
     /// The volume bar's pointer state: the thumb grows on hover and press, and a press shows the percent.
     pub grip: Grip,
-    /// The wash behind the Media page's glance line, 0 to 1 (hover; drawn only behind a glance).
+    /// The wash behind the Media page's glance line, or the output line's capsule with a track, 0 to 1 (hover).
     pub line_wash: f32,
+    /// The output line's device name (`Audio::output`); none with fewer than two outputs.
+    pub output: Option<&'a str>,
     /// The volume bar's drawn fill in percent: it eases toward `volume`'s percent.
     pub volume_fill: f32,
     /// The Weather page's text and pictures; `Some` only while that page shows.

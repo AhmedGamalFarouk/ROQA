@@ -801,6 +801,8 @@ impl Desktop {
             self.media.choose(player);
         } else if let Some(mode) = layout::mode_at(width, dpi, progress, players, x, y) {
             self.media.mode(mode);
+        } else if layout::output_at(width, dpi, progress, players, x, y) {
+            self.show_output_popup(notch);
         } else if layout::media_cover_at(width, dpi, progress, x, y) {
             // Only a packaged player can be opened from its id; any other click on the cover does nothing.
             let target = self

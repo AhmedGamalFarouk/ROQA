@@ -746,6 +746,7 @@ impl Surface {
             layout::reminders_height(reminders.len())
         });
         layout::set_lyric(pages.lyrics.band.value(now));
+        layout::set_output(page == Tab::Media && audio.output().is_some());
         layout::set_sysbar(pages.sysbar.fx.value(now));
         let progress = self.motion.value(now);
         let slim = self.slim(now);
@@ -983,6 +984,7 @@ impl Surface {
             privacy: pages.dots.alpha(),
             grip: self.grip,
             line_wash: self.rail_fx.line.value(now),
+            output: audio.output().filter(|_| page == Tab::Media),
             volume_fill,
             weather: [Some(page), self.page_from]
                 .iter()
@@ -3117,6 +3119,13 @@ impl Desktop {
             let same = hovered
                 .is_some_and(|(hwnd, hit)| hwnd == popup.dock() && Some(hit) == popup.hover_hit)
                 || (on_strip && popup.hover_hit == Some(Hit::Button(Button::Group)));
+            // The output list stays while the pointer is on its notch (`show_output_popup`).
+            let same = same
+                || self.surfaces.iter().any(|surface| {
+                    surface.window.0 == popup.dock()
+                        && surface.kind() == SurfaceKind::Notch
+                        && surface.hovered
+                });
             let owner_visible = self
                 .surfaces
                 .iter()
@@ -3817,8 +3826,12 @@ impl Desktop {
                         layout::rail_tab_at(width, surface.dpi, progress, media, rail, (x, y))
                     });
                     let plain = !media && self.media.view().status().is_none();
+                    let players = self.pages.track(&self.media).map_or(0, |t| t.players.len());
+                    // The glance line without a track, the output line with one.
                     surface.set_line_hover(
-                        plain && layout::glance_at(width, surface.dpi, progress, (x, y)),
+                        plain && layout::glance_at(width, surface.dpi, progress, (x, y))
+                            || media
+                                && layout::output_at(width, surface.dpi, progress, players, x, y),
                     );
                     if tab != surface.tab_hover {
                         surface.set_tab_hover(tab);

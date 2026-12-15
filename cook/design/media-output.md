@@ -1,6 +1,6 @@
 # Output line in the media panel
 
-Status: spec, ready to build after module 10's P1 to P3 (as the report orders). Designer: Opus 5.5 worker, 2026-12-15.
+Status: built 2026-12-15 (the list is the dock Volume popup's device rows at its own 320 width; it closes 180 ms after the pointer leaves the notch and the list; the name swaps without a cross-fade). Designer: Opus 5.5 worker, 2026-12-15.
 Source: `reports/modules/10-media-calls.md` P4, auto-accepted: one quiet line naming where sound plays; click opens the existing output rows; no second selector; ink secondary, never Lamp; hide with one output.
 Grid: `cook/design/spacing-system.md` (as is, not re-planned). Stills: `cook/design/media-output/` (`states-classic.png`, `states-light.png`, `popup.png`, `redline.png`), from `cook/design/notch-extras-mocks.py`; drawn from `layout.rs` and `media.rs` numbers, not captured.
 

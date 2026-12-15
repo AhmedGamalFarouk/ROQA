@@ -33,6 +33,8 @@ pub(super) struct Levels {
     screens: Vec<Screen>,
     /// When a reading nobody answered counts as "not supported".
     read_due: Option<Instant>,
+    /// The media panel's output list: the device rows alone (`cook/design/media-output.md`).
+    outputs_only: bool,
 }
 
 type Rows = (Vec<Item>, Vec<String>, Vec<Option<Arc<IconPixels>>>);
@@ -59,23 +61,25 @@ impl Levels {
             return (items, titles, icons);
         }
         let name = self.devices.iter().find(|device| device.current);
-        match audio.level() {
-            Some(level) => add(
-                Item::Level(level.percent, level.muted),
-                name.map_or("Volume", |device| device.name.as_str()),
-                None,
-            ),
-            None => add(Item::Label, "No sound device", None),
-        }
-        for app in &self.apps {
-            add(
-                Item::Level(app.percent, app.muted),
-                &app.name,
-                app.icon.clone(),
-            );
-        }
-        if self.apps.is_empty() {
-            add(Item::Label, "Nothing is playing", None);
+        if !self.outputs_only {
+            match audio.level() {
+                Some(level) => add(
+                    Item::Level(level.percent, level.muted),
+                    name.map_or("Volume", |device| device.name.as_str()),
+                    None,
+                ),
+                None => add(Item::Label, "No sound device", None),
+            }
+            for app in &self.apps {
+                add(
+                    Item::Level(app.percent, app.muted),
+                    &app.name,
+                    app.icon.clone(),
+                );
+            }
+            if self.apps.is_empty() {
+                add(Item::Label, "Nothing is playing", None);
+            }
         }
         if self.devices.len() > 1 {
             for (index, device) in self.devices.iter().enumerate() {
@@ -112,6 +116,7 @@ impl Desktop {
             devices: Vec::new(),
             screens: Vec::new(),
             read_due: None,
+            outputs_only: false,
         };
         if button == Button::Volume {
             self.audio.start();
@@ -221,7 +226,70 @@ impl Desktop {
                 throttle: Throttle::default(),
             }],
             read_due: Some(Instant::now() + READ_LIMIT),
+            outputs_only: false,
         });
+    }
+    /// A click on the media panel's output line: the output rows alone, the list's left edge under the line's,
+    /// below the panel. The notch owns it (`interaction_owners`), so the panel stays open while it shows.
+    pub(super) fn show_output_popup(&mut self, notch: usize) {
+        let surface = &self.surfaces[notch];
+        let Some(work) = self
+            .monitors
+            .iter()
+            .find(|monitor| monitor.device == surface.monitor)
+            .map(|monitor| monitor.work)
+        else {
+            return;
+        };
+        let devices = self.audio.devices();
+        if devices.len() < 2 {
+            return;
+        }
+        let (bounds, dpi) = (surface.bounds, surface.dpi);
+        let shape = layout::notch_shape(surface.motion.value(Instant::now()), true);
+        let body = layout::notch_body(bounds.width, dpi, shape);
+        let players = self.pages.track(&self.media).map_or(0, |t| t.players.len());
+        // The list is 320 wide in an 8 margin: centred 160 past the line's left, its panel's edge is the line's.
+        let x = bounds.x + body.left + layout::output_row(dpi, players).x + dock::px(160, dpi);
+        let levels = Levels {
+            button: Button::Volume,
+            apps: Vec::new(),
+            apps_read: None,
+            devices,
+            screens: Vec::new(),
+            read_due: None,
+            outputs_only: true,
+        };
+        let (items, titles, icons) = levels.rows(&self.audio);
+        let spec = dock_menu::Spec {
+            dock: surface.window.0,
+            slot: dock_menu::APP,
+            identity: Identity::Unavailable(0),
+            windows: Vec::new(),
+            items,
+            dock_bounds: bounds,
+            work,
+            dpi,
+            app: "Output".into(),
+            titles,
+            icons,
+            x,
+            below: Some(bounds.y + body.height),
+            return_to: None,
+        };
+        match dock_menu::Menu::open_levels(
+            &self.graphics,
+            self.palette,
+            spec,
+            dock_menu::levels::Origin::Volume,
+        ) {
+            Ok(mut popup) => {
+                popup.hover_hit = Some(Hit::Button(Button::Volume));
+                self.hover_popup = Some(popup);
+                self.levels = Some(levels);
+            }
+            Err(error) => eprintln!("Output list: {error}"),
+        }
     }
 
     pub(super) fn command_brightness(&self) -> (Item, String) {
@@ -315,6 +383,7 @@ impl Desktop {
         let mut icons_changed = false;
         if mine
             && levels.button == Button::Volume
+            && !levels.outputs_only
             && !self.hover_popup.as_ref().is_some_and(dock_menu::Menu::held)
         {
             let epoch = self.audio.apps_epoch();
@@ -335,7 +404,7 @@ impl Desktop {
             }
         }
         self.audio
-            .watch_apps(mine && levels.button == Button::Volume);
+            .watch_apps(mine && levels.button == Button::Volume && !levels.outputs_only);
         let pending = levels
             .screens
             .iter()
@@ -413,9 +482,12 @@ impl Desktop {
             return;
         };
         let switched = crate::policy_config::set_default(&device.id);
-        // The rows show the new default at the next pass.
+        // The rows show the new default at the next pass; the output list closes on its choice.
         if let Some(levels) = &mut self.levels {
             levels.devices = self.audio.devices();
+            if levels.outputs_only {
+                self.hover_popup = None;
+            }
         }
         if let Err(error) = switched {
             eprintln!("Dock volume: switch device: {error}");
@@ -452,6 +524,7 @@ mod tests {
                 screen("Screen 3", Know::Unsupported),
             ],
             read_due: None,
+            outputs_only: false,
         };
         let (items, titles, icons) = levels.rows(&Audio::create());
         assert_eq!(
@@ -475,9 +548,31 @@ mod tests {
             devices: Vec::new(),
             screens: Vec::new(),
             read_due: None,
+            outputs_only: false,
         };
         let (items, titles, _) = levels.rows(&Audio::create());
         assert_eq!(items, [Item::Label, Item::Label]);
         assert_eq!(titles, ["No sound device", "Nothing is playing"]);
+    }
+
+    #[test]
+    fn the_output_list_holds_only_the_output_rows() {
+        let device = |name: &str, current| audio::Device {
+            id: name.into(),
+            name: name.into(),
+            current,
+        };
+        let levels = Levels {
+            button: Button::Volume,
+            apps: Vec::new(),
+            apps_read: None,
+            devices: vec![device("Speakers", false), device("Headphones", true)],
+            screens: Vec::new(),
+            read_due: None,
+            outputs_only: true,
+        };
+        let (items, titles, _) = levels.rows(&Audio::create());
+        assert_eq!(items, [Item::Device(0, false), Item::Device(1, true)]);
+        assert_eq!(titles, ["Speakers", "Headphones"]);
     }
 }

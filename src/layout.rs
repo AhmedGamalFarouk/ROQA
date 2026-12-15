@@ -10,7 +10,9 @@ mod days_tests;
 pub mod dhikr;
 mod notice_footer;
 mod room;
-pub use room::{LYRIC_BAND, lyric_room, set_lyric, set_sysbar, set_sysbar_width};
+pub use room::{
+    LYRIC_BAND, lyric_room, output_room, set_lyric, set_output, set_sysbar, set_sysbar_width,
+};
 mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer, set_notice_tall};
 pub use strip::set_slim;
@@ -408,10 +410,18 @@ const MODE_GAP: f32 = 4.0;
 /// Mode chip `index` (0 shuffle, 1 repeat) in pixels from the body's left and top edges: the two cells of the row
 /// under the cover while fewer than two players are open, else the strip under the volume controls.
 pub fn mode_chip(dpi: u32, players: usize, index: usize) -> Bounds {
+    mode_cell(dpi, players, index, output_room() > 0.0)
+}
+fn mode_cell(dpi: u32, players: usize, index: usize, output: bool) -> Bounds {
     if players < 2 {
         return player_chip(dpi, 2, index);
     }
-    let (x, y, width, height) = MODE_CHIPS;
+    // With the output line they move to its row's end (`cook/design/media-output.md`).
+    let (x, y, width, height) = if output {
+        (272.0, 121.0, 34.0, 14.0)
+    } else {
+        MODE_CHIPS
+    };
     scaled_bounds(
         (x + index as f32 * (width + MODE_GAP), y, width, height),
         dpi,
@@ -443,6 +453,24 @@ pub fn mode_at(
 pub fn media_cover_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> bool {
     let cover = scaled_bounds((16.0, 24.0, 80.0, 80.0), dpi);
     panel_offset(window_width, dpi, progress, cover, (x, y)).is_some()
+}
+
+/// The output line's capsule (x 100, y 116, 24 high): to the right margin, or to 264 before the two-player mode chips.
+pub fn output_row(dpi: u32, players: usize) -> Bounds {
+    let width = if players < 2 { 244.0 } else { 164.0 };
+    scaled_bounds((MEDIA_COLUMN - 8.0, 116.0, width, 24.0), dpi)
+}
+/// Whether a window point is on the output line at `progress`; never while the line is not shown.
+pub fn output_at(
+    window_width: i32,
+    dpi: u32,
+    progress: f32,
+    players: usize,
+    x: i32,
+    y: i32,
+) -> bool {
+    let row = output_row(dpi, players);
+    output_room() > 0.0 && panel_offset(window_width, dpi, progress, row, (x, y)).is_some()
 }
 
 /// The volume a click at a window point sets: 0 at the bar's first pixel to 1 at its last; none
@@ -837,7 +865,7 @@ fn notice_slot(media: bool, page: u16, ask: bool, below_dash: bool, dpi: u32) ->
         if below_dash && !media {
             slot.y += scaled(DASH_ROOM, dpi);
         } else if media {
-            slot.y += scaled(lyric_room(), dpi);
+            slot.y += scaled(lyric_room() + output_room(), dpi);
         }
         slot
     };
