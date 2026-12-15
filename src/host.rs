@@ -4370,6 +4370,8 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
             .map(std::path::PathBuf::from)
     });
     let mut catalog = Catalog::create(report)?;
+    // Explorer re-shows a second monitor's taskbar right after the first hide, before the catalog heard it.
+    crate::taskbar::hide_again();
     desktop.startup_notice();
     // One short worker reads the radios now, so the first Quick settings popup already has their rows.
     quick::refresh(None);
