@@ -630,7 +630,53 @@ pub fn permission_line(input: &str) -> Option<(String, bool)> {
     Some((line, whole))
 }
 
-/// The project a hook ran in, from its JSON's `cwd`: the folder name (`agent::folder`). `None` without one.
+/// Keep the full status key in memory. No filesystem lookup, even for network shares.
+pub fn status_project(name: &str, input: &str) -> Option<String> {
+    if !matches!(name, "codex" | "gemini" | "cursor" | "antigravity") {
+        return project(input).map(|(label, _)| label);
+    }
+    let json = Json::parse(input)?;
+    if let Some(Json::Str(cwd)) = json.get("cwd")
+        && let Some(path) = absolute_folder(cwd)
+    {
+        return Some(path);
+    }
+    let field = match name {
+        "cursor" => "workspace_roots",
+        "antigravity" => "workspacePaths",
+        _ => return None,
+    };
+    let Json::Arr(roots) = json.get(field)? else {
+        return None;
+    };
+    let [Json::Str(root)] = roots.as_slice() else {
+        return None;
+    };
+    absolute_folder(root)
+}
+
+fn absolute_folder(raw: &str) -> Option<String> {
+    use std::path::Component;
+    let path = Path::new(raw);
+    if (!path.is_absolute() && !raw.starts_with('/')) || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            Component::RootDir => normalized.push("\\"),
+            _ => normalized.push(part),
+        }
+    }
+    normalized.file_name()?;
+    normalized.into_os_string().into_string().ok()
+}
+
+/// The label and visibility check used by permission questions.
 pub fn project(input: &str) -> Option<(String, bool)> {
     match Json::parse(input)?.get("cwd") {
         Some(Json::Str(cwd)) => crate::agent::folder(cwd),
@@ -900,6 +946,31 @@ mod tests {
         );
         assert!(!strip(&mut original, "ask"));
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn status_hooks_require_an_absolute_folder_or_one_agent_specific_root() {
+        for name in ["codex", "gemini", "cursor", "antigravity"] {
+            for json in ["", "{}", r#"{"cwd":null}"#, r#"{"cwd":"relative"}"#] {
+                assert_eq!(status_project(name, json), None);
+            }
+            let json = r#"{"cwd":"D:/work/tmp/../App/","workspace_roots":["C:/other"],"workspacePaths":["C:/other"]}"#;
+            assert_eq!(status_project(name, json).as_deref(), Some(r"D:\work\App"));
+        }
+        for (name, key) in [
+            ("cursor", "workspace_roots"),
+            ("antigravity", "workspacePaths"),
+        ] {
+            for roots in [r#"[]"#, r#"["relative"]"#, r#"["C:/one","C:/two"]"#] {
+                let json = format!(r#"{{"{key}":{roots}}}"#);
+                assert_eq!(status_project(name, &json), None);
+            }
+            for cwd in ["", "relative"] {
+                let json = format!(r#"{{"cwd":"{cwd}","{key}":["C:/my app"]}}"#);
+                assert_eq!(status_project(name, &json).as_deref(), Some(r"C:\my app"));
+                assert_eq!(status_project("gemini", &json), None);
+            }
+        }
     }
 
     #[test]

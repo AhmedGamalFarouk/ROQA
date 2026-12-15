@@ -153,10 +153,10 @@ fn run() -> Result<()> {
                 ));
             };
             // The project from the hook's JSON, when its agent piped one in.
-            let project = agent_hooks::project(&agent::piped_input()).map(|(project, _)| project);
+            let project = agent_hooks::status_project(name, &agent::piped_input());
             // A hook runs whether or not ROQA does: not running is not an error.
             let _ = ipc::Command::Agent.signal_after(|| {
-                let _ = agent::write(name, agent::Report::State(state, project.clone()));
+                let _ = agent::write(name, agent::Report::State(state, project));
             });
             Ok(())
         }

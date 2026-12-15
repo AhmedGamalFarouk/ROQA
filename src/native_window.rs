@@ -907,6 +907,11 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
             let cap = match data.dwData {
                 crate::agent::NOTIFY_TAG => crate::agent::NOTIFY_CHARS * 4,
                 crate::agent::ASK_TAG => crate::agent::ASK_BYTES,
+                crate::agent::PROJECT_TAG
+                    if data.cbData as usize <= crate::agent::PROJECT_BYTES =>
+                {
+                    crate::agent::PROJECT_BYTES
+                }
                 _ => return LRESULT(0),
             };
             if data.lpData.is_null() {
@@ -921,8 +926,8 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
                 .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                 .collect();
             let text = String::from_utf16_lossy(&units);
-            if data.dwData == crate::agent::ASK_TAG {
-                return LRESULT(crate::agent::receive_ask(&text).into());
+            if data.dwData != crate::agent::NOTIFY_TAG {
+                return LRESULT(crate::agent::receive_message(data.dwData, &text).into());
             }
             if let Some(line) = crate::agent::notify_text(&text) {
                 NOTIFY

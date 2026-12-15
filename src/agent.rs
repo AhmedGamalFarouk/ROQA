@@ -1,7 +1,7 @@
 //! AI agent status: what a coding agent reported with `roqa.exe agent <name> <state>` (working, needs you, done),
 //! and the progress any script reports with `roqa.exe progress <name> <0-100|done>`. `roqa.exe notify "text"` shows one
-//! line on the same pill; it and a permission question (`ask`) go to ROQA in memory, never through the spool.
-//! The client drops one small file per report in a spool folder and signals the resident process, which reads and
+//! line on the same pill; it, project reports and permission questions go to ROQA in memory.
+//! The client drops one small file per remaining report in a spool folder and signals the resident process, which reads and
 //! removes each (a name cannot travel in a named event). The tracker is pure: the host asks it for the pill text, the
 //! eyes' state and the one deadline it must wake for.
 
@@ -178,7 +178,14 @@ impl Agents {
         state: State,
         now: Instant,
     ) -> Option<String> {
-        let same = |e: &Entry| e.name == name && e.project.as_deref() == project;
+        let same = |e: &Entry| {
+            e.name == name
+                && match (e.project.as_deref(), project) {
+                    (Some(old), Some(new)) => old.eq_ignore_ascii_case(new),
+                    (None, None) => true,
+                    _ => false,
+                }
+        };
         let quiet = self
             .list
             .iter()
@@ -198,7 +205,10 @@ impl Agents {
             state,
             until: now + hold,
         });
-        (!quiet).then(|| text(name, project, state))
+        (!quiet).then(|| {
+            let label = project.and_then(folder);
+            text(name, label.as_ref().map(|(name, _)| name.as_str()), state)
+        })
     }
     pub fn clear(&mut self) {
         self.list.clear();
@@ -300,27 +310,39 @@ fn send(tag: usize, line: &str) -> bool {
     }
 }
 
-/// Questions received in memory and not yet read, oldest first (at most `MAX`; a later one is refused, never dropped).
-static ASKS: Mutex<Vec<(String, Report)>> = Mutex::new(Vec::new());
+/// Project reports travel only in memory. Allow the bounded hook input plus the name and state.
+pub const PROJECT_TAG: usize = 0x524F_5150;
+pub const PROJECT_BYTES: usize = 2 * (64 * 1024 + NAME + 16);
 
-/// The resident's half of a question message `id name text`: queued for `take`; false when malformed or full.
-pub fn receive_ask(message: &str) -> bool {
-    let mut asks = ASKS.lock().unwrap_or_else(PoisonError::into_inner);
-    match parse_ask(message) {
-        Some(ask) if asks.len() < MAX => {
-            asks.push(ask);
+/// Questions and project reports received in memory and not yet read, oldest first (at most `MAX`; a later one is refused, never dropped).
+static INBOX: Mutex<Vec<(String, Report)>> = Mutex::new(Vec::new());
+
+/// The resident's half of a question or project report: queued for `take`; false when malformed or full.
+pub fn receive_message(tag: usize, message: &str) -> bool {
+    let mut inbox = INBOX.lock().unwrap_or_else(PoisonError::into_inner);
+    let report = match tag {
+        ASK_TAG => parse_ask(message),
+        PROJECT_TAG => parse(message).filter(|(_, r)| matches!(r, Report::State(_, Some(_)))),
+        _ => None,
+    };
+    match report {
+        Some(item) if inbox.len() < MAX => {
+            inbox.push(item);
             true
         }
         _ => false,
     }
 }
 
-/// The client's half: appends `name state` (or `name state project`, `name 42%`) for the resident process. Called
+/// The client's half: appends `name state` (or `name 42%`) for the resident process. Called
 /// only after its event opened.
 pub fn write(name: &str, report: Report) -> std::io::Result<()> {
     let word = match report {
         Report::State(state, None) => state.word().to_owned(),
-        Report::State(state, Some(project)) => format!("{} {project}", state.word()),
+        Report::State(state, Some(project)) => {
+            send(PROJECT_TAG, &format!("{name} {} {project}", state.word()));
+            return Ok(());
+        }
         Report::Percent(percent) => format!("{percent}%"),
         // A question goes in memory (`send`), never to disk.
         Report::Ask(..) => return Ok(()),
@@ -358,9 +380,9 @@ fn append_in(dir: &Path, line: &str) -> std::io::Result<()> {
 /// The resident half: the reports since the last call, oldest first. Anything unreadable is dropped. A batch is
 /// bounded (`SPOOL_FILES`); when files are left it signals the Agent event again, so the next pass reads them.
 pub fn take() -> Vec<(String, Report)> {
-    let asks = std::mem::take(&mut *ASKS.lock().unwrap_or_else(PoisonError::into_inner));
+    let inbox = std::mem::take(&mut *INBOX.lock().unwrap_or_else(PoisonError::into_inner));
     let Some(dir) = spool() else {
-        return asks;
+        return inbox;
     };
     static STUCK: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
     let mut stuck = STUCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -368,7 +390,7 @@ pub fn take() -> Vec<(String, Report)> {
     if more {
         let _ = crate::ipc::Command::Agent.signal();
     }
-    asks.into_iter().chain(reports).collect()
+    inbox.into_iter().chain(reports).collect()
 }
 
 /// The reports of up to `SPOOL_FILES` files, and whether more files are waiting. Only that many names are listed.
@@ -423,10 +445,7 @@ fn parse(line: &str) -> Option<(String, Report)> {
     let report = match word.strip_suffix('%') {
         Some(number) if project.is_none() => Report::Percent(percent(number)?),
         Some(_) => return None,
-        None => Report::State(
-            State::parse(word)?,
-            project.and_then(folder).map(|(project, _)| project),
-        ),
+        None => Report::State(State::parse(word)?, project.map(str::to_owned)),
     };
     Some((clean(name)?.to_owned(), report))
 }
@@ -698,15 +717,24 @@ mod tests {
 
     #[test]
     fn questions_queue_in_memory_and_a_full_queue_refuses() {
-        assert!(!receive_ask("x claude Bash: ls"));
+        assert!(!receive_message(PROJECT_TAG, "codex done"));
+        assert!(receive_message(PROJECT_TAG, r"cursor done D:\my work\App"));
+        assert_eq!(
+            INBOX.lock().unwrap().pop(),
+            Some((
+                "cursor".into(),
+                Report::State(State::Done, Some(r"D:\my work\App".into()))
+            ))
+        );
+        assert!(!receive_message(ASK_TAG, "x claude Bash: ls"));
         for id in 0..MAX as u32 {
-            assert!(receive_ask(&format!("{id} claude Bash: ls")));
+            assert!(receive_message(ASK_TAG, &format!("{id} claude Bash: ls")));
         }
         assert!(
-            !receive_ask("99 claude Bash: ls"),
+            !receive_message(ASK_TAG, "99 claude Bash: ls"),
             "full: the terminal asks"
         );
-        let asks = std::mem::take(&mut *ASKS.lock().unwrap());
+        let asks = std::mem::take(&mut *INBOX.lock().unwrap());
         assert_eq!(asks.len(), MAX);
         assert_eq!(
             asks[0],
@@ -768,6 +796,29 @@ mod tests {
         agents.prune(t2 + SHOWN);
         assert_eq!(agents.state(t2 + SHOWN), None);
         assert_eq!(agents.deadline(), None);
+    }
+
+    #[test]
+    fn matching_folder_labels_keep_distinct_statuses_without_showing_paths() {
+        let mut agents = Agents::default();
+        let now = Instant::now();
+        for path in [r"C:\first team\App", r"C:\second\App"] {
+            let (name, Report::State(state, project)) =
+                parse(&format!("codex working {path}")).unwrap()
+            else {
+                panic!("missing status");
+            };
+            assert_eq!(
+                agents.set(&name, project.as_deref(), state, now).as_deref(),
+                Some("Codex is working in App")
+            );
+        }
+        assert!(
+            agents
+                .set("codex", Some(r"c:\FIRST TEAM\app"), State::Working, now)
+                .is_none()
+        );
+        assert_eq!(agents.list.len(), 2);
     }
 
     #[test]
