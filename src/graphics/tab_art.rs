@@ -1581,12 +1581,6 @@ fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
     Ok(())
 }
 
-/// Where the eye pair is centred in the pill, in DIPs from the body's left: the middle of the media pill's
-/// title lane (design: 91 + 40), or the plain pill's middle, where the clock fades out for them.
-fn eye_centre(media: bool, body_width: f32) -> f32 {
-    if media { 131.0 } else { body_width / 2.0 }
-}
-
 /// How visible the eyes are at an open `progress`: fully until the hover swell, gone as the body opens.
 fn eye_alpha(progress: f32) -> f32 {
     1.0 - motion::smooth((progress - 0.08) / 0.15)
@@ -1636,7 +1630,13 @@ pub(super) fn draw_eyes(
         let brush =
             context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
         for side in [-1.0f32, 1.0] {
-            let middle_x = body.left + eye_centre(media, (body.right - body.left) / scale) * scale;
+            let h = if frame.pose == eyes::Pose::Wink && side < 0.0 {
+                2.5 * scale
+            } else {
+                h
+            };
+            let middle_x =
+                body.left + eyes::pill_x(media, (body.right - body.left) / scale) * scale;
             let centre_x = middle_x + (side * eyes::GAP / 2.0 + frame.look) * scale;
             // Wave: the right eye hops 5 DIPs and tilts 22 degrees about its centre.
             let wave = frame.pose == eyes::Pose::Wave && side > 0.0;
@@ -1680,7 +1680,7 @@ pub(super) fn draw_eyes(
     Ok(())
 }
 
-/// Resting eyes in the open panel, in the accent at the page's reveal: static, so they cost nothing. `spot` is
+/// Panel eyes rest between direct interactions. `spot` is
 /// the pair's centre (DIPs from the body's corner) and its size factor on the base capsule; `toward` shifts them
 /// (DIPs) to look at the page's content.
 pub(super) fn panel_eyes(
@@ -1701,7 +1701,7 @@ pub(super) fn panel_eyes(
         dy,
         top,
         bottom,
-    } = eyes::eye(frame.mood, eyes::Pose::Rest);
+    } = eyes::eye(frame.mood, frame.pose);
     let (w, h) = (w * k * scale, h * k * scale);
     let y = body.top + (cy + dy * k) * scale;
     // SAFETY: a brush and fills on the frame's own device context; each clip is popped in its iteration.
@@ -1709,7 +1709,17 @@ pub(super) fn panel_eyes(
         let brush =
             context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
         for side in [-1.0f32, 1.0] {
-            let x = body.left + (cx + side * eyes::GAP * k / 2.0 + toward) * scale;
+            let h = if frame.pose == eyes::Pose::Wink && side < 0.0 {
+                2.5 * scale * k
+            } else {
+                h
+            };
+            let y = if frame.pose == eyes::Pose::Wave && side > 0.0 {
+                y - 5.0 * scale * k
+            } else {
+                y
+            };
+            let x = body.left + (cx + (side * eyes::GAP / 2.0 + frame.look) * k + toward) * scale;
             let capsule = D2D_RECT_F {
                 left: x - w / 2.0,
                 top: y - h / 2.0,

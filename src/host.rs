@@ -7,6 +7,7 @@ mod dock_widgets;
 mod interactions;
 mod levels;
 mod lyrics_feed;
+mod mascot;
 mod menus;
 mod notch_clicks;
 mod notice_grace;
@@ -1010,7 +1011,7 @@ impl Surface {
                     rail,
                 )
             }),
-            eyes: pages.eyes.map(|eyes| eyes.scene()),
+            eyes: pages.eyes.map(|eyes| eyes.scene(progress > 0.5)),
             privacy: pages.dots.alpha(),
             grip: self.grip,
             line_wash: self.rail_fx.line.value(now),
@@ -2352,57 +2353,6 @@ impl Desktop {
                 now,
             );
         }
-    }
-    /// The mascot: picks the mood from the facts and steps the running show, or starts the idle one whose
-    /// deadline passed. With the setting off it returns at once. Returns the wait until the next step or show.
-    #[inline(never)]
-    fn refresh_eyes(&mut self) -> u32 {
-        self.refresh_greeting();
-        let now = Instant::now();
-        self.agents.prune(now);
-        let (prayer_near, goal, rain) = self.widget_moods(now);
-        let timer = self.pages.tabs.on(Tab::Timer) && self.timers.finished();
-        let facts = eyes::Facts {
-            agent: self.agents.state(now),
-            playing: self
-                .pages
-                .track(&self.media)
-                .is_some_and(|track| track.playing),
-            alert: self.power.text().is_some(),
-            timer_done: timer || goal,
-            low: self.power.low_showing(),
-            idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
-            adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
-            rain,
-            hour: self.pages.hour,
-        };
-        let lean = if self.timers.running() {
-            7.0
-        } else if facts.playing {
-            -8.0
-        } else {
-            0.0
-        };
-        let Some(eyes) = &mut self.pages.eyes else {
-            return INFINITE;
-        };
-        eyes.set_lean(lean);
-        let changed =
-            eyes.set_mood(eyes::mood(facts), now) | eyes.cheer(timer, now) | eyes.tick(now);
-        let due = self
-            .agents
-            .deadline()
-            .map_or(eyes.due(), |end| end.min(eyes.due()));
-        let due = self
-            .pages
-            .water_peek
-            .filter(|end| *end > now)
-            .map_or(due, |end| end.min(due));
-        if changed {
-            // A running animation paints every frame already; an open panel does not draw the eyes.
-            self.request_notches(Repaint::Full, |s| !s.live && s.motion.value(now) < 0.1);
-        }
-        milliseconds_until(due, now)
     }
     /// The collapsed pill's timer ring breathes: while a countdown runs and a pill is on screen, closed and not
     /// already animating, it is repainted every `BREATH_STEP`. Hidden, open, reduced motion or no timer: no wait.
@@ -3870,14 +3820,6 @@ impl Desktop {
                     // While a menu is open the notch does not open under it.
                     let was = matches!(surface.role, Role::Notch { engaged: true, .. });
                     surface.notice_hover(over && self.menu.is_none(), media, message);
-                    if over
-                        && !was
-                        && progress < 0.1
-                        && let Some(eyes) = &mut self.pages.eyes
-                        && eyes.poke(now)
-                    {
-                        surface.request(Repaint::Full);
-                    }
                     // The tab cell under the pointer washes lighter.
                     let tab = rail.and_then(|rail| {
                         layout::rail_tab_at(width, surface.dpi, progress, media, rail, (x, y))
@@ -3893,11 +3835,28 @@ impl Desktop {
                         surface.request(Repaint::Full);
                     }
                     self.pages.touch();
-                    // Pointer activity restarts the doze deadline; eyes that dozed wave on the closed pill.
-                    if let Some(eyes) = &mut self.pages.eyes
-                        && eyes.touch(now, progress < 0.1)
-                    {
-                        surface.request(Repaint::Full);
+                    let page = self.pages.page(media);
+                    if let Some(eyes) = &mut self.pages.eyes {
+                        let old = self.store.companion;
+                        let active =
+                            over && self.menu.is_none() && message.wParam.0 & MK_LBUTTON == 0;
+                        let pointer = mascot::Pointer {
+                            x,
+                            y,
+                            width,
+                            dpi: surface.dpi,
+                            progress,
+                            media,
+                            page,
+                            active,
+                            entered: !was,
+                        };
+                        if pointer.react(eyes, now, &mut self.store.companion) {
+                            surface.request(Repaint::Full);
+                        }
+                        if old != self.store.companion {
+                            self.pending.mark(now);
+                        }
                     }
                     if volume_ui {
                         let bar = layout::volume_at(width, surface.dpi, progress, x, y).is_some();
@@ -3989,6 +3948,12 @@ impl Desktop {
                 }
             }
             WM_MOUSELEAVE => {
+                if surface.kind() == SurfaceKind::Notch
+                    && let Some(eyes) = &mut self.pages.eyes
+                    && eyes.leave()
+                {
+                    surface.request(Repaint::Full);
+                }
                 let tuck = match surface.kind() {
                     SurfaceKind::Dock => &mut self.tuck,
                     SurfaceKind::Notch => &mut self.tuck_notch,

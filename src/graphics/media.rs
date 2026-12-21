@@ -154,9 +154,8 @@ pub(super) fn media_page(
         text_ink(p, 1.0, date, crate::theme::TextSurface::Body, false),
     )?;
     // The mascot rests at the right margin, even with its shows off (then a still pair), the status line under it.
-    let rest = crate::eyes::eye(Mood::Idle, Pose::Rest);
     let right = layout::NOTCH_EXPANDED.width - layout::NOW_PAD;
-    let centre = right - (crate::eyes::GAP + rest.w) / 2.0;
+    let centre = crate::eyes::media_x();
     let frame = scene.eyes.unwrap_or(Frame {
         mood: Mood::Idle,
         pose: Pose::Rest,

@@ -5,6 +5,9 @@
 //! for the steps of a show.
 
 use crate::agent;
+mod companion;
+use companion::Contact;
+pub use companion::Memory;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +41,8 @@ pub enum Pose {
     Doze,
     /// The right eye hops and tilts (drawn by `tab_art::draw_eyes`); the shape is the rest one.
     Wave,
+    /// Left lid stays shut a beat longer.
+    Wink,
 }
 
 /// No input for this long counts as long idle.
@@ -126,7 +131,7 @@ pub fn eye(mood: Mood, pose: Pose) -> Eye {
     };
     // Pose factors: width, height, extra dy and extra top lid.
     let (px, py, pdy, ptop) = match pose {
-        Pose::Rest | Pose::Wave => (1.0, 1.0, 0.0, 0.0),
+        Pose::Rest | Pose::Wave | Pose::Wink => (1.0, 1.0, 0.0, 0.0),
         Pose::Squash => (1.1, 0.12, 0.0, 0.0),
         Pose::Stretch => (0.86, 1.14, 0.0, 0.0),
         Pose::Bump => (1.28, 0.82, 2.0, 0.0),
@@ -331,6 +336,7 @@ pub struct Eyes {
     dozed: bool,
     /// The finished timer already got its wave (cleared when it is no longer finished).
     cheered: bool,
+    contact: Contact,
 }
 
 impl Default for Eyes {
@@ -354,6 +360,7 @@ impl Eyes {
             doze_due: Some(now + DOZE_AFTER),
             dozed: false,
             cheered: false,
+            contact: Contact::default(),
         };
         eyes.next_show = now + eyes.gap();
         eyes
@@ -364,7 +371,15 @@ impl Eyes {
     }
     /// What the pill draws now, or at rest an invisible frame (alpha 0): the open panel still draws its small
     /// resting eyes from it, and the pill draws nothing for it.
-    pub fn scene(&self) -> Frame {
+    pub fn scene(&self, panel: bool) -> Frame {
+        if panel && !self.responding() {
+            return Frame {
+                mood: self.mood,
+                pose: Pose::Rest,
+                alpha: 0.0,
+                look: self.contact.gaze,
+            };
+        }
         self.frame().unwrap_or(Frame {
             mood: self.mood,
             pose: Pose::Rest,
@@ -390,10 +405,16 @@ impl Eyes {
             mood: if smile { Mood::Happy } else { self.mood },
             pose,
             alpha,
-            look: look + self.lean,
+            look: look
+                + if self.contact.gaze != 0.0 || self.responding() {
+                    self.contact.gaze
+                } else {
+                    self.lean
+                },
         })
     }
     fn start(&mut self, steps: &'static [Step], now: Instant) {
+        self.contact.responding = false;
         self.run = Some(Run {
             steps,
             at: 0,
@@ -407,7 +428,10 @@ impl Eyes {
             return false;
         }
         let was = std::mem::replace(&mut self.mood, mood);
-        if was == Mood::Sleepy && mood == Mood::Idle {
+        if !self.receptive() {
+            self.leave();
+        }
+        if was == Mood::Sleepy && mood == Mood::Idle && !self.responding() {
             return self.wake(now);
         }
         let show: &'static [Step] = match mood {
@@ -441,7 +465,7 @@ impl Eyes {
     /// The pointer entered the pill: fully shown eyes squash and settle, hidden ones pop in; mid-fade or an
     /// adhan nothing starts. True when it started (a repaint is needed).
     pub fn poke(&mut self, now: Instant) -> bool {
-        if self.mood == Mood::Adhan {
+        if !self.receptive() {
             return false;
         }
         match self.run {
@@ -455,7 +479,7 @@ impl Eyes {
     /// pill is `visible` (closed). True when that wake started (a repaint is needed).
     pub fn touch(&mut self, now: Instant, visible: bool) -> bool {
         self.doze_due = Some(now + DOZE_AFTER);
-        std::mem::take(&mut self.dozed) && visible && self.wake(now)
+        std::mem::take(&mut self.dozed) && visible && self.receptive() && self.wake(now)
     }
     /// Plays the wake animation now, replacing any show; true (a repaint is needed).
     pub fn wake(&mut self, now: Instant) -> bool {
@@ -478,7 +502,14 @@ impl Eyes {
                     &BLINK
                 };
                 let shows = [blink, &LOOK, &SMILE];
-                let pick = shows[self.roll() as usize % shows.len()];
+                let pick = if self.mood == Mood::Idle
+                    && !crate::motion::calm()
+                    && self.roll().is_multiple_of(24)
+                {
+                    &companion::PEEK
+                } else {
+                    shows[self.roll() as usize % shows.len()]
+                };
                 self.start(pick, now);
             }
             return self.frame() != before;
@@ -505,6 +536,16 @@ impl Eyes {
             |run| run.next,
         )
     }
+}
+
+/// Where the eye pair is centred in the pill, in DIPs from the body's left: the middle of the media pill's
+/// title lane (design: 91 + 40), or the plain pill's middle, where the clock fades out for them.
+pub fn pill_x(media: bool, body_width: f32) -> f32 {
+    if media { 131.0 } else { body_width / 2.0 }
+}
+
+pub fn media_x() -> f32 {
+    crate::layout::NOTCH_EXPANDED.width - crate::layout::NOW_PAD - (GAP + BASE.0) / 2.0
 }
 
 #[cfg(test)]

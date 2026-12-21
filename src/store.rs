@@ -63,6 +63,8 @@ pub struct Store {
     pub history: crate::tracking::History,
     /// That file could not be read (locked, or from a newer ROQA): this run never writes over it.
     pub history_hold: bool,
+    /// Local greeting day and capped familiarity. No pointer history.
+    pub companion: crate::eyes::Memory,
     /// Today's morning and evening adhkar counts: numbers only.
     pub adhkar: crate::dhikr::Progress,
     /// The adhkar reader's expanded-list counts, panels and the recordings the user chose.
@@ -359,6 +361,7 @@ fn parse(text: &str) -> Option<Store> {
             }
             Some(("fastnudge", value)) => store.nudged = value.parse().unwrap_or(0),
             Some(("dhikr", value)) => store.dhikr = crate::dhikr::Count::from_line(value),
+            Some(("companion", value)) => store.companion = crate::eyes::Memory::parse(value),
             Some(("adhkar", value)) => {
                 let active = crate::dhikr::Progress::from_line(value);
                 store.adhkar.day = active.day;
@@ -449,6 +452,12 @@ impl Store {
         }
         if let Some(line) = self.dhikr.line() {
             out.push_str(&format!("dhikr={line}\n"));
+        }
+        if self.companion != Default::default() {
+            out.push_str(&format!(
+                "companion={},{}\n",
+                self.companion.day, self.companion.bond
+            ));
         }
         if let Some(line) = self.adhkar.line() {
             out.push_str(&format!("adhkar={line}\n"));
@@ -818,6 +827,7 @@ mod tests {
                 history
             },
             history_hold: false,
+            companion: Default::default(),
             adhkar: crate::dhikr::Progress {
                 day: 20_800,
                 previous: None,
@@ -1085,6 +1095,29 @@ mod tests {
     }
 
     #[test]
+    fn mascot_memory_round_trips_and_old_stores_start_fresh() {
+        let mut store = Store::default();
+        assert_eq!(
+            parse(&store.serialize()).unwrap().companion,
+            store.companion
+        );
+        store.companion = crate::eyes::Memory {
+            day: 20700,
+            bond: 3,
+        };
+        assert_eq!(
+            parse(&store.serialize()).unwrap().companion,
+            store.companion
+        );
+        assert_eq!(
+            parse(&store.serialize().replace("20700,3", "bad"))
+                .unwrap()
+                .companion,
+            Default::default()
+        );
+    }
+
+    #[test]
     fn unknown_fields_and_junk_lines_are_ignored() {
         let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\ntimertotal=77,300\ntimertotal=78,5\ntimertotal=x\npomo=1,x,2,3\nheld=5\nfuture2=x=y\nend\nafter end=ignored\n";
         assert_eq!(
@@ -1109,6 +1142,7 @@ mod tests {
                 dhikr: crate::dhikr::Count::default(),
                 history: crate::tracking::History::default(),
                 history_hold: false,
+                companion: Default::default(),
                 adhkar: crate::dhikr::Progress::default(),
                 reader: crate::dhikr::Reader::default(),
             })
