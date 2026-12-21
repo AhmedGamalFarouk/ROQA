@@ -45,6 +45,7 @@ impl Desktop {
                 power::Extra::Bell
                     | power::Extra::Snooze
                     | power::Extra::Water
+                    | power::Extra::Track(_)
                     | power::Extra::Peek(power::Mark::Notice)
                     | power::Extra::Hello(_)
             );

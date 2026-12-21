@@ -7,6 +7,11 @@ pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
 
 pub type Rgb = (u8, u8, u8);
 
+/// Brightest composited glass channel, including the desktop visible through it.
+pub const GLASS_PEAK: u8 = 210;
+/// Only the foreground casts this shadow. Open glass keeps its full transmission.
+pub const GLASS_SHADOW: f32 = 0.69;
+
 /// The one ROQA accent, Lamp, on every dark surface; Light takes the deeper `LAMP_LIGHT` (5:1 on its body).
 const LAMP: Rgb = (255, 180, 84);
 const LAMP_LIGHT: Rgb = (154, 82, 0);
@@ -51,17 +56,17 @@ pub struct Palette {
     pub shadow: f32,
     /// Glass only: a 1 px stroke along the outline, with its alpha at the top and at the bottom.
     pub rim: Option<(f32, f32)>,
-    /// Liquid glass only: the baked body gradient (`top` and `bottom` around `body`) and the specular blob.
+    /// Liquid glass only. Native controls use the base palette at its full opacity.
     pub sheen: Option<Sheen>,
 }
 
-/// The extra layers of the baked glass look, drawn from cached brushes (`graphics::Glass`); never live blur.
+/// The gradient shown until the first refracted frame arrives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sheen {
     pub top: Rgba,
     pub bottom: Rgba,
-    /// Peak alpha of the white specular blob near the top.
-    pub spec: f32,
+    /// Frosted tint: a blurred, graphite-tinted lens instead of Liquid's clear one.
+    pub frost: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,7 +81,7 @@ pub enum Theme {
     /// Deep forest night: the one green neutral.
     Moss,
     Frosted,
-    /// Baked liquid glass: gradient, specular blob and a lit rim, no live blur.
+    /// Real-time rust-glass refraction of the desktop behind each panel.
     Liquid,
 }
 
@@ -230,25 +235,29 @@ impl Theme {
                 tile: Rgba(255, 255, 255, 0.16),
                 shadow: 0.0,
                 rim: Some((0.70, 0.14)),
-                sheen: None,
+                sheen: Some(Sheen {
+                    top: Rgba(30, 33, 38, 0.92),
+                    bottom: Rgba(14, 16, 19, 0.90),
+                    frost: true,
+                }),
             },
             Self::Liquid => Palette {
                 high_contrast: None,
                 text: None,
-                // A saturated blue, apart from Midnight's navy-black, lit by its sheen and rim.
-                body: Rgba(14, 22, 60, 0.90),
-                dock_hover: Rgba(14, 22, 60, 0.94),
+                // Blue-grey base for native controls and the translucent startup tint.
+                body: Rgba(12, 22, 33, 0.86),
+                dock_hover: Rgba(20, 33, 48, 0.90),
                 ink: (255, 255, 255),
                 accent: LAMP,
                 on_ink: (10, 14, 22),
                 glyph: (235, 240, 250),
                 tile: Rgba(255, 255, 255, 0.16),
                 shadow: 0.0,
-                rim: Some((0.95, 0.16)),
+                rim: Some((0.88, 0.18)),
                 sheen: Some(Sheen {
-                    top: Rgba(18, 26, 62, 0.92),
-                    bottom: Rgba(12, 18, 44, 0.88),
-                    spec: 0.2,
+                    top: Rgba(25, 38, 45, 0.91),
+                    bottom: Rgba(9, 16, 28, 0.84),
+                    frost: false,
                 }),
             },
         }
@@ -464,7 +473,7 @@ impl Palette {
     }
 }
 
-/// Text-bearing material roles. Translucent roles include both extreme backdrops and baked sheen.
+/// Text-bearing material roles. Translucent roles include both extreme backdrops and the brightest refracted pixels.
 #[derive(Clone, Copy)]
 pub enum TextSurface {
     Body,
@@ -565,8 +574,17 @@ impl Palette {
         for (index, Rgba(r, g, b, alpha)) in self.fills().into_iter().enumerate() {
             for (side, backdrop) in [(0, 0, 0), (255, 255, 255)].into_iter().enumerate() {
                 let mut body = over((r, g, b), alpha, backdrop);
-                if let Some(sheen) = self.sheen.filter(|_| side == 1) {
-                    body = over((255, 255, 255), sheen.spec, body);
+                if self.sheen.is_some() {
+                    // The shadow follows the foreground's alpha, beneath the control fills.
+                    body = if side == 0 {
+                        (0, 0, 0)
+                    } else {
+                        over(
+                            (0, 0, 0),
+                            GLASS_SHADOW,
+                            (GLASS_PEAK, GLASS_PEAK, GLASS_PEAK),
+                        )
+                    };
                 }
                 fills[index * 2 + side] = match surface {
                     TextSurface::Body => body,
@@ -574,6 +592,7 @@ impl Palette {
                     TextSurface::Hover => over(self.ink, self.ink_alpha(HOVER), body),
                     TextSurface::Selected => over(self.ink, self.ink_alpha(SELECTED), body),
                     TextSurface::AccentWash => over(self.accent, ACCENT_WASH, body),
+                    TextSurface::Quick if self.sheen.is_some() => over(self.ink, 0.26, body),
                     TextSurface::Quick => over(self.ink, self.ink_alpha(0.35), body),
                     TextSurface::Stacked => over(
                         self.ink,
@@ -593,6 +612,8 @@ impl Palette {
                     TextSurface::Tile => {
                         over((self.tile.0, self.tile.1, self.tile.2), self.tile.3, body)
                     }
+                    // Liquid's hover brightens its reflection instead of changing the flat fill.
+                    TextSurface::Dock if self.sheen.is_some() => over(self.accent, 0.18, body),
                     TextSurface::Dock => over(
                         self.accent,
                         0.18,
@@ -730,13 +751,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn glass_uses_an_opaque_text_capsule_only_when_no_common_neutral_can_read() {
+    fn liquid_glass_labels_read_directly_on_their_controls() {
         let p = Theme::Liquid.palette().with_text_contrast(true);
-        assert_eq!(p.text_backing(TextSurface::Body, false), None);
-        assert_eq!(
-            p.text_backing(TextSurface::Stacked, false),
-            Some((20, 22, 26))
-        );
+        for surface in [
+            TextSurface::Quick,
+            TextSurface::Hover,
+            TextSurface::Body,
+            TextSurface::Stacked,
+            TextSurface::Dock,
+        ] {
+            assert_eq!(p.text_backing(surface, false), None);
+            let (ink, alpha) = p.text_ink(SECONDARY, 1.0, surface, false);
+            for fill in p.text_fills(surface) {
+                assert!(contrast(over(ink, alpha, fill), fill) >= 4.5);
+            }
+        }
         assert_eq!(p.text_backing(TextSurface::Stacked, true), None);
         assert_eq!(
             p.with_text_contrast(false)
@@ -1057,24 +1086,18 @@ mod tests {
     }
 
     #[test]
-    fn liquid_glass_is_its_own_theme_and_keeps_text_readable_under_the_specular_blob() {
+    fn liquid_glass_keeps_text_readable_at_peak_reflection() {
         assert_eq!(Theme::from_key("liquid-glass"), Some(Theme::Liquid));
         assert_eq!(Theme::Liquid.label(), "Liquid glass");
         assert_ne!(Theme::Liquid.palette(), Theme::Frosted.palette());
-        assert!(Theme::Frosted.palette().sheen.is_none());
+        assert!(Theme::Frosted.palette().sheen.is_some_and(|s| s.frost));
         let p = Theme::Liquid.palette();
         let sheen = p.sheen.expect("liquid glass has a sheen");
         let (top, bottom) = (sheen.top, sheen.bottom);
-        assert!(top.3 < 1.0 && bottom.3 < 1.0 && sheen.spec > 0.0 && sheen.spec < 0.3);
-        // The blob adds white over the lightest stop: large text and glyphs still keep 4.5:1.
-        let Rgba(r, g, b, alpha) = top;
-        for backdrop in [(255, 255, 255), (0, 0, 0)] {
-            let lit = over(
-                (255, 255, 255),
-                sheen.spec,
-                over((r, g, b), alpha, backdrop),
-            );
-            assert!(contrast(p.ink, lit) >= 4.5, "blob over {backdrop:?}");
+        assert!(top.3 < 1.0 && bottom.3 < 1.0);
+        for Rgba(r, g, b, a) in p.fills() {
+            let (r, g, b) = over((r, g, b), a, (255, 255, 255));
+            assert!(r.max(g).max(b) <= GLASS_PEAK);
         }
         // Flat themes list one fill, glass lists the three stops.
         assert_eq!(Theme::Classic.palette().fills(), [Rgba(0, 0, 0, 1.0); 3]);

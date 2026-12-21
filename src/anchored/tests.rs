@@ -17,6 +17,7 @@ fn request(owner: usize, now: Instant) -> Request {
         due: Some(now + OPEN_WAIT),
         window: None,
         tray_entered: false,
+        enter_at: None,
         anchor: (-900, 1000),
         work: Bounds {
             x: -1920,

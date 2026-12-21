@@ -686,7 +686,8 @@ fn scrolling_moves_the_page_window_only_and_applies_nothing() {
     let before: Vec<_> = w
         .items
         .iter()
-        .filter(|i| usize::from(i.page) == w.page)
+        // A Note row has only its label, no control.
+        .filter(|i| usize::from(i.page) == w.page && !i.h.is_invalid())
         .map(|i| (i.id, within_page(&w, i.h)))
         .collect();
     let settings = w.current.clone();
@@ -703,7 +704,8 @@ fn scrolling_moves_the_page_window_only_and_applies_nothing() {
     let after: Vec<_> = w
         .items
         .iter()
-        .filter(|i| usize::from(i.page) == w.page)
+        // A Note row has only its label, no control.
+        .filter(|i| usize::from(i.page) == w.page && !i.h.is_invalid())
         .map(|i| (i.id, within_page(&w, i.h)))
         .collect();
     assert_eq!(before, after, "no control moved inside its page");

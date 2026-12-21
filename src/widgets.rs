@@ -25,22 +25,42 @@ pub struct WidgetPreferences {
     pub cal_dates: CalDates,
 }
 
-/// The Calendar's date mode (`caldate=h|g|o`): Hijri first, Gregorian first or Gregorian only.
+/// The Calendar's date mode (`caldate=h|g|o|i`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CalDates {
-    #[default]
     Hijri,
+    #[default]
     Gregorian,
     Only,
+    HijriOnly,
 }
 
 impl CalDates {
-    pub const ALL: [CalDates; 3] = [CalDates::Hijri, CalDates::Gregorian, CalDates::Only];
+    pub const ALL: [Self; 4] = [Self::Hijri, Self::Gregorian, Self::Only, Self::HijriOnly];
+    pub const LABELS: [&'static str; 4] = [
+        "Hijri first",
+        "Gregorian first",
+        "Gregorian only",
+        "Hijri only",
+    ];
     pub fn key(self) -> &'static str {
-        ["h", "g", "o"][self as usize]
+        ["h", "g", "o", "i"][self as usize]
     }
     pub fn label(self) -> &'static str {
-        ["Hijri first", "Gregorian first", "Gregorian only"][self as usize]
+        Self::LABELS[self as usize]
+    }
+    pub fn switch_label(self) -> &'static str {
+        match self {
+            Self::Gregorian | Self::Hijri => "Both dates",
+            _ => self.label(),
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Gregorian | Self::Hijri => Self::Only,
+            Self::Only => Self::HijriOnly,
+            Self::HijriOnly => Self::Gregorian,
+        }
     }
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.key() == key)
@@ -56,7 +76,7 @@ impl Default for WidgetPreferences {
             week_sunday: false,
             week_numbers: false,
             pill_low: true,
-            cal_dates: CalDates::Hijri,
+            cal_dates: CalDates::default(),
         }
     }
 }
@@ -395,6 +415,68 @@ pub fn hijri_of(day: i64) -> Option<crate::prayer_tab::Hijri> {
     crate::prayer_os::hijri(civil(day)).and_then(|text| crate::prayer_tab::hijri_fields(&text))
 }
 
+pub struct CalendarMonth {
+    pub first: i64,
+    pub days: u16,
+    pub mode: CalDates,
+    hijri: Option<crate::prayer_tab::Hijri>,
+}
+
+impl CalendarMonth {
+    pub fn at(anchor: i64, mode: CalDates) -> Self {
+        if mode == CalDates::HijriOnly
+            && let Some(date @ (day, ..)) = hijri_of(anchor)
+        {
+            let first = anchor + 1 - i64::from(day);
+            if let Some((last, ..)) = hijri_of(first + 29) {
+                return Self {
+                    first,
+                    days: if last == 1 { 29 } else { 30 },
+                    mode,
+                    hijri: Some(date),
+                };
+            }
+        }
+        let (year, month, day) = civil(anchor);
+        let first = anchor + 1 - i64::from(day);
+        let hijri = match mode {
+            CalDates::Hijri | CalDates::Gregorian => hijri_of(first + 14),
+            _ => None,
+        };
+        Self {
+            first,
+            days: month_days(year as u16, month as u16),
+            mode: if hijri.is_some() {
+                mode
+            } else {
+                CalDates::Only
+            },
+            hijri,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        let (year, month, _) = civil(self.first);
+        month_title(self.mode, (year as u16, month as u16), self.hijri)
+    }
+
+    pub fn grid(&self, sunday: bool) -> [(u16, bool); 42] {
+        if self.mode != CalDates::HijriOnly {
+            let (year, month, _) = civil(self.first);
+            return month_grid(year as u16, month as u16, sunday);
+        }
+        let lead = (self.first + 3 + i64::from(sunday)).rem_euclid(7) as usize;
+        std::array::from_fn(|index| {
+            let day = (index + 1).saturating_sub(lead) as u16;
+            (day, (1..=self.days).contains(&day))
+        })
+    }
+
+    pub fn contains(&self, day: i64) -> bool {
+        (self.first..self.first + i64::from(self.days)).contains(&day)
+    }
+}
+
 /// The Calendar's month bar text: `title` and, in the two-date modes, the other calendar's month as a caption after
 /// a tab. The Hijri month is the one of the 15th, so the title does not flip half way through the month.
 pub fn month_title(
@@ -411,6 +493,7 @@ pub fn month_title(
         crate::prayer_tab::MONTHS[hijri_month as usize - 1]
     );
     match mode {
+        CalDates::HijriOnly => hijri,
         CalDates::Hijri => format!("{hijri}\t{} {year}", &name[..3]),
         _ => format!("{name} {year}\t{hijri}"),
     }
@@ -459,6 +542,55 @@ pub fn hijri_range(low: i64, high: Option<i64>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_button_cycles_three_views_and_honours_a_saved_order() {
+        let both = CalDates::default();
+        assert_eq!(both, CalDates::Gregorian);
+        assert_eq!(both.switch_label(), "Both dates");
+        assert_eq!(CalDates::Hijri.next(), both.next());
+        assert_eq!(both.next(), CalDates::Only);
+        assert_eq!(both.next().next(), CalDates::HijriOnly);
+        assert_eq!(both.next().next().next(), both);
+        for mode in CalDates::ALL {
+            assert_eq!(CalDates::from_key(mode.key()), Some(mode));
+        }
+    }
+
+    #[test]
+    fn hijri_only_months_keep_real_days_across_years_and_week_starts() {
+        let anchor = crate::prayer_tab::day_number((2026, 12, 31));
+        let mut shown = CalendarMonth::at(anchor, CalDates::HijriOnly);
+        assert_eq!(shown.title(), "Rajab 1448");
+        assert_eq!(civil(shown.first), (2026, 12, 10));
+        assert!(shown.contains(anchor));
+        for _ in 0..13 {
+            for sunday in [false, true] {
+                let grid = shown.grid(sunday);
+                let lead = grid.iter().position(|cell| cell.1).unwrap();
+                assert_eq!(
+                    grid.iter().filter(|cell| cell.1).count(),
+                    usize::from(shown.days)
+                );
+                for (index, &(day, inside)) in grid.iter().enumerate() {
+                    if inside {
+                        let actual = shown.first + (index - lead) as i64;
+                        assert_eq!(hijri_of(actual).unwrap().0, u32::from(day));
+                        assert_eq!(
+                            (actual + 4).rem_euclid(7),
+                            ((index + usize::from(!sunday)) % 7) as i64
+                        );
+                    }
+                }
+            }
+            let next = CalendarMonth::at(shown.first + i64::from(shown.days), CalDates::HijriOnly);
+            assert_eq!(
+                CalendarMonth::at(next.first - 1, CalDates::HijriOnly).first,
+                shown.first
+            );
+            shown = next;
+        }
+    }
 
     /// Hijri month lengths come from the Umm al-Qura table: every month is 29 or 30 days, a month's last day is
     /// followed by day 1 of the next, and the adjustment (shifting the read day) moves each date by that many.

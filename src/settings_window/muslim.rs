@@ -2,7 +2,7 @@
 //! Friday, Sunnah and Daily practice cards and "Sound for" on the Prayer page. `settings_window.rs` only dispatches here.
 
 use super::*;
-use crate::dhikr::RANDOMS;
+use crate::dhikr::{RANDOMS, REMIND_AFTERS};
 use crate::prayer_tab::JUMUAHS;
 use crate::widgets::CalDates;
 
@@ -23,6 +23,27 @@ pub(super) const SOUNDFOR: usize = 351;
 pub(super) const ADHKARM: usize = 352;
 pub(super) const ADHKARE: usize = 353;
 pub(super) const DHIKRRAND: usize = 354;
+/// The Prayer tracking card: the reminder's lead (a combo), the streaks switch and one reminder switch a prayer.
+pub(super) const PTLEAD: usize = 355;
+pub(super) const PTSTREAK: usize = 356;
+pub(super) const PTREM: usize = 357;
+pub(super) const PTREM_END: usize = PTREM + 4;
+/// The Adhkar card's reminder time: minutes after Fajr and Asr.
+pub(super) const ADHKARAT: usize = 362;
+const ADHKARAT_ROWS: [&str; 4] = [
+    "10 min after",
+    "20 min after",
+    "30 min after",
+    "45 min after",
+];
+const PTLEAD_ROWS: [&str; 6] = [
+    "Off",
+    "5 min before it ends",
+    "10 min before it ends",
+    "15 min before it ends",
+    "20 min before it ends",
+    "30 min before it ends",
+];
 /// "Asr time": Standard or Hanafi (`cook/design/asr-choice.md`).
 pub(super) const ASR: usize = 350;
 const ASR_ROWS: [&str; 2] = ["Standard", "Hanafi"];
@@ -42,12 +63,14 @@ const ADJUST_ROWS: [&str; 5] = [
 
 pub(super) fn rows(id: usize) -> &'static [&'static str] {
     match id {
-        CALDATE => &["Hijri first", "Gregorian first", "Gregorian only"],
+        CALDATE => &CalDates::LABELS,
         JUMUAH => &JUMUAH_ROWS,
         SFAST => &SFAST_ROWS,
         SOUNDFOR => &SOUND_ROWS,
         DHIKRRAND => &RANDOM_ROWS,
+        ADHKARAT => &ADHKARAT_ROWS,
         ASR => &ASR_ROWS,
+        PTLEAD => &PTLEAD_ROWS,
         _ => &ADJUST_ROWS,
     }
 }
@@ -58,7 +81,9 @@ pub(super) fn show(id: usize, s: &Settings) -> usize {
         JUMUAH => row_of(&JUMUAHS, &s.jumuah),
         SFAST => usize::from(s.sunnah_fast),
         DHIKRRAND => row_of(&RANDOMS, &s.dhikr_random),
+        ADHKARAT => row_of(&REMIND_AFTERS, &s.adhkar_after),
         ASR => usize::from(s.asr_hanafi),
+        PTLEAD => row_of(&crate::tracking::LEADS, &s.track_lead),
         _ => row_of(&ADJUSTS, &s.hijri_adjust),
     }
 }
@@ -69,7 +94,9 @@ pub(super) fn choose(id: usize, next: &mut Settings, row: Option<usize>) {
         JUMUAH => pick(&JUMUAHS, &mut next.jumuah, row),
         SFAST => next.sunnah_fast = row.map_or(next.sunnah_fast, |r| r.min(3) as u8),
         DHIKRRAND => pick(&RANDOMS, &mut next.dhikr_random, row),
+        ADHKARAT => pick(&REMIND_AFTERS, &mut next.adhkar_after, row),
         ASR => next.asr_hanafi = row.map_or(next.asr_hanafi, |r| r == 1),
+        PTLEAD => pick(&crate::tracking::LEADS, &mut next.track_lead, row),
         _ => pick(&ADJUSTS, &mut next.hijri_adjust, row),
     }
 }
@@ -85,6 +112,8 @@ pub(super) fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         ADHKARM => Some(&mut s.adhkar_morning),
         ADHKARE => Some(&mut s.adhkar_evening),
         PTRACK => Some(&mut s.prayer_track),
+        PTSTREAK => Some(&mut s.track_streak),
+        PTREM..=PTREM_END => Some(&mut s.track_remind[id - PTREM]),
         _ => None,
     }
 }
@@ -97,6 +126,11 @@ pub(super) struct Picked {
 }
 
 impl SettingsWindow {
+    pub fn set_calendar_dates(&mut self, mode: CalDates) {
+        self.current.widgets.cal_dates = mode;
+        select(self.h(CALDATE), Some(show(CALDATE, &self.current)));
+    }
+
     /// The prayer picked in "Sound for", for Browse and Test.
     pub fn sound_for(&self) -> u8 {
         self.picked.which.get()
@@ -197,11 +231,14 @@ mod tests {
     #[test]
     fn the_rows_map_to_settings_and_back() {
         let mut s = Settings::default();
-        assert_eq!((show(CALDATE, &s), show(HIJRIADJ, &s)), (0, 2));
+        assert_eq!((show(CALDATE, &s), show(HIJRIADJ, &s)), (1, 2));
         choose(CALDATE, &mut s, Some(2));
         choose(HIJRIADJ, &mut s, Some(4));
         assert_eq!((s.widgets.cal_dates, s.hijri_adjust), (CalDates::Only, 2));
         assert_eq!((show(CALDATE, &s), show(HIJRIADJ, &s)), (2, 4));
+        choose(CALDATE, &mut s, Some(3));
+        assert_eq!(s.widgets.cal_dates, CalDates::HijriOnly);
+        assert_eq!(show(CALDATE, &s), 3);
         choose(HIJRIADJ, &mut s, None);
         assert_eq!(s.hijri_adjust, 2);
         assert_eq!(rows(CALDATE).len(), CalDates::ALL.len());
@@ -222,6 +259,21 @@ mod tests {
         assert!(s.asr_hanafi, "nothing picked keeps it");
         choose(ASR, &mut s, Some(0));
         assert!(!s.asr_hanafi);
+    }
+
+    #[test]
+    fn the_tracking_reminder_rows_map_to_settings_and_back() {
+        let mut s = Settings::default();
+        assert_eq!(show(PTLEAD, &s), 3, "15 minutes by default");
+        assert_eq!(rows(PTLEAD).len(), crate::tracking::LEADS.len());
+        choose(PTLEAD, &mut s, Some(0));
+        assert_eq!(s.track_lead, 0, "off");
+        choose(PTLEAD, &mut s, Some(5));
+        assert_eq!(s.track_lead, 30);
+        *flag(&mut s, PTREM + 2).unwrap() = false;
+        *flag(&mut s, PTSTREAK).unwrap() = true;
+        assert_eq!(s.track_remind, [true, true, false, true, true]);
+        assert!(s.track_streak && flag(&mut s, PTREM_END + 1).is_none());
     }
 
     #[test]

@@ -11,6 +11,8 @@ pub(super) struct Center {
     rows: Option<Vec<networks::Row>>,
     /// The last connect attempt on the Wi-Fi page did not join.
     refused: bool,
+    /// The theme page is open instead of the main body.
+    themes: bool,
 }
 
 /// Keep awake from the Command Center: a tap cycles Off, for 1 hour, until I stop, Off. Not stored: Windows
@@ -109,6 +111,28 @@ fn page_rows(page: Page, found: Option<&[networks::Row]>, refused: bool) -> Vec<
     rows
 }
 
+/// The theme page: every theme, the current one marked. A tap switches at once.
+fn theme_rows(current: crate::theme::Theme) -> Vec<(Item, String)> {
+    use crate::theme::Theme;
+    let mut rows = vec![(
+        Item::Quick(Quick::Back),
+        "Theme	Tap one to use it".to_owned(),
+    )];
+    rows.extend(Theme::ALL.map(|theme| {
+        let detail = match theme {
+            Theme::Light => "Light",
+            Theme::Frosted => "Blurred glass",
+            Theme::Liquid => "Clear glass",
+            _ => "Dark",
+        };
+        (
+            Item::QuickTile(Quick::PickTheme(theme), theme == current, false),
+            format!("{}	{detail}", theme.label()),
+        )
+    }));
+    rows
+}
+
 impl Desktop {
     pub(super) fn show_command_center(&mut self, hwnd: HWND) {
         self.dismiss_preview();
@@ -132,6 +156,9 @@ impl Desktop {
 
     fn command_rows(&self) -> (Vec<Item>, Vec<String>) {
         let mut rows = Vec::new();
+        if self.center.themes {
+            return theme_rows(self.settings.theme).into_iter().unzip();
+        }
         if let Some(page) = self.center.page {
             return page_rows(page, self.center.rows.as_deref(), self.center.refused)
                 .into_iter()
@@ -197,7 +224,7 @@ impl Desktop {
             "Theme",
             theme.label(),
             theme == crate::theme::Theme::Light,
-            false,
+            true,
         );
         if let Some(level) = self.audio.level() {
             rows.push((Item::Level(level.percent, level.muted), "Volume".into()));
@@ -317,6 +344,7 @@ impl Desktop {
                 }
             }
             Quick::Back => {
+                self.center.themes = false;
                 self.center.page = None;
                 self.center.rows = None;
                 self.center.refused = false;
@@ -329,24 +357,16 @@ impl Desktop {
                 );
             }
             Quick::Theme => {
-                // `clamped` remembers the dark theme being left (`dark_theme`, stored).
-                let new_theme = if self.settings.theme == crate::theme::Theme::Light {
+                // A tap flips Light and the last dark theme (`dark_theme`, stored); the chevron lists them all.
+                let theme = if self.settings.theme == crate::theme::Theme::Light {
                     self.settings.dark_theme
                 } else {
                     crate::theme::Theme::Light
                 };
-                let next = Settings {
-                    theme: new_theme,
-                    ..self.settings.clone()
-                };
-                if let Err(error) = self.apply_settings(next, catalog) {
-                    eprintln!("Theme: {error}");
-                }
-                if let Some(window) = &mut self.settings_window {
-                    let _ = window.set_theme(self.settings.theme);
-                }
-                return;
+                return self.use_theme(theme, catalog);
             }
+            Quick::ThemePage => self.center.themes = true,
+            Quick::PickTheme(theme) => return self.use_theme(theme, catalog),
             Quick::Lock | Quick::Sleep => {
                 self.hover_popup = None;
                 if action == Quick::Lock {
@@ -362,6 +382,19 @@ impl Desktop {
 }
 
 impl Desktop {
+    /// Applies `theme` as the settings window would; the rebuilt surfaces close this popup.
+    fn use_theme(&mut self, theme: crate::theme::Theme, catalog: &mut Catalog) {
+        let next = Settings {
+            theme,
+            ..self.settings.clone()
+        };
+        if let Err(error) = self.apply_settings(next, catalog) {
+            eprintln!("Theme: {error}");
+        }
+        if let Some(window) = &mut self.settings_window {
+            let _ = window.set_theme(self.settings.theme);
+        }
+    }
     fn set_awake(&mut self, awake: Awake) {
         self.keep_awake = awake;
         crate::system_os::keep_awake(awake.on());
@@ -417,6 +450,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn theme_page_lists_every_theme_and_marks_the_current_one() {
+        use crate::theme::Theme;
+        let rows = theme_rows(Theme::Frosted);
+        assert_eq!(
+            rows[0],
+            (Item::Quick(Quick::Back), "Theme	Tap one to use it".into())
+        );
+        let picks: Vec<_> = rows[1..].iter().map(|(item, _)| *item).collect();
+        assert_eq!(
+            picks,
+            Theme::ALL
+                .map(|theme| Item::QuickTile(
+                    Quick::PickTheme(theme),
+                    theme == Theme::Frosted,
+                    false
+                ))
+                .to_vec()
+        );
+        assert!(
+            rows[1..]
+                .iter()
+                .zip(Theme::ALL)
+                .all(|((_, text), theme)| text.starts_with(theme.label()))
+        );
+    }
     #[test]
     fn network_page_reads_connects_and_reports_a_refusal() {
         let reading = page_rows(Page::WiFi, None, false);

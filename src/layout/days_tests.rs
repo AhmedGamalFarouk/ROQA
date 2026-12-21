@@ -134,3 +134,30 @@ fn adjacent_tabs_share_a_boundary_even_at_fractional_scale() {
         }
     }
 }
+
+#[test]
+fn tab_hover_does_not_resize_the_panel_or_expose_a_seam() {
+    for dpi in [96, 120, 144, 192, 240] {
+        let window = scaled_bounds((0., 0., 440., 288.), dpi);
+        let mut rail = Rail {
+            count: 7,
+            active: 0,
+            expansion: [0.; 7],
+        };
+        let panel = notch_rows(window, dpi, 1., false, Some(rail));
+        let y = notch_body(window.width, dpi, NOTCH_EXPANDED).height;
+        let join = panel[y as usize];
+        assert!(
+            (panel[y as usize - 1].width - join.width).abs() <= 2,
+            "ledge at {dpi} DPI"
+        );
+        for i in 0..7 {
+            rail.expansion.fill(0.);
+            rail.expansion[i] = 1.;
+            assert!(
+                panel == notch_rows(window, dpi, 1., false, Some(rail)),
+                "tab {i} resized the window region at {dpi} DPI"
+            );
+        }
+    }
+}

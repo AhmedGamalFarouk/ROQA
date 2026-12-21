@@ -98,7 +98,7 @@ pub enum Kind {
     EidEve,
     Eid,
     Dhikr,
-    /// Morning and evening adhkar: `ADHKAR_AFTER` after Fajr and after Asr.
+    /// Morning and evening adhkar: their own reminders, after Fajr and after Asr (`adhkar_times`).
     Morning,
     Evening,
 }
@@ -127,7 +127,8 @@ pub struct Extras {
     /// The dhikr nudge, `DHIKR_AFTER` seconds after each of the five prayers (not after Fajr or Asr while their
     /// adhkar are on: that one replaces it).
     pub dhikr: bool,
-    /// The morning adhkar after Fajr and the evening adhkar after Asr.
+    /// The morning and evening adhkar reminders are on. They have their own deadline (`adhkar_times`), apart from
+    /// the prayer reminders; here they only take the place of the nudge after Fajr and Asr.
     pub adhkar: (bool, bool),
 }
 
@@ -137,18 +138,21 @@ const DUHA_AFTER: i32 = 20 * 60;
 /// Duha is dropped unless it lands this long before Dhuhr.
 const DUHA_BEFORE: i32 = 15 * 60;
 const DHIKR_AFTER: i32 = 5 * 60;
-const ADHKAR_AFTER: i32 = 20 * 60;
 pub const DHIKR_LINE: &str = "Time for a little dhikr.";
-/// The adhkar notices: the Arabic title over its English line (a click reads them back: `adhkar_of`).
+/// The Arabic title above its English line. The notice carries the date and list separately.
 pub const MORNING_LINE: &str = "أَذْكَارُ الصَّبَاحِ\nMorning adhkar. Tap to read.";
 pub const EVENING_LINE: &str = "أَذْكَارُ الْمَسَاءِ\nEvening adhkar. Tap to read.";
-/// Which reading list an adhkar notice's text opens: `Some(false)` morning, `Some(true)` evening.
-pub fn adhkar_of(text: &str) -> Option<bool> {
-    match text {
-        MORNING_LINE => Some(false),
-        EVENING_LINE => Some(true),
-        _ => None,
-    }
+/// Today's morning and evening adhkar reminder seconds: `after` minutes past the day's own Fajr and Asr (the
+/// timeline spans three days), each only when it lands inside today.
+pub fn adhkar_times(timeline: &[(i32, Prayer)], after: u8) -> [Option<i32>; 2] {
+    let at = |prayer| {
+        timeline
+            .iter()
+            .map(|&(t, p)| (t + i32::from(after) * 60, p))
+            .find(|&(t, p)| p == prayer && (0..86_400).contains(&t))
+            .map(|(t, _)| t)
+    };
+    [at(Prayer::Fajr), at(Prayer::Asr)]
 }
 /// Sunnah fasting: Mondays and Thursdays, white days (13 to 15 Hijri).
 pub const FAST_DAYS: u8 = 1;
@@ -211,7 +215,7 @@ pub type PageKey = (
     (Method, bool),
     [i8; 6],
     Option<Ramadan>,
-    Option<crate::tracking::Days>,
+    Option<(u64, bool)>,
 );
 pub type EventsKey = (
     Local,
@@ -314,14 +318,6 @@ pub fn schedule(
         let replaced = (p == Prayer::Fajr && morning) || (p == Prayer::Asr && evening);
         if x.dhikr && FIVE.contains(&p) && !replaced {
             put(t + DHIKR_AFTER, p, 0, Kind::Dhikr);
-        }
-        if (p == Prayer::Fajr && morning) || (p == Prayer::Asr && evening) {
-            let kind = if p == Prayer::Fajr {
-                Kind::Morning
-            } else {
-                Kind::Evening
-            };
-            put(t + ADHKAR_AFTER, p, 0, kind);
         }
         match p {
             Prayer::Dhuhr if x.friday && x.jumuah > 0 && x.jumuah != lead => {
@@ -501,7 +497,7 @@ pub struct View {
     pub chip: Option<usize>,
     /// Ramadan mode: the fasting strip in place of the sun arc.
     pub fast: Option<Fasting>,
-    /// Prayer tracking (on): the five windows, today's day number and this week's tally. Off: none.
+    /// Prayer tracking (on): the five windows, today's day number and this week's tally (prayed, owed). Off: none.
     pub tracking: Option<(crate::tracking::Windows, i64, (u32, u32))>,
 }
 
@@ -701,7 +697,7 @@ pub fn view(
     hijri: String,
     label: &dyn Fn(i32) -> String,
     ramadan: Option<Ramadan>,
-    track: Option<crate::tracking::Days>,
+    track: Option<(&crate::tracking::History, bool)>,
 ) -> View {
     let none = |message: &'static str| View {
         message: Some(message),
@@ -772,7 +768,9 @@ pub fn view(
         }
     }
     let today = day_number(local.ymd);
-    let windows = track.and_then(|days| Some((days, crate::tracking::slots(&line, local.secs)?)));
+    let windows = track.and_then(|(days, sunday)| {
+        Some((days, sunday, crate::tracking::slots(&line, local.secs)?))
+    });
     let left = (at - local.secs) as u32;
     let short = countdown(left);
     View {
@@ -786,7 +784,12 @@ pub fn view(
         sun: sun(FIVE.map(|p| times[p as usize]), local.secs),
         chip: FIVE.iter().position(|&p| p == ahead),
         fast,
-        tracking: windows.map(|(days, slots)| (slots, today, days.week(today))),
+        tracking: windows.map(|(days, sunday, slots)| {
+            let clock = crate::tracking::Clock::new(today, Some(&slots), local.secs);
+            let (from, to) = crate::tracking::week(today, sunday);
+            let week = days.total(from, to, &clock);
+            (slots, today, (week.prayed(), week.due()))
+        }),
         rows: FIVE
             .iter()
             .enumerate()
@@ -794,7 +797,7 @@ pub fn view(
                 name: prayer_name(p, friday),
                 time: label(times[p as usize]),
                 current: i == current,
-                mark: windows.map(|(days, slots)| {
+                mark: windows.map(|(days, _, slots)| {
                     let slot = slots[i];
                     crate::tracking::mark(slot, local.secs, days.get(today + slot.day, i))
                 }),
@@ -1760,7 +1763,7 @@ mod tests {
     }
 
     #[test]
-    fn the_adhkar_follow_fajr_and_asr_by_twenty_minutes_and_replace_only_their_nudge() {
+    fn the_adhkar_follow_fajr_and_asr_on_their_own_and_replace_only_their_nudge() {
         let line = prayer::timeline(&cairo(), DAY).unwrap();
         let times = prayer::times(&cairo(), DAY).unwrap();
         let kinds = |x: &Extras| -> Vec<Event> {
@@ -1775,13 +1778,11 @@ mod tests {
             ..Extras::default()
         };
         let all = kinds(&both);
-        let of = |kind| all.iter().filter(|e| e.kind == kind).collect::<Vec<_>>();
-        let (morning, evening) = (of(Kind::Morning), of(Kind::Evening));
-        assert_eq!((morning.len(), evening.len()), (1, 1), "once a day each");
-        assert_eq!(morning[0].at, times[Prayer::Fajr as usize] + 1200);
-        assert_eq!(evening[0].at, times[Prayer::Asr as usize] + 1200);
-        assert!(morning[0].kind.quiet() && morning[0].lead == 0);
-        let nudged: Vec<_> = of(Kind::Dhikr).iter().map(|e| e.prayer).collect();
+        assert!(
+            all.iter().all(|e| e.kind == Kind::Dhikr),
+            "the adhkar are not prayer reminders"
+        );
+        let nudged: Vec<_> = all.iter().map(|e| e.prayer).collect();
         assert_eq!(
             nudged,
             [Prayer::Dhuhr, Prayer::Maghrib, Prayer::Isha],
@@ -1797,11 +1798,29 @@ mod tests {
                 .iter()
                 .any(|e| e.kind == Kind::Dhikr && e.prayer == Prayer::Asr)
         );
-        assert!(morning_only.iter().all(|e| e.kind != Kind::Evening));
         assert!(kinds(&Extras::default()).is_empty());
-        assert_eq!(notice(*morning[0], false), MORNING_LINE);
-        assert_eq!(notice(*evening[0], false), EVENING_LINE);
-        assert_eq!(sound_for(*morning[0], "i.mp3", &NO_OWN, "p.mp3"), SILENT);
+        // Their own times: today's Fajr and Asr plus the chosen minutes.
+        let [morning, evening] = adhkar_times(&line, 20);
+        assert_eq!(morning, Some(times[Prayer::Fajr as usize] + 1200));
+        assert_eq!(evening, Some(times[Prayer::Asr as usize] + 1200));
+        assert_eq!(
+            adhkar_times(&line, 45)[1],
+            Some(times[Prayer::Asr as usize] + 2700)
+        );
+        assert_eq!(adhkar_times(&[], 20), [None, None]);
+        let at = |kind| Event {
+            at: 0,
+            prayer: Prayer::Fajr,
+            lead: 0,
+            kind,
+        };
+        assert_eq!(notice(at(Kind::Morning), false), MORNING_LINE);
+        assert_eq!(notice(at(Kind::Evening), false), EVENING_LINE);
+        assert!(at(Kind::Morning).kind.quiet());
+        assert_eq!(
+            sound_for(at(Kind::Morning), "i.mp3", &NO_OWN, "p.mp3"),
+            SILENT
+        );
     }
 
     #[test]
@@ -1876,7 +1895,9 @@ mod tests {
         };
         let times = prayer::times(&cairo(), DAY).unwrap();
         let today = day_number(DAY);
-        let days = crate::tracking::Days::default().set(today, 0, crate::tracking::DONE);
+        let mut days = crate::tracking::History::default();
+        days.start(today);
+        days.set(today, 0, crate::tracking::State::OnTime);
         let build = |secs, track| {
             view(
                 Some(&cairo()),
@@ -1891,7 +1912,7 @@ mod tests {
         let off = build(times[2] + 60, None);
         assert!(off.rows.iter().all(|r| r.mark.is_none()) && off.tracking.is_none());
         use crate::tracking::Mark;
-        let v = build(times[2] + 60, Some(days));
+        let v = build(times[2] + 60, Some((&days, false)));
         let marks: Vec<_> = v.rows.iter().map(|r| r.mark.unwrap()).collect();
         assert_eq!(
             marks,
@@ -1903,10 +1924,18 @@ mod tests {
                 Mark::Later
             ]
         );
-        assert_eq!(v.tracking.unwrap().2, (1, 35));
-        // Dhuhr's window ended with no tick: missed, derived and not stored.
-        let later = build(times[3] + 60, Some(days));
-        assert_eq!(later.rows[1].mark, Some(Mark::Missed));
+        // Tracking began today: only today's recorded Fajr is owed so far (Dhuhr is still open).
+        assert_eq!(v.tracking.unwrap().2, (1, 1));
+        // Dhuhr's window ended with nothing recorded: not recorded, never inferred missed, and now owed.
+        let later = build(times[3] + 60, Some((&days, false)));
+        assert_eq!(later.rows[1].mark, Some(Mark::Unrecorded));
+        assert_eq!(later.rows[2].mark, Some(Mark::Open));
+        assert_eq!(later.tracking.unwrap().2, (1, 2));
+        // Fajr's window closes at sunrise.
+        let mut none = crate::tracking::History::default();
+        none.start(today);
+        let morning = build(times[1] + 60, Some((&none, false)));
+        assert_eq!(morning.rows[0].mark, Some(Mark::Unrecorded));
         assert_eq!(later.rows[2].mark, Some(Mark::Open));
     }
 

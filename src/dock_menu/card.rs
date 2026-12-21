@@ -58,8 +58,8 @@ fn height(item: Item) -> i32 {
         Item::Ring(..) => 112,
         Item::Sun(_) => 28,
         Item::CalendarWeek(_, _, band) if band & super::TWO_DATES != 0 => 36,
-        Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair | Item::Tile(_) => 32,
-        Item::Month(_) => 44,
+        Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair => 32,
+        Item::Month(_) | Item::Tile(_) => 44,
         Item::Meter(_) => 38,
         Item::Widget(_) | Item::Refresh(_) => button(item) + GAP,
         _ => 26,
@@ -126,6 +126,30 @@ pub fn layout(dpi: u32, items: &[Item]) -> ((i32, i32), Bounds, Vec<Bounds>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_widgets_have_full_width_contiguous_hit_targets() {
+        let mut items = vec![Item::Head];
+        items.extend(
+            crate::dock::Button::WIDGETS[..5]
+                .iter()
+                .copied()
+                .map(Item::Tile),
+        );
+        for dpi in [96, 120, 144, 192] {
+            let (_, panel, rows) = layout(dpi, &items);
+            for (above, row) in rows.iter().zip(&rows[1..]) {
+                assert_eq!(row.y, above.y + above.height);
+                assert_eq!(row.height, px(44, dpi));
+                assert_eq!(row.width, px(WIDTH - 2 * INSET, dpi));
+            }
+            let last = rows.last().unwrap();
+            assert_eq!(
+                last.y + last.height + px(BOTTOM, dpi),
+                panel.y + panel.height
+            );
+        }
+    }
 
     #[test]
     fn a_card_stacks_its_blocks_inside_one_panel() {

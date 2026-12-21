@@ -336,8 +336,18 @@ impl Desktop {
         // Saved before the fallible redraws below: a graphics failure that is recovered later has rebuilt from these
         // settings, so quit must not save the old ones.
         self.store.settings = self.settings.clone();
-        if !self.settings.prayer_track {
-            self.store.tracked = crate::tracking::Days::default();
+        // Off pauses tracking and on resumes it; nothing recorded is deleted (Clear is its own, confirmed step).
+        if old.prayer_track != self.settings.prayer_track {
+            self.track_switched(self.settings.prayer_track);
+        }
+        // The calendar's weeks and streaks follow these (the Prayer page's key carries the week start).
+        if (old.widgets.week_sunday, old.track_streak)
+            != (
+                self.settings.widgets.week_sunday,
+                self.settings.track_streak,
+            )
+        {
+            self.refresh_log();
         }
         self.pending.mark(Instant::now());
         if (
@@ -401,6 +411,12 @@ impl Desktop {
                 .set_privacy(self.settings.privacy, Instant::now())
         {
             self.request_notches(Repaint::Full, |_| true);
+        }
+        if old.dock_group_click != self.settings.dock_group_click {
+            self.close_group();
+            if let Some((_, Hit::Button(Button::Group), due)) = &mut self.hover_spot {
+                *due = None;
+            }
         }
         if old.dock_style != self.settings.dock_style
             || old.dock_buttons != self.settings.dock_buttons

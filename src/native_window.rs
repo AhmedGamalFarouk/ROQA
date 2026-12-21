@@ -60,10 +60,32 @@ static POWER_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// ROQA's windows are left out of screen recordings and shares (the Settings switch).
 static HIDE_CAPTURE: AtomicBool = AtomicBool::new(false);
+pub const GLASS_FRAME: u32 = WM_APP + 142;
+const GLASS_PROP: windows::core::PCWSTR = w!("ROQA.LiveGlass");
+
+/// Exclude only windows sampling their own backdrop. A regular capture of
+/// these windows would feed yesterday's pixels back through the lens.
+pub fn glass_capture(window: HWND, enabled: bool) -> Result<()> {
+    // SAFETY: the property is a non-owning flag on our own window.
+    unsafe {
+        if enabled {
+            SetPropW(window, GLASS_PROP, Some(HANDLE(1usize as _)))?;
+            if let Err(error) = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) {
+                let _ = RemovePropW(window, GLASS_PROP);
+                return Err(error);
+            }
+        } else if RemovePropW(window, GLASS_PROP).is_ok() {
+            capture_affinity(window);
+        }
+    }
+    Ok(())
+}
 
 /// Applies the capture choice to one window; every window made after the switch calls it too.
 pub fn capture_affinity(window: HWND) {
-    let mode = if HIDE_CAPTURE.load(Ordering::Relaxed) {
+    // SAFETY: reads our own flag without dereferencing the value.
+    let glass = !unsafe { GetPropW(window, GLASS_PROP) }.is_invalid();
+    let mode = if glass || HIDE_CAPTURE.load(Ordering::Relaxed) {
         WDA_EXCLUDEFROMCAPTURE
     } else {
         WDA_NONE

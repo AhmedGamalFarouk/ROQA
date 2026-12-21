@@ -143,6 +143,9 @@ impl Visible {
     pub fn position(&self, tab: Tab) -> Option<usize> {
         self.as_slice().iter().position(|&t| t == tab)
     }
+    pub fn slide(&self, previous: Tab, next: Tab, open: bool) -> Option<f32> {
+        crate::motion::page_switch(self.position(previous)?, self.position(next)?, open)
+    }
     pub fn contains(&self, tab: Tab) -> bool {
         self.position(tab).is_some()
     }
@@ -212,43 +215,53 @@ pub fn glance(
     weather: &crate::weather::View,
     reminder: Option<(u64, String)>,
 ) -> Option<(String, Tab)> {
-    let timer = timer
-        .filter(|view| tabs.on(Tab::Timer) && !view.done && !view.watch)
-        .map(|view| {
-            (
-                format!("Timer, {} min left", view.left.div_ceil(60)),
-                Tab::Timer,
-            )
-        });
+    if let Some(view) = timer.filter(|view| tabs.on(Tab::Timer) && !view.done && !view.watch) {
+        return Some((
+            format!("Timer, {} min left", view.left.div_ceil(60)),
+            Tab::Timer,
+        ));
+    }
     // The next reminder within the hour, by its clock time only: its words never show (shared screens).
-    let reminder = reminder
-        .filter(|(left, _)| tabs.on(Tab::Timer) && *left <= 3600)
-        .map(|(_, time)| (format!("Reminder at {time}"), Tab::Timer));
-    let ready = tabs.on(Tab::Prayer) && prayer.message.is_none() && !prayer.next.is_empty();
-    let prayer = ready.then(|| {
+    if tabs.on(Tab::Timer)
+        && let Some((_, time)) = reminder.filter(|(left, _)| *left <= 3600)
+    {
+        return Some((format!("Reminder at {time}"), Tab::Timer));
+    }
+    if tabs.on(Tab::Prayer) && prayer.message.is_none() && !prayer.next.is_empty() {
         let row = prayer.rows.iter().find(|row| row.name == prayer.next);
         let text = match row {
             // An hour or more away ("in 2 h 10 min"): the clock time reads better.
             Some(row) if prayer.left.contains(" h") => format!("{} at {}", prayer.next, row.time),
             _ => format!("{} {}", prayer.next, prayer.left),
         };
-        (text, Tab::Prayer)
-    });
+        return Some((text, Tab::Prayer));
+    }
     let ready = tabs.on(Tab::Weather) && weather.message.is_none() && !weather.temp.is_empty();
-    let weather = ready.then(|| {
+    ready.then(|| {
         let text = if weather.stale {
             weather.temp.clone()
         } else {
             format!("{}, {}", weather.temp, weather.cond.to_lowercase())
         };
         (text, Tab::Weather)
-    });
-    timer.or(reminder).or(prayer).or(weather)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slide_follows_the_visible_order_not_the_stored_identity() {
+        let mut order = DEFAULT_ORDER;
+        order.swap(0, 4);
+        let visible = Visible::ordered(Tab::DEFAULT, order);
+        assert_eq!(visible.slide(Tab::Media, Tab::Shelf, true), Some(-1.0));
+        assert_eq!(visible.slide(Tab::Shelf, Tab::Media, true), Some(1.0));
+        assert_eq!(visible.slide(Tab::Shelf, Tab::Media, false), None);
+        assert_eq!(visible.slide(Tab::Dhikr, Tab::Media, true), None);
+        assert_eq!(visible.slide(Tab::Media, Tab::Dhikr, true), None);
+    }
 
     #[test]
     fn visible_moves_keep_hidden_slots_and_active_identity() {

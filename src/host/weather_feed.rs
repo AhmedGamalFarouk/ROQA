@@ -284,8 +284,12 @@ pub(super) fn prayer_card(prayer: &prayer_tab::View) -> Vec<(Item, String)> {
             .zip(states)
             .map(|(row, state)| (Item::Slot(state), format!("{}\t{}", row.name, row.time))),
     );
-    if let Some((_, _, (marked, total))) = prayer.tracking {
-        rows.push((Item::Note, format!("This week {marked} of {total}")));
+    // The week's tally opens the prayer calendar.
+    if let Some((_, _, (prayed, owed))) = prayer.tracking {
+        rows.push((
+            Item::Widget(WidgetAction::PrayerLog),
+            format!("This week {prayed} of {owed} prayed"),
+        ));
     }
     if let Some(tally) = prayer.fast.as_ref().and_then(|fast| fast.tally) {
         rows.push((Item::Note, format!("{tally} of 30 days fasted")));

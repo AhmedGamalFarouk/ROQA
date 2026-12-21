@@ -1,0 +1,143 @@
+/* Figcraft export adapted for Windows reference UI. One px represents one DIP at 96 DPI. */
+/* Theme · Dark */
+:root, [data-theme="dark"] {
+  --color-body: #000000;
+  --color-raised: #141414;
+  --color-hover: #1F1F1F;
+  --color-selected: #2E2E2E;
+  --color-ink: #FFFFFF;
+  --color-copy: #D9D9D9;
+  --color-muted: #A6A6AC;
+  --color-disabled: #838389;
+  --color-accent: #FFB454;
+  --color-on-accent: #14161A;
+  --color-action-hover: #FFC477;
+  --color-action-down: #E89E40;
+  --color-focus: #FFB454;
+  --color-water: #5BB4FF;
+  --color-mark: #0E0E10;
+  --color-lamp: #FFB454;
+}
+/* Theme · Light */
+[data-theme="light"] {
+  --color-body: #ECEEF2;
+  --color-raised: #DBDDE1;
+  --color-hover: #D2D4D8;
+  --color-selected: #C5C7CB;
+  --color-ink: #14161A;
+  --color-copy: #34363A;
+  --color-muted: #505158;
+  --color-disabled: #5C5E64;
+  --color-accent: #9A5200;
+  --color-on-accent: #FFFFFF;
+  --color-action-hover: #854700;
+  --color-action-down: #703B00;
+  --color-focus: #9A5200;
+  --color-water: #2F7FE6;
+  --color-mark: #0E0E10;
+  --color-lamp: #FFB454;
+}
+/* Core · Default */
+:root {
+  --space-zero: 0px;
+  --space-micro: 2px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --size-icon-sm: 16px;
+  --size-icon: 20px;
+  --size-stroke: 1.75px;
+  --size-target: 32px;
+  --size-touch: 40px;
+  --size-focus: 2px;
+  --size-focus-gap: 2px;
+  --size-eye-w: 9.5px;
+  --size-eye-h: 18px;
+  --size-eye-pitch: 25px;
+  --radius-join: 3px;
+  --radius-tile: 14px;
+  --radius-flyout: 20px;
+  --radius-notch: 40px;
+  --radius-capsule: 999px;
+  --button-h: 32px;
+  --button-min-w: 80px;
+  --button-padding: 16px;
+  --button-gap: 8px;
+  --flyout-w: 320px;
+  --flyout-min-w: 280px;
+  --flyout-h: 208px;
+  --flyout-max-h: 416px;
+  --flyout-inset: 16px;
+  --flyout-edge: 8px;
+  --bubble-w: 288px;
+  --bubble-h: 56px;
+  --bubble-max-w: 360px;
+  --bubble-inset: 12px;
+  --bubble-action-h: 104px;
+  --notch-w: 150px;
+  --notch-h: 30px;
+  --notch-open-w: 360px;
+  --notch-open-h: 128px;
+  --notch-flare: 10px;
+  --notch-open-flare: 14px;
+  --depth-rest: 0px;
+  --depth-flyout-y: 6px;
+  --depth-flyout-blur: 20px;
+  --depth-flyout-alpha: 0.22;
+  --duration-press: 90ms;
+  --duration-quiet: 120ms;
+  --duration-slide: 240ms;
+  --duration-settle: 260ms;
+  --duration-pop: 360ms;
+  --duration-nod: 540ms;
+  --duration-doze: 900ms;
+  --duration-read: 7000ms;
+  --curve-settle: cubic-bezier(0.2,0.9,0.3,1);
+  --curve-pop: cubic-bezier(0.34,1.45,0.5,1);
+  --curve-slide: cubic-bezier(0.3,0,0.15,1);
+  --font-display: "Segoe UI Variable Display";
+  --font-text: "Segoe UI Variable Text";
+  --font-fallback: "Segoe UI";
+  --type-caption-size: 12px;
+  --type-caption-line: 16px;
+  --type-caption-weight: 500;
+  --type-body-size: 12px;
+  --type-body-line: 16px;
+  --type-body-weight: 400;
+  --type-label-size: 13px;
+  --type-label-line: 17px;
+  --type-label-weight: 600;
+  --type-title-size: 15px;
+  --type-title-line: 20px;
+  --type-title-weight: 600;
+  --type-clock-size: 28px;
+  --type-clock-line: 35px;
+  --type-clock-weight: 600;
+  --type-timer-size: 30px;
+  --type-timer-line: 38px;
+  --type-timer-weight: 600;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+  --color-body: #ECEEF2;
+  --color-raised: #DBDDE1;
+  --color-hover: #D2D4D8;
+  --color-selected: #C5C7CB;
+  --color-ink: #14161A;
+  --color-copy: #34363A;
+  --color-muted: #505158;
+  --color-disabled: #5C5E64;
+  --color-accent: #9A5200;
+  --color-on-accent: #FFFFFF;
+  --color-action-hover: #854700;
+  --color-action-down: #703B00;
+  --color-focus: #9A5200;
+  --color-water: #2F7FE6;
+  --color-mark: #0E0E10;
+  --color-lamp: #FFB454;
+  }
+}

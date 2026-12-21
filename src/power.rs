@@ -159,6 +159,13 @@ pub enum Extra {
     Snooze,
     /// Later and Drank buttons (a water reminder).
     Water,
+    /// Dismiss, Later (only when `true`: the prayer's window outlasts the wait, so it can ask again) and Prayed
+    /// buttons (prayer tracking's reminder for a prayer not yet recorded); a click on the row dismisses it too. It is
+    /// never guarded: it holds a while, and a notice that cuts it short lets it come back.
+    Track(bool),
+    /// After a sleep, prayers not yet recorded: a click on the row (or its Record button) opens the calendar on this
+    /// day. A plain line otherwise, never the adhan's Mute.
+    Catch(i64),
     /// Plain confirmation shown in the same place as the reminder it replaces.
     Snoozed,
     /// Deny and Allow buttons for the permission question of this hook process.
@@ -167,6 +174,8 @@ pub enum Extra {
     Bell,
     /// A short plain line in the compact row (Caps Lock, a device, rain) with its mark; it never opens the panel.
     Peek(Mark),
+    /// Scheduled reading, identified even if its displayed wording changes.
+    Adhkar { day: i64, evening: bool },
     /// The update notice at this step (`update.rs`).
     Update(Step),
     /// A line of the first-run hello: no mark; `true` carries Skip, which ends the whole hello.
@@ -187,14 +196,19 @@ pub enum Step {
 
 /// The footer's one wide action, for opening a release page in a protected installation folder.
 pub const WIDE_NOTICE_BUTTON: u8 = 3;
+/// Three buttons: a quiet Dismiss left of the quiet and primary pair.
+pub const THREE_NOTICE_BUTTONS: u8 = 4;
 
 impl Extra {
     pub fn footer(self) -> bool {
         matches!(
             self,
             Self::Bell
+                | Self::Adhkar { .. }
                 | Self::Snooze
                 | Self::Water
+                | Self::Track(_)
+                | Self::Catch(_)
                 | Self::Snoozed
                 | Self::Peek(_)
                 | Self::Eject(_)
@@ -211,8 +225,10 @@ impl Extra {
             Self::Snooze => Mark::Clock,
             Self::Snoozed => Mark::Moon,
             Self::Water => Mark::Glass,
+            Self::Track(_) | Self::Catch(_) => Mark::Prayer,
             Self::Eject(_) => Mark::Drive,
             Self::Peek(mark) => mark,
+            Self::Adhkar { .. } => Mark::Beads,
             Self::Update(Step::Offer | Step::OpenRelease | Step::Getting(_) | Step::Checking) => {
                 Mark::Download
             }
@@ -225,8 +241,16 @@ impl Extra {
     /// How many buttons the footer row carries: the quiet one and the primary one.
     pub fn buttons(self) -> u8 {
         match self {
-            Self::Snooze | Self::Water | Self::Update(Step::Offer | Step::Ready) => 2,
-            Self::Eject(_) | Self::Update(Step::Getting(_)) | Self::Hello(true) => 1,
+            Self::Snooze
+            | Self::Water
+            | Self::Track(false)
+            | Self::Update(Step::Offer | Step::Ready) => 2,
+            Self::Track(true) => THREE_NOTICE_BUTTONS,
+            Self::Eject(_)
+            | Self::Update(Step::Getting(_))
+            | Self::Hello(true)
+            | Self::Catch(_)
+            | Self::Peek(Mark::Prayer) => 1,
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             _ => 0,
         }
@@ -237,7 +261,9 @@ impl Extra {
         matches!(
             self,
             Self::Bell
+                | Self::Adhkar { .. }
                 | Self::Snoozed
+                | Self::Catch(_)
                 | Self::Peek(_)
                 | Self::Update(Step::Failed)
                 | Self::Hello(_)
@@ -249,7 +275,9 @@ impl Extra {
         matches!(
             self,
             Extra::None
+                | Extra::Adhkar { .. }
                 | Extra::Bell
+                | Extra::Catch(_)
                 | Extra::Snoozed
                 | Extra::Peek(_)
                 | Extra::Update(Step::Failed)
@@ -421,7 +449,7 @@ impl Power {
                 self.queue_prayer(at, text, hold);
             } else if (extra.plain() && hold >= QUEUE_MIN && self.next.len() < QUEUE && !known)
                 // A water or Eject row is never dropped: one of each waits, however long the row stays taken.
-                || (matches!(extra, Extra::Water | Extra::Eject(_) | Extra::Update(_))
+                || (matches!(extra, Extra::Water | Extra::Track(_) | Extra::Eject(_) | Extra::Update(_))
                     && self.extra() != extra
                     && !self.waiting(extra))
             {
@@ -431,7 +459,10 @@ impl Power {
         }
         if let Some((cut, until)) = self.notice.take() {
             let left = until.saturating_duration_since(now);
-            if self.extra.plain() && left >= QUEUE_MIN && cut != text {
+            if (self.extra.plain() || matches!(self.extra, Extra::Track(_)))
+                && left >= QUEUE_MIN
+                && cut != text
+            {
                 if self.extra == Extra::Peek(Mark::Prayer) {
                     self.queue_prayer(0, cut, left);
                 } else {
@@ -473,7 +504,11 @@ impl Power {
 
     /// Drops the waiting notices with this `extra`: what they offer no longer holds (a removed drive, a met goal).
     pub fn forget(&mut self, extra: Extra) {
-        self.next.retain(|queued| queued.2 != extra);
+        self.forget_if(|queued| queued == extra);
+    }
+    /// `forget` for every waiting notice `stale` picks.
+    pub fn forget_if(&mut self, stale: impl Fn(Extra) -> bool) {
+        self.next.retain(|queued| !stale(queued.2));
     }
 
     /// Moves the showing update notice to `step` with `text`, keeping its start; false when none shows.
@@ -1044,6 +1079,42 @@ mod tests {
         assert!(!power.clear_plain(), "only a button or its end takes it");
         assert!(!power.announce("Caps Lock on".into(), now, sec(4), Extra::Peek(Mark::Keys)));
         assert!(power.clear());
+    }
+
+    #[test]
+    fn the_after_sleep_offer_opens_the_calendar_and_is_no_adhan() {
+        let offer = Extra::Catch(20_000);
+        assert!(offer.footer() && offer.row() && offer.plain());
+        assert_eq!((offer.buttons(), offer.mark()), (1, Mark::Prayer));
+        assert_ne!(
+            offer,
+            Extra::Peek(Mark::Prayer),
+            "never the adhan's row (Mute, over full-screen apps)"
+        );
+    }
+
+    #[test]
+    fn a_tracking_reminder_has_its_buttons_ends_by_itself_and_comes_back_when_cut_short() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let sec = Duration::from_secs;
+        let track = Extra::Track(true);
+        assert!(track.footer() && !track.row() && !track.plain());
+        assert_eq!(
+            (track.buttons(), Extra::Track(false).buttons(), track.mark()),
+            (THREE_NOTICE_BUTTONS, 2, Mark::Prayer),
+            "Dismiss, Later and Prayed; no Later when it could not ask again"
+        );
+        assert!(power.announce("Asr ends in 15 min".into(), now, sec(90), track));
+        assert!(!power.guarded(), "never holds the row against everything");
+        assert!(power.clear_plain(), "a row click dismisses it");
+        // A prayer's own notice takes the row; the reminder waits and returns after it.
+        assert!(power.announce("Asr ends in 15 min".into(), now, sec(90), track));
+        assert!(power.announce_prayer("Maghrib".into(), now + sec(10), sec(8)));
+        assert!(power.waiting(track));
+        assert!(power.over(now + sec(20)) && power.promote(now + sec(20)));
+        assert_eq!(power.extra(), track);
+        // It ends on its own: nothing waits for a click.
+        assert!(power.over(now + sec(200)));
     }
 
     #[test]

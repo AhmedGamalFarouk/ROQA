@@ -25,6 +25,15 @@ pub(super) const REMOVE_YES: usize = 0x22e;
 pub(super) const UPD_TEXT: usize = 0x240;
 pub(super) const UPD_BTN: usize = 0x241;
 pub(super) const GUIDE_SHOW: usize = 0x231;
+/// The Prayer tracking card's record rows: what is kept, Export, Restore (and its in-place question), Clear (and its).
+pub(super) const PLOG_TEXT: usize = 0x250;
+pub(super) const PLOG_EXPORT: usize = 0x251;
+pub(super) const PLOG_IMPORT: usize = 0x252;
+pub(super) const PLOG_KEEP: usize = 0x253;
+pub(super) const PLOG_RESTORE: usize = 0x254;
+pub(super) const PLOG_CLEAR: usize = 0x255;
+pub(super) const PLOG_CLEAR_KEEP: usize = 0x256;
+pub(super) const PLOG_CLEAR_YES: usize = 0x257;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtraAction {
@@ -44,6 +53,19 @@ pub enum ExtraAction {
     Remove,
     /// Some removal steps failed and the person quits anyway.
     QuitAnyway,
+    /// The prayer record: save a copy, choose a file to restore, answer its question, and the confirmed Clear.
+    PrayerExport,
+    PrayerImport,
+    PrayerKeep,
+    PrayerRestore,
+    PrayerClear,
+}
+/// The prayer record rows as the host describes them: what is kept, and a restore's question while one waits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogView {
+    pub text: String,
+    pub question: Option<String>,
+    pub busy: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackupView {
@@ -70,6 +92,9 @@ pub(super) struct Extras {
     pub update: (String, &'static str),
     /// The Remove ROQA review, open in place of its button (`cook/design/remove-roqa.md`).
     pub remove: Option<Remove>,
+    /// The prayer record rows, and whether Clear asks its question in place.
+    pub log: LogView,
+    pub clearing: bool,
 }
 /// The removal steps and what happened to each (`None` until it ran), the delete switch, and whether it runs now.
 #[derive(Default)]
@@ -111,12 +136,18 @@ impl Extras {
                 .as_ref()
                 .is_some_and(|r| !r.working && !r.failed()),
             REMOVE_KEEP | REMOVE_YES => self.remove.as_ref().is_some_and(|r| !r.working),
+            PLOG_IMPORT => self.log.question.is_none(),
+            PLOG_KEEP | PLOG_RESTORE => self.log.question.is_some(),
+            PLOG_CLEAR => !self.clearing,
+            PLOG_CLEAR_KEEP | PLOG_CLEAR_YES => self.clearing,
             _ => true,
         }
     }
     /// Leaving the page answers Keep to an open Reset or Remove question (never to a removal that runs).
     pub fn leave(&mut self) -> bool {
-        std::mem::take(&mut self.reset) | self.remove.take_if(|r| !r.working).is_some()
+        std::mem::take(&mut self.reset)
+            | std::mem::take(&mut self.clearing)
+            | self.remove.take_if(|r| !r.working).is_some()
     }
 }
 impl SettingsWindow {
@@ -226,6 +257,43 @@ impl SettingsWindow {
             }
         }
         Ok(())
+    }
+    /// The prayer record rows follow the host: what is kept, and a restore's question (which takes focus).
+    pub fn set_prayer_log(&mut self, view: LogView) -> Result<()> {
+        if view == self.extras.log {
+            return Ok(());
+        }
+        let asks = view.question.is_some() && self.extras.log.question.is_none();
+        self.note(PLOG_TEXT, &view.text)?;
+        if let Some(item) = self.items.iter().find(|i| i.id == PLOG_KEEP) {
+            set_text(item.label, view.question.as_deref().unwrap_or_default())?;
+        }
+        set_text(
+            self.h(PLOG_EXPORT),
+            if view.busy {
+                "Working..."
+            } else {
+                "Export history"
+            },
+        )?;
+        for id in [PLOG_EXPORT, PLOG_IMPORT, PLOG_KEEP, PLOG_RESTORE] {
+            // SAFETY: owned live child controls.
+            let _ = unsafe { EnableWindow(self.h(id), !view.busy) };
+        }
+        self.extras.log = view;
+        self.refresh_extra_visibility();
+        self.layout()?;
+        if asks {
+            self.focus_extra(PLOG_KEEP)?;
+        }
+        Ok(())
+    }
+    /// The Clear history row's in-place question; either answer puts its button back and focuses it.
+    fn confirm_clear(&mut self, on: bool) -> Result<()> {
+        self.extras.clearing = on;
+        self.refresh_extra_visibility();
+        self.layout()?;
+        self.focus_extra(if on { PLOG_CLEAR_KEEP } else { PLOG_CLEAR })
     }
     /// The About update row follows `update.rs` (`Updater::about`).
     pub fn set_update(&mut self, view: (String, &'static str)) -> Result<()> {
@@ -453,6 +521,22 @@ impl SettingsWindow {
                 self.say("The hello plays when Settings closes.")?;
             }
             UPD_BTN => self.extras.action = Some(ExtraAction::Update),
+            PLOG_EXPORT | PLOG_IMPORT | PLOG_KEEP | PLOG_RESTORE if !self.extras.log.busy => {
+                self.extras.action = Some(match id {
+                    PLOG_EXPORT => ExtraAction::PrayerExport,
+                    PLOG_IMPORT => ExtraAction::PrayerImport,
+                    PLOG_KEEP => ExtraAction::PrayerKeep,
+                    _ => ExtraAction::PrayerRestore,
+                });
+            }
+            PLOG_EXPORT | PLOG_IMPORT | PLOG_KEEP | PLOG_RESTORE => {}
+            PLOG_CLEAR => self.confirm_clear(true)?,
+            PLOG_CLEAR_KEEP => self.confirm_clear(false)?,
+            PLOG_CLEAR_YES => {
+                self.extras.action = Some(ExtraAction::PrayerClear);
+                self.say("Prayer history cleared.")?;
+                self.confirm_clear(false)?;
+            }
             REMOVE => self.confirm_remove(true)?,
             REMOVE_DATA => {
                 let on = checked(self.h(REMOVE_DATA));

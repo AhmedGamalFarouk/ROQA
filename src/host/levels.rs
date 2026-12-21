@@ -9,10 +9,10 @@ use crate::{
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
-/// Restrict the scrolling device list to the work area below the whole notch window.
-/// Its rail can expand, and lyrics or a notice can grow the body while the list is open.
-fn output_room(notch: Bounds, work: Bounds) -> Option<Bounds> {
-    let y = (notch.y + notch.height).max(work.y);
+/// Restrict the scrolling device list to the work area below `top`, so a short screen never shifts it up over the
+/// button that opened it.
+fn output_room(top: i32, work: Bounds) -> Option<Bounds> {
+    let y = top.max(work.y);
     let height = work.y + work.height - y;
     (height > 0).then_some(Bounds { y, height, ..work })
 }
@@ -237,31 +237,30 @@ impl Desktop {
             outputs_only: false,
         });
     }
-    /// A click on the media panel's output line: the output rows alone, the list's left edge under the line's,
-    /// below the panel. The notch owns it (`interaction_owners`), so the panel stays open while it shows.
+    /// A click on the media panel's output button: the output rows alone, dropping from the button with the
+    /// list's right edge on the button's. The notch owns it (`interaction_owners`), so the panel stays open.
     pub(super) fn show_output_popup(&mut self, notch: usize) {
         let surface = &self.surfaces[notch];
+        let (bounds, dpi) = (surface.bounds, surface.dpi);
+        let shape = layout::notch_shape(surface.motion.value(Instant::now()), true);
+        let body = layout::notch_body(bounds.width, dpi, shape);
+        let button = layout::output_button(dpi);
+        // The list window keeps an 8 margin round its panel: that panel starts 4 under the button.
+        let top = bounds.y + button.y + button.height - dock::px(4, dpi);
         let Some(work) = self
             .monitors
             .iter()
             .find(|monitor| monitor.device == surface.monitor)
-            .map(|monitor| monitor.work)
+            .and_then(|monitor| output_room(top, monitor.work))
         else {
-            return;
-        };
-        let Some(work) = output_room(surface.bounds, work) else {
             return;
         };
         let devices = self.audio.devices();
         if devices.len() < 2 {
             return;
         }
-        let (bounds, dpi) = (surface.bounds, surface.dpi);
-        let shape = layout::notch_shape(surface.motion.value(Instant::now()), true);
-        let body = layout::notch_body(bounds.width, dpi, shape);
-        let players = self.pages.track(&self.media).map_or(0, |t| t.players.len());
-        // The list is 320 wide in an 8 margin: centred 160 past the line's left, its panel's edge is the line's.
-        let x = bounds.x + body.left + layout::output_row(dpi, players).x + dock::px(160, dpi);
+        // The list is 320 wide: centred 160 before its window's right edge, 8 past the button's.
+        let x = bounds.x + body.left + button.x + button.width - dock::px(152, dpi);
         let levels = Levels {
             button: Button::Volume,
             apps: Vec::new(),
@@ -523,11 +522,13 @@ mod tests {
         };
         for dpi in [96, 120, 144, 192] {
             let notch = layout::placement(work, dpi, SurfaceKind::Notch, 0);
-            let room = output_room(notch, work).unwrap();
-            assert_eq!(room.y, notch.y + notch.height);
+            let top = notch.y + layout::output_button(dpi).y;
+            let room = output_room(top, work).unwrap();
+            assert_eq!(room.y, top);
             assert_eq!(room.y + room.height, work.y + work.height);
             assert_eq!((room.x, room.width), (work.x, work.width));
-            assert!(output_room(notch, notch).is_none());
+            assert_eq!(output_room(work.y - 50, work).unwrap().y, work.y);
+            assert!(output_room(work.y + work.height, work).is_none());
         }
     }
 

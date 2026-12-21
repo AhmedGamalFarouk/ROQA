@@ -3,8 +3,8 @@ use super::*;
 use crate::notch_keys::{self, Focus, Key, Step};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 
 /// The click-through key fades the dock and notch by this much, over `motion::SETTLE_TIME`.
@@ -341,7 +341,18 @@ impl Desktop {
         let mut next = self.peek;
         let reveal = dock_tuck::REVEAL[usize::from(self.settings.reveal_delay)];
         let leave = dock_tuck::LEAVE[usize::from(self.settings.hide_delay)];
+        let media = self.pages.track(&self.media).is_some();
         for surface in &mut self.surfaces {
+            let held = owners.contains(&Some(surface.window.0));
+            // A menu or popup this notch held open just closed. Its hover was forced off meanwhile and a closing
+            // popup sends no move, so read the real pointer: on the notch it stays open, elsewhere the grace runs.
+            if matches!(&surface.role, Role::Notch { linger, engaged: false, .. } if linger.released(held))
+                && surface.motion.target() > 0.0
+                && surface.pointer_on_notch(&self.pages, media)
+            {
+                let _ = surface.track_pointer();
+                surface.set_notch_hover(true);
+            }
             let closed = surface.motion.target() <= 0.0;
             let Role::Notch {
                 linger,
@@ -375,7 +386,6 @@ impl Desktop {
                 }
                 Some(StripStep::Hold) | None => {}
             }
-            let held = owners.contains(&Some(surface.window.0));
             match linger.refresh(now, held, !*engaged && surface.motion.target() > 0.0) {
                 Some(due) if now >= due => {
                     linger.clear();
@@ -389,6 +399,36 @@ impl Desktop {
             }
         }
         next.map_or(INFINITE, |due| milliseconds_until(due, now))
+    }
+}
+
+impl Surface {
+    /// The real pointer is on this notch's shape now, unoccluded.
+    fn pointer_on_notch(&self, pages: &Pages, media: bool) -> bool {
+        let mut at = POINT::default();
+        let mut bounds = Default::default();
+        // SAFETY: local output buffers and this surface's live HWND; no input is synthesized.
+        let found = unsafe {
+            GetCursorPos(&mut at).is_ok()
+                && WindowFromPoint(at) == self.window.0
+                && GetWindowRect(self.window.0, &mut bounds).is_ok()
+        };
+        if !found || self.notice_limits_glance() {
+            return false;
+        }
+        let now = Instant::now();
+        layout::set_slim(self.slim(now));
+        let rail = self.tab_rail(pages, media, now);
+        let (x, y) = (at.x - bounds.left, at.y - bounds.top);
+        layout::notch_hit(
+            self.bounds.width,
+            self.dpi,
+            self.motion.value(now),
+            media,
+            rail,
+            x,
+            y,
+        )
     }
 }
 
@@ -432,6 +472,10 @@ impl Linger {
     }
     pub(super) fn clear(&mut self) {
         self.due = None;
+    }
+    /// The interaction that held this notch has just ended (true until the next `refresh`).
+    pub(super) fn released(&self, held: bool) -> bool {
+        self.held && !held
     }
     pub(super) fn leave(&mut self, now: Instant) {
         self.due = Some(now + motion::time(motion::LINGER_TIME));
@@ -511,6 +555,18 @@ mod tests {
         assert_eq!(linger.refresh(due, false, true), Some(due));
         linger.clear();
         assert_eq!(linger.refresh(due, false, true), None);
+    }
+    #[test]
+    fn a_closing_menu_is_seen_once_so_hover_can_be_read_from_the_real_pointer() {
+        let now = Instant::now();
+        let mut linger = Linger::default();
+        assert!(!linger.released(false), "nothing held, nothing released");
+        linger.refresh(now, true, true);
+        assert!(!linger.released(true), "still held");
+        assert!(linger.released(false), "the menu just closed");
+        // The pointer was on the notch: hover resumed (engaged), so the release arms no grace.
+        assert_eq!(linger.refresh(now, false, false), None);
+        assert!(!linger.released(false), "seen once");
     }
     #[test]
     fn returning_to_the_notch_does_not_arm_a_leave_on_popup_dismissal() {
@@ -777,7 +833,13 @@ impl Desktop {
         }
         // SAFETY: reads this thread's keyboard state as of the message being handled.
         let shift = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
-        let key = match VIRTUAL_KEY(message.wParam.0 as u16) {
+        let vk = VIRTUAL_KEY(message.wParam.0 as u16);
+        // Page Up and Page Down page the reader's passage; elsewhere they do nothing.
+        if matches!(vk, VK_PRIOR | VK_NEXT) {
+            self.reading_key(notch, vk, None);
+            return true;
+        }
+        let key = match vk {
             VK_LEFT => Key::Left,
             VK_RIGHT => Key::Right,
             VK_UP => Key::Up,
@@ -803,6 +865,12 @@ impl Desktop {
             Focus::Page(at) if at < targets.len() => Some(at),
             _ => None,
         };
+        // Down and Up on the reader's passage step its lines instead of moving the focus.
+        if matches!(key, Key::Up | Key::Down)
+            && self.reading_key(notch, vk, at.map(|at| targets[at].0))
+        {
+            return true;
+        }
         let focus = at.map_or(Focus::Rail(active), Focus::Page);
         let slider = at.is_some_and(|at| targets[at].1);
         let next = match notch_keys::step(focus, key, active, rails, targets.len(), slider) {

@@ -1,11 +1,13 @@
 use super::*;
-use crate::power::WIDE_NOTICE_BUTTON;
+use crate::power::{THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON};
 use crate::tabs::Tab;
 
 const PLATE_HEIGHT: f32 = 44.0;
 const INSET: f32 = super::PAD;
 const PRIMARY_WIDTH: f32 = 64.0;
 const QUIET_WIDTH: f32 = 72.0;
+/// The third button's Dismiss, leftmost.
+const DISMISS_WIDTH: f32 = 64.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 /// Between the two buttons, and from the text to the leftmost one.
 const GAP: f32 = 8.0;
@@ -25,23 +27,27 @@ fn row_height() -> f32 {
     }
 }
 static TOP: AtomicU16 = AtomicU16::new(0);
-/// How many buttons the notice on the footer carries (0, 1 primary, 2 quiet and primary).
+/// How many buttons the notice on the footer carries (0, 1 primary, 2 quiet and primary, the wide one, or three:
+/// Dismiss left of the pair).
 static BUTTONS: AtomicU8 = AtomicU8::new(0);
 
-fn compact_width() -> f32 {
-    if BUTTONS.load(Relaxed) == 2 || BUTTONS.load(Relaxed) == WIDE_NOTICE_BUTTON {
-        360.0
-    } else {
-        320.0
+/// The compact row's width for a notice with `buttons`.
+fn compact_width(buttons: u8) -> f32 {
+    match buttons {
+        THREE_NOTICE_BUTTONS => 420.0,
+        2 | WIDE_NOTICE_BUTTON => 360.0,
+        _ => 320.0,
     }
 }
 
-/// A clickable part of the footer: the row, the rightmost (primary) button, or the quiet one left of it.
+/// A clickable part of the footer: the row, the rightmost (primary) button, the quiet one left of it, or Dismiss
+/// left of both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
     Row,
     Primary,
     Quiet,
+    Dismiss,
 }
 
 pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
@@ -49,7 +55,7 @@ pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
         return from;
     }
     NotchShape {
-        width: from.width + (compact_width() - from.width).max(0.0) * shown,
+        width: from.width + (compact_width(BUTTONS.load(Relaxed)) - from.width).max(0.0) * shown,
         height: from.height + (row_height() + 4.0) * shown,
         radius: from.radius + (row_height() + 4.0) / 2.0 * shown,
         ..from
@@ -93,9 +99,10 @@ pub(super) fn grown_height(base: f32, shown: f32) -> Option<f32> {
 pub struct NoticeFooter {
     pub plate: Bounds,
     pub text: Bounds,
-    /// The primary (rightmost) button, and the quiet one left of it, when the notice carries them.
+    /// The primary (rightmost) button, the quiet one left of it and Dismiss left of both, when the notice carries them.
     pub button: Option<Bounds>,
     pub quiet: Option<Bounds>,
+    pub dismiss: Option<Bounds>,
     pub compact: bool,
     /// The button under the pointer, which draws lifted.
     pub hover: Option<Part>,
@@ -152,7 +159,7 @@ impl NoticeFooter {
         };
         let mut plate = scaled_bounds((0.0, top, 0.0, height), dpi);
         let width = if compact {
-            body.width.min(scaled(compact_width(), dpi))
+            body.width.min(scaled(compact_width(buttons), dpi))
         } else {
             body.width
         };
@@ -180,7 +187,8 @@ impl NoticeFooter {
                 PRIMARY_WIDTH
             })
         });
-        let quiet = (buttons == 2).then(|| slot(QUIET_WIDTH));
+        let quiet = matches!(buttons, 2 | THREE_NOTICE_BUTTONS).then(|| slot(QUIET_WIDTH));
+        let dismiss = (buttons == THREE_NOTICE_BUTTONS).then(|| slot(DISMISS_WIDTH));
         // The text ends 8 DIP before the leftmost button, or 12 before the row's end.
         let end = if buttons > 0 {
             right
@@ -198,6 +206,7 @@ impl NoticeFooter {
             text,
             button,
             quiet,
+            dismiss,
             compact,
             hover: None,
             body,
@@ -239,6 +248,7 @@ impl NoticeFooter {
             Part::Row => Some(self.plate),
             Part::Primary => self.button,
             Part::Quiet => self.quiet,
+            Part::Dismiss => self.dismiss,
         };
         bounds.is_some_and(|bounds| rounded_hit(bounds, bounds.height as f32 / 2.0, x, y))
     }
@@ -328,7 +338,7 @@ mod tests {
     fn the_compact_row_sits_on_the_spacing_grid() {
         // The glance grows the notch to the row's own width (320 with no buttons set).
         let shape = NotchShape {
-            width: compact_width(),
+            width: compact_width(0),
             height: 74.0,
             radius: 37.0,
             ..NOTCH
@@ -348,6 +358,62 @@ mod tests {
         );
         assert_eq!(primary.x - (quiet.x + quiet.width), 8, "button gap");
         assert_eq!(quiet.x - (row.text.x + row.text.width), 8, "text to button");
+    }
+
+    #[test]
+    fn three_buttons_each_hit_their_own_capsule_and_the_text_still_has_room() {
+        for dpi in [96, 120, 144] {
+            let shape = NotchShape {
+                width: 420.0,
+                height: 74.0,
+                radius: 37.0,
+                ..NOTCH
+            };
+            let width = scaled(440.0, dpi);
+            let body = notch_body(width, dpi, shape);
+            let radius = notch_radius(body, shape, dpi);
+            let row = NoticeFooter::new(body, radius, width, dpi, 28.0, true, THREE_NOTICE_BUTTONS);
+            let (primary, quiet, dismiss) = (
+                row.button.unwrap(),
+                row.quiet.unwrap(),
+                row.dismiss.unwrap(),
+            );
+            let centre = |b: Bounds| (body.left + b.x + b.width / 2, b.y + b.height / 2);
+            for (bounds, part) in [
+                (primary, Part::Primary),
+                (quiet, Part::Quiet),
+                (dismiss, Part::Dismiss),
+            ] {
+                let hits: Vec<_> = [Part::Primary, Part::Quiet, Part::Dismiss]
+                    .into_iter()
+                    .filter(|&p| row.hit(centre(bounds), p))
+                    .collect();
+                assert_eq!(hits, [part], "dpi {dpi}");
+            }
+            assert!(dismiss.x + dismiss.width < quiet.x && quiet.x + quiet.width < primary.x);
+            assert!(row.text.x + row.text.width < dismiss.x);
+            assert!(
+                row.text.width >= scaled(96.0, dpi),
+                "dpi {dpi}: {}",
+                row.text.width
+            );
+        }
+        // Two buttons keep their layout and have no Dismiss.
+        let body = notch_body(
+            440,
+            96,
+            NotchShape {
+                width: 360.0,
+                height: 74.0,
+                radius: 37.0,
+                ..NOTCH
+            },
+        );
+        assert!(
+            NoticeFooter::new(body, 37.0, 440, 96, 28.0, true, 2)
+                .dismiss
+                .is_none()
+        );
     }
 
     #[test]

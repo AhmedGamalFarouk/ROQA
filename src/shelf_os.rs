@@ -686,6 +686,8 @@ impl windows::Win32::UI::Shell::IFileDialogEvents_Impl for DialogEvents_Impl {
 pub struct FilePicker {
     /// The open or last dialog chooses the prayer sound (one file) instead of shelf files.
     pub for_sound: bool,
+    /// The open dialog chooses the recording of this adhkar reading (its Seen Arabic record), set by the host.
+    pub for_reading: Option<u8>,
     worker: Option<std::thread::JoinHandle<()>>,
     result: Option<crate::chan::Receiver<Vec<String>>>,
     state: std::sync::Arc<std::sync::Mutex<DialogState>>,
@@ -701,6 +703,7 @@ impl FilePicker {
             return self.take();
         }
         self.for_sound = sound;
+        self.for_reading = None;
         self.state = Default::default();
         let state = self.state.clone();
         let (sender, receiver) = crate::chan::channel(1);
@@ -740,6 +743,10 @@ impl FilePicker {
             Err(_) => eprintln!("Shelf file picker worker unavailable"),
         }
         None
+    }
+    /// A dialog is open (its result is still to come).
+    pub fn busy(&self) -> bool {
+        self.worker.is_some()
     }
     pub fn take(&mut self) -> Option<Vec<String>> {
         let result = self.result.as_ref()?.try_recv();

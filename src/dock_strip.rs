@@ -1,4 +1,4 @@
-//! The dock's widget strip (`cook/design/dock-widget-group.md`, style A): the Group button's tiles in a capsule of
+//! The dock's widget strip (`cook/design/dock-widget-group.md`, style A): the Group button's tiles in a panel of
 //! their own above the dock, drawn and hit-tested by the dock's own layout (`dock::span`, `draw_button`). A separate
 //! per-pixel-alpha window, not activating and not in Alt+Tab; it exists only while the group is open.
 use crate::{
@@ -54,12 +54,7 @@ pub fn layout(
         ..Buttons::of([false; 7])
     };
     buttons.widgets[..5].copy_from_slice(&tiles);
-    // The dock's width less the one slot and the lead pad it always counts.
-    let width = |buttons: Buttons| {
-        dock::width_px(buttons, 0, dpi)
-            - dock::px(dock::SLOT_DIPS, dpi)
-            - dock::px(dock::PAD_DIPS, dpi)
-    };
+    let width = |buttons| dock::strip_width_px(buttons, dpi);
     for index in (0..5).rev() {
         if width(buttons) <= (work.width - 2 * margin).max(1) {
             break;
@@ -185,7 +180,8 @@ impl Strip {
     }
     /// One frame when something moves or changed; the window rises to its place while it opens.
     pub fn paint(&mut self, readings: &Readings, now: Instant) -> Result<()> {
-        if !self.dirty && !self.running(now) && !readings.running(now) {
+        if !self.dirty && !self.running(now) && !readings.running(now) && !self.canvas.glass_ready()
+        {
             return Ok(());
         }
         self.dirty = false;
@@ -345,6 +341,33 @@ mod tests {
         assert!(strip.width <= work.width - 2 * dock::px(GAP_DIPS, 96));
         assert!(layout([false; 5], false, (dock, 200, work, 96)).is_none());
         assert!(layout([true; 5], false, (dock, 20, monitor(0, 30), 96)).is_none());
+    }
+
+    #[test]
+    fn the_strip_balances_both_edges_for_every_widget_combination() {
+        let work = monitor(0, 1920);
+        for dpi in [96, 120, 144, 192] {
+            for rtl in [false, true] {
+                for mask in 1..32 {
+                    let tiles = std::array::from_fn(|i| mask & (1 << i) != 0);
+                    let (buttons, strip) =
+                        layout(tiles, rtl, (dock_at(work, dpi), 960, work, dpi)).unwrap();
+                    let mut left = strip.width;
+                    let mut right = 0;
+                    for button in Button::WIDGETS.into_iter().filter(|&b| buttons.on(b)) {
+                        let hit = Hit::Button(button);
+                        let (x, width) = dock::span(buttons, strip.width, dpi, hit);
+                        left = left.min(x);
+                        right = right.max(x + width);
+                        assert_eq!(
+                            dock::hit_at(buttons, x + width / 2, strip.width, dpi, 0),
+                            Some(hit)
+                        );
+                    }
+                    assert_eq!(left, strip.width - right);
+                }
+            }
+        }
     }
 
     #[test]

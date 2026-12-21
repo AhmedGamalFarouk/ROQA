@@ -168,7 +168,28 @@ mod tests {
         let before = matches("display 2", &devices);
         let after = matches("display 1", &devices[1..]);
         assert!(before[0].target == after[0].target);
+        assert!(matches("monitor 2", &devices)[0].target == before[0].target);
         assert!(matches("second", &devices).is_empty());
+    }
+
+    #[test]
+    fn everyday_names_and_shortcuts_find_the_intended_control() {
+        for (query, setting) in [
+            ("clipboard history", CLIP),
+            ("light mode", THEME),
+            ("color", MATCH_ACCENT),
+            ("dock auto hide", DOCK_HIDE),
+            ("notch autohide", NOTCH_HIDE),
+            ("Ctrl+Alt+M", HOTKEY + 4),
+            ("ocr", HOTKEY + 5),
+        ] {
+            assert!(
+                matches(query, &[])
+                    .first()
+                    .is_some_and(|hit| hit.target == Target::Setting(setting)),
+                "{query}"
+            );
+        }
     }
 }
 
@@ -335,15 +356,44 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     continue;
                 }
                 let aliases = match row.id {
+                    THEME => {
+                        "dark light mode classic midnight ember moss frosted tint liquid glass"
+                    }
+                    MATCH_ACCENT => "color",
+                    AUTOSTART => "launch login sign in",
+                    REMOVE => "uninstall delete",
+                    HIDE_CAPTURE => "capture screenshot streaming",
+                    FSHIDE => "fullscreen",
+                    DOCK_HIDE | NOTCH_HIDE => "autohide auto hide",
+                    DOCK_MAG => "zoom magnification",
+                    DOCK_RESERVE => "work area maximize",
+                    EDGE_VOLUME => "sound audio mixer speakers",
+                    CLIP => "clipboard history",
+                    SYSBAR => "cpu ram memory disk network",
+                    EYES => "face character",
+                    WATER => "hydration drink",
+                    UNITS => "fahrenheit celsius temperature",
+                    PSOUND => "adhan azan",
                     ASR => "hanafi shafi madhab school juristic",
+                    id if id == HOTKEY + 5 => "ocr",
                     BACKUP_IMPORT => "backup export import restore settings pins",
                     BACKUP_EXPORT => "backup export settings pins",
+                    PTRACK | PTLEAD | PTSTREAK => "prayer tracker habit record log calendar",
+                    PLOG_EXPORT | PLOG_IMPORT | PLOG_CLEAR => {
+                        "prayer history tracker backup export restore"
+                    }
                     GUIDE_SHOW => "replay hello guide",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     _ => "",
                 };
                 // The hook buttons all read "Add hook": the agent's name (the caption) tells them apart.
-                if matches!(row.id, AGENT_BTN..=221 | ASK_BTN) {
+                if (HOTKEY..HOTKEY + 6).contains(&row.id) {
+                    add(
+                        Target::Setting(row.id),
+                        row.title,
+                        &format!("{} {aliases}", row.caption),
+                    );
+                } else if matches!(row.id, AGENT_BTN..=221 | ASK_BTN) {
                     add(
                         Target::Setting(row.id),
                         &format!("{} hook", row.caption),
@@ -358,7 +408,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     add(
                         Target::Display(device.clone()),
                         &format!("Display {}", index + 1),
-                        "",
+                        "monitor screen",
                     );
                 }
             }

@@ -39,17 +39,16 @@ use windows::Win32::{
             },
             D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
             D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_OPTIONS_NONE,
-            D2D1_BITMAP_PROPERTIES1, D2D1_BRUSH_PROPERTIES, D2D1_BUFFER_PRECISION_8BPC_UNORM,
-            D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT, D2D1_COLOR_SPACE_SRGB,
-            D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+            D2D1_BITMAP_PROPERTIES1, D2D1_BRUSH_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_NONE,
+            D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR,
             D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PROPERTY_TYPE_FLOAT,
-            D2D1_PROPERTY_TYPE_VECTOR4, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+            D2D1_PROPERTY_TYPE_VECTOR4, D2D1_ROUNDED_RECT,
             D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, D2D1_SHADOW_PROP_COLOR,
             D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
             D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateDevice, ID2D1Bitmap1, ID2D1Brush,
-            ID2D1DeviceContext, ID2D1GradientStopCollection1, ID2D1LinearGradientBrush,
-            ID2D1PathGeometry, ID2D1RadialGradientBrush, ID2D1SolidColorBrush,
+            ID2D1DeviceContext, ID2D1Image, ID2D1LinearGradientBrush, ID2D1PathGeometry,
+            ID2D1RenderTarget, ID2D1SolidColorBrush,
         },
         Direct3D::D3D_DRIVER_TYPE_HARDWARE,
         Direct3D11::{
@@ -81,10 +80,15 @@ use windows::core::{Error, HRESULT, Interface, PCWSTR, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 mod glyphs;
+mod liquid;
+mod notch_surface;
+pub(crate) use liquid::Backdrop;
+use liquid::Glass;
 mod moon;
 mod qr;
 pub use glyphs::{GdiBatch, batch_gdi, draw_gdi as draw_settings_glyph, round_gdi};
 mod arabic;
+pub use arabic::reading_extent;
 mod ask;
 pub(crate) mod levels;
 mod limit_row;
@@ -315,6 +319,8 @@ pub struct NotchScene<'a> {
     pub dhikr: Option<&'a crate::dhikr::View>,
     /// The adhkar reading page; `Some` only while it is open (it replaces the Dhikr page's content).
     pub reading: Option<&'a crate::dhikr::ReadView>,
+    /// The prayer calendar; `Some` only while it is open (it replaces the Prayer page's content).
+    pub log: Option<&'a crate::tracking::CalendarView>,
     /// The page a switch is leaving, drawn fading out beside the new one while `fx.page` runs.
     pub leaving: Option<Tab>,
     pub fx: Fx,
@@ -449,7 +455,9 @@ pub struct Canvas {
     shots: shot::Thumbs,
     /// The theme's colours, fixed for this canvas: a theme change rebuilds the surfaces.
     palette: Palette,
-    /// The baked liquid-glass brushes, built on first paint and kept until the canvas is replaced.
+    backdrop: Backdrop,
+    draw_origin: Cell<POINT>,
+    /// The fallback tint and rim brushes live as long as the canvas.
     glass: RefCell<Option<(Sheen, Glass)>>,
     /// The whole visual's opacity (1 except while the click-through key is held).
     opacity: Cell<f32>,
@@ -478,6 +486,8 @@ impl Canvas {
                 art: RefCell::default(),
                 shots: RefCell::default(),
                 palette,
+                backdrop: Backdrop::new(hwnd, &palette),
+                draw_origin: Cell::default(),
                 glass: RefCell::default(),
                 opacity: Cell::new(1.0),
             };
@@ -515,7 +525,11 @@ impl Canvas {
     pub fn paint_notch_shadow(&self, scene: &NotchScene) -> Result<()> {
         let scale = scene.dpi as f32 / 96.0;
         let shape = layout::notch_shape(scene.progress, scene.track.is_some());
-        let pixels = layout::notch_body(self.width as i32, scene.dpi, shape);
+        let pixels = layout::notch_body(self.width as i32, scene.dpi, shape).with_tabs(
+            scene.dpi,
+            scene.progress,
+            scene.rail.as_ref().map(|r| r.layout),
+        );
         let p = self.palette;
         self.draw(|context, rect| {
             let body = D2D_RECT_F {
@@ -531,7 +545,7 @@ impl Canvas {
             Ok(())
         })
     }
-    /// Black notch with concave top ears, a persistent morphing clock and the media track, if any.
+    /// Themed notch with concave top ears, a persistent morphing clock and the media track, if any.
     /// `status` is the one line a plain panel adds when media access failed.
     pub fn paint_notch(&self, scene: &NotchScene, status: Option<&str>) -> Result<()> {
         let scale = scene.dpi as f32 / 96.0;
@@ -540,35 +554,35 @@ impl Canvas {
         let pixels = layout::notch_body(self.width as i32, scene.dpi, shape);
         let p = self.palette;
         self.draw(|context, rect| {
-            let left = rect.left + pixels.left as f32;
-            let body = D2D_RECT_F {
-                left,
-                top: rect.top,
-                right: left + pixels.width as f32,
-                bottom: rect.top + pixels.height as f32,
-            };
-            let outline = notch_outline(
-                context,
-                &body,
-                layout::notch_radius(pixels, shape, scene.dpi),
-                pixels.ears as f32,
-            )?;
-            // The glass layers span the ears too, so the flared corners get the body's sheen, not a clamped edge.
-            let ears = pixels.ears as f32;
-            self.body(
-                context,
-                &D2D_RECT_F {
-                    left: body.left - ears,
-                    right: body.right + ears,
-                    ..body
+            let radius = layout::notch_radius(pixels, shape, scene.dpi);
+            let rail = scene.rail.as_ref().and_then(|handle| {
+                layout::rail_bounds(
+                    self.width as i32,
+                    scene.dpi,
+                    scene.progress,
+                    scene.track.is_some(),
+                    handle.layout,
+                )
+            });
+            let panel = pixels.with_tabs(
+                scene.dpi,
+                scene.progress,
+                scene.rail.as_ref().map(|r| r.layout),
+            );
+            let surface = notch_surface::NotchSurface::new(panel, radius);
+            // Content keeps its original coordinates and clip above the tabs.
+            let body = surface_rect(
+                rect,
+                Bounds {
+                    height: pixels.height,
+                    ..surface.bounds
                 },
-                p.body,
-                // A faint edge so the panel does not merge into a dark backdrop.
-                (p.ink.0 < 128).then_some(0.14),
-                &geometry_shape(context, &outline),
-            )?;
-            if p.rim.is_some() {
-                let radius = layout::notch_radius(pixels, shape, scene.dpi);
+            );
+            // SAFETY: the draw context owns a live factory for this frame.
+            let factory = unsafe { context.GetFactory()? };
+            let outline = surface.outline(&factory, rect)?;
+            // Put the backing beneath the glass so the reflections and rim are drawn once.
+            if p.rim.is_some() && p.sheen.is_none() {
                 glass_scrim(
                     context,
                     &body,
@@ -577,21 +591,15 @@ impl Canvas {
                     motion::reveal(scene.progress),
                     &p,
                 )?;
-                // The backing would flatten every glass to one tint: put the light back on top of it, Liquid's
-                // baked sheen and lit rim, Frosted's plain rim.
-                let shape = geometry_shape(context, &outline);
-                match self.glass(context)? {
-                    Some(glass) => {
-                        shape(&glass.spec, None);
-                        shape(&glass.rim, Some(1.0));
-                    }
-                    None => {
-                        let rim = p.rim.unwrap_or_default();
-                        let brush = rim_brush(context, p.ink, rim, (body.top, body.bottom))?;
-                        shape(&brush, Some(1.0));
-                    }
-                }
             }
+            self.body(
+                context,
+                &surface_rect(rect, surface.span()),
+                (liquid::Profile::Notch(surface), 0.0),
+                // A faint edge so the panel does not merge into a dark backdrop.
+                (p.ink.0 < 128).then_some(0.14),
+                &geometry_shape(context, &outline),
+            )?;
             // SAFETY: context is live between surface BeginDraw/EndDraw; the clip is popped below.
             unsafe {
                 context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -613,9 +621,9 @@ impl Canvas {
                 tab_art::strip_mark(context, scene, &body, scale, &p)?;
             }
             notice_footer::draw(context, scene, &body, &outline, &p)?;
-            // The handle hangs below the body, so it is drawn outside the body's clip.
-            if let Some(handle) = &scene.rail {
-                tab_art::rail(context, scene, handle, rect, &p)?;
+            // Tabs occupy the bottom of the same panel, outside the page clip.
+            if let (Some(handle), Some(hang)) = (&scene.rail, rail) {
+                tab_art::rail(context, scene, handle, hang, rect, &p)?;
             }
             media::focus_ring(context, scene, rect, &p)
         })
@@ -863,18 +871,24 @@ impl Canvas {
                 self.body(
                     context,
                     &rect,
-                    p.body,
+                    (
+                        corner.into(),
+                        if p.sheen.is_some() { scene.inside } else { 0.0 },
+                    ),
                     None,
                     &geometry_shape(context, &outline),
                 )?;
                 return paint_slots(context, &rect, self.width as i32, scene, &px, &p);
             }
             // A one-physical-pixel inner hairline separates the black bar from dark wallpapers.
-            self.rounded_body(context, rect, radius, p.dock_fill(scene.inside))?;
+            self.rounded_body(context, rect, radius, scene.inside)?;
             paint_slots(context, &rect, self.width as i32, scene, &px, &p)
         })
     }
-    /// The baked liquid-glass brushes for this palette, or `None` in the other themes. Built once per
+    pub fn glass_ready(&self) -> bool {
+        self.backdrop.ready()
+    }
+    /// The liquid-glass brushes for this palette, or `None` in the other themes. Built once per
     /// canvas (the theme is fixed for it) and shared by every later paint.
     #[inline(never)]
     fn glass(&self, context: &ID2D1DeviceContext) -> Result<Option<Glass>> {
@@ -882,34 +896,35 @@ impl Canvas {
             return Ok(None);
         };
         baked(&mut self.glass.borrow_mut(), sheen, || {
-            bake(context, &self.palette, &sheen)
+            Glass::new(context, &self.palette, &sheen)
         })
         .map(Some)
     }
-    /// One body: the flat fill with the rim (or `hairline` alpha, if any), or the baked glass layers placed
+    /// One body: the flat fill with the rim (or `hairline` alpha, if any), or the live glass layers placed
     /// on `span`. `shape(brush, None)` fills the shape, `shape(brush, Some(width))` strokes its outline.
     #[inline(never)]
     fn body(
         &self,
         context: &ID2D1DeviceContext,
         span: &D2D_RECT_F,
-        flat: Rgba,
+        (profile, hover): (liquid::Profile, f32),
         hairline: Option<f32>,
         shape: &dyn Fn(&ID2D1Brush, Option<f32>),
     ) -> Result<()> {
         let p = &self.palette;
         if let Some(glass) = self.glass(context)? {
-            glass.place(span);
-            shape(&glass.body, None);
-            shape(&glass.spec, None);
-            shape(&glass.edge, Some(1.0));
-            shape(&glass.rim, Some(1.0));
-            return Ok(());
+            let backdrop =
+                self.backdrop
+                    .brush(context, span, self.draw_origin.get(), profile, hover)?;
+            glass.paint(span, backdrop.as_ref(), 1.0, shape);
+            return self.backdrop.begin_foreground(context);
         }
         // SAFETY: context is live between surface BeginDraw/EndDraw; brushes are scoped to this call.
         unsafe {
             shape(
-                &context.CreateSolidColorBrush(&color(flat), None)?.into(),
+                &context
+                    .CreateSolidColorBrush(&color(p.dock_fill(hover)), None)?
+                    .into(),
                 None,
             );
             match (p.rim, hairline) {
@@ -939,7 +954,7 @@ impl Canvas {
         context: &ID2D1DeviceContext,
         rect: D2D_RECT_F,
         radius: f32,
-        flat: Rgba,
+        hover: f32,
     ) -> Result<()> {
         let edge = D2D_RECT_F {
             left: rect.left + 0.5,
@@ -947,23 +962,29 @@ impl Canvas {
             right: rect.right - 0.5,
             bottom: rect.bottom - 0.5,
         };
-        self.body(context, &rect, flat, None, &|brush, width| {
-            // SAFETY: context is live between surface BeginDraw/EndDraw.
-            unsafe {
-                match width {
-                    None => context.FillRoundedRectangle(&rounded(rect, radius), brush),
-                    Some(width) => context.DrawRoundedRectangle(
-                        &rounded(edge, radius - 0.5),
-                        brush,
-                        width,
-                        None,
-                    ),
+        self.body(
+            context,
+            &rect,
+            (radius.into(), hover),
+            None,
+            &|brush, width| {
+                // SAFETY: context is live between surface BeginDraw/EndDraw.
+                unsafe {
+                    match width {
+                        None => context.FillRoundedRectangle(&rounded(rect, radius), brush),
+                        Some(width) => context.DrawRoundedRectangle(
+                            &rounded(edge, radius - 0.5),
+                            brush,
+                            width,
+                            None,
+                        ),
+                    }
                 }
-            }
-        })
+            },
+        )
     }
     fn panel(&self, context: &ID2D1DeviceContext, rect: D2D_RECT_F, radius: f32) -> Result<()> {
-        self.rounded_body(context, rect, radius, self.palette.body)
+        self.rounded_body(context, rect, radius, 0.0)
     }
     fn draw(
         &self,
@@ -1002,10 +1023,16 @@ impl Canvas {
             context.PushAxisAlignedClip(&cleared, D2D1_ANTIALIAS_MODE_ALIASED);
             context.Clear(Some(&rgba(0, 0, 0, 0.0)));
             context.PopAxisAlignedClip();
+            self.draw_origin.set(POINT {
+                x: rect.left as i32,
+                y: rect.top as i32,
+            });
             let drawing = content(&context, rect);
             context.SetTransform(&Matrix3x2::identity());
+            let foreground = self.backdrop.finish_foreground(&context);
             let ended = self.surface.EndDraw();
             drawing?;
+            foreground?;
             ended?;
             self.graphics.composition.Commit()?;
         }
@@ -1040,51 +1067,6 @@ fn create_surface(graphics: &Graphics, bounds: Bounds) -> Result<IDCompositionSu
     }
 }
 
-/// Body with rounded bottom corners, plus concave quarter-circle ears flaring into the top edge.
-fn notch_outline(
-    context: &ID2D1DeviceContext,
-    body: &D2D_RECT_F,
-    radius: f32,
-    ears: f32,
-) -> Result<ID2D1PathGeometry> {
-    let (left, top, right, bottom) = (body.left, body.top, body.right, body.bottom);
-    let radius = radius
-        .min(bottom - top - ears)
-        .min((right - left) / 2.0)
-        .max(0.0);
-    let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
-    let arc = |x: f32, y: f32, size: f32, clockwise: bool| D2D1_ARC_SEGMENT {
-        point: point(x, y),
-        size: D2D_SIZE_F {
-            width: size,
-            height: size,
-        },
-        rotationAngle: 0.0,
-        sweepDirection: if clockwise {
-            D2D1_SWEEP_DIRECTION_CLOCKWISE
-        } else {
-            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
-        },
-        arcSize: D2D1_ARC_SIZE_SMALL,
-    };
-    // SAFETY: the factory, geometry and sink are local COM objects; the sink is closed before use.
-    unsafe {
-        let path = context.GetFactory()?.CreatePathGeometry()?;
-        let sink = path.Open()?;
-        sink.BeginFigure(point(left - ears, top), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddArc(&arc(left, top + ears, ears, true));
-        sink.AddLine(point(left, bottom - radius));
-        sink.AddArc(&arc(left + radius, bottom, radius, false));
-        sink.AddLine(point(right - radius, bottom));
-        sink.AddArc(&arc(right, bottom - radius, radius, false));
-        sink.AddLine(point(right, top + ears));
-        sink.AddArc(&arc(right + ears, top, ears, true));
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        Ok(path)
-    }
-}
-
 /// Soft shadow under the opening notch, fading in with it (the flush pill casts none). `strength` is the
 /// open progress times the theme's shadow (Classic 0.9).
 /// Source: the body inset 6 DIP at the sides and ending 7 DIP above its bottom, blurred (sigma 20 DIP);
@@ -1105,11 +1087,6 @@ fn notch_shadow(
     if source.right <= source.left {
         return Ok(());
     }
-    let sigma = 20.0 * scale;
-    let color: Vec<u8> = [0.0f32, 0.0, 0.0, strength]
-        .iter()
-        .flat_map(|channel| channel.to_le_bytes())
-        .collect();
     // SAFETY: context is live between surface BeginDraw/EndDraw; the original target is restored before
     // drawing, and the command list and effect are local COM objects released after this draw.
     unsafe {
@@ -1120,8 +1097,24 @@ fn notch_shadow(
         context.FillRoundedRectangle(&rounded(source, radius), &black);
         context.SetTarget(&target);
         shape.Close()?;
+        draw_shadow(context, &shape, 20.0 * scale, strength)
+    }
+}
+
+fn draw_shadow(
+    context: &ID2D1DeviceContext,
+    source: &ID2D1Image,
+    sigma: f32,
+    strength: f32,
+) -> Result<()> {
+    let color: Vec<u8> = [0.0f32, 0.0, 0.0, strength]
+        .iter()
+        .flat_map(|channel| channel.to_le_bytes())
+        .collect();
+    // SAFETY: the source belongs to this live context and the effect copies its parameters.
+    unsafe {
         let shadow = context.CreateEffect(&CLSID_D2D1Shadow)?;
-        shadow.SetInput(0, &shape, true);
+        shadow.SetInput(0, source, true);
         shadow.SetValue(
             D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32,
             D2D1_PROPERTY_TYPE_FLOAT,
@@ -1605,7 +1598,7 @@ fn right_to_left(text: &str) -> bool {
 }
 
 /// UTF-16 ranges before the first and after the last digit of a formatted time, such as " pm" in
-/// "9:50 pm" or "ì˜¤í›„ " in "ì˜¤í›„ 10:00". Any script's digits count, so the user-locale format is kept.
+/// "9:50 pm" or "오후 " in "오후 10:00". Any script's digits count, so the user-locale format is kept.
 fn designator_ranges(text: &[u16]) -> Vec<DWRITE_TEXT_RANGE> {
     let mut digits = None::<(usize, usize)>;
     let mut offset = 0;
@@ -1676,7 +1669,7 @@ fn paint_slots(
             // SAFETY: live draw context; balanced by the Pop below on the same context.
             unsafe { context.PushAxisAlignedClip(&at, D2D1_ANTIALIAS_MODE_ALIASED) };
         }
-        let drawn = draw_button(context, &at, button, hover, scene, px, p);
+        let drawn = draw_button(context, &at, button, hover, scene, ButtonLayout::Inline, p);
         if clip {
             // SAFETY: balances the PushAxisAlignedClip above.
             unsafe { context.PopAxisAlignedClip() };
@@ -1719,21 +1712,29 @@ fn paint_slots(
 /// The one box (DIPs) every dock button glyph is stroked in: a full-grid glyph inks 28, so it sits 12 from a hairline.
 const DOCK_GLYPH: i32 = 30;
 
-/// One taskbar button: the hover chip, then its glyph.
+enum ButtonLayout {
+    Inline,
+    Stacked,
+}
+
+/// The dock and its strip share the live glyphs and reading transitions.
 fn draw_button(
     context: &ID2D1DeviceContext,
     cell: &D2D_RECT_F,
     button: dock::Button,
     hover: f32,
     scene: &DockScene,
-    px: &dyn Fn(i32) -> f32,
+    placement: ButtonLayout,
     p: &Palette,
 ) -> Result<()> {
+    let px = &|dips| dock::px(dips, scene.dpi) as f32;
+    let stacked = matches!(placement, ButtonLayout::Stacked);
     let layout = scene.layout;
-    let reading = button
-        .widget()
-        .map(|index| scene.widget_readings.text[index].as_str());
     let read = scene.widget_readings;
+    let reading = match button {
+        dock::Button::System if stacked => Some("System"),
+        _ => button.widget().map(|index| read.text[index].as_str()),
+    };
     let ink = if (button == dock::Button::Timer && read.timer_paused)
         || (button == dock::Button::Weather && read.weather.is_none())
     {
@@ -1749,25 +1750,26 @@ fn draw_button(
         (cell.top + cell.bottom) / 2.0,
     );
     let has_reading = reading.is_some_and(|text| !text.is_empty());
-    let side = px(if reading.is_some() { 20 } else { DOCK_GLYPH });
-    let left = if has_reading {
-        cell.left + px(9)
+    let (side, square) = if stacked {
+        let side = px(24);
+        (
+            side,
+            pixel_square(centre.0 - side / 2.0, cell.top + px(10), side),
+        )
     } else {
-        centre.0 - side / 2.0
-    };
-    let square = pixel_square(left, centre.1 - side / 2.0, side);
-    if let Some(text) = reading.filter(|_| has_reading) {
-        let font = Font {
-            family: windows::core::w!("Segoe UI Variable"),
-            size: px(13),
-            weight: DWRITE_FONT_WEIGHT_NORMAL,
-            designator: 1.0,
-            align: DWRITE_TEXT_ALIGNMENT_LEADING,
+        let side = px(if reading.is_some() { 20 } else { DOCK_GLYPH });
+        let left = if has_reading {
+            cell.left + px(9)
+        } else {
+            centre.0 - side / 2.0
         };
-        let room = D2D_RECT_F {
-            left: square.right + px(5),
-            right: cell.right - px(5),
-            ..*cell
+        (side, pixel_square(left, centre.1 - side / 2.0, side))
+    };
+    if let Some(text) = reading.filter(|_| has_reading) {
+        let (font, room) = if stacked {
+            strip::caption(*cell, scene.dpi)
+        } else {
+            dock_art::caption(*cell, square, px)
         };
         // A changed reading: the old one leaves up and fades, the new one arrives from 4 DIPs below.
         let index = button.widget().unwrap_or_default();
@@ -1806,6 +1808,8 @@ fn draw_button(
     let hover = hover.max(0.0);
     let grow = if scene.magnify { dock::MAGNIFY } else { 0.1 };
     let (size, lift) = icon_metrics(hover, side, scene.dpi, grow);
+    // Keep the enlarged icon inside the strip's hover surface.
+    let lift = if stacked { lift * 0.2 } else { lift };
     let pressed = button.widget().map_or(0.0, |index| {
         read.press_value(index, Instant::now()) * hover.min(1.0)
     });
@@ -2141,39 +2145,19 @@ fn geometry_shape<'a>(
     }
 }
 
-/// A gradient's stops, straight sRGB, clamped.
-fn gradient(
-    context: &ID2D1DeviceContext,
-    stops: &[(f32, D2D1_COLOR_F)],
-) -> Result<ID2D1GradientStopCollection1> {
-    let stops: Vec<_> = stops
-        .iter()
-        .map(|&(position, color)| D2D1_GRADIENT_STOP { position, color })
-        .collect();
-    // SAFETY: context is live between surface BeginDraw/EndDraw; the stops are a local value the call copies.
-    unsafe {
-        context.CreateGradientStopCollection(
-            &stops,
-            D2D1_COLOR_SPACE_SRGB,
-            D2D1_COLOR_SPACE_SRGB,
-            D2D1_BUFFER_PRECISION_8BPC_UNORM,
-            D2D1_EXTEND_MODE_CLAMP,
-            D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT,
-        )
-    }
-}
-
-/// A linear gradient brush from `from` to `to` (in the brush's own space).
-fn line(
-    context: &ID2D1DeviceContext,
+/// Use the base Direct2D API shared by composition canvases and GDI batches.
+fn line<const N: usize>(
+    target: &ID2D1RenderTarget,
     from: (f32, f32),
     to: (f32, f32),
-    stops: &[(f32, D2D1_COLOR_F)],
+    stops: &[(f32, D2D1_COLOR_F); N],
 ) -> Result<ID2D1LinearGradientBrush> {
-    let stops = gradient(context, stops)?;
-    // SAFETY: the properties are local values the call copies; the brush is scoped to the caller.
+    let stops = stops.map(|(position, color)| D2D1_GRADIENT_STOP { position, color });
+    // SAFETY: the target copies the local stops and gradient properties.
     unsafe {
-        context.CreateLinearGradientBrush(
+        let stops =
+            target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        target.CreateLinearGradientBrush(
             &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                 startPoint: Vector2 {
                     X: from.0,
@@ -2187,8 +2171,7 @@ fn line(
     }
 }
 
-/// Alpha of the glass themes' content backing (`glass_scrim`): a backdrop's text no longer shows through it (the
-/// tab rail's fill is fully opaque).
+/// Alpha of the content backing for a tinted panel without live glass.
 const GLASS_BACKING: f32 = 0.97;
 
 /// Glass themes only: a near-opaque body-coloured backing under the panel's content, following the body's own
@@ -2223,7 +2206,7 @@ fn glass_scrim(
 
 /// A 1 px glass rim: `ink` at the top alpha along `span.0` fading to the bottom alpha at `span.1` (device y).
 fn rim_brush(
-    context: &ID2D1DeviceContext,
+    context: &ID2D1RenderTarget,
     ink: (u8, u8, u8),
     (top, bottom): (f32, f32),
     span: (f32, f32),
@@ -2236,78 +2219,8 @@ fn rim_brush(
     )
 }
 
-/// Liquid glass, baked once: the body gradient, the specular blob and the lit rim, each a brush over the
-/// unit square. `place` maps them onto a body with a brush transform, so a resize, a morphing notch or a
-/// repaint never rebuilds them; the look is drawn, never sampled from behind the window.
-#[derive(Clone)]
-struct Glass {
-    body: ID2D1LinearGradientBrush,
-    spec: ID2D1RadialGradientBrush,
-    rim: ID2D1LinearGradientBrush,
-    /// A dark 1 px edge under the rim, so the glass keeps an outline over a bright page.
-    edge: ID2D1SolidColorBrush,
-}
-impl Glass {
-    fn place(&self, span: &D2D_RECT_F) {
-        let map = Matrix3x2 {
-            M11: span.right - span.left,
-            M12: 0.0,
-            M21: 0.0,
-            M22: span.bottom - span.top,
-            M31: span.left,
-            M32: span.top,
-        };
-        // SAFETY: the brushes are owned by this canvas on the UI thread; the matrix is a local value.
-        unsafe {
-            self.body.SetTransform(&map);
-            self.spec.SetTransform(&map);
-            self.rim.SetTransform(&map);
-        }
-    }
-}
-
 /// Alpha of the dark edge under a glass rim.
 const GLASS_EDGE: f32 = 0.30;
-
-fn bake(context: &ID2D1DeviceContext, p: &Palette, sheen: &Sheen) -> Result<Glass> {
-    let (lit, dim) = p.rim.unwrap_or_default();
-    let white = |alpha| with_alpha((255, 255, 255), alpha);
-    let blob = gradient(context, &[(0.0, white(sheen.spec)), (1.0, white(0.0))])?;
-    Ok(Glass {
-        body: line(
-            context,
-            (0.0, 0.0),
-            (0.0, 1.0),
-            &[
-                (0.0, color(sheen.top)),
-                (0.5, color(p.body)),
-                (1.0, color(sheen.bottom)),
-            ],
-        )?,
-        // Light from the upper left: bright along the top and left, dim along the bottom and right.
-        rim: line(
-            context,
-            (0.0, 0.0),
-            (0.4, 1.0),
-            &[(0.0, with_alpha(p.ink, lit)), (1.0, with_alpha(p.ink, dim))],
-        )?,
-        // SAFETY: a brush on the frame's own device context.
-        edge: unsafe { context.CreateSolidColorBrush(&rgba(0, 0, 0, GLASS_EDGE), None)? },
-        // SAFETY: the properties are local values the call copies.
-        spec: unsafe {
-            context.CreateRadialGradientBrush(
-                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                    center: Vector2 { X: 0.3, Y: 0.0 },
-                    gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
-                    radiusX: 0.7,
-                    radiusY: 0.9,
-                },
-                None,
-                &blob,
-            )?
-        },
-    })
-}
 
 /// The value built for `key`, kept in `slot`: built again only when the key changes (a theme change
 /// gives the canvas a new slot anyway) and never on a plain repaint or resize, which the unit-square

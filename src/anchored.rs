@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 const OPEN_WAIT: Duration = Duration::from_secs(2);
+const ENTER_DELAY: Duration = Duration::from_millis(250);
 
 use windows::Win32::{
     Foundation::{HWND, RECT},
@@ -96,6 +97,8 @@ struct Request {
     due: Option<Instant>,
     window: Option<WindowKey>,
     tray_entered: bool,
+    /// When to send Enter: a beat after the taskbar gets focus, so it lands on the chevron, not Start or Search.
+    enter_at: Option<Instant>,
     anchor: (i32, i32),
     work: Bounds,
 }
@@ -163,6 +166,7 @@ impl Native {
             due: Some(Instant::now() + OPEN_WAIT),
             window: None,
             tray_entered: false,
+            enter_at: None,
             anchor,
             work,
         }) {
@@ -238,7 +242,20 @@ impl Native {
             eprintln!("Shell popup: did not appear; releasing owner");
             self.cancel();
         }
-        self.request.as_ref().and_then(|r| r.due)
+        if let Some(r) = self.request.as_mut()
+            && r.enter_at.is_some_and(|at| now >= at)
+        {
+            r.enter_at = None;
+            // SAFETY: scalar foreground query; Enter goes only if the real taskbar still holds focus.
+            if taskbar::is_taskbar(unsafe { GetForegroundWindow() })
+                && !dock::send_keys(&[VK_RETURN])
+            {
+                self.cancel();
+            }
+        }
+        self.request
+            .as_ref()
+            .and_then(|r| [r.due, r.enter_at].into_iter().flatten().min())
     }
     fn tray_focus(&mut self) {
         let Some(r) = self
@@ -252,9 +269,7 @@ impl Native {
         let foreground = unsafe { GetForegroundWindow() };
         if taskbar::is_taskbar(foreground) {
             r.tray_entered = true;
-            if !dock::send_keys(&[VK_RETURN]) {
-                self.cancel();
-            }
+            r.enter_at = Some(Instant::now() + ENTER_DELAY);
         }
     }
     // Retain tray positioning only after identifying the exact requested Explorer window.

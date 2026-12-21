@@ -1,5 +1,26 @@
 use super::*;
 
+/// The dock's inline widget reading sits beside its icon.
+pub(super) fn caption(
+    cell: D2D_RECT_F,
+    square: D2D_RECT_F,
+    px: &dyn Fn(i32) -> f32,
+) -> (Font, D2D_RECT_F) {
+    let font = Font {
+        family: w!("Segoe UI Variable"),
+        size: px(13),
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    let room = D2D_RECT_F {
+        left: square.right + px(5),
+        right: cell.right - px(5),
+        ..cell
+    };
+    (font, room)
+}
+
 /// A capsule of `color` over `rect`.
 fn capsule(
     context: &ID2D1DeviceContext,
@@ -104,7 +125,12 @@ fn tile_row(
     let middle = (cell.top + cell.bottom) / 2.0;
     capsule(context, cell, palette.ink_dim(false, row.tone))?;
     if row.hover {
-        capsule(context, cell, palette.accent_dim(false, ACCENT_WASH))?;
+        let wash = if palette.sheen.is_some() {
+            0.09
+        } else {
+            ACCENT_WASH
+        };
+        capsule(context, cell, palette.accent_dim(false, wash))?;
     }
     disc(
         context,
@@ -299,7 +325,7 @@ pub(super) fn command_row(
             (8.0, 32.0, 8.0, false),
             (scale, palette),
         ),
-        Quick::Connect(_) | Quick::Row(_) => {
+        Quick::Connect(_) | Quick::Row(_) | Quick::PickTheme(_) => {
             tile_row(
                 context,
                 cell,
@@ -377,7 +403,8 @@ fn slider(
     let middle = (cell.top + cell.bottom) / 2.0;
     let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
     // off-ladder: a slider track needs to read against its Lamp fill
-    draw_track(context, palette, &shape, 0.30)?;
+    let glass = palette.sheen.is_some();
+    draw_track(context, palette, &shape, if glass { 0.08 } else { 0.30 })?;
     let width = ((cell.right - cell.left) * f32::from(percent.min(100)) / 100.0).max(32.0 * scale);
     let fill = D2D_RECT_F {
         right: cell.left + width,
@@ -386,7 +413,16 @@ fn slider(
     // SAFETY: the live Direct2D context copies the brush and capsule values.
     unsafe {
         let brush = context.CreateSolidColorBrush(
-            &tint(palette.accent_dim(muted, if muted { 0.16 } else { 0.40 })),
+            &tint(palette.accent_dim(
+                muted,
+                if muted {
+                    0.16
+                } else if glass {
+                    0.19
+                } else {
+                    0.40
+                },
+            )),
             None,
         )?;
         context.FillRoundedRectangle(
@@ -406,7 +442,11 @@ fn slider(
         (glyph, if hover { 0.30 } else { 0.20 }, STRONG),
         (scale, palette),
     )?;
-    let surface = crate::theme::TextSurface::Hover;
+    let surface = if glass {
+        crate::theme::TextSurface::Quick
+    } else {
+        crate::theme::TextSurface::Hover
+    };
     let font = Font {
         family: TEXT_FONT,
         size: LABEL * scale,

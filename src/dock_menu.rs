@@ -135,12 +135,18 @@ pub enum Item {
     File(usize),
     /// Pin the Downloads folder to the dock (offered in the app menu until it is pinned).
     PinDownloads,
+    /// A prayer's edit menu (`tracking::State::EDITS`): record this state (`State as u8`; 0 clears). The prayer
+    /// and day it is about are the host's (`TrackRun::editing`).
+    PrayerMark(u8),
+    /// Open the prayer calendar on that prayer's day.
+    PrayerLog,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetAction {
     MonthBack,
     MonthNext,
     MonthToday,
+    CalendarDates,
     /// A Calendar day of the month that shows (1 to 31) was clicked.
     Day(u8),
     /// The Calendar's Remind me: the reminder box for the picked day.
@@ -155,6 +161,8 @@ pub enum WidgetAction {
     TimerCancel,
     /// The Prayer card's "Mark as fasted" row (Ramadan mode).
     FastTick,
+    /// The Prayer card's week of tracking: opens the prayer calendar.
+    PrayerLog,
 }
 
 /// What a quick settings row does when pressed.
@@ -178,6 +186,10 @@ pub enum Quick {
     Lock,
     Sleep,
     Theme,
+    /// The Theme tile's chevron: the page listing every theme.
+    ThemePage,
+    /// A row of the theme page: switch to this theme.
+    PickTheme(crate::theme::Theme),
     /// A right-click on a tile: open that tile's Windows settings page (`command::settings`).
     Open(&'static str),
 }
@@ -274,6 +286,8 @@ impl Item {
             Item::Eject(_) => "Eject",
             Item::File(_) => "File",
             Item::PinDownloads => "Pin Downloads",
+            Item::PrayerMark(state) => crate::tracking::State::from_index(state).action(),
+            Item::PrayerLog => "Open prayer calendar",
         }
     }
 }
@@ -1030,7 +1044,12 @@ impl Menu {
                 .items
                 .iter()
                 .zip(&items)
-                .all(|(old, new)| std::mem::discriminant(old) == std::mem::discriminant(new))
+                .all(|(old, new)| match (old, new) {
+                    (Item::CalendarWeek(_, _, old), Item::CalendarWeek(_, _, new)) => {
+                        (old ^ new) & TWO_DATES == 0
+                    }
+                    _ => std::mem::discriminant(old) == std::mem::discriminant(new),
+                })
         {
             if !self.held() {
                 self.armed = self
@@ -1084,7 +1103,7 @@ impl Menu {
             self.wake = false;
             self.water.start_ripple((0.6, 1.0));
         }
-        if self.drawn == Some(self.selected) && !self.running(now) {
+        if self.drawn == Some(self.selected) && !self.running(now) && !self.canvas.glass_ready() {
             return Ok(());
         }
         if let (Some(origin), Some(layout)) = (self.levels, self.levels_layout()) {
@@ -1419,6 +1438,7 @@ impl Menu {
                             match action {
                                 Quick::WiFi => Quick::WifiPage,
                                 Quick::Bluetooth => Quick::BluetoothPage,
+                                Quick::Theme => Quick::ThemePage,
                                 _ => action,
                             }
                         } else {
@@ -1868,7 +1888,10 @@ mod tests {
             vec![Item::CalendarWeek(None, 0, 0); 7],
             vec![Item::Head],
             vec![Item::Pair; 5],
-            vec![Item::Widget(WidgetAction::RemindDay)],
+            vec![
+                Item::Widget(WidgetAction::RemindDay),
+                Item::Widget(WidgetAction::CalendarDates),
+            ],
         ]
         .concat();
         let prayer = [vec![Item::Head, Item::Sun(500)], vec![Item::Slot(1); 5]].concat();

@@ -595,15 +595,18 @@ Reminder",
         }
         let params = self.prayer_params(local);
         if shown {
-            let track = self.settings.prayer_track.then_some(self.store.tracked);
+            self.track_align();
+            let on = self.settings.prayer_track;
             let key = (
                 self.clock.clone(),
                 self.weather.rev,
                 method,
                 shift,
                 ramadan,
-                track,
+                // The week's tally follows the week start too.
+                on.then(|| (self.store.history.rev(), self.settings.widgets.week_sunday)),
             );
+            let track = on.then_some((&self.store.history, self.settings.widgets.week_sunday));
             if self.pages.prayer_key.as_ref() != Some(&key) {
                 let configured = weather::configured(self.settings.detect, &self.settings.city);
                 let (message, action) = super::weather_feed::prayer_message(
@@ -625,6 +628,7 @@ Reminder",
                 }
                 self.pages.fast_fx.aim(self.pages.prayer.fast.as_ref());
                 self.pages.prayer_key = Some(key);
+                self.refresh_log();
                 self.request_notches(Repaint::Full, |s| motion::reveal(s.motion.value(now)) > 0.0);
                 self.refresh_widget_popup(Button::Prayer);
             }
@@ -918,6 +922,11 @@ Reminder",
             .map_or(0, SettingsWindow::sound_for);
         let setting = self.settings.heard_sound(which).to_owned();
         self.play_sound(&setting, now)
+    }
+    /// The prayer notice's Mute button: ends the playing sound now.
+    pub(super) fn mute_prayer_sound(&mut self) {
+        self.prayer.sound_end = None;
+        self.prayer.player.stop();
     }
     /// Plays the sound a `setting` names (as `prayer_sound`); false when nothing played.
     fn play_sound(&mut self, setting: &str, now: Instant) -> bool {

@@ -17,6 +17,9 @@ pub enum Task {
     Export(Box<(crate::settings::Settings, crate::pins::Pins)>),
     Import,
     Validate(Document),
+    /// The prayer record: save this text where the person picks, or read the record they pick.
+    PrayerExport(String),
+    PrayerImport,
 }
 pub enum Done {
     Saved,
@@ -26,6 +29,8 @@ pub enum Done {
         facts: Facts,
     },
     Validated(Facts),
+    /// A prayer record read and checked whole: the file's name and its record.
+    Prayers(String, crate::tracking::History),
 }
 pub struct Job {
     pub id: u64,
@@ -49,7 +54,32 @@ impl Job {
             .spawn(move || {
                 let result = match task {
                     Task::Validate(doc) => Ok(Some(Done::Validated(Facts::check(&doc)))),
-                    Task::Import => pick(&cancel, hwnd, false).and_then(|path| {
+                    Task::PrayerImport => pick(&cancel, hwnd, false, true).and_then(|path| {
+                        path.map(|path| {
+                            let history = read_prayers(std::path::Path::new(&path))?;
+                            let name = std::path::Path::new(&path)
+                                .file_name()
+                                .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                            Ok(Done::Prayers(name, history))
+                        })
+                        .transpose()
+                    }),
+                    Task::PrayerExport(text) => pick(&cancel, hwnd, true, true).and_then(|path| {
+                        path.map(|path| {
+                            let path = std::path::Path::new(&path);
+                            // Saving over the live record would replace it with this copy.
+                            let live = crate::store::default_path()
+                                .is_some_and(|store| crate::store::history_path(&store) == path);
+                            if live || !backup::local_file(path) {
+                                return Err(backup::Error::Io);
+                            }
+                            crate::store::write_capped(path, &text, crate::store::HISTORY_MAX)
+                                .map_err(|_| backup::Error::Io)?;
+                            Ok(Done::Saved)
+                        })
+                        .transpose()
+                    }),
+                    Task::Import => pick(&cancel, hwnd, false, false).and_then(|path| {
                         path.map(|path| {
                             let doc = backup::read(std::path::Path::new(&path))?;
                             let facts = Facts::check(&doc);
@@ -57,7 +87,7 @@ impl Job {
                         })
                         .transpose()
                     }),
-                    Task::Export(snapshot) => pick(&cancel, hwnd, true).and_then(|path| {
+                    Task::Export(snapshot) => pick(&cancel, hwnd, true, false).and_then(|path| {
                         path.map(|path| {
                             // Saving over the live store would replace it with a backup file.
                             if crate::store::default_path()
@@ -102,10 +132,44 @@ impl Drop for Job {
     }
 }
 
+/// Reads a prayer record file the person picked: a local file, within the size cap, checked whole (nothing is
+/// repaired; a record from a newer ROQA says so).
+fn read_prayers(path: &std::path::Path) -> Result<crate::tracking::History, backup::Error> {
+    use std::io::Read;
+    if !backup::local_file(path) {
+        return Err(backup::Error::Invalid);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| {
+            f.take(crate::store::HISTORY_MAX + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| backup::Error::Io)?;
+    if bytes.len() as u64 > crate::store::HISTORY_MAX {
+        return Err(backup::Error::TooLarge);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| backup::Error::Invalid)?;
+    crate::tracking::History::parse(&text).ok_or_else(|| {
+        let newer = text
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("roqa-prayers=")?.parse::<u32>().ok())
+            .is_some_and(|v| v > 1);
+        if newer {
+            backup::Error::Newer
+        } else {
+            backup::Error::Invalid
+        }
+    })
+}
+
+/// The native Open or Save dialog for a settings backup, or with `prayers` a prayer record file.
 fn pick(
     cancel: &Arc<Mutex<DialogState>>,
     owner: isize,
     save: bool,
+    prayers: bool,
 ) -> Result<Option<String>, backup::Error> {
     let run = || -> windows::core::Result<Option<String>> {
         let _sta = Sta::enter()?;
@@ -138,15 +202,35 @@ fn pick(
                         FOS_FILEMUSTEXIST
                     },
             )?;
+            let (name, spec, extension, stem) = if prayers {
+                (
+                    w!("ROQA prayer history (*.roqa-prayers)"),
+                    w!("*.roqa-prayers"),
+                    w!("roqa-prayers"),
+                    "ROQA-prayers",
+                )
+            } else {
+                (
+                    w!("ROQA backup (*.roqa-backup)"),
+                    w!("*.roqa-backup"),
+                    w!("roqa-backup"),
+                    "ROQA",
+                )
+            };
             dialog.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC {
-                pszName: w!("ROQA backup (*.roqa-backup)"),
-                pszSpec: w!("*.roqa-backup"),
+                pszName: name,
+                pszSpec: spec,
             }])?;
-            dialog.SetDefaultExtension(w!("roqa-backup"))?;
+            dialog.SetDefaultExtension(extension)?;
             if save {
                 let now = windows::Win32::System::SystemInformation::GetLocalTime();
+                let ext = if prayers {
+                    "roqa-prayers"
+                } else {
+                    "roqa-backup"
+                };
                 let filename = crate::dialog::wide(&format!(
-                    "ROQA-{:04}-{:02}-{:02}-{:02}{:02}{:02}.roqa-backup",
+                    "{stem}-{:04}-{:02}-{:02}-{:02}{:02}{:02}.{ext}",
                     now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
                 ));
                 dialog.SetFileName(PCWSTR(filename.as_ptr()))?;
@@ -191,6 +275,46 @@ fn pick(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test writes temp files, never the store"
+    )]
+    fn a_prayer_record_file_is_read_whole_or_refused() {
+        let dir = std::env::temp_dir().join(format!("roqa-prayers-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut history = crate::tracking::History::default();
+        history.start(20_000);
+        history.set(20_001, 2, crate::tracking::State::Late);
+        let good = dir.join("good.roqa-prayers");
+        std::fs::write(&good, history.text()).unwrap();
+        assert_eq!(read_prayers(&good).unwrap(), history);
+        for (name, text, error) in [
+            (
+                "junk",
+                "roqa-prayers=1\nd=1:zz\nend\n",
+                backup::Error::Invalid,
+            ),
+            ("newer", "roqa-prayers=2\nend\n", backup::Error::Newer),
+            (
+                "settings",
+                "roqa-backup=1\n[settings]\nend\n",
+                backup::Error::Invalid,
+            ),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(read_prayers(&path).unwrap_err(), error, "{name}");
+        }
+        assert_eq!(
+            read_prayers(std::path::Path::new(r"\\server\share\x.roqa-prayers")).unwrap_err(),
+            backup::Error::Invalid,
+            "never from a network share"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn late_and_recycled_owner_results_cannot_be_consumed_as_a_new_request() {
         let (sender, receiver) = crate::chan::channel(1);

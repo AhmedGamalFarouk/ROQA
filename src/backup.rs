@@ -103,7 +103,11 @@ const KEYS: &[&str] = &[
     "adhkarm",
     "adhkare",
     "dhikrrand",
+    "adhkarat",
     "ptrack",
+    "ptlead",
+    "ptremind",
+    "ptstreak",
     "psound1",
     "psound2",
     "psound3",
@@ -113,6 +117,7 @@ const KEYS: &[&str] = &[
     "hanafi",
     "dockgroup",
     "dockgroupstyle",
+    "dockgroupopen",
 ];
 /// Kept on this PC: never exported. Every `Settings::write_lines` key is in exactly one list.
 #[cfg(test)]
@@ -742,6 +747,7 @@ fn display(key: &str, value: &str) -> String {
                 .unwrap_or(value)
                 .into();
         }
+        "adhkarat" => return format!("{value} min after Fajr and Asr"),
         "dhikrrand" => {
             return match value {
                 "0" => "Off".into(),
@@ -751,6 +757,7 @@ fn display(key: &str, value: &str) -> String {
         "notchopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
         "hanafi" => return if value == "1" { "Hanafi" } else { "Standard" }.into(),
         "dockgroupstyle" => return if value == "card" { "Card" } else { "Strip" }.into(),
+        "dockgroupopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
     }
@@ -888,11 +895,16 @@ pub fn setting_name(key: &str) -> String {
         "adhkarm" => return "Morning adhkar".into(),
         "adhkare" => return "Evening adhkar".into(),
         "dhikrrand" => return "Random dhikr".into(),
+        "adhkarat" => return "Adhkar reminder time".into(),
         "ptrack" => return "Prayer tracking".into(),
+        "ptlead" => return "Tracking reminder".into(),
+        "ptremind" => return "Tracking reminder prayers".into(),
+        "ptstreak" => return "Tracking streaks".into(),
         "tabdhikr" => return "Dhikr tab".into(),
         "hanafi" => return "Asr time".into(),
         "dockgroup" => return "Dock group".into(),
         "dockgroupstyle" => return "Dock group style".into(),
+        "dockgroupopen" => return "Open the dock group".into(),
         "psound1" | "psound2" | "psound3" | "psound4" | "psound5" => {
             return format!(
                 "{} sound",
@@ -964,6 +976,11 @@ impl Undo {
     }
 }
 
+/// A local drive file that is not on a network share: where a backup may be read from or saved to.
+pub(crate) fn local_file(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    local_path(&text) && !crate::shelf_os::is_network(&text)
+}
 pub fn read(path: &Path) -> Result<Document, Error> {
     use std::io::Read;
     if !local_path(&path.to_string_lossy()) || crate::shelf_os::is_network(&path.to_string_lossy())

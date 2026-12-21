@@ -16,19 +16,13 @@ pub fn lyric_room() -> f32 {
     LYRIC_BAND * f32::from(LYRIC_AT.load(Relaxed)) / 1000.0
 }
 
-/// The media panel's output line (`cook/design/media-output.md`): one more row while two or more outputs exist.
+/// The media panel's output button at the volume row's end, shown while two or more outputs exist.
 static OUTPUT_SHOWN: AtomicBool = AtomicBool::new(false);
-const OUTPUT_ROOM: f32 = 24.0;
 pub fn set_output(shown: bool) {
     OUTPUT_SHOWN.store(shown, Relaxed);
 }
-/// The output line's row height now, in DIPs: 0 without the line.
-pub fn output_room() -> f32 {
-    if OUTPUT_SHOWN.load(Relaxed) {
-        OUTPUT_ROOM
-    } else {
-        0.0
-    }
+pub fn output_shown() -> bool {
+    OUTPUT_SHOWN.load(Relaxed)
 }
 
 /// The media pill and open panel with the lyric and output rooms now.
@@ -39,7 +33,7 @@ pub(super) fn media_shapes() -> (NotchShape, NotchShape) {
         ..MEDIA_NOTCH
     };
     let panel = NotchShape {
-        height: MEDIA_EXPANDED.height + output_room() + room,
+        height: MEDIA_EXPANDED.height + room,
         ..MEDIA_EXPANDED
     };
     (pill, tall(panel, false))
@@ -76,41 +70,27 @@ mod tests {
     }
 
     #[test]
-    fn the_output_line_grows_the_media_panel_a_row_and_keeps_clear_of_every_control() {
-        let grown = MEDIA_EXPANDED.height + OUTPUT_ROOM;
-        assert_eq!(grown, 152.0);
-        let rail = rail_size(Rail {
-            count: 6,
-            active: 0,
-            expansion: [0.0; 7],
-        });
-        // With lyrics, a two-line notice and the rail at the open overshoot, it still fits the window.
-        let tallest = grown + LYRIC_BAND + MEDIA_NOTICE_ROOM + ASK_ROOM;
-        assert!(NOTCH.height + (tallest - NOTCH.height) * 1.07 + rail.1 <= NOTCH_WINDOW.1 as f32);
+    fn the_output_button_ends_the_volume_row_and_keeps_clear_of_every_control() {
         for dpi in [96, 144, 192, 240] {
+            let button = output_button(dpi);
+            let bar = volume_bar_at(dpi, true);
+            assert_eq!(button.x + button.width, scaled(344.0, dpi), "right margin");
+            assert_eq!(
+                (button.y, button.height),
+                (bar.y, bar.height),
+                "on the volume row"
+            );
+            assert_eq!(volume_bar_at(dpi, false), scaled_bounds(VOLUME_BAR, dpi));
             for players in [1, 2, 3] {
-                let row = output_row(dpi, players);
-                assert!(
-                    row.y >= scaled(112.0, dpi) && row.y + row.height <= scaled(grown - 12.0, dpi)
-                );
-                let modes = [0, 1].map(|index| mode_cell(dpi, players, index, true));
                 let mut others = media_controls(dpi)
                     .into_iter()
-                    .chain([volume_bar(dpi), media_progress(dpi)])
-                    .chain(modes)
+                    .chain([bar, media_progress(dpi)])
+                    .chain([0, 1].map(|index| mode_chip(dpi, players, index)))
                     .chain((0..players).map(|index| player_chip(dpi, players, index)));
-                assert!(!others.any(|other| overlaps(row, other)), "{players} {dpi}");
-                // The modes end at the right margin on the line's row; one output leaves them where they were.
-                if players > 1 {
-                    assert_eq!(modes[1].x + modes[1].width, scaled(344.0, dpi), "{dpi}");
-                    assert!(
-                        row.y <= modes[0].y && modes[0].y + modes[0].height <= row.y + row.height
-                    );
-                    assert_eq!(
-                        mode_cell(dpi, players, 0, false),
-                        scaled_bounds(MODE_CHIPS, dpi)
-                    );
-                }
+                assert!(
+                    !others.any(|other| overlaps(button, other)),
+                    "{players} {dpi}"
+                );
             }
         }
     }

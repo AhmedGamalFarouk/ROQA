@@ -6,6 +6,8 @@ rust-version = "1.91"
 publish = false
 
 [dependencies]
+# Liquid glass optics, applied to the live window backdrop.
+rust-glass = "=0.4.0"
 # Clipboard QR: a reference-tested QR encoder (Nayuki, MIT, no dependencies); byte mode only is used.
 qrcodegen = "=1.8.0"
 # Same version the windows crate already locks; required by the #[implement] COM macro's absolute paths.

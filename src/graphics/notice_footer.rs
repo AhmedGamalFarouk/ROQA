@@ -258,9 +258,13 @@ pub(super) fn draw(
         let labels = match scene.extra {
             Extra::Snooze => ("Snooze", "Done"),
             Extra::Water => ("Snooze", "Drink"),
+            // Dismiss takes Later's place when it could not ask again (and its own slot beside Later otherwise).
+            Extra::Track(later) => (if later { "Later" } else { "Dismiss" }, "Prayed"),
             // The old buttons fade out after Drink (their hits died with the notice's extra).
             Extra::Peek(Mark::Glass) if buttons_fade > 0.0 => ("Snooze", "Drink"),
             Extra::Eject(_) => ("", "Eject"),
+            Extra::Peek(Mark::Prayer) => ("", "Mute"),
+            Extra::Catch(_) => ("", "Record"),
             Extra::Update(Step::Offer) => ("Later", "Update"),
             Extra::Update(Step::OpenRelease) => ("", "Open release page"),
             Extra::Update(Step::Getting(_)) => ("", "Cancel"),
@@ -313,6 +317,12 @@ pub(super) fn draw(
                     },
                 )
             };
+        button(
+            footer.dismiss,
+            "Dismiss",
+            quiet,
+            footer.hover == Some(layout::Part::Dismiss),
+        )?;
         button(
             footer.quiet,
             labels.0,

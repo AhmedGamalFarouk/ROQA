@@ -1,12 +1,12 @@
-//! Direct2D drawing for the notch tabs and the mascot (features tabs-eyes): the hanging handle with its five
-//! icons, the pages other than Media, the opacity layer that fades the pill out as a page fades in, and the
-//! squash-capsule eyes. The icons are `glyphs.rs`, drawn in the theme and accent colours. Nothing here runs unless the host puts a rail, a page or eyes in the scene.
+//! Draws the tab controls, page transitions, non-media pages and mascot eyes.
+//! The notch surface owns the fill and rim behind the tabs.
 
 mod forecast;
+mod prayer_log;
+mod reading;
 use super::*;
 use crate::{
     eyes::{self, Eye},
-    layout::NotchBody,
     tabs::Tab,
 };
 use forecast::{days_disc, weather_page};
@@ -51,52 +51,21 @@ pub(super) fn faded(
     drawn
 }
 
-/// The compact dot rail draws below the body, with the same capsule silhouette.
+/// Only the controls go in the foreground. The rail shares the notch's fill and outer rim.
 pub(super) fn rail(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     handle: &RailScene,
+    hang: Bounds,
     surface: D2D_RECT_F,
     p: &Palette,
 ) -> Result<()> {
-    let scale = scene.dpi as f32 / 96.0;
-    let width = surface.right - surface.left;
-    let media = scene.track.is_some();
-    let Some(hang) = layout::rail_bounds(
-        width as i32,
-        scene.dpi,
-        scene.progress,
-        media,
-        handle.layout,
-    ) else {
-        return Ok(());
-    };
-    let shape = D2D_RECT_F {
-        left: surface.left + hang.x as f32,
-        top: surface.top + hang.y as f32,
-        right: surface.left + (hang.x + hang.width) as f32,
-        bottom: surface.top + (hang.y + hang.height) as f32,
-    };
-    let ears = (layout::RAIL_EARS * scale).round().min(hang.height as f32);
-    let radius = layout::rail_radius(
-        NotchBody {
-            left: hang.x,
-            width: hang.width,
-            height: hang.height,
-            ears: ears as i32,
-        },
-        scene.dpi,
-    );
-    let outline = notch_outline(context, &shape, radius, ears)?;
-    // SAFETY: context is live between surface BeginDraw/EndDraw; brushes and geometry are scoped to this draw.
+    // SAFETY: clip the controls during reveal and pop even if drawing fails.
     unsafe {
-        // The names sit on this fill, so a glass theme backs it fully opaquely (no backdrop text doubles).
-        let Rgba(red, green, blue, alpha) = p.body;
-        let alpha = if p.rim.is_some() { 1.0 } else { alpha };
-        let fill = context.CreateSolidColorBrush(&color(Rgba(red, green, blue, alpha)), None)?;
-        context.FillGeometry(&outline, &fill, None);
-        // While the handle grows out of the panel its items stay inside it.
-        context.PushAxisAlignedClip(&shape, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        context.PushAxisAlignedClip(
+            &surface_rect(surface, hang),
+            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        );
     }
     let drawn = items(context, scene, handle, hang, surface, p);
     // SAFETY: balances the PushAxisAlignedClip above on the same live context.
@@ -114,25 +83,27 @@ fn rail_font(scale: f32) -> Font {
     }
 }
 
-/// A cell scaled about its centre (the indicator's squash, the press).
-fn squashed(cell: D2D_RECT_F, (sx, sy): (f32, f32)) -> D2D_RECT_F {
-    let (mx, my) = (
-        (cell.left + cell.right) / 2.0,
-        (cell.top + cell.bottom) / 2.0,
-    );
-    let (hx, hy) = (
-        (cell.right - cell.left) / 2.0 * sx,
-        (cell.bottom - cell.top) / 2.0 * sy,
-    );
-    D2D_RECT_F {
-        left: mx - hx,
-        top: my - hy,
-        right: mx + hx,
-        bottom: my + hy,
+/// One highlight follows the weighted centres as space passes between tabs.
+/// Its slight stretch peaks halfway through a handoff and vanishes at rest.
+fn highlight(rail: layout::Rail, press: f32) -> Option<(f32, f32, f32)> {
+    let weights = &rail.expansion[..rail.count];
+    let amount: f32 = weights.iter().sum();
+    if amount <= 0.001 {
+        return None;
     }
+    let mut centre = 0.;
+    let mut concentration = 0.;
+    for (index, weight) in weights.iter().enumerate() {
+        let (x, _, w, _) = layout::rail_cell(rail, index);
+        let share = weight / amount;
+        centre += (x + w * 0.5) * share;
+        concentration += share * share;
+    }
+    let amount = amount.min(1.);
+    let width = (22. + 64. * amount + 12. * (1. - concentration)) * (1. - 0.05 * press);
+    Some((centre, width, amount))
 }
 
-/// Quiet glyphs at rest, the selected one in selected ink; only the hovered one opens into glyph and name.
 fn items(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -143,11 +114,14 @@ fn items(
 ) -> Result<()> {
     let scale = scene.dpi as f32 / 96.0;
     let reveal = motion::reveal(scene.progress);
-    let rect = |item: Bounds| D2D_RECT_F {
-        left: surface.left + item.x as f32,
-        top: surface.top + item.y as f32,
-        right: surface.left + (item.x + item.width) as f32,
-        bottom: surface.top + (item.y + item.height) as f32,
+    let rail = handle.layout;
+    let left = (surface.left + surface.right - layout::rail_size(rail).0 * scale) * 0.5;
+    let top = surface.top + hang.y as f32;
+    let rect = |x: f32, y: f32, w: f32, h: f32| D2D_RECT_F {
+        left: left + x * scale,
+        top: top + y * scale,
+        right: left + (x + w) * scale,
+        bottom: top + (y + h) * scale,
     };
     let capsule = |cell: D2D_RECT_F, colour: D2D1_COLOR_F| -> Result<()> {
         // SAFETY: the brush and rounded fill belong to the live frame context.
@@ -157,102 +131,106 @@ fn items(
         }
         Ok(())
     };
+    if p.high_contrast.is_none()
+        && let Some((centre, width, amount)) = highlight(rail, handle.press)
+    {
+        let height = (22. + 2. * amount) * (1. - 0.08 * handle.press);
+        let cell = rect(centre - width * 0.5, 16. - height * 0.5, width, height);
+        let alpha = amount * reveal;
+        if p.sheen.is_some() {
+            let tint = |a| with_alpha(p.ink, a * alpha);
+            let fill = line(
+                context,
+                (cell.left, cell.top),
+                (cell.left, cell.bottom),
+                &[(0., tint(0.22)), (0.55, tint(0.10)), (1., tint(0.16))],
+            )?;
+            let edge = line(
+                context,
+                (cell.left, cell.top),
+                (cell.right, cell.bottom),
+                &[(0., tint(0.52)), (0.45, tint(0.06)), (1., tint(0.29))],
+            )?;
+            let lens = rounded(cell, height * scale * 0.5);
+            // SAFETY: both brushes belong to this draw and have no retained references.
+            unsafe {
+                context.FillRoundedRectangle(&lens, &fill);
+                context.DrawRoundedRectangle(&lens, &edge, 1., None);
+            }
+        } else {
+            capsule(cell, with_alpha(p.ink, p.ink_alpha(HOVER * alpha)))?;
+        }
+    }
     for (index, &tab) in handle.tabs.iter().enumerate() {
-        let cell = rect(layout::rail_item(hang, scene.dpi, handle.layout, index));
-        let expansion = handle.layout.expansion[index].clamp(0.0, 1.0);
-        let active = index == handle.layout.active;
-        // With nothing playing the Media slot is the idle page "Now" with its clock (`cook/design/idle-page.md`).
+        let (x, y, w, h) = layout::rail_cell(rail, index);
+        let expansion = rail.expansion[index].clamp(0., 1.);
+        let active = index == rail.active;
         let (glyph, name) = if tab == Tab::Media && scene.track.is_none() {
             (Glyph::Clock, crate::tabs::IDLE_NAME)
         } else {
             (Glyph::tab(tab), tab.name())
         };
-        // High contrast: ink alone cannot tell the selected tab from the rest, so it keeps the solid capsule at rest too.
-        let marked = p.high_contrast.is_some() && active;
-        capsule(
-            cell,
-            with_alpha(
-                p.ink,
-                p.ink_alpha(if marked {
-                    reveal
-                } else {
-                    HOVER * expansion * reveal
-                }),
-            ),
-        )?;
-        // High contrast fills the open cell solid ink, so ink on it vanishes: flip to the body colour there.
-        let flipped = marked || p.high_contrast.is_some() && expansion >= 0.5;
-        if expansion <= 0.65 {
-            // At rest the tab is its glyph, fading as the cell opens into glyph and name.
-            let fade = 1.0 - motion::smooth(expansion / 0.65);
-            let (rest_ink, strength) = if marked {
-                (p.on_ink, 1.0)
-            } else if active {
-                (p.accent_text_ink(), 1.0)
-            } else {
-                (p.ink, SECONDARY)
-            };
-            let middle = (cell.left + cell.right) / 2.0;
-            glyphs::draw(
-                context,
-                pixel_square(
-                    middle - 8.0 * scale,
-                    (cell.top + cell.bottom) / 2.0 - 9.0 * scale,
-                    16.0 * scale,
-                ),
-                glyph,
-                with_alpha(rest_ink, p.ink_alpha(strength * fade * reveal)),
-            )?;
-            continue;
+        let flipped = p.high_contrast.is_some() && (active || expansion >= 0.5);
+        if flipped {
+            capsule(rect(x, y, w, h), with_alpha(p.ink, p.ink_alpha(reveal)))?;
         }
-        let alpha = motion::smooth((expansion - 0.65) / 0.35) * reveal;
-        let ink = with_alpha(
-            match (p.high_contrast.is_some(), flipped, active) {
-                (false, _, true) => p.rail_selected_ink(),
-                (true, true, _) => p.on_ink,
-                _ => p.ink,
-            },
-            p.ink_alpha(alpha),
-        );
-        // A horizontal glyph/name pair keeps the expanded capsule only 24 DIP high.
-        glyphs::draw(
+        let ink = if flipped {
+            p.on_ink
+        } else if active {
+            p.accent_text_ink()
+        } else {
+            p.ink
+        };
+        let strength = if active || flipped {
+            1.
+        } else {
+            SECONDARY + (1. - SECONDARY) * expansion
+        };
+        // The same glyph slides into its leading position without ever fading out.
+        let icon = rect(x + 3. + 5. * expansion, 7., 16., 16.);
+        glyphs::moving(
             context,
-            pixel_square(
-                cell.left + 8.0 * scale,
-                cell.top + (cell.bottom - cell.top - 16.0 * scale) / 2.0,
-                16.0 * scale,
-            ),
+            icon,
             glyph,
-            ink,
+            with_alpha(ink, p.ink_alpha(strength * reveal)),
         )?;
-        draw_text(
-            context,
-            name,
-            &rail_font(scale),
-            D2D_RECT_F {
-                left: cell.left + 28.0 * scale,
-                right: cell.right - 6.0 * scale,
-                ..cell
-            },
-            ink,
-        )?;
+
+        let label = motion::smooth((expansion - 0.56) / 0.42);
+        if label > 0. {
+            // Lay out at the final width throughout. A growing clip reveals the
+            // name without changing DirectWrite's trimming or alignment.
+            let ink = if active && !flipped {
+                p.rail_selected_ink()
+            } else {
+                ink
+            };
+            let clip = rect(x + 26., y, w - 28., h);
+            // SAFETY: the clip is popped before propagating any label failure.
+            unsafe { context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+            let drawn = draw_text(
+                context,
+                name,
+                &rail_font(scale),
+                rect(x + 28., y, 52., h),
+                with_alpha(ink, p.ink_alpha(label * reveal)),
+            );
+            // SAFETY: balances the label clip on the same live context.
+            unsafe { context.PopAxisAlignedClip() };
+            drawn?;
+        }
     }
-    // The accent indicator travels through the current moving centres on the existing slide clock.
-    let mut indicator = rect(layout::rail_slot(
-        hang,
-        scene.dpi,
-        handle.layout,
-        handle.ind,
-    ));
-    // Leave room between the moving dash and both the icon and the rounded edge.
-    let middle = (indicator.left + indicator.right) / 2.0;
-    indicator.bottom = surface.top + (hang.y + hang.height) as f32 - 3.0 * scale;
-    indicator.top = indicator.bottom - 2.0 * scale;
-    indicator.left = middle - 6.0 * scale;
-    indicator.right = middle + 6.0 * scale;
-    let press = 1.0 - 0.07 * handle.press;
+    // Follow the selected tab through the same fractional centres as the glyphs.
+    let pos = handle.ind.clamp(0., (rail.count - 1) as f32);
+    let centre = |i| {
+        let (x, _, width, _) = layout::rail_cell(rail, i);
+        x + width * 0.5
+    };
+    let index = pos.floor() as usize;
+    let start = centre(index);
+    let middle = start + (centre((index + 1).min(rail.count - 1)) - start) * pos.fract();
+    let width = 12. * (1.06 - 0.06 * handle.pop);
     capsule(
-        squashed(indicator, ((1.06 - 0.06 * handle.pop) * press, press)),
+        rect(middle - width * 0.5, 27., width, 2.),
         with_alpha(p.accent, p.ink_alpha(reveal)),
     )
 }
@@ -475,7 +453,12 @@ pub(super) fn page(
     if tab == Tab::Dhikr
         && let Some(read) = scene.reading
     {
-        return reading_page(&g, read);
+        return reading::reading_page(&g, read);
+    }
+    if tab == Tab::Prayer
+        && let Some(log) = scene.log
+    {
+        return prayer_log::log_page(&g, log);
     }
     if tab == Tab::Timer && scene.timer.is_none() {
         g.text(
@@ -1189,7 +1172,8 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
 }
 
 /// Prayer tracking's mark, ink only, about 7 DIPs: a hollow ring while the window is open, a check when done (with
-/// a dot when late), a short dash when missed; nothing before its window.
+/// a dot when late), a short dash when missed, a short slash when excused and a faint dot when nothing was recorded
+/// (never the missed dash); nothing before its window.
 fn track_mark(
     g: &Page,
     mark: crate::tracking::Mark,
@@ -1202,7 +1186,12 @@ fn track_mark(
         return Ok(());
     }
     // A changed mark grows in on the pop curve (1 at rest); the overshoot scales it, never its opacity.
-    let alpha = (if mark == Mark::Missed { 0.42 } else { alpha }) * pop.clamp(0.0, 1.0);
+    let alpha = match mark {
+        Mark::Missed => 0.42,
+        Mark::Unrecorded => 0.3,
+        Mark::Excused => 0.5,
+        _ => alpha,
+    } * pop.clamp(0.0, 1.0);
     let grown = g.scale * pop.max(0.0);
     let point = |dx: f32, dy: f32| Vector2 {
         X: x + dx * grown,
@@ -1246,6 +1235,21 @@ fn track_mark(
                     );
                 }
             }
+            Mark::Excused => g.context.DrawLine(
+                point(-2.5, 3.0),
+                point(2.5, -3.0),
+                &brush,
+                width,
+                Some(&style),
+            ),
+            Mark::Unrecorded => g.context.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: point(0.0, 0.0),
+                    radiusX: 1.3 * grown,
+                    radiusY: 1.3 * grown,
+                },
+                &brush,
+            ),
             _ => g.context.DrawLine(
                 point(-3.0, 0.0),
                 point(3.0, 0.0),
@@ -1277,182 +1281,6 @@ fn glyph_in(
         glyph,
         color,
     )
-}
-
-/// The adhkar reading page (`cook/design/adhkar-spec.md` section 5): one dhikr at a time on a large card, tapped
-/// anywhere to count. Beads show the repeats (Lamp once counted, a capsule fill past ten); the chevrons are quiet and
-/// not mirrored, and the Arabic is its own right-to-left line. Lamp is only ever a count's fill.
-fn reading_page(g: &Page, view: &crate::dhikr::ReadView) -> Result<()> {
-    use crate::layout::dhikr::{BACK, CARD, NEXT, PREV, READ_RESET};
-    let (body, raised) = (
-        crate::theme::TextSurface::Body,
-        crate::theme::TextSurface::Raised,
-    );
-    let at = |(x, y, w, h): (f32, f32, f32, f32)| g.at(x, y, w, h);
-    g.fill(at(BACK), None, g.ink(RAISED))?;
-    glyph_in(g, Glyph::Back, at(BACK), 16.0, g.ink(SECONDARY))?;
-    g.text(
-        view.title,
-        &g.font(BODY, SEMI, LEAD),
-        g.at(44.0, 10.0, 150.0, 18.0),
-        g.text_ink(1.0, body),
-    )?;
-    if view.counting {
-        let reset = at(READ_RESET);
-        g.fill(reset, None, g.ink(RAISED))?;
-        g.text(
-            "Reset",
-            &g.font(CAPTION, NORMAL, MIDDLE),
-            reset,
-            g.text_ink(STRONG, raised),
-        )?;
-    }
-    g.fill(
-        at(CARD),
-        Some(28.0),
-        g.ink(RAISED + (SELECTED - RAISED) * view.press.clamp(0.0, 1.0)),
-    )?;
-    // An item change slides the card's content in from the side of the chevron.
-    let settled = view.slide.clamp(0.0, 1.0);
-    // SAFETY: reads and restores the frame's transform around the card's content.
-    let base = unsafe {
-        let mut base = Matrix3x2::identity();
-        g.context.GetTransform(&mut base);
-        base
-    };
-    // SAFETY: a transform on the live context, put back right after the content.
-    unsafe {
-        g.context.SetTransform(
-            &(Matrix3x2::translation(view.dir * 18.0 * g.scale * (1.0 - settled), 0.0) * base),
-        );
-    }
-    let drawn = card_content(g, view, settled);
-    // SAFETY: restores what was read above.
-    unsafe { g.context.SetTransform(&base) };
-    drawn?;
-    let dim = if view.first { SELECTED } else { TERTIARY };
-    glyph_in(g, Glyph::Back, at(PREV), 16.0, g.ink(dim))?;
-    let go = if view.done {
-        SELECTED
-    } else if view.n >= view.target {
-        1.0
-    } else {
-        TERTIARY
-    };
-    glyph_in(g, Glyph::Forward, at(NEXT), 16.0, g.ink(go))?;
-    g.text(
-        &view.position,
-        &g.font(CAPTION, NORMAL, MIDDLE),
-        g.at(60.0, 178.0, 240.0, 16.0),
-        g.text_ink(SECONDARY, body),
-    )
-}
-
-/// The card's face: the Arabic, its meaning and the repeat count, or the calm Done card.
-fn card_content(g: &Page, view: &crate::dhikr::ReadView, alpha: f32) -> Result<()> {
-    let raised = crate::theme::TextSurface::Raised;
-    let middle = g.scale * 180.0 + g.body.left;
-    if view.done {
-        let ring = g.at(144.0, 50.0, 72.0, 40.0);
-        glyph_in(g, Glyph::Dhikr, ring, 36.0, g.ink(SECONDARY * alpha))?;
-        let (said, back) = if view.evening {
-            ("All done for this evening.", "Come back tomorrow.")
-        } else {
-            ("All done for this morning.", "Come back this evening.")
-        };
-        g.text(
-            said,
-            &g.display(15.0, SEMI, MIDDLE),
-            g.at(16.0, 96.0, 328.0, 22.0),
-            g.text_ink(alpha, raised),
-        )?;
-        return g.text(
-            back,
-            &g.font(BODY, NORMAL, MIDDLE),
-            g.at(16.0, 120.0, 328.0, 16.0),
-            g.text_ink(SECONDARY * alpha, raised),
-        );
-    }
-    arabic::draw(
-        g.context,
-        view.arabic,
-        g.at(32.0, 48.0, 296.0, 72.0),
-        arabic::Size::Card,
-        g.scale,
-        g.text_ink(alpha, raised),
-    )?;
-    g.text(
-        view.meaning,
-        &g.font(BODY, NORMAL, MIDDLE),
-        g.at(16.0, 122.0, 328.0, 16.0),
-        g.text_ink(SECONDARY * alpha, raised),
-    )?;
-    let dot = |x: f32, size: f32, counted: bool| -> Result<()> {
-        let slot = D2D_RECT_F {
-            left: middle + x * g.scale,
-            top: g.body.top + (150.0 - size / 2.0) * g.scale,
-            right: middle + (x + size) * g.scale,
-            bottom: g.body.top + (150.0 + size / 2.0) * g.scale,
-        };
-        if counted {
-            g.fill(slot, None, g.accent(alpha))
-        } else {
-            g.fill(slot, None, g.ink(SELECTED * alpha))
-        }
-    };
-    match view.target {
-        1 if view.n >= 1 => dot(-6.0, 12.0, true),
-        1 => {
-            // The one repeat is a 12 ring that fills Lamp once said.
-            let size = 12.0 * g.scale;
-            let centre = (middle, g.body.top + 150.0 * g.scale);
-            // SAFETY: a stroke on the frame's live context; the brush is local.
-            unsafe {
-                g.context.DrawEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 {
-                            X: centre.0,
-                            Y: centre.1,
-                        },
-                        radiusX: size / 2.0 - 0.875 * g.scale,
-                        radiusY: size / 2.0 - 0.875 * g.scale,
-                    },
-                    &g.context
-                        .CreateSolidColorBrush(&g.ink(TERTIARY * alpha), None)?,
-                    1.75 * g.scale,
-                    None,
-                );
-            }
-            Ok(())
-        }
-        2..=10 => {
-            let count = view.target as f32;
-            let first = -(count * 8.0 + (count - 1.0) * 6.0) / 2.0;
-            (0..view.target).try_for_each(|i| dot(first + i as f32 * 14.0, 8.0, i < view.n))
-        }
-        _ => {
-            // A long count: a 120 x 4 capsule track with the count at its right, `37/100`.
-            let track = g.at(94.0, 148.0, 120.0, 4.0);
-            g.fill(track, None, g.ink(SELECTED * alpha))?;
-            let share = (view.n as f32 / view.target as f32).clamp(0.0, 1.0);
-            if share > 0.0 {
-                g.fill(
-                    D2D_RECT_F {
-                        right: track.left + (track.right - track.left) * share,
-                        ..track
-                    },
-                    None,
-                    g.accent(alpha),
-                )?;
-            }
-            g.text(
-                &format!("{}/{}", view.n, view.target),
-                &g.font(CAPTION, NORMAL, LEAD),
-                g.at(222.0, 142.0, 56.0, 16.0),
-                g.text_ink(SECONDARY * alpha, raised),
-            )
-        }
-    }
 }
 
 /// The Dhikr page: the count and its target at the left, one bead capsule (a tap counts; its fill lightens on the
@@ -1561,7 +1389,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.text_ink(STRONG, raised),
         )?;
     }
-    dhikr_entry(g, view.entry)?;
+    reading::dhikr_entry(g, &view.entry)?;
     for (index, (name, target)) in crate::dhikr::PHRASES.iter().enumerate() {
         let (x, y, w, h) = chip(index);
         let chosen = index == view.chosen;
@@ -1586,61 +1414,6 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
     }
     Ok(())
-}
-
-/// The header link beside Reset: Morning or Evening adhkar while the prayers say it is their time, or, without
-/// prayer times, the Prayer tab's own message and its action (Set city, Refresh).
-fn dhikr_entry(g: &Page, entry: crate::dhikr::Entry) -> Result<()> {
-    use crate::dhikr::Entry;
-    use crate::layout::dhikr::{ENTRY, MESSAGE};
-    use crate::weather::Action;
-    let raised = crate::theme::TextSurface::Raised;
-    match entry {
-        Entry::None => Ok(()),
-        Entry::Open(evening) => {
-            let slot = g.at(ENTRY.0, ENTRY.1, ENTRY.2, ENTRY.3);
-            g.text(
-                if evening {
-                    "Evening adhkar"
-                } else {
-                    "Morning adhkar"
-                },
-                &g.font(
-                    LABEL,
-                    SEMI,
-                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
-                ),
-                D2D_RECT_F {
-                    right: slot.right - 12.0 * g.scale,
-                    ..slot
-                },
-                g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-            )?;
-            glyph_in(
-                g,
-                Glyph::Forward,
-                D2D_RECT_F {
-                    left: slot.right - 8.0 * g.scale,
-                    ..slot
-                },
-                9.0,
-                g.ink(SECONDARY),
-            )
-        }
-        Entry::Message(text, action) => {
-            let slot = g.at(MESSAGE.0, MESSAGE.1, MESSAGE.2, MESSAGE.3);
-            let live = matches!(action, Action::SetCity | Action::Refresh(false));
-            if live {
-                g.fill(slot, None, g.choice_fill(false))?;
-            }
-            g.text(
-                text,
-                &g.font(CAPTION, NORMAL, MIDDLE),
-                slot,
-                g.text_ink(if live { STRONG } else { SECONDARY }, raised),
-            )
-        }
-    }
 }
 
 /// Ramadan mode's strip in the sun arc's place: the Imsak and Iftar times over a track that fills with the fast

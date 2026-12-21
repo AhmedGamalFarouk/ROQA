@@ -150,12 +150,22 @@ fn mci(command: &str, reply: Option<&mut [u16]>) -> bool {
 }
 
 /// One MCI sound at a time, opened when played and closed by `stop` (the host's deadline, a new play or Drop).
-#[derive(Default)]
+/// Each player has its own MCI alias, so the prayer sound and an adhkar recording never close each other.
 pub struct Player {
     open: bool,
+    alias: &'static str,
+}
+
+impl Default for Player {
+    fn default() -> Player {
+        Player::named(ALIAS)
+    }
 }
 
 impl Player {
+    pub const fn named(alias: &'static str) -> Player {
+        Player { open: false, alias }
+    }
     /// Starts `path`; the time it should run, or `None` if it would not open or play.
     pub fn play(&mut self, path: &str) -> Option<Duration> {
         self.stop();
@@ -163,13 +173,13 @@ impl Player {
             return None;
         }
         self.open = mci(
-            &format!("open \"{path}\" type mpegvideo alias {ALIAS}"),
+            &format!("open \"{path}\" type mpegvideo alias {}", self.alias),
             None,
         );
         let mut reply = [0u16; 32];
         let length = self.open
-            && mci(&format!("status {ALIAS} length"), Some(&mut reply))
-            && mci(&format!("play {ALIAS}"), None);
+            && mci(&format!("status {} length", self.alias), Some(&mut reply))
+            && mci(&format!("play {}", self.alias), None);
         if !length {
             self.stop();
             return None;
@@ -184,7 +194,7 @@ impl Player {
     }
     pub fn stop(&mut self) {
         if std::mem::take(&mut self.open) {
-            mci(&format!("close {ALIAS}"), None);
+            mci(&format!("close {}", self.alias), None);
         }
     }
 }

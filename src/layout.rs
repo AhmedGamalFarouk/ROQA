@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 mod days_tests;
 pub mod dhikr;
 mod notice_footer;
+pub mod prayer_log;
 mod room;
 pub use room::{
-    LYRIC_BAND, lyric_room, output_room, set_lyric, set_output, set_sysbar, set_sysbar_width,
+    LYRIC_BAND, lyric_room, output_shown, set_lyric, set_output, set_sysbar, set_sysbar_width,
 };
 mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer, set_notice_tall};
@@ -63,7 +64,7 @@ pub const TILE_RADIUS: f32 = 14.0;
 /// The notch HWND never moves or resizes: the media panel and ears plus room for the open
 /// overshoot and the soft shadow, keeping the plain panel's 40 DIP of side and 44 DIP of bottom
 /// shadow room. The height fits a tall page, its notice footer and the rail at open overshoot.
-pub const NOTCH_WINDOW: (i32, i32) = (440, 288); // 256 + `LYRIC_BAND`: lyrics, a footer and the rail
+pub const NOTCH_WINDOW: (i32, i32) = (440, 420); // Full Adhkar, a footer, spring overshoot and the rail
 /// Pointer slop around the drawn body that still counts as hovering it.
 const NOTCH_HOVER_SLOP: f32 = 4.0;
 
@@ -246,6 +247,17 @@ pub fn notch_radius(body: NotchBody, shape: NotchShape, dpi: u32) -> f32 {
         .max(0.0)
 }
 
+impl NotchBody {
+    /// Extend the same outer panel under the tabs. Hover redistributes the
+    /// contents of the row without changing the HWND region or desktop crop.
+    pub fn with_tabs(mut self, dpi: u32, progress: f32, rail: Option<Rail>) -> Self {
+        if rail.is_some_and(|r| r.count >= 2) {
+            self.height += rail_depth(dpi, progress);
+        }
+        self
+    }
+}
+
 /// One-pixel rows contain the anti-aliased outline, with at most a one-pixel edge fringe. They
 /// exclude the shadow and empty corners; the height is bounded by the actual HWND.
 pub fn notch_rows(
@@ -256,9 +268,9 @@ pub fn notch_rows(
     rail: Option<Rail>,
 ) -> Vec<Bounds> {
     let shape = notch_shape(progress, media);
-    let body = notch_body(window.width, dpi, shape);
+    let body = notch_body(window.width, dpi, shape).with_tabs(dpi, progress, rail);
     let radius = notch_radius(body, shape, dpi);
-    let mut rows: Vec<Bounds> = (0..body.height.min(window.height))
+    (0..body.height.min(window.height))
         .map(|y| {
             let edge = notch_left(body, radius, y as f32);
             let left = (edge.floor() as i32).max(0);
@@ -270,35 +282,7 @@ pub fn notch_rows(
                 height: 1,
             }
         })
-        .collect();
-    // The handle hangs from the panel's bottom edge, with its own concave ears and rounded corners.
-    if let Some(rail) = rail
-        && let Some(hang) = rail_bounds(window.width, dpi, progress, media, rail)
-    {
-        let shape = NotchBody {
-            left: hang.x,
-            width: hang.width,
-            height: hang.height,
-            ears: scaled(RAIL_EARS, dpi).min(hang.height),
-        };
-        let radius = rail_radius(shape, dpi);
-        rows.extend(
-            (0..hang.height)
-                .take_while(|y| hang.y + y < window.height)
-                .map(|y| {
-                    let edge = notch_left(shape, radius, y as f32);
-                    let left = (edge.floor() as i32).max(0);
-                    let right = ((2 * shape.left + shape.width) as f32 - edge).ceil() as i32;
-                    Bounds {
-                        x: left,
-                        y: hang.y + y,
-                        width: right.min(window.width) - left,
-                        height: 1,
-                    }
-                }),
-        );
-    }
-    rows
+        .collect()
 }
 
 /// Hover follows the silhouette with four DIP of slop; transparent side bands do not hold it open.
@@ -312,15 +296,8 @@ pub fn notch_hit(
     y: i32,
 ) -> bool {
     let shape = notch_shape(progress, media);
-    let body = notch_body(window_width, dpi, shape);
+    let body = notch_body(window_width, dpi, shape).with_tabs(dpi, progress, rail);
     let slop = scaled(NOTCH_HOVER_SLOP, dpi);
-    if let Some(rail) = rail
-        && let Some(hang) = rail_bounds(window_width, dpi, progress, media, rail)
-        && (hang.y..hang.y + hang.height + slop).contains(&y)
-        && (hang.x - slop..hang.x + hang.width + slop).contains(&x)
-    {
-        return true;
-    }
     if !(0..body.height + slop).contains(&y) {
         return false;
     }
@@ -360,9 +337,30 @@ pub fn media_controls(dpi: u32) -> [Bounds; 4] {
     MEDIA_CONTROLS.map(|control| scaled_bounds(control, dpi))
 }
 
-/// The volume bar's hit box in pixels from the body's left and top edges, placed like the controls.
+/// The volume bar's hit box in pixels from the body's left and top edges, placed like the controls; it gives its
+/// end to the output button while that shows.
 pub fn volume_bar(dpi: u32) -> Bounds {
-    scaled_bounds(VOLUME_BAR, dpi)
+    volume_bar_at(dpi, output_shown())
+}
+fn volume_bar_at(dpi: u32, output: bool) -> Bounds {
+    let (x, y, width, height) = VOLUME_BAR;
+    let width = if output {
+        OUTPUT_BUTTON.0 - 4.0 - x
+    } else {
+        width
+    };
+    scaled_bounds((x, y, width, height), dpi)
+}
+
+/// The output button: 20 square at the volume row's right margin, opening the output list.
+const OUTPUT_BUTTON: (f32, f32, f32, f32) = (324.0, 88.0, 20.0, 20.0);
+pub fn output_button(dpi: u32) -> Bounds {
+    scaled_bounds(OUTPUT_BUTTON, dpi)
+}
+/// Whether a window point is on the output button at `progress`; never while it is not shown.
+pub fn output_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> bool {
+    output_shown()
+        && panel_offset(window_width, dpi, progress, output_button(dpi), (x, y)).is_some()
 }
 
 /// Where the player chips sit when two or more players are open: a row under the cover (80 square at 16, 24), as
@@ -410,18 +408,10 @@ const MODE_GAP: f32 = 4.0;
 /// Mode chip `index` (0 shuffle, 1 repeat) in pixels from the body's left and top edges: the two cells of the row
 /// under the cover while fewer than two players are open, else the strip under the volume controls.
 pub fn mode_chip(dpi: u32, players: usize, index: usize) -> Bounds {
-    mode_cell(dpi, players, index, output_room() > 0.0)
-}
-fn mode_cell(dpi: u32, players: usize, index: usize, output: bool) -> Bounds {
     if players < 2 {
         return player_chip(dpi, 2, index);
     }
-    // With the output line they move to its row's end (`cook/design/media-output.md`).
-    let (x, y, width, height) = if output {
-        (272.0, 121.0, 34.0, 14.0)
-    } else {
-        MODE_CHIPS
-    };
+    let (x, y, width, height) = MODE_CHIPS;
     scaled_bounds(
         (x + index as f32 * (width + MODE_GAP), y, width, height),
         dpi,
@@ -454,24 +444,6 @@ pub const MEDIA_COVER: (f32, f32, f32, f32) = (16.0, 24.0, 80.0, 80.0);
 pub fn media_cover_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> bool {
     let cover = scaled_bounds(MEDIA_COVER, dpi);
     panel_offset(window_width, dpi, progress, cover, (x, y)).is_some()
-}
-
-/// The output line's capsule (x 100, y 116, 24 high): to the right margin, or to 264 before the two-player mode chips.
-pub fn output_row(dpi: u32, players: usize) -> Bounds {
-    let width = if players < 2 { 244.0 } else { 164.0 };
-    scaled_bounds((MEDIA_COLUMN - 8.0, 116.0, width, 24.0), dpi)
-}
-/// Whether a window point is on the output line at `progress`; never while the line is not shown.
-pub fn output_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    players: usize,
-    x: i32,
-    y: i32,
-) -> bool {
-    let row = output_row(dpi, players);
-    output_room() > 0.0 && panel_offset(window_width, dpi, progress, row, (x, y)).is_some()
 }
 
 /// The volume a click at a window point sets: 0 at the bar's first pixel to 1 at its last; none
@@ -865,7 +837,7 @@ fn notice_slot(media: bool, page: u16, ask: bool, below_dash: bool, dpi: u32) ->
         if below_dash && !media {
             slot.y += scaled(DASH_ROOM, dpi);
         } else if media {
-            slot.y += scaled(lyric_room() + output_room(), dpi);
+            slot.y += scaled(lyric_room(), dpi);
         }
         slot
     };
@@ -1134,7 +1106,7 @@ pub fn media_seek_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32)
         .map(|offset| f64::from(offset) / f64::from(bar.width))
 }
 
-/// A centred row of dots below the panel, with space borrowed only during hover.
+/// A centred row inside the panel. Only its contents move on hover.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rail {
     pub count: usize,
@@ -1143,7 +1115,6 @@ pub struct Rail {
     pub expansion: [f32; 7],
 }
 
-pub const RAIL_EARS: f32 = 3.0;
 const RAIL_PAD_X: f32 = 15.0;
 const RAIL_PAD_Y: f32 = 4.0;
 const RAIL_GAP: f32 = 8.0;
@@ -1154,37 +1125,21 @@ fn rail_width(rail: Rail, index: usize) -> f32 {
     RAIL_REST + (86.0 - RAIL_REST) * rail.expansion[index].clamp(0.0, 1.08)
 }
 
-fn rail_height(rail: Rail) -> f32 {
-    RAIL_REST
-        + (RAIL_HEIGHT - RAIL_REST)
-            * rail.expansion[..rail.count]
-                .iter()
-                .copied()
-                .fold(0.0, f32::max)
-                .clamp(0.0, 1.0)
+fn rail_depth(dpi: u32, progress: f32) -> i32 {
+    (scaled(RAIL_PAD_Y * 2.0 + RAIL_HEIGHT, dpi) as f32 * motion::reveal(progress)).round() as i32
 }
 
 /// Only the hovered dot borrows room for a name; neighbours move with its width.
-fn rail_size(rail: Rail) -> (f32, f32) {
+pub fn rail_size(rail: Rail) -> (f32, f32) {
     (
         2.0 * RAIL_PAD_X
             + (0..rail.count).map(|i| rail_width(rail, i)).sum::<f32>()
             + rail.count.saturating_sub(1) as f32 * RAIL_GAP,
-        2.0 * RAIL_PAD_Y + rail_height(rail),
+        2.0 * RAIL_PAD_Y + RAIL_HEIGHT,
     )
 }
 
-/// The compact rail's capsule radius, kept inside its silhouette.
-pub fn rail_radius(shape: NotchBody, dpi: u32) -> f32 {
-    scaled(16.0, dpi)
-        .min(shape.height / 2)
-        .min(shape.height - shape.ears)
-        .min(shape.width / 2)
-        .max(0) as f32
-}
-
-/// The handle in window pixels, hanging from the body's bottom edge and growing with the panel's reveal;
-/// none while the panel is not drawn or fewer than two tabs show.
+/// Content bounds of the centred tab row inside the panel, in window pixels.
 pub fn rail_bounds(
     window_width: i32,
     dpi: u32,
@@ -1197,9 +1152,8 @@ pub fn rail_bounds(
         return None;
     }
     let body = notch_body(window_width, dpi, notch_shape(progress, media));
-    let (width, height) = rail_size(rail);
-    let width = scaled(width, dpi);
-    let height = (scaled(height, dpi) as f32 * reveal).round() as i32;
+    let width = scaled(rail_size(rail).0, dpi);
+    let height = rail_depth(dpi, progress);
     (height > 0).then_some(Bounds {
         x: (window_width - width).div_euclid(2),
         y: body.height,
@@ -1208,36 +1162,26 @@ pub fn rail_bounds(
     })
 }
 
-/// Handle item `index` in window pixels; they sit left to right inside the handle.
-pub fn rail_item(handle: Bounds, dpi: u32, rail: Rail, index: usize) -> Bounds {
+/// Keep fractional positions through animation. Only native control bounds snap.
+pub fn rail_cell(rail: Rail, index: usize) -> (f32, f32, f32, f32) {
     let x = RAIL_PAD_X
         + (0..index)
             .map(|i| rail_width(rail, i) + RAIL_GAP)
             .sum::<f32>();
     let height = RAIL_REST + (RAIL_HEIGHT - RAIL_REST) * rail.expansion[index].clamp(0.0, 1.0);
-    Bounds {
-        x: handle.x + scaled(x, dpi),
-        y: handle.y + scaled(RAIL_PAD_Y + (rail_height(rail) - height) / 2.0, dpi),
-        width: scaled(rail_width(rail, index), dpi),
-        height: scaled(height, dpi),
-    }
+    (
+        x,
+        RAIL_PAD_Y + (RAIL_HEIGHT - height) / 2.0,
+        rail_width(rail, index),
+        height,
+    )
 }
 
-/// Interpolate the existing sliding indicator through the moving dot centres.
-pub fn rail_slot(handle: Bounds, dpi: u32, rail: Rail, position: f32) -> Bounds {
-    let position = position.clamp(0.0, rail.count.saturating_sub(1) as f32);
-    let index = position.floor() as usize;
-    let a = rail_item(handle, dpi, rail, index);
-    let b = rail_item(handle, dpi, rail, (index + 1).min(rail.count - 1));
-    let t = position.fract();
-    let lerp = |a: i32, b: i32| (a as f32 + (b - a) as f32 * t).round() as i32;
-    let width = lerp(a.width, b.width).max(scaled(18.0, dpi));
-    Bounds {
-        x: lerp(a.x + a.width / 2, b.x + b.width / 2) - width / 2,
-        y: lerp(a.y, b.y),
-        width,
-        height: lerp(a.height, b.height),
-    }
+pub fn rail_item(handle: Bounds, dpi: u32, rail: Rail, index: usize) -> Bounds {
+    let mut cell = scaled_bounds(rail_cell(rail, index), dpi);
+    cell.x += handle.x;
+    cell.y += handle.y;
+    cell
 }
 
 /// The tab position under a window point. The gap beside an item belongs to it, so a click between two
@@ -1579,7 +1523,7 @@ mod tests {
                 x: 1480,
                 y: 0,
                 width: 880,
-                height: 576
+                height: 840
             }
         );
     }
@@ -1594,9 +1538,9 @@ mod tests {
         };
         // (dpi, window, media pill, media panel) in physical pixels.
         for (dpi, window, pill, panel) in [
-            (96, (440, 288), (262, 30), (360, 128)),
-            (144, (660, 432), (393, 45), (540, 192)),
-            (192, (880, 576), (524, 60), (720, 256)),
+            (96, (440, 420), (262, 30), (360, 128)),
+            (144, (660, 630), (393, 45), (540, 192)),
+            (192, (880, 840), (524, 60), (720, 256)),
         ] {
             let bounds = placement(work, dpi, SurfaceKind::Notch, 0);
             assert_eq!((bounds.width, bounds.height), window);
@@ -2477,15 +2421,15 @@ mod tests {
     #[test]
     fn the_glyph_rail_reserves_only_its_resting_width() {
         let (six_w, six_h) = rail_size(rail(6, 0));
-        assert_eq!((six_w, six_h), (202.0, 30.0));
+        assert_eq!((six_w, six_h), (202.0, 32.0));
         let (seven_w, seven_h) = rail_size(rail(7, 0));
-        assert_eq!((seven_w, seven_h), (232.0, 30.0));
+        assert_eq!((seven_w, seven_h), (232.0, 32.0));
         assert!(seven_w < NOTCH_WINDOW.0 as f32);
         assert!(rail_size(rail(3, 0)).0 < rail_size(rail(5, 0)).0);
     }
 
     #[test]
-    fn the_handle_hangs_from_the_open_panel_and_stays_inside_the_window() {
+    fn the_tab_row_is_inside_the_panel_and_stays_inside_the_window() {
         for dpi in [96, 144, 192, 240] {
             let window = Bounds {
                 x: 0,
@@ -2532,8 +2476,19 @@ mod tests {
                         window.width / 2,
                         hang.y + hang.height / 2
                     ));
-                    // Beside the handle, under the panel, is transparent again.
-                    assert!(!notch_hit(
+                    // The shared panel holds hover beside the tabs, without selecting one.
+                    assert!(
+                        rail_tab_at(
+                            window.width,
+                            dpi,
+                            progress,
+                            media,
+                            r,
+                            (hang.x - scaled(30.0, dpi), hang.y + scaled(10.0, dpi))
+                        )
+                        .is_none()
+                    );
+                    assert!(notch_hit(
                         window.width,
                         dpi,
                         progress,

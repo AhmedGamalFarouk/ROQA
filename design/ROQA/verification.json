@@ -1,0 +1,73 @@
+{
+  "tool": "figcraft-cli 0.21.0",
+  "scope": "Exported design assets. No live Windows integration test.",
+  "file": {
+    "nodes": 1202,
+    "styles": 9,
+    "variables": 96,
+    "missingFonts": [],
+    "notes": []
+  },
+  "accessibilityAudit": {
+    "byRule": {},
+    "counts": {
+      "high": 0,
+      "low": 0,
+      "medium": 0
+    },
+    "findings": [],
+    "grid": 4.0,
+    "limit": 50000,
+    "nodes": 942,
+    "preset": "accessibility",
+    "scope": "document",
+    "score": 100.0,
+    "truncated": false,
+    "unchecked": []
+  },
+  "contrastRatios": {
+    "dark ink on body": 21.0,
+    "dark copy on body": 14.88,
+    "dark muted on body": 8.67,
+    "dark muted on raised": 7.61,
+    "dark disabled on raised": 4.89,
+    "dark on-accent on accent": 10.27,
+    "dark on-accent on action-hover": 11.57,
+    "dark on-accent on action-down": 8.1,
+    "dark focus on body": 11.91,
+    "light ink on body": 15.59,
+    "light copy on body": 10.42,
+    "light muted on body": 6.8,
+    "light muted on raised": 5.81,
+    "light disabled on raised": 4.77,
+    "light on-accent on accent": 5.86,
+    "light on-accent on action-hover": 7.24,
+    "light on-accent on action-down": 9.07,
+    "light focus on body": 5.05
+  },
+  "trayPngSizesValidatedInEachIco": [
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64
+  ],
+  "icons": [
+    "dark",
+    "light",
+    "black",
+    "white"
+  ],
+  "motion": {
+    "fps": 60,
+    "frames": 72,
+    "seconds": 1.2,
+    "size": [
+      640,
+      360
+    ]
+  },
+  "nativeJsonRoundTrip": "same counts"
+}

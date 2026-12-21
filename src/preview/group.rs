@@ -305,6 +305,7 @@ enum Hit {
 
 pub(super) struct Panel {
     entries: Vec<Option<Entry>>,
+    backdrop: crate::graphics::Backdrop,
     window: NativeWindow,
     layout: Layout,
     palette: Palette,
@@ -386,7 +387,9 @@ impl Panel {
         } else {
             0
         };
+        window.resize(layout.bounds)?;
         let panel = Self {
+            backdrop: crate::graphics::Backdrop::new(window.0, &palette),
             entries,
             window,
             layout,
@@ -500,6 +503,11 @@ impl Panel {
         if !self.owns(message.hwnd) {
             return false;
         }
+        if message.message == crate::native_window::GLASS_FRAME {
+            // A new backdrop frame only repaints; `true` would tell the host to close the preview.
+            let _ = self.repaint();
+            return false;
+        }
         let thumbnails = if self.layout.strip {
             self.layout.rows
         } else {
@@ -594,6 +602,7 @@ impl Panel {
                     layout.px(if layout.strip { 20 } else { 26 }),
                     layout.px(1),
                     &self.palette,
+                    Some(&self.backdrop),
                 );
                 for (slot, entry) in self.entries[self.offset..][..layout.rows]
                     .iter()

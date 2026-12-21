@@ -12,6 +12,7 @@ mod notch_clicks;
 mod notice_grace;
 mod notices;
 mod practice;
+mod prayer_log;
 mod preferences;
 mod rail;
 mod screen_text;
@@ -128,7 +129,7 @@ impl Drop for Apartment {
 }
 
 struct NotchShadow {
-    painted: Cell<Option<(f32, bool, f32)>>,
+    painted: Cell<Option<(f32, bool, f32, bool)>>,
     canvas: Canvas,
     window: NativeWindow,
 }
@@ -149,9 +150,14 @@ impl NotchShadow {
             0.0
         };
         let frame = if motion::smooth(scene.progress) == 0.0 && notice == 0.0 {
-            (0.0, false, 0.0)
+            (0.0, false, 0.0, false)
         } else {
-            (scene.progress, scene.track.is_some(), notice)
+            (
+                scene.progress,
+                scene.track.is_some(),
+                notice,
+                scene.rail.is_some(),
+            )
         };
         if self.painted.get() == Some(frame) {
             return Ok(());
@@ -216,8 +222,8 @@ struct Pages {
     pill_low: bool,
     /// Mirrors `!settings.clipboard` for the Copied header's Pause/Resume.
     clips_paused: bool,
-    /// The month selected in the Calendar popup, or today's month.
-    month: Option<(u16, u16)>,
+    /// A day in the displayed month, or today.
+    month: Option<i64>,
     /// The Calendar popup's selected day, or range, as day numbers (`prayer_tab::day_number`).
     day: Option<(i64, Option<i64>)>,
     /// The System widget's last readings.
@@ -360,6 +366,9 @@ impl Pages {
         if self.practice.reading.is_some() {
             return Tab::Dhikr;
         }
+        if self.practice.track.log.is_some() {
+            return Tab::Prayer;
+        }
         self.tabs.active(media_live).unwrap_or(Tab::Media)
     }
     /// The handle's layout; `None` with fewer than two tabs.
@@ -412,9 +421,9 @@ struct Surface {
     grip: Grip,
     /// Notch: the volume bar's drawn fill (percent), easing toward the real level; a drag sets it at once.
     volume_fill: Tween,
-    /// Notch: the page last drawn (its tab index), the slide and fade of a switch to the current one (1 at
+    /// Notch: the page last drawn, the slide and fade of a switch to the current one (1 at
     /// rest) and its direction, and the notice's entry with whether one showed.
-    page_at: usize,
+    page_at: Tab,
     /// The page a switch left, while its slide runs, and the last notice text (it fades out after it ends).
     page_from: Option<Tab>,
     last_notice: String,
@@ -550,7 +559,7 @@ impl Surface {
             ring: None,
             grip: Grip::default(),
             volume_fill: Tween::rest(0.0),
-            page_at: 0,
+            page_at: Tab::Media,
             page_from: None,
             last_notice: String::new(),
             last_notice_extra: power::Extra::None,
@@ -680,7 +689,7 @@ impl Surface {
     }
     fn tab_rail(&self, pages: &Pages, media: bool, now: Instant) -> Option<layout::Rail> {
         pages.rail(media).map(|mut rail| {
-            rail.expansion = self.rail_fx.expansion.map(|tween| tween.value(now));
+            rail.expansion = self.rail_fx.expansion(now);
             rail
         })
     }
@@ -748,6 +757,8 @@ impl Surface {
         };
         layout::set_page_height(if pages.practice.reading.is_some() {
             layout::dhikr::READ_HEIGHT
+        } else if pages.practice.track.log.is_some() {
+            layout::prayer_log::LOG_HEIGHT
         } else {
             layout::reminders_height(reminders.len())
         });
@@ -765,16 +776,19 @@ impl Surface {
             self.last_notice.clear();
         }
         // A switch of page while the panel is open slides and fades the new one in; a notice eases in.
-        if let Some(dir) = motion::page_switch(self.page_at, page.index(), progress > 0.9)
-            && self.visible
-        {
-            self.page_dir = dir;
-            self.page_from = Tab::ALL.get(self.page_at).copied();
-            self.page_fx = Tween::rest(0.0);
-            self.page_fx.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
-            self.live = true;
+        let visible = pages.tabs.visible();
+        if page != self.page_at {
+            if let Some(dir) = visible.slide(self.page_at, page, self.visible && progress > 0.9) {
+                self.page_dir = dir;
+                self.page_from = Some(self.page_at);
+                self.page_fx = Tween::rest(0.0);
+                self.page_fx.retarget(1.0, motion::PAGE_TIME, motion::SLIDE);
+                self.live = true;
+            } else {
+                self.page_fx = Tween::rest(1.0);
+            }
+            self.page_at = page;
         }
-        self.page_at = page.index();
         if let Some(text) = notice
             && self.last_notice != text
         {
@@ -869,7 +883,6 @@ impl Surface {
         let Role::Notch { shadow, area, .. } = &mut self.role else {
             return Ok(());
         };
-        let visible = pages.tabs.visible();
         // The indicator slides to the new tab with a squash that pops on arrival; a closed panel or a
         // changed tab set puts it in place without a frame.
         if let Some(rail) = rail {
@@ -897,7 +910,9 @@ impl Surface {
             self.window.set_notch_region(&rows)?;
             *area = rows;
         }
-        let shelf_on = pages.tabs.on(Tab::Shelf);
+        let revealed = motion::reveal(progress) > 0.0;
+        let drawing = |tab| revealed && (page == tab || self.page_from == Some(tab));
+        let shelf_on = drawing(Tab::Shelf) && pages.tabs.on(Tab::Shelf);
         let copied = shelf_on && shelf.copied;
         let previews: Vec<String> = if copied {
             shelf
@@ -923,12 +938,11 @@ impl Surface {
                 .map(|text| clip(text, false))
                 .chain(more)
                 .collect()
-        } else {
+        } else if shelf_on {
             shelf
                 .shelf
                 .visible()
                 .iter()
-                .filter(|_| shelf_on)
                 .map(|entry| ShelfSlot {
                     name: &entry.name,
                     missing: entry.check == Check::Missing,
@@ -937,6 +951,8 @@ impl Surface {
                     thumb: entry.shot.as_ref().map(|kept| &kept.0.thumb),
                 })
                 .collect()
+        } else {
+            Vec::new()
         };
         if shelf_on && !copied && (shelf.shelf.overflow() || shelf.shelf.is_empty()) {
             slots.push(ShelfSlot {
@@ -947,12 +963,10 @@ impl Surface {
                 thumb: None,
             });
         }
-        let dhikr = [Some(page), self.page_from]
-            .contains(&Some(Tab::Dhikr))
-            .then(|| crate::dhikr::View {
-                entry: crate::dhikr::Entry::of(&pages.prayer),
-                ..pages.practice.view(now)
-            });
+        let dhikr = drawing(Tab::Dhikr).then(|| crate::dhikr::View {
+            entry: pages.practice.entry(&pages.prayer),
+            ..pages.practice.view(now)
+        });
         let reading = pages.practice.read_view(now);
         let scene = NotchScene {
             time,
@@ -979,6 +993,7 @@ impl Surface {
             clips: copied,
             clips_paused: pages.clips_paused,
             tab: page,
+            log: pages.practice.track.log.as_ref().map(|log| &log.1),
             low_battery: pages.pill_low && power::Raw::read().is_some_and(power::Raw::low),
             rail: rail.map(|layout| RailScene {
                 layout,
@@ -1001,20 +1016,11 @@ impl Surface {
             line_wash: self.rail_fx.line.value(now),
             output: audio.output().filter(|_| page == Tab::Media),
             volume_fill,
-            weather: [Some(page), self.page_from]
-                .iter()
-                .any(|p| matches!(p, Some(Tab::Weather)))
-                .then_some(&pages.weather),
-            prayer: [Some(page), self.page_from]
-                .iter()
-                .any(|p| matches!(p, Some(Tab::Prayer)))
-                .then_some(&pages.prayer),
+            weather: drawing(Tab::Weather).then_some(&pages.weather),
+            prayer: drawing(Tab::Prayer).then_some(&pages.prayer),
             dhikr: dhikr.as_ref(),
             reading: reading.as_ref(),
-            today: [Some(page), self.page_from]
-                .iter()
-                .any(|p| matches!(p, Some(Tab::Widgets)))
-                .then_some(&pages.today),
+            today: drawing(Tab::Widgets).then_some(&pages.today),
             leaving: self.page_from,
             fx: Fx {
                 page: self.page_fx.value(now),
@@ -1031,8 +1037,17 @@ impl Surface {
             water: (extra.mark() == power::Mark::Glass).then_some(&pages.widget_readings),
         };
         shadow.paint(&scene, self.window.0)?;
-        let glance = pages.glance(timer.as_ref());
         let status = track.is_none().then(|| media.view().status()).flatten();
+        let glance = if track.is_none()
+            && status.is_none()
+            && drawing(Tab::Media)
+            && pages.tabs.on(Tab::Media)
+            && (notice.is_none() || extra.footer())
+        {
+            pages.glance(timer.as_ref())
+        } else {
+            None
+        };
         let status = status.or(glance.as_ref().map(|(text, _)| text.as_str()));
         self.canvas
             .paint_notch(&scene, status.filter(|_| pages.tabs.on(Tab::Media)))?;
@@ -1622,7 +1637,7 @@ struct Desktop {
     /// The dock's right-click menu while open; nothing exists, and nothing is polled, otherwise.
     menu: Option<dock_menu::Menu>,
     hover_popup: Option<dock_menu::Menu>,
-    hover_spot: Option<(usize, Hit, Instant)>,
+    hover_spot: Option<(usize, Hit, Option<Instant>)>,
     native_popup: crate::anchored::Native,
     /// Keyboard control of the notch, entered only from Ctrl+Alt+N (`interactions::KeysMode`).
     notch_keys: Option<KeysMode>,
@@ -1632,7 +1647,7 @@ struct Desktop {
     /// The left press on a dock that a click needs its release to match (`dock::Press`).
     press: Option<dock::Press>,
     /// Which widget tiles show, built once per wake or message (`visible_dock_widgets`; it builds the Timer chip).
-    shown_widgets: std::cell::Cell<Option<[bool; 6]>>,
+    shown_widgets: std::cell::Cell<Option<([bool; 6], bool)>>,
     /// The Group button's open strip (`dock_group.rs`).
     group_strip: Option<crate::dock_strip::Strip>,
     /// Wheel movement left over after the last whole notch, one per control (`edge::Wheel`).
@@ -1876,6 +1891,7 @@ impl Desktop {
         };
         desktop.restore_timers(missed);
         desktop.hotkeys.sync(desktop.settings.hotkeys);
+        desktop.track_align(); // a recovered record held open while tracking is off pauses
         if desktop.settings.notch {
             desktop.show(SurfaceKind::Notch)?;
         }
@@ -1903,6 +1919,9 @@ impl Desktop {
     /// The chosen buttons with the system reading direction applied.
     fn dock_buttons(&self) -> Buttons {
         let (widgets, group) = self.grouped_widgets();
+        self.buttons_with(widgets, group)
+    }
+    fn buttons_with(&self, widgets: [bool; 6], group: Option<Button>) -> Buttons {
         Buttons {
             rtl: self.rtl,
             battery: true,
@@ -2224,7 +2243,7 @@ impl Desktop {
     /// tab (kept in the store) and retires older UI Automation elements.
     fn select_tab(&mut self, tab: Tab) {
         // Another page ends the adhkar reading page.
-        if self.pages.practice.reading.take().is_some() {
+        if self.pages.practice.end_pages() {
             self.request_notches(Repaint::Full, |_| true);
         }
         let live = self.pages.track(&self.media).is_some();
@@ -2557,7 +2576,9 @@ impl Desktop {
                     work,
                     dpi: dock.dpi,
                 };
-                preview::Popup::show(item, model, theme, at).ok()
+                preview::Popup::show(item, model, theme, at)
+                    .inspect_err(|error| eprintln!("Preview: {error}"))
+                    .ok()
             });
             match shown {
                 Some(popup) => self.popup = Some(popup),
@@ -2579,6 +2600,9 @@ impl Desktop {
     /// The final frame always lands exactly on the target before a surface goes idle.
     fn animate(&mut self) -> Result<bool> {
         let now = Instant::now();
+        for surface in &mut self.surfaces {
+            surface.live |= surface.visible && surface.canvas.glass_ready();
+        }
         let docks_live = self
             .surfaces
             .iter()
@@ -3126,8 +3150,16 @@ impl Desktop {
         if self.hover_spot.as_ref().map(|&(hwnd, hit, _)| (hwnd, hit))
             != hovered.map(|(hwnd, hit)| (hwnd.0 as usize, hit))
         {
-            self.hover_spot =
-                hovered.map(|(hwnd, hit)| (hwnd.0 as usize, hit, now + preview::DELAY));
+            self.hover_spot = hovered.map(|(hwnd, hit)| {
+                let due = if hit == Hit::Button(Button::Group)
+                    && (self.settings.dock_group_click || self.group_open_dock() == Some(hwnd))
+                {
+                    None
+                } else {
+                    Some(now + preview::DELAY)
+                };
+                (hwnd.0 as usize, hit, due)
+            });
         }
         let on_strip = self
             .group_strip
@@ -3171,7 +3203,7 @@ impl Desktop {
             }
         }
         if self.hover_popup.is_none()
-            && let Some((hwnd, hit, due)) = self.hover_spot
+            && let Some((hwnd, hit, Some(due))) = self.hover_spot
             && now >= due
         {
             self.show_hover_popup(HWND(hwnd as *mut _), hit);
@@ -3186,11 +3218,15 @@ impl Desktop {
                 .map_or(INFINITE, |due| milliseconds_until(due, now));
         }
         self.hover_spot
-            .filter(|(_, _, due)| *due > now)
-            .map_or(INFINITE, |(_, _, due)| milliseconds_until(due, now))
+            .and_then(|(_, _, due)| due)
+            .filter(|due| *due > now)
+            .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
 
     fn show_hover_popup(&mut self, hwnd: HWND, hit: Hit) {
+        if hit == Hit::Button(Button::Group) {
+            return self.open_group(hwnd);
+        }
         if hit == Hit::Button(Button::Quick) {
             return self.show_command_center(hwnd);
         }
@@ -3533,12 +3569,15 @@ impl Desktop {
             );
         }
     }
-    /// Opens the Shelf context menu for a drawn entry.
+    /// Opens the Shelf context menu for a drawn entry, or a Prayer chip's edit menu.
     fn shelf_menu_at(&mut self, hwnd: HWND, lparam: LPARAM) -> bool {
         let notch = self
             .surfaces
             .iter()
             .position(|s| s.kind() == SurfaceKind::Notch && s.window.0 == hwnd);
+        if notch.is_some_and(|notch| self.prayer_menu_at(notch, lparam)) {
+            return true;
+        }
         if self.shelf.copied {
             return notch.is_some_and(|notch| self.copied_menu_at(notch, lparam));
         }
@@ -3555,7 +3594,7 @@ impl Desktop {
             return false;
         };
         let path = entry.path.clone();
-        self.open_context_menu(hwnd, lparam, Some((Item::RemoveShelf, path)));
+        self.open_context_menu(hwnd, lparam, Some((vec![Item::RemoveShelf], path)));
         true
     }
 
@@ -3844,12 +3883,10 @@ impl Desktop {
                         layout::rail_tab_at(width, surface.dpi, progress, media, rail, (x, y))
                     });
                     let plain = !media && self.media.view().status().is_none();
-                    let players = self.pages.track(&self.media).map_or(0, |t| t.players.len());
-                    // The glance line without a track, the output line with one.
+                    // The glance line without a track, the output button with one.
                     surface.set_line_hover(
                         plain && layout::glance_at(width, surface.dpi, progress, (x, y))
-                            || media
-                                && layout::output_at(width, surface.dpi, progress, players, x, y),
+                            || media && layout::output_at(width, surface.dpi, progress, x, y),
                     );
                     if tab != surface.tab_hover {
                         surface.set_tab_hover(tab);
@@ -3923,6 +3960,9 @@ impl Desktop {
                 }
             }
             WM_MOUSEWHEEL if surface.kind() == SurfaceKind::Dock => self.wheel_dock(message),
+            WM_MOUSEWHEEL if surface.expanded() && self.pages.practice.reading.is_some() => {
+                self.reading_wheel(i32::from((message.wParam.0 >> 16) as u16 as i16));
+            }
             // The open notch: the wheel flips the tabs, a sideways swipe on a live Music page skips the track.
             WM_MOUSEWHEEL if surface.expanded() => {
                 let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
@@ -4113,6 +4153,7 @@ impl Desktop {
         }
         self.device_wakes();
         if native_window::wake_read() {
+            self.track_woke();
             let now = Instant::now();
             if let Some(eyes) = &mut self.pages.eyes {
                 eyes.wake(now);
@@ -4135,7 +4176,9 @@ impl Desktop {
         // swallow the wake, and the line would wait for the next toast.
         self.notification_peek();
         if let Some(paths) = self.file_picker.take() {
-            if self.file_picker.for_sound {
+            if let Some(seen) = self.file_picker.for_reading.take() {
+                self.choose_reading_audio(seen, paths);
+            } else if self.file_picker.for_sound {
                 self.choose_sound(paths);
             } else {
                 self.add_shelf_files(&paths);
@@ -4172,7 +4215,7 @@ impl Desktop {
             self.rescale_text()?;
         }
         // A temporary tab choice, and the adhkar reading page, end once every notch has closed.
-        if self.pages.tabs.choice.is_some() || self.pages.practice.reading.is_some() {
+        if self.pages.tabs.choice.is_some() || self.pages.practice.open_page() {
             let now = Instant::now();
             if self
                 .surfaces
@@ -4181,7 +4224,7 @@ impl Desktop {
                 .all(|s| s.collapsed(now))
             {
                 self.pages.tabs.choice = None;
-                self.pages.practice.reading = None;
+                self.pages.practice.end_pages();
             }
         }
         let media_on = self.pages.tabs.on(Tab::Media);
@@ -4260,6 +4303,7 @@ impl Desktop {
             .min(self.refresh_timers())
             .min(self.refresh_power())
             .min(self.refresh_awake())
+            .min(self.refresh_track_remind())
             .min(preview_wait)
             .min(native_wait)
             .min(self.refresh_raise())

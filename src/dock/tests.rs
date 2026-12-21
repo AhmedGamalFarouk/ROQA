@@ -670,6 +670,42 @@ fn a_failed_activation_points_to_the_windows_taskbar() {
 }
 
 #[test]
+fn browser_tabs_do_not_set_the_dock_badge() {
+    let id = Identity::Application("Ardia".into());
+    let mut video = record(1, id.clone(), true);
+    video.executable = Some(r"c:\programs\ardia\ardia.exe".into());
+    video.title = "(68) Video - YouTube - Ardia".into();
+    let mut other = record(2, id, false);
+    other.executable.clone_from(&video.executable);
+    other.title = "[4] Another tab - Ardia".into();
+    let model = WindowModel {
+        windows: vec![video, other],
+        ..Default::default()
+    };
+    let group = &items(&model, false)[0];
+    assert_eq!(group.windows, [key(1), key(2)]);
+    assert_eq!(group.badge, Badge::None);
+}
+
+#[test]
+fn a_separately_grouped_web_app_keeps_its_own_count() {
+    let path = r"c:\programs\chrome.exe";
+    let mut browser = record(1, Identity::Executable(path.into()), false);
+    browser.executable = Some(path.into());
+    browser.title = "(68) Video - YouTube - Google Chrome".into();
+    let mut mail = record(2, Identity::Application("Chrome._crx_mail".into()), false);
+    mail.executable = Some(path.into());
+    mail.title = "(3) Inbox".into();
+    let model = WindowModel {
+        windows: vec![browser, mail],
+        ..Default::default()
+    };
+    let groups = items(&model, false);
+    assert_eq!(groups[0].badge, Badge::Count(3));
+    assert_eq!(groups[1].badge, Badge::None);
+}
+
+#[test]
 fn title_indicators_and_group_badges() {
     assert_eq!(title_badge("(3) Mail"), Badge::Count(3));
     assert_eq!(title_badge("Chat [2]"), Badge::Count(2));

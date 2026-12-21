@@ -46,7 +46,9 @@ pub fn settings(item: Item, title: &str) -> Option<&'static str> {
 /// Whether a row takes half the width, its height and its section, in DIPs.
 fn shape(item: Item, page: bool) -> (bool, i32, u8) {
     match item {
-        Item::QuickTile(Quick::Row(_) | Quick::Connect(_), ..) => (false, 44, 3),
+        Item::QuickTile(Quick::Row(_) | Quick::Connect(_) | Quick::PickTheme(_), ..) => {
+            (false, 44, 3)
+        }
         Item::QuickTile(..) => (true, 48, 0),
         Item::Quick(Quick::Back) => (false, 48, 0),
         Item::Quick(Quick::WifiSettings | Quick::BluetoothSettings) => (false, 36, 4),

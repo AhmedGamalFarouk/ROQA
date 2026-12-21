@@ -231,9 +231,13 @@ impl Desktop {
         let at = point(message.lParam);
         let row = footer.is_some_and(|footer| footer.layout.hit(at, layout::Part::Row));
         let part = footer.and_then(|footer| {
-            [layout::Part::Primary, layout::Part::Quiet]
-                .into_iter()
-                .find(|&part| footer.layout.hit(at, part))
+            [
+                layout::Part::Primary,
+                layout::Part::Quiet,
+                layout::Part::Dismiss,
+            ]
+            .into_iter()
+            .find(|&part| footer.layout.hit(at, part))
         });
         let current = footer.filter(|footer| {
             footer.started.is_some()
@@ -246,9 +250,8 @@ impl Desktop {
             // A dhikr notice's whole row lights while a click on it opens something: the reading page for the
             // adhkar, the Dhikr tab (when it is on) for a random one.
             let opens = self.pages.tabs.on(Tab::Dhikr)
-                || self.power.text().and_then(prayer_tab::adhkar_of).is_some();
-            let beads = current
-                .is_some_and(|footer| footer.extra == power::Extra::Peek(power::Mark::Beads));
+                || matches!(self.power.extra(), power::Extra::Adhkar { .. });
+            let beads = current.is_some_and(|footer| footer.extra.mark() == power::Mark::Beads);
             let hover = part
                 .or_else(|| (row && beads && opens).then_some(layout::Part::Row))
                 .filter(|_| message.message == WM_MOUSEMOVE && current.is_some());
@@ -269,6 +272,8 @@ impl Desktop {
                 power::Extra::Snooze | power::Extra::Water | power::Extra::Eject(_) => {
                     part.is_some()
                 }
+                // Prayed, Later and Dismiss are its buttons; the rest of the row dismisses it too.
+                power::Extra::Track(_) => row,
                 power::Extra::Update(
                     power::Step::Offer | power::Step::OpenRelease | power::Step::Ready,
                 ) => row,
@@ -302,11 +307,22 @@ impl Desktop {
                     action.filter(|_| captured && pressed == action && began == part)
                 {
                     // The dhikr nudges: the adhkar open their reading page, the rest the Dhikr tab when it is on.
-                    if extra == power::Extra::Peek(power::Mark::Beads) && self.power.settled(now) {
+                    if extra.mark() == power::Mark::Beads && self.power.settled(now) {
                         self.adhkar_clicked();
+                    }
+                    // Mute: the adhan stops, then the row retires like any button row below.
+                    if extra == power::Extra::Peek(power::Mark::Prayer) && part.is_some() {
+                        self.mute_prayer_sound();
                     }
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
+                    }
+                    // A tracking reminder: Prayed records the prayer, Later (when offered) asks again in a while;
+                    // then the row retires like Later below (Dismiss, or a click elsewhere on it, only dismisses it).
+                    if let power::Extra::Track(later) = extra
+                        && self.power.settled(now)
+                    {
+                        self.track_notice_click(part, later);
                     }
                     // Snooze moves the water deadline, then the row retires like Later below.
                     if extra == power::Extra::Water
@@ -352,6 +368,9 @@ impl Desktop {
                         // After the row retired, so the Timer page it may open is not closed with it.
                         if let power::Extra::Hello(_) = extra {
                             self.hello_clicked(part == Some(layout::Part::Primary));
+                        }
+                        if let power::Extra::Catch(day) = extra {
+                            self.open_catch_up(day);
                         }
                     }
                 }
@@ -611,16 +630,24 @@ impl Desktop {
         }
         // Prayer in Ramadan mode: the fasting tick chip (hidden before Imsak) flips today's tick.
         if page == Tab::Prayer
-            && self
-                .pages
-                .prayer
-                .fast
-                .as_ref()
-                .is_some_and(|f| f.tick.is_some())
+            && self.pages.fast_tick_visible()
             && layout::fast_tick_at(width, dpi, progress, live, (x, y))
         {
             self.toggle_fast();
             return true;
+        }
+        // The prayer calendar: its controls, and a cell opens that prayer's edit menu.
+        if let Some(log) = self.pages.practice.track.log.as_ref() {
+            let shape = (
+                log.1.columns.len(),
+                log.1.zoom == crate::tracking::Zoom::Month,
+                log.1.next,
+            );
+            let hit = layout::prayer_log::hit_at(width, dpi, progress, live, (x, y), shape);
+            if let Some(hit) = hit {
+                self.log_click(notch, lparam, hit);
+            }
+            return hit.is_some();
         }
         // Prayer with tracking on: a chip marks its prayer (or clears the mark).
         if page == Tab::Prayer
@@ -630,26 +657,15 @@ impl Desktop {
             return true;
         }
         if self.pages.practice.reading.is_some() {
-            if let Some(hit) = layout::dhikr::read_hit_at(
-                width,
-                dpi,
-                progress,
-                live,
-                (x, y),
-                self.reading_counting(),
-            ) {
+            if let Some(hit) =
+                layout::dhikr::read_hit_at(width, dpi, progress, live, (x, y), self.reading_shown())
+            {
                 self.reading_click(hit);
                 return true;
             }
         } else if page == Tab::Dhikr
-            && let Some(hit) = layout::dhikr::hit_at(
-                width,
-                dpi,
-                progress,
-                live,
-                (x, y),
-                (self.store.dhikr.n > 0, self.dhikr_entry()),
-            )
+            && let Some(hit) =
+                layout::dhikr::hit_at(width, dpi, progress, live, (x, y), self.store.dhikr.n > 0)
         {
             self.dhikr_click(hit);
             return true;
@@ -796,7 +812,7 @@ impl Desktop {
             self.media.choose(player);
         } else if let Some(mode) = layout::mode_at(width, dpi, progress, players, x, y) {
             self.media.mode(mode);
-        } else if layout::output_at(width, dpi, progress, players, x, y) {
+        } else if layout::output_at(width, dpi, progress, x, y) {
             self.show_output_popup(notch);
         } else if layout::media_cover_at(width, dpi, progress, x, y) {
             // Only a packaged player can be opened from its id; any other click on the cover does nothing.
@@ -819,15 +835,6 @@ impl Desktop {
         }
         true
     }
-    /// The Dhikr header capsule: a reading list (`Some(false)`), or the Prayer tab's own message when it is a live
-    /// action (`Some(true)`, the wide slot).
-    fn dhikr_entry(&self) -> Option<bool> {
-        match crate::dhikr::Entry::of(&self.pages.prayer) {
-            crate::dhikr::Entry::Open(_) => Some(false),
-            crate::dhikr::Entry::Message(_, Action::SetCity | Action::Refresh(false)) => Some(true),
-            _ => None,
-        }
-    }
     /// The shown page's keyboard stops in reading order (`cook/design/notch-keys.md`): each control's hit box in
     /// pixels from the body's corner, and whether it is the volume slider. Only what `click_control` acts on.
     pub(super) fn page_targets(&self, notch: usize) -> Vec<(Bounds, bool)> {
@@ -844,18 +851,17 @@ impl Desktop {
         };
         let city = matches!(action, Action::SetCity | Action::Refresh(false));
         if self.pages.practice.reading.is_some() {
-            let counting = self.reading_counting();
-            let parts = [
-                (dhikr::BACK, true),
-                (dhikr::READ_RESET, counting),
-                (dhikr::CARD, true),
-            ];
-            (parts
+            return dhikr::read_targets(self.reading_shown())
                 .into_iter()
-                .chain([(dhikr::PREV, true), (dhikr::NEXT, true)]))
-            .filter(|&(_, on)| on)
-            .for_each(|(rect, _)| stops.push(at(rect)));
-            return stops.into_iter().map(|b| (b, false)).collect();
+                .map(|(rect, _)| (at(rect), false))
+                .collect();
+        }
+        if let Some((_, view)) = &self.pages.practice.track.log {
+            let month = view.zoom == crate::tracking::Zoom::Month;
+            return layout::prayer_log::targets(view.columns.len(), month, view.next)
+                .into_iter()
+                .map(|(rect, _)| (at(rect), false))
+                .collect();
         }
         match (page, track) {
             (Tab::Media, Some(track)) => {
@@ -865,7 +871,7 @@ impl Desktop {
                 let mut all: Vec<_> = stops.into_iter().map(|b| (b, false)).collect();
                 all.push((layout::volume_bar(dpi), true));
                 if self.audio.output().is_some() {
-                    all.push((layout::output_row(dpi, players), false));
+                    all.push((layout::output_button(dpi), false));
                 }
                 if players >= 2 {
                     all.extend((0..players).map(|i| (layout::player_chip(dpi, players, i), false)));
@@ -879,7 +885,7 @@ impl Desktop {
                 }
             }
             (Tab::Prayer, _) => {
-                if (self.pages.prayer.fast.as_ref()).is_some_and(|f| f.tick.is_some()) {
+                if self.pages.fast_tick_visible() {
                     stops.push(at(layout::FAST_TICK));
                 }
                 if self.pages.prayer.tracking.is_some() {
@@ -930,12 +936,10 @@ impl Desktop {
             }
             (Tab::Widgets, _) => stops.push(at(layout::TODAY_PLUS)),
             (Tab::Dhikr, _) => {
-                if let Some(wide) = self.dhikr_entry() {
-                    stops.push(at(if wide { dhikr::MESSAGE } else { dhikr::ENTRY }));
-                }
                 if self.store.dhikr.n > 0 {
                     stops.push(at(dhikr::RESET));
                 }
+                stops.extend([at(dhikr::MORNING), at(dhikr::EVENING)]);
                 stops.push(at(dhikr::BEAD));
                 stops.extend((0..4).map(|i| at(dhikr::chip(i))));
             }
@@ -971,6 +975,11 @@ impl Desktop {
 }
 
 impl Pages {
+    fn fast_tick_visible(&self) -> bool {
+        self.practice.track.log.is_none()
+            && self.prayer.fast.as_ref().is_some_and(|f| f.tick.is_some())
+    }
+
     /// The plain Media page's glance line and the tab its click opens (`tabs::glance`), with the next waiting
     /// reminder as (seconds until due, clock time); the paint and the click both read this.
     pub(super) fn glance(&self, view: Option<&timer::View>) -> Option<(String, Tab)> {
@@ -1061,6 +1070,23 @@ mod tests {
             "a replacement in the same slot"
         );
         assert!(!row_closes(None, None, true));
+    }
+
+    #[test]
+    fn the_prayer_calendar_hides_the_ramadan_tick_under_its_fajr_row() {
+        use crate::tracking::{Calendar, CalendarView, Zoom};
+
+        let mut pages = Pages::new(&Settings::default(), Tab::Prayer);
+        pages.prayer.fast = Some(prayer_tab::Fasting {
+            tick: Some(false),
+            ..Default::default()
+        });
+        assert!(pages.fast_tick_visible());
+        pages.practice.track.log =
+            Some((Calendar::new(Zoom::Week, 20_797), CalendarView::default()));
+        assert!(!pages.fast_tick_visible());
+        pages.practice.end_pages();
+        assert!(pages.fast_tick_visible());
     }
 
     #[test]

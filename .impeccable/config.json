@@ -11,6 +11,15 @@
         ],
         "createdAt": "2026-11-23T11:33:13.262Z",
         "reason": "brand caption is 10.5/500 (cook/brand/BRAND.md section 7); mock annotation labels only"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "film-patch2/film/index.html"
+        ],
+        "createdAt": "2026-12-10T11:39:34.947Z",
+        "reason": "agent triage: film caption word masks (.cap .m) are overflow-hidden spans with no border or background, so no visible boundary sits against the text"
       }
     ]
   }

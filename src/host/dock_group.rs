@@ -1,5 +1,5 @@
 //! The dock's Group button (`cook/design/dock-widget-group.md`): one button for the Weather, Prayer, Calendar, Water
-//! and System tiles, off by default. A click (never hover) opens it as a strip of the tiles (`dock_strip.rs`) or as a
+//! and System tiles, grouped by choice or on overflow. Hover or click opens it as a strip of the tiles (`dock_strip.rs`) or as a
 //! card of rows (`Item::Tile`); the choice is temporary while the owner compares them (`dock_group_card`).
 use super::*;
 use crate::dock_strip::{self, Strip};
@@ -34,7 +34,27 @@ const NAMES: [&str; 5] = ["Weather", "Prayer", "Calendar", "Water", "System"];
 impl Desktop {
     /// What the docks lay out: the visible tiles less the grouped ones, and the group's place.
     pub(super) fn grouped_widgets(&self) -> ([bool; 6], Option<Button>) {
-        split_group(self.visible_dock_widgets(), self.settings.dock_group)
+        let (shown, grouped) = self.dock_widget_state();
+        split_group(shown, grouped)
+    }
+
+    /// With these tiles on the dock, some dock cannot show every app slot (the wheel would scroll them).
+    pub(super) fn slots_overflow(&self, shown: [bool; 6]) -> bool {
+        let (slots, buttons) = (self.dock_slots(), self.buttons_with(shown, None));
+        self.surfaces
+            .iter()
+            .filter(|dock| dock.kind() == SurfaceKind::Dock && dock.visible)
+            .filter_map(|dock| {
+                Some((
+                    dock,
+                    self.monitors.iter().find(|m| m.device == dock.monitor)?,
+                ))
+            })
+            .any(|(dock, monitor)| {
+                let room = monitor.dock_room(self.settings.dock_style).width;
+                let fit = buttons.fit_widgets(room, dock.dpi);
+                dock::visible_slots(fit, room, dock.dpi, slots) < slots
+            })
     }
 
     fn group_button(hit: Option<Hit>) -> bool {
@@ -51,7 +71,7 @@ impl Desktop {
     }
 
     /// The dock the group is open on (its strip, or its card's list or widget), while it shows.
-    fn group_open_dock(&self) -> Option<HWND> {
+    pub(super) fn group_open_dock(&self) -> Option<HWND> {
         self.group_strip
             .as_ref()
             .filter(|strip| !strip.closing())
@@ -113,7 +133,7 @@ impl Desktop {
                     .system
                     .counters
                     .cpu
-                    .map_or_else(String::new, |percent| format!("{percent}%")),
+                    .map_or_else(String::new, |percent| format!("CPU {percent}%")),
                 _ => read.text[index].clone(),
             };
             rows.push((Item::Tile(button), format!("{}\t{reading}", NAMES[index])));
@@ -121,9 +141,10 @@ impl Desktop {
         rows.into_iter().unzip()
     }
 
-    /// A click on the Group button: closes it when open (a card of one tile goes back to the list), else opens it,
+    /// Opening the group consumes the hover. Clicking closes it when open (a card of one tile goes back to the list), else opens it,
     /// closing any other dock popup first.
     pub(super) fn open_group(&mut self, hwnd: HWND) {
+        self.hover_spot = Some((hwnd.0 as usize, Hit::Button(Button::Group), None));
         let list = self.hover_popup.as_ref().is_some_and(|popup| {
             Self::group_button(popup.hover_hit) && !popup.closing() && popup.dock() == hwnd
         });

@@ -57,11 +57,16 @@ pub struct Store {
     pub fasts: crate::prayer_tab::Ticks,
     /// The Hijri year whose first-day Ramadan nudge was shown (0: none yet).
     pub nudged: u32,
-    /// The Dhikr counter's phrase and count, and the last seven days of prayer ticks: numbers only.
+    /// The Dhikr counter's phrase and count: numbers only.
     pub dhikr: crate::dhikr::Count,
-    pub tracked: crate::tracking::Days,
+    /// Prayer tracking's record (`tracking.rs`), saved in its own file beside the store (`history_path`), before it.
+    pub history: crate::tracking::History,
+    /// That file could not be read (locked, or from a newer ROQA): this run never writes over it.
+    pub history_hold: bool,
     /// Today's morning and evening adhkar counts: numbers only.
     pub adhkar: crate::dhikr::Progress,
+    /// The adhkar reader's expanded-list counts, panels and the recordings the user chose.
+    pub reader: crate::dhikr::Reader,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -181,8 +186,22 @@ impl Pending {
     }
 }
 
-/// Reads the file once and closes it. Never fails: any problem yields defaults.
+/// Reads the file once and closes it. Never fails: any problem yields defaults. The prayer record is its own file, so
+/// it is read whenever this run may save (the store loaded, missing or set aside): defaults never overwrite it.
 pub fn load(path: &Path) -> (Store, Load) {
+    let (mut store, load, clips) = load_store(path);
+    if load != Load::Unreadable {
+        load_history(path, &mut store);
+    }
+    // The Copied list is memory only now: copies an older build saved leave the file at once (record read first).
+    if clips {
+        let _ = store.save(path);
+    }
+    (store, load)
+}
+
+/// The store alone, and whether it still holds an older build's Copied list.
+fn load_store(path: &Path) -> (Store, Load, bool) {
     use std::io::Read;
     // At most `MAX_BYTES` + 1 are read: a bigger file is never held, but its head still names its version.
     let mut bytes = Vec::new();
@@ -190,8 +209,10 @@ pub fn load(path: &Path) -> (Store, Load) {
         .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
     {
         Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return (Store::default(), Load::Missing),
-        Err(_) => return (Store::default(), Load::Unreadable),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return (Store::default(), Load::Missing, false);
+        }
+        Err(_) => return (Store::default(), Load::Unreadable, false),
     }
     let oversized = bytes.len() as u64 > MAX_BYTES;
     // Oversized text is only for the version check; it is never parsed.
@@ -202,14 +223,13 @@ pub fn load(path: &Path) -> (Store, Load) {
     };
     match (!oversized).then(|| parse(&text)).flatten() {
         Some(store) => {
-            // The Copied list is memory only now: copies an older build saved leave the file at once.
-            if text.lines().any(|line| line.starts_with("clip=")) {
-                let _ = store.save(path);
-            }
-            (store, Load::Loaded)
+            let clips = text.lines().any(|line| line.starts_with("clip="));
+            (store, Load::Loaded, clips)
         }
         // A store from a newer build, of any size, is left alone, so going back to that build finds it whole.
-        None if version(&text).is_some_and(|v| v > VERSION) => (Store::default(), Load::Unreadable),
+        None if version(&text).is_some_and(|v| v > VERSION) => {
+            (Store::default(), Load::Unreadable, false)
+        }
         None => {
             // Keep the first bad copy for the user and set this one aside under the next free name (`.bad`,
             // `.1.bad`, ...), never replacing an earlier copy; when no name is free the file is left alone, as if
@@ -230,7 +250,7 @@ pub fn load(path: &Path) -> (Store, Load) {
             } else {
                 Load::Unreadable
             };
-            (Store::default(), load)
+            (Store::default(), load, false)
         }
     }
 }
@@ -339,8 +359,23 @@ fn parse(text: &str) -> Option<Store> {
             }
             Some(("fastnudge", value)) => store.nudged = value.parse().unwrap_or(0),
             Some(("dhikr", value)) => store.dhikr = crate::dhikr::Count::from_line(value),
-            Some(("adhkar", value)) => store.adhkar = crate::dhikr::Progress::from_line(value),
-            Some(("pdays", value)) => store.tracked = crate::tracking::Days::from_line(value),
+            Some(("adhkar", value)) => {
+                let active = crate::dhikr::Progress::from_line(value);
+                store.adhkar.day = active.day;
+                store.adhkar.counts = active.counts;
+            }
+            Some(("adhkarprev", value)) => {
+                let prev = crate::dhikr::Progress::from_line(value);
+                store.adhkar.previous = (prev.day > 0).then_some((prev.day, prev.counts));
+            }
+            Some(("adhkarlog", value)) => store.adhkar.log = crate::dhikr::Log::from_line(value),
+            Some(("adhkarmore", value)) => store.reader.more = crate::dhikr::More::from_line(value),
+            Some(("adhkarshow", value)) => {
+                store.reader.show = crate::dhikr::Reader::show_from(value)
+            }
+            Some(("adhkaraudio", value)) => store.reader.add_audio_line(value),
+            // The seven days of ticks older builds kept here: the record starts from them when it has no file yet.
+            Some(("pdays", value)) => store.history = crate::tracking::History::from_legacy(value),
             Some(("wxplace", value)) => store.place = Place::from_line(value),
             Some(("wxdata", value)) => store.report = Report::from_line(value),
             Some((key, value)) if store.settings.set(key, value) => {}
@@ -418,9 +453,20 @@ impl Store {
         if let Some(line) = self.adhkar.line() {
             out.push_str(&format!("adhkar={line}\n"));
         }
-        // Ticks are kept only while tracking is on; turned off, nothing stays on disk.
-        if let Some(line) = self.tracked.line().filter(|_| self.settings.prayer_track) {
-            out.push_str(&format!("pdays={line}\n"));
+        if let Some(line) = self.adhkar.previous_line() {
+            out.push_str(&format!("adhkarprev={line}\n"));
+        }
+        if let Some(line) = self.adhkar.log.line() {
+            out.push_str(&format!("adhkarlog={line}\n"));
+        }
+        if let Some(line) = self.reader.more.line() {
+            out.push_str(&format!("adhkarmore={line}\n"));
+        }
+        if self.reader.show != 0 {
+            out.push_str(&format!("adhkarshow={}\n", self.reader.show));
+        }
+        for line in self.reader.audio_lines() {
+            out.push_str(&format!("adhkaraudio={line}\n"));
         }
         // A report goes with its place only: a stray one would be shown under the wrong name.
         if let Some(place) = &self.place {
@@ -438,15 +484,123 @@ impl Store {
     /// Atomic temp-and-rename write, same pattern as the opt-in diagnostics. A stale temp file from a crashed
     /// process (a different pid) is ignored by `load` and left in place: at most one tiny file per crash.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        write_text(path, &self.serialize())
+        write_pair(path, &self.serialize(), self.history_text().as_deref())
     }
+    /// The prayer record's file text, none while that file must be left alone.
+    fn history_text(&self) -> Option<String> {
+        (!self.history_hold).then(|| self.history.text())
+    }
+}
+
+/// The prayer record's file beside the store at `store`: its own file, so a long record never crowds the store's cap,
+/// and an older ROQA (which knows only the store) never rewrites or drops it.
+pub fn history_path(store: &Path) -> PathBuf {
+    store.with_file_name("prayers.roqa")
+}
+/// Decades of daily records fit well inside this; a bigger file is not read (`load_history`) or written.
+pub const HISTORY_MAX: u64 = 1024 * 1024;
+/// The prayer text last read from or written to its file: an unchanged record is not written again.
+static HISTORY_ON_DISK: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
+
+/// Reads the record beside the store at `path` into `store`. No file keeps what the store had (the older ticks, or
+/// nothing). A file that cannot be read, or from a newer ROQA, is held: never written this run. A damaged one is set
+/// aside as `prayers.roqa.bad` (never over an earlier copy), and held when it cannot be.
+fn load_history(path: &Path, store: &mut Store) {
+    use std::io::Read;
+    let file = history_path(path);
+    let mut bytes = Vec::new();
+    match std::fs::File::open(&file).and_then(|f| f.take(HISTORY_MAX + 1).read_to_end(&mut bytes)) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(_) => {
+            hold_history(store, "could not be read");
+            return;
+        }
+    }
+    let text = (bytes.len() as u64 <= HISTORY_MAX)
+        .then(|| String::from_utf8(bytes).ok())
+        .flatten();
+    if let Some(history) = text.as_deref().and_then(crate::tracking::History::parse) {
+        store.history = history;
+        if let (Ok(mut disk), Some(text)) = (HISTORY_ON_DISK.lock(), text) {
+            *disk = Some((file, text));
+        }
+        return;
+    }
+    let newer = text
+        .as_deref()
+        .and_then(|t| {
+            t.lines()
+                .next()?
+                .strip_prefix("roqa-prayers=")?
+                .parse::<u32>()
+                .ok()
+        })
+        .is_some_and(|v| v > 1);
+    let free = (0..9)
+        .map(|n| match n {
+            0 => file.with_extension("roqa.bad"),
+            n => file.with_extension(format!("roqa.{n}.bad")),
+        })
+        .find(|bad| !bad.exists());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "quarantine of a bad prayer record, never new data"
+    )]
+    let kept = !newer && free.is_some_and(|bad| std::fs::rename(&file, bad).is_ok());
+    if !kept {
+        hold_history(
+            store,
+            if newer {
+                "is from a newer ROQA"
+            } else {
+                "could not be set aside"
+            },
+        );
+    }
+}
+
+fn hold_history(store: &mut Store, why: &str) {
+    eprintln!("Prayer record: {why}; changes are not saved in this run.");
+    store.history = crate::tracking::History::default();
+    store.history_hold = true;
+}
+
+/// Writes the prayer record beside the store at `store` unless the file already holds `text`. An empty record makes
+/// no file where none is.
+fn write_history(store: &Path, text: &str) -> io::Result<()> {
+    let file = history_path(store);
+    let mut disk = HISTORY_ON_DISK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let empty = text == crate::tracking::History::default().text();
+    if disk.as_ref().is_some_and(|(p, t)| *p == file && t == text) || (empty && !file.exists()) {
+        return Ok(());
+    }
+    write_capped(&file, text, HISTORY_MAX)?;
+    *disk = Some((file, text.to_owned()));
+    Ok(())
+}
+
+/// The prayer record, then the store. A store over its cap fails before the record is touched, so a refused save
+/// changes nothing on disk.
+fn write_pair(path: &Path, text: &str, history: Option<&str>) -> io::Result<()> {
+    if let Some(history) = history.filter(|_| text.len() as u64 <= MAX_BYTES) {
+        write_history(path, history)?;
+    }
+    write_text(path, text)
 }
 
 /// The atomic writer for store saves and explicitly selected backups; flush before rename so a power cut cannot leave an
 /// empty store in place of the old one.
 pub(crate) fn write_text(path: &Path, text: &str) -> io::Result<()> {
+    write_capped(path, text, MAX_BYTES)
+}
+
+/// `write_text` with its own size cap (the prayer record's is larger).
+pub(crate) fn write_capped(path: &Path, text: &str, cap: u64) -> io::Result<()> {
     use std::io::Write;
-    if text.len() as u64 > MAX_BYTES {
+    if text.len() as u64 > cap {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "store exceeds its size cap",
@@ -476,7 +630,9 @@ pub(crate) fn write_text(path: &Path, text: &str) -> io::Result<()> {
 /// The unwritten store as text and its revision: what a debounced write saves (on a worker, so the host never waits
 /// on the disk) and what a sign-out writes before the debounce, since the window procedure cannot reach the host's
 /// store. The host keeps it current while changes wait.
-static UNSAVED: std::sync::Mutex<Option<(PathBuf, String, u64)>> = std::sync::Mutex::new(None);
+static UNSAVED: std::sync::Mutex<Option<Unsaved>> = std::sync::Mutex::new(None);
+/// The store's path, its text, its revision and the prayer record's text (none while that file is held).
+type Unsaved = (PathBuf, String, u64, Option<String>);
 /// The newest revision on disk. Every write holds this lock, so writes never overlap and an older snapshot that
 /// arrives late never replaces a newer one.
 static NEWEST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
@@ -488,17 +644,31 @@ const SAVED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 66;
 /// Keeps `store` for the next write while `dirty`, and forgets it once written.
 pub fn keep_unsaved(path: &Path, store: &Store, dirty: bool, rev: u64) {
     if let Ok(mut unsaved) = UNSAVED.lock() {
-        *unsaved = dirty.then(|| (path.to_owned(), store.serialize(), rev));
+        *unsaved = dirty.then(|| {
+            (
+                path.to_owned(),
+                store.serialize(),
+                rev,
+                store.history_text(),
+            )
+        });
     }
 }
 
-/// Writes `text` unless a revision at least as new already landed; `newest` is held for the whole write.
-fn write_rev(newest: &std::sync::Mutex<u64>, path: &Path, text: &str, rev: u64) -> io::Result<()> {
+/// Writes `text` unless a revision at least as new already landed; `newest` is held for the whole write. The prayer
+/// record goes first: a store that no longer carries older ticks never lands before the record that took them.
+fn write_rev(
+    newest: &std::sync::Mutex<u64>,
+    path: &Path,
+    text: &str,
+    rev: u64,
+    history: Option<&str>,
+) -> io::Result<()> {
     let mut newest = newest.lock().unwrap_or_else(PoisonError::into_inner);
     if rev <= *newest {
         return Ok(());
     }
-    write_text(path, text)?;
+    write_pair(path, text, history)?;
     *newest = rev;
     crate::diagnostics::note_store_write();
     Ok(())
@@ -509,13 +679,13 @@ fn write_rev(newest: &std::sync::Mutex<u64>, path: &Path, text: &str, rev: u64) 
 /// (unless a newer one arrived meanwhile), so nothing is lost while ROQA still runs.
 pub fn save_unsaved() -> io::Result<()> {
     let held = UNSAVED.lock().ok().and_then(|mut unsaved| unsaved.take());
-    let Some((path, text, rev)) = held else {
+    let Some((path, text, rev, history)) = held else {
         return Ok(());
     };
-    write_rev(&NEWEST, &path, &text, rev).inspect_err(|error| {
+    write_rev(&NEWEST, &path, &text, rev, history.as_deref()).inspect_err(|error| {
         eprintln!("Store: write failed: {error}");
         if let Ok(mut unsaved) = UNSAVED.lock() {
-            unsaved.get_or_insert((path, text, rev));
+            unsaved.get_or_insert((path, text, rev, history));
         }
     })
 }
@@ -523,7 +693,8 @@ pub fn save_unsaved() -> io::Result<()> {
 /// Starts the debounced write of what `keep_unsaved` holds on one short-lived worker; false when nothing is held
 /// or no worker could start. The held copy stays until the host sees the write land.
 pub fn save_in_background() -> bool {
-    let Some((path, text, rev)) = UNSAVED.lock().ok().and_then(|unsaved| unsaved.clone()) else {
+    let Some((path, text, rev, history)) = UNSAVED.lock().ok().and_then(|unsaved| unsaved.clone())
+    else {
         return false;
     };
     // SAFETY: a scalar thread id query.
@@ -531,7 +702,7 @@ pub fn save_in_background() -> bool {
     std::thread::Builder::new()
         .name("roqa-store".into())
         .spawn(move || {
-            let result = write_rev(&NEWEST, &path, &text, rev);
+            let result = write_rev(&NEWEST, &path, &text, rev, history.as_deref());
             if let Err(error) = &result {
                 eprintln!("Store: write failed: {error}");
             }
@@ -639,15 +810,38 @@ mod tests {
             },
             nudged: 1448,
             dhikr: crate::dhikr::Count { phrase: 2, n: 17 },
-            tracked: crate::tracking::Days::default()
-                .set(20_797, 0, 1)
-                .set(20_796, 4, 2),
+            history: {
+                let mut history = crate::tracking::History::default();
+                history.start(20_790);
+                history.set(20_797, 0, crate::tracking::State::OnTime);
+                history.set(20_796, 4, crate::tracking::State::Late);
+                history
+            },
+            history_hold: false,
             adhkar: crate::dhikr::Progress {
                 day: 20_800,
+                previous: None,
                 counts: [
                     [1, 3, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0],
                     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
                 ],
+                log: {
+                    let mut log = crate::dhikr::Log::default();
+                    log.mark(20_799, crate::dhikr::DONE_AM | crate::dhikr::TOLD_PM);
+                    log.mark(20_800, crate::dhikr::TOLD_AM);
+                    log
+                },
+            },
+            reader: crate::dhikr::Reader {
+                more: crate::dhikr::More {
+                    day: 20_800,
+                    counts: [
+                        [0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0],
+                        [1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    ],
+                },
+                show: crate::dhikr::SHOW_EN | crate::dhikr::SHOW_SOURCE,
+                audio: vec![(2, r"D:\Recitations\kursi, one=two.mp3".into())],
             },
         }
     }
@@ -702,11 +896,168 @@ mod tests {
     }
 
     #[test]
-    fn prayer_ticks_are_written_only_while_tracking_is_on() {
+    fn adhkar_survives_a_date_rollback_and_restart_without_mixing_days() {
         let mut store = sample();
-        assert!(store.serialize().contains("pdays="));
-        store.settings.prayer_track = false;
-        assert!(!store.serialize().contains("pdays="));
+        let original = store.adhkar.counts;
+        store.adhkar = store.adhkar.on(20_799);
+        store.adhkar.counts[1][9] = 11;
+        let back = parse(&store.serialize()).unwrap().adhkar;
+        let today = back.on(20_800);
+        assert_eq!(today.counts, original);
+        assert_eq!(today.on(20_799).counts[1][9], 11);
+    }
+
+    #[test]
+    fn an_older_adhkar_line_still_reads_and_the_log_survives_either_line_order() {
+        let dir = Dir::new("adhkar");
+        // An older store: the day's counts, no log.
+        let old =
+            "version=2\nadhkar=20800;1,3,0,0,0,0,0,0,0,40,0,0;0,0,0,0,0,0,0,0,0,0,0,0,2\nend\n";
+        std::fs::write(dir.file(), old).unwrap();
+        let (store, _) = load(&dir.file());
+        assert_eq!((store.adhkar.day, store.adhkar.counts[0][9]), (20_800, 40));
+        assert_eq!(store.adhkar.log, crate::dhikr::Log::default());
+        // The log line before or after the counts line: both kept.
+        for text in [
+            "version=2\nadhkarlog=20799:5\nadhkar=20800;1,0,0,0,0,0,0,0,0,0,0,0;0\nend\n",
+            "version=2\nadhkar=20800;1,0,0,0,0,0,0,0,0,0,0,0;0,0,0,0,0,0,0,0,0,0,0,0,0\nadhkarlog=20799:5\nend\n",
+        ] {
+            std::fs::write(dir.file(), text).unwrap();
+            let (store, _) = load(&dir.file());
+            assert_eq!(store.adhkar.log.get(20_799), 5, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_prayer_record_lives_in_its_own_file_and_the_older_ticks_move_into_it() {
+        let dir = Dir::new("prayers");
+        let record = history_path(&dir.file());
+        // An older store with seven days of ticks and no record file: the record starts from them.
+        std::fs::write(
+            dir.file(),
+            "version=2\nptrack=1\npdays=20797:201,000,000,000,000,000,000\nend\n",
+        )
+        .unwrap();
+        let (store, _) = load(&dir.file());
+        assert_eq!(store.history.get(20_797, 0), crate::tracking::State::OnTime);
+        assert!(!record.exists(), "nothing written by reading");
+        store.save(&dir.file()).unwrap();
+        let text = std::fs::read_to_string(&record).unwrap();
+        assert!(
+            text.starts_with("roqa-prayers=1\n") && text.contains("d=20797:2001"),
+            "{text}"
+        );
+        assert!(
+            !std::fs::read_to_string(dir.file())
+                .unwrap()
+                .contains("pdays")
+        );
+        // Turning tracking off keeps the record on disk; the store never carries it.
+        let mut off = load(&dir.file()).0;
+        off.settings.prayer_track = false;
+        off.save(&dir.file()).unwrap();
+        assert_eq!(load(&dir.file()).0.history, store.history);
+        assert!(!off.serialize().contains("d=20797"));
+        // An empty record makes no file where none was.
+        let fresh = Dir::new("prayers-fresh");
+        Store::default().save(&fresh.file()).unwrap();
+        assert!(!history_path(&fresh.file()).exists());
+    }
+
+    #[test]
+    fn a_missing_or_damaged_store_still_reads_the_record_and_defaults_never_save_over_it() {
+        let kept = sample().history;
+        for (name, store_bytes) in [("gone", None), ("bad", Some(&b"garbage\x00"[..]))] {
+            let dir = Dir::new(&format!("record-{name}"));
+            sample().save(&dir.file()).unwrap();
+            match store_bytes {
+                Some(bytes) => std::fs::write(dir.file(), bytes).unwrap(),
+                None => std::fs::remove_file(dir.file()).unwrap(),
+            }
+            let (store, state) = load(&dir.file());
+            let expected = if store_bytes.is_some() {
+                Load::Quarantined
+            } else {
+                Load::Missing
+            };
+            assert_eq!(state, expected, "{name}");
+            assert_eq!(store.history, kept, "{name}: the record is recovered");
+            assert_eq!(
+                store.settings,
+                Store::default().settings,
+                "{name}: settings are defaults"
+            );
+            store.save(&dir.file()).unwrap();
+            let again = load(&dir.file());
+            assert_eq!(
+                (again.0.history, again.1),
+                (kept.clone(), Load::Loaded),
+                "{name}"
+            );
+        }
+        // A newer record beside a missing store is held: shown as nothing, never written.
+        let dir = Dir::new("record-newer");
+        let record = history_path(&dir.file());
+        std::fs::write(&record, "roqa-prayers=2\nwhatever\nend\n").unwrap();
+        let (store, state) = load(&dir.file());
+        assert!(state == Load::Missing && store.history_hold);
+        store.save(&dir.file()).unwrap();
+        assert!(
+            std::fs::read_to_string(&record)
+                .unwrap()
+                .contains("whatever")
+        );
+        // A store that cannot be read never touches the record either (this run saves nothing).
+        let locked = Dir::new("record-locked");
+        std::fs::create_dir(locked.file()).unwrap();
+        std::fs::write(
+            history_path(&locked.file()),
+            "roqa-prayers=1\nd=5:zz\nend\n",
+        )
+        .unwrap();
+        assert_eq!(load(&locked.file()).1, Load::Unreadable);
+        assert!(history_path(&locked.file()).exists(), "not set aside");
+    }
+
+    #[test]
+    fn a_damaged_record_is_set_aside_and_a_newer_or_locked_one_is_never_written() {
+        let dir = Dir::new("prayers-bad");
+        let record = history_path(&dir.file());
+        sample().save(&dir.file()).unwrap();
+        std::fs::write(&record, "roqa-prayers=1\nd=5:zz\nend\n").unwrap();
+        let (store, load_state) = load(&dir.file());
+        assert_eq!(load_state, Load::Loaded, "the store itself is fine");
+        assert!(store.history.is_empty() && !store.history_hold);
+        assert!(!record.exists() && record.with_extension("roqa.bad").exists());
+        // A record from a newer ROQA stays put and is never saved over.
+        std::fs::write(&record, "roqa-prayers=2\nwhatever\nend\n").unwrap();
+        let (store, _) = load(&dir.file());
+        assert!(store.history_hold);
+        store.save(&dir.file()).unwrap();
+        assert!(
+            std::fs::read_to_string(&record)
+                .unwrap()
+                .contains("whatever")
+        );
+        let text = store.serialize();
+        write_rev(
+            &std::sync::Mutex::new(0),
+            &dir.file(),
+            &text,
+            1,
+            store.history_text().as_deref(),
+        )
+        .unwrap();
+        assert!(
+            std::fs::read_to_string(&record)
+                .unwrap()
+                .contains("whatever")
+        );
+        // A record that cannot be written stops the store write too, so the two never part.
+        let blocked = Dir::new("prayers-blocked");
+        std::fs::create_dir(history_path(&blocked.file())).unwrap();
+        assert!(sample().save(&blocked.file()).is_err());
+        assert!(!blocked.file().exists());
     }
 
     #[test]
@@ -756,8 +1107,10 @@ mod tests {
                 fasts: crate::prayer_tab::Ticks::default(),
                 nudged: 0,
                 dhikr: crate::dhikr::Count::default(),
-                tracked: crate::tracking::Days::default(),
+                history: crate::tracking::History::default(),
+                history_hold: false,
                 adhkar: crate::dhikr::Progress::default(),
+                reader: crate::dhikr::Reader::default(),
             })
         );
         assert_eq!(
@@ -1002,13 +1355,18 @@ end
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["store.roqa", "store.roqa-99999.tmp"]); // our own temp was renamed away
+        // Our own temps were renamed away; the prayer record has its own file.
+        assert_eq!(
+            names,
+            ["prayers.roqa", "store.roqa", "store.roqa-99999.tmp"]
+        );
         assert_eq!(load(&dir.file()).0, sample());
         // A failed rename (target is a directory) cleans up its temp file and reports the error.
         let blocked = Dir::new("blocked");
         std::fs::create_dir(blocked.file()).unwrap();
         assert!(sample().save(&blocked.file()).is_err());
-        assert_eq!(std::fs::read_dir(&blocked.0).unwrap().count(), 1);
+        // Only the blocking directory and the prayer record (whole on its own) remain.
+        assert_eq!(std::fs::read_dir(&blocked.0).unwrap().count(), 2);
     }
 
     #[test]
@@ -1197,6 +1555,7 @@ end
 newer
 ",
             2,
+            None,
         )
         .unwrap();
         write_rev(
@@ -1206,6 +1565,7 @@ newer
 older
 ",
             1,
+            None,
         )
         .unwrap();
         assert!(
@@ -1216,7 +1576,7 @@ older
         // A failed write does not advance the revision, so the same one can be retried.
         let blocked = Dir::new("revision-blocked");
         std::fs::create_dir(blocked.file()).unwrap();
-        assert!(write_rev(&gate, &blocked.file(), "x", 3).is_err());
+        assert!(write_rev(&gate, &blocked.file(), "x", 3, None).is_err());
         assert_eq!(*gate.lock().unwrap(), 2);
     }
 }

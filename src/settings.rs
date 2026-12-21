@@ -64,6 +64,7 @@ pub struct Settings {
     pub dock_group: bool,
     /// Temporary: the group opens as a strip of tiles (false) or as a card of rows (true); the owner compares both.
     pub dock_group_card: bool,
+    pub dock_group_click: bool,
     /// The mascot eyes in the pill; off removes their state, deadlines and drawing.
     pub eyes: bool,
     /// A coding agent's reports (`roqa.exe agent`) show on the eyes and the pill; off ignores them.
@@ -119,7 +120,14 @@ pub struct Settings {
     pub adhkar_morning: bool,
     pub adhkar_evening: bool,
     pub dhikr_random: u8,
+    /// Minutes after Fajr and Asr of the morning and evening adhkar reminders (`dhikr::REMIND_AFTERS`).
+    pub adhkar_after: u8,
     pub prayer_track: bool,
+    /// Prayer tracking's reminder: minutes before a window ends to ask about an unrecorded prayer (0 off, one of
+    /// `tracking::LEADS`), the prayers it asks about (Fajr to Isha), and whether the calendar shows streaks.
+    pub track_lead: u8,
+    pub track_remind: [bool; 5],
+    pub track_streak: bool,
     pub prayer_sounds: [String; 5],
     /// Limits tab: may ROQA run `codex app-server` on Refresh and `agy` for Antigravity (both off until the
     /// user says so), and which Antigravity group shows (0 Gemini, 1 Claude and GPT).
@@ -211,6 +219,7 @@ impl Default for Settings {
             widget_limit: 3,
             dock_group: false,
             dock_group_card: false,
+            dock_group_click: false,
             eyes: true,
             agent_status: false,
             privacy: true,
@@ -243,7 +252,11 @@ impl Default for Settings {
             adhkar_morning: false,
             adhkar_evening: false,
             dhikr_random: 0,
+            adhkar_after: crate::dhikr::REMIND_AFTER,
             prayer_track: false,
+            track_lead: 15,
+            track_remind: [true; 5],
+            track_streak: false,
             prayer_sounds: Default::default(),
             limits_codex: false,
             limits_agy: false,
@@ -342,6 +355,12 @@ impl Settings {
         self.sunnah_fast = self.sunnah_fast.min(3);
         if !crate::dhikr::RANDOMS.contains(&self.dhikr_random) {
             self.dhikr_random = 0;
+        }
+        if !crate::dhikr::REMIND_AFTERS.contains(&self.adhkar_after) {
+            self.adhkar_after = crate::dhikr::REMIND_AFTER;
+        }
+        if !crate::tracking::LEADS.contains(&self.track_lead) {
+            self.track_lead = 15;
         }
         self.limits_group = self.limits_group.min(1);
         self.reveal_delay = self.reveal_delay.min(crate::dock_tuck::DELAYS as u8 - 1);
@@ -567,7 +586,16 @@ impl Settings {
             "adhkarm" => flag(value).map(|v| self.adhkar_morning = v).is_some(),
             "adhkare" => flag(value).map(|v| self.adhkar_evening = v).is_some(),
             "dhikrrand" => value.parse().map(|v| self.dhikr_random = v).is_ok(),
+            "adhkarat" => value.parse().map(|v| self.adhkar_after = v).is_ok(),
             "ptrack" => flag(value).map(|v| self.prayer_track = v).is_some(),
+            "ptlead" => value.parse().map(|v| self.track_lead = v).is_ok(),
+            "ptstreak" => flag(value).map(|v| self.track_streak = v).is_some(),
+            "ptremind" if value.len() == 5 && value.bytes().all(|b| matches!(b, b'0' | b'1')) => {
+                for (on, b) in self.track_remind.iter_mut().zip(value.bytes()) {
+                    *on = b == b'1';
+                }
+                true
+            }
             "psound1" | "psound2" | "psound3" | "psound4" | "psound5" if !value.is_empty() => {
                 self.prayer_sounds[usize::from(key.as_bytes()[6] - b'1')] = value.to_owned();
                 true
@@ -584,6 +612,9 @@ impl Settings {
                 .map(|limit| self.widget_limit = limit)
                 .is_some(),
             "dockgroup" => flag(value).map(|v| self.dock_group = v).is_some(),
+            "dockgroupopen" => matches!(value, "hover" | "click")
+                .then(|| self.dock_group_click = value == "click")
+                .is_some(),
             "dockgroupstyle" => matches!(value, "strip" | "card")
                 .then(|| self.dock_group_card = value == "card")
                 .is_some(),
@@ -671,14 +702,11 @@ impl Settings {
                 mask | (u8::from(*shown) << index)
             });
         out.push_str(&format!(
-            "dockwidgets={mask}\ndockwidgetlimit={}\ndockgroup={}\ndockgroupstyle={}\n",
+            "dockwidgets={mask}\ndockwidgetlimit={}\ndockgroup={}\ndockgroupstyle={}\ndockgroupopen={}\n",
             self.widget_limit,
             u8::from(self.dock_group),
-            if self.dock_group_card {
-                "card"
-            } else {
-                "strip"
-            }
+            if self.dock_group_card { "card" } else { "strip" },
+            if self.dock_group_click { "click" } else { "hover" }
         ));
         out.push_str(&format!(
             "noticegrace={}\ntextcontrast={}\n",
@@ -782,15 +810,26 @@ eid={}
         out.push_str(&format!(
             "dhikrnudge={}
 ptrack={}
+ptlead={}
+ptremind={}
+ptstreak={}
 adhkarm={}
 adhkare={}
 dhikrrand={}
+adhkarat={}
 ",
             u8::from(self.dhikr_nudge),
             u8::from(self.prayer_track),
+            self.track_lead,
+            self.track_remind
+                .iter()
+                .map(|&on| if on { '1' } else { '0' })
+                .collect::<String>(),
+            u8::from(self.track_streak),
             u8::from(self.adhkar_morning),
             u8::from(self.adhkar_evening),
-            self.dhikr_random
+            self.dhikr_random,
+            self.adhkar_after
         ));
         for (n, sound) in self.prayer_sounds.iter().enumerate() {
             if !sound.is_empty() && one_line(&sound) {
@@ -1037,20 +1076,20 @@ mod tests {
         let mut settings = Settings::default();
         assert_eq!(
             (settings.widgets.cal_dates, settings.hijri_adjust),
-            (CalDates::Hijri, 0)
+            (CalDates::Gregorian, 0)
         );
-        assert!(settings.set("caldate", "g") && settings.set("hijriadj", "-2"));
+        assert!(settings.set("caldate", "h") && settings.set("hijriadj", "-2"));
         assert!(!settings.set("caldate", "x") && !settings.set("hijriadj", "many"));
         let mut lines = String::new();
         settings.write_lines(&mut lines);
-        assert!(lines.contains("caldate=g\n") && lines.contains("hijriadj=-2\n"));
+        assert!(lines.contains("caldate=h\n") && lines.contains("hijriadj=-2\n"));
         let mut restored = Settings::default();
         for (key, value) in lines.lines().filter_map(|l| l.split_once('=')) {
             restored.set(key, value);
         }
         assert_eq!(
             (restored.widgets.cal_dates, restored.hijri_adjust),
-            (CalDates::Gregorian, -2)
+            (CalDates::Hijri, -2)
         );
         // A hand-edited store line past the range is clamped on load.
         restored.set("hijriadj", "9");
@@ -1091,6 +1130,9 @@ mod tests {
     fn the_dock_group_is_off_by_default_and_round_trips() {
         let mut settings = Settings::default();
         assert!(!settings.dock_group && !settings.dock_group_card);
+        assert!(!settings.dock_group_click);
+        assert!(!settings.set("dockgroupopen", "bad") && !settings.dock_group_click);
+        assert!(settings.set("dockgroupopen", "click"));
         assert!(settings.set("dockgroup", "1") && settings.set("dockgroupstyle", "card"));
         assert!(!settings.set("dockgroup", "2") && !settings.set("dockgroupstyle", "bar"));
         let mut lines = String::new();
@@ -1101,6 +1143,8 @@ mod tests {
             restored.set(key, value);
         }
         assert!(restored.dock_group && restored.dock_group_card);
+        assert!(restored.dock_group_click);
+        assert!(restored.set("dockgroupopen", "hover") && !restored.dock_group_click);
         let mut bad = Settings::default();
         assert!(!bad.set("dockgroup", "x") && !bad.dock_group);
     }
@@ -1640,6 +1684,7 @@ mod tests {
             widget_limit: 5,
             dock_group: true,
             dock_group_card: true,
+            dock_group_click: true,
             widgets: WidgetPreferences {
                 net_bits: true,
                 disk_drive: Some(b'D'),
@@ -1681,7 +1726,11 @@ mod tests {
             adhkar_morning: true,
             adhkar_evening: true,
             dhikr_random: 4,
+            adhkar_after: 30,
             prayer_track: true,
+            track_lead: 30,
+            track_remind: [true, false, true, true, false],
+            track_streak: true,
             prayer_sounds: [
                 "".into(),
                 r"D:\snd\dhuhr.mp3".into(),
@@ -1853,13 +1902,33 @@ mod tests {
             assert_eq!(back.clone().clamped().dhikr_random, 0, "{odd}");
         }
         back.set("dhikrrand", "4");
-        assert_eq!(back.clamped().dhikr_random, 4);
+        assert_eq!(back.clone().clamped().dhikr_random, 4);
+        // The reminder minutes: 20 by default, one of the offered choices, anything else back to 20.
+        assert_eq!(Settings::default().adhkar_after, 20);
+        assert!(back.set("adhkarat", "45") && !back.set("adhkarat", "soon"));
+        assert_eq!(back.clone().clamped().adhkar_after, 45);
+        back.set("adhkarat", "7");
+        assert_eq!(back.clamped().adhkar_after, 20);
     }
 
     #[test]
     fn the_practice_settings_default_off_round_trip_and_pick_a_prayer_sound() {
         let mut s = Settings::default();
         assert!(!s.dhikr_nudge && !s.prayer_track && !s.tabs[Tab::Dhikr.index()]);
+        assert_eq!(
+            (s.track_lead, s.track_remind, s.track_streak),
+            (15, [true; 5], false)
+        );
+        assert!(s.set("ptlead", "20") && s.set("ptremind", "10101") && s.set("ptstreak", "1"));
+        assert!(!s.set("ptremind", "1010") && !s.set("ptremind", "10102"));
+        assert_eq!(s.clone().clamped().track_lead, 20);
+        let mut odd = s.clone();
+        odd.track_lead = 7;
+        assert_eq!(
+            odd.clamped().track_lead,
+            15,
+            "an unlisted lead falls back to 15"
+        );
         assert!(s.prayer_sounds.iter().all(String::is_empty));
         assert!(s.set("dhikrnudge", "1") && s.set("ptrack", "1") && s.set("tabdhikr", "1"));
         assert!(s.set("psound2", r"C:\snd\dhuhr.mp3") && s.set("psound5", "-"));

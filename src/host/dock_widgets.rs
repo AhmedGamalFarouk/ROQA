@@ -105,7 +105,7 @@ impl Desktop {
         };
         let mode = self.settings.widgets.cal_dates;
         let hijri = match mode {
-            widgets::CalDates::Only => self.pages.hijri.clone(),
+            widgets::CalDates::Only => String::new(),
             // The Windows calendar formatter runs once per day (and per adjustment), not on every pass.
             _ => cached_hijri(
                 &mut self.pages.practice.today_hijri,
@@ -126,16 +126,21 @@ impl Desktop {
                 percent(&system.disk),
             ],
         };
-        if mode == widgets::CalDates::Hijri
-            && let Some((day, month, _)) = prayer_tab::hijri_fields(&today.hijri)
+        if matches!(
+            mode,
+            widgets::CalDates::Hijri | widgets::CalDates::HijriOnly
+        ) && let Some((day, month, _)) = prayer_tab::hijri_fields(&today.hijri)
         {
-            // Hijri first: its day and month are the big ones, the Gregorian date is the small line.
-            today.hijri = format!(
-                "{} {} {}",
-                date.2,
-                &widgets::MONTHS[date.1 as usize - 1][..3],
-                date.0
-            );
+            today.hijri = if mode == widgets::CalDates::HijriOnly {
+                String::new()
+            } else {
+                format!(
+                    "{} {} {}",
+                    date.2,
+                    &widgets::MONTHS[date.1 as usize - 1][..3],
+                    date.0
+                )
+            };
             (today.day, today.month) = (day as u8, prayer_tab::MONTHS[month as usize - 1]);
         }
         if self.pages.today != today {
@@ -147,21 +152,30 @@ impl Desktop {
     /// Which widget tiles show. Built (with the Timer chip) once per wake or message: `update`, the message loop,
     /// `settings_changed` and a finished timer clear the cache.
     pub(super) fn visible_dock_widgets(&self) -> [bool; 6] {
-        if let Some(shown) = self.shown_widgets.get() {
-            return shown;
+        self.dock_widget_state().0
+    }
+
+    /// The shown tiles and whether they are grouped: by the setting, or on its own once the app icons need
+    /// scrolling with the tiles on the dock.
+    pub(super) fn dock_widget_state(&self) -> ([bool; 6], bool) {
+        if let Some(state) = self.shown_widgets.get() {
+            return state;
         }
-        let shown = if self.settings.dock {
+        let state = if self.settings.dock {
             let mut shown = self.settings.dock_buttons.widgets;
             let now = Instant::now();
             // The tile stays while its chip shrinks away.
             shown[5] &= timer_chip(&self.pages, &self.timers, now).is_some()
                 || self.pages.widget_readings.chip_shown(now);
-            dock_group::limit_widgets(shown, self.settings.widget_limit, self.settings.dock_group)
+            let limit = self.settings.widget_limit;
+            let grouped = self.settings.dock_group
+                || self.slots_overflow(dock_group::limit_widgets(shown, limit, false));
+            (dock_group::limit_widgets(shown, limit, grouped), grouped)
         } else {
-            [false; 6]
+            ([false; 6], false)
         };
-        self.shown_widgets.set(Some(shown));
-        shown
+        self.shown_widgets.set(Some(state));
+        state
     }
 
     /// The tiles a shown dock really has room for (`fit_widgets`, as laid out): the only demand a tile makes of
@@ -258,6 +272,17 @@ impl Desktop {
                 _ => String::new(),
             }
         });
+        let mut day = today.2 as u8;
+        if shown[2] && self.settings.widgets.cal_dates == widgets::CalDates::HijriOnly {
+            let text = cached_hijri(
+                &mut self.pages.practice.today_hijri,
+                (today, self.settings.hijri_adjust),
+                || prayer_os::hijri(today),
+            );
+            if let Some((date, ..)) = prayer_tab::hijri_fields(&text) {
+                day = date as u8;
+            }
+        }
         let reads = crate::graphics::Readings {
             text,
             timer_paused: chip.as_ref().is_some_and(|view| view.paused),
@@ -276,7 +301,7 @@ impl Desktop {
             timer: chip.as_ref().map_or(0, |view| {
                 thousandths(view.total.saturating_sub(view.left), view.total)
             }),
-            day: today.2 as u8,
+            day,
             prayer_soon: has_prayer && prayer.secs < SOON_SECS,
             ..Default::default()
         };
@@ -491,6 +516,13 @@ impl Desktop {
         })
     }
 
+    fn calendar_month(&self, today: i64) -> widgets::CalendarMonth {
+        widgets::CalendarMonth::at(
+            self.pages.month.unwrap_or(today),
+            self.settings.widgets.cal_dates,
+        )
+    }
+
     fn widget_rows(&self, button: Button) -> (Vec<Item>, Vec<String>) {
         let mut rows = Vec::new();
         match button {
@@ -509,29 +541,23 @@ impl Desktop {
             Button::Calendar => {
                 let local = prayer_os::local_now();
                 let today = local.ymd;
-                let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
+                let today_number = prayer_tab::day_number(today);
+                let shown = self.calendar_month(today_number);
                 let sunday = self.settings.widgets.week_sunday;
                 let numbers = self.settings.widgets.week_numbers;
                 let selection = self.pages.day;
-                // The Hijri month of the 15th names the bar; without the Saudi calendar the card stays Gregorian.
-                let mid =
-                    widgets::hijri_of(prayer_tab::day_number((year.into(), month.into(), 15)));
-                let mode = if mid.is_some() {
-                    self.settings.widgets.cal_dates
-                } else {
-                    widgets::CalDates::Only
-                };
-                let two = if mode == widgets::CalDates::Only {
-                    0
-                } else {
+                let mode = shown.mode;
+                let two = if matches!(
+                    mode,
+                    widgets::CalDates::Gregorian | widgets::CalDates::Hijri
+                ) {
                     dock_menu::TWO_DATES
+                } else {
+                    0
                 };
                 rows.push((
-                    Item::Month(
-                        (i32::from(year), u32::from(month)) != (today.0, today.1)
-                            || selection.is_some(),
-                    ),
-                    widgets::month_title(mode, (year, month), mid),
+                    Item::Month(!shown.contains(today_number) || selection.is_some()),
+                    shown.title(),
                 ));
                 rows.push((
                     Item::CalendarWeek(None, 0, two),
@@ -545,18 +571,14 @@ impl Desktop {
                         }
                     ),
                 ));
-                let grid = widgets::month_grid(year, month, sunday);
+                let grid = shown.grid(sunday);
                 let lead = grid.iter().position(|&(_, inside)| inside).unwrap_or(0) as i64;
-                let first = prayer_tab::day_number((year.into(), month.into(), 1)) - lead;
+                let first = shown.first - lead;
                 for (index, week) in grid.chunks_exact(7).enumerate() {
                     let start = first + 7 * index as i64;
-                    let current = if (i32::from(year), u32::from(month)) == (today.0, today.1) {
-                        week.iter()
-                            .position(|&(day, inside)| inside && u32::from(day) == today.2)
-                            .map(|index| index as u8)
-                    } else {
-                        None
-                    };
+                    let current = u8::try_from(today_number - start)
+                        .ok()
+                        .filter(|&index| index < 7 && week[index as usize].1);
                     let (ends, band) = week_masks(selection, start, week);
                     let mut text = week
                         .iter()
@@ -587,25 +609,33 @@ impl Desktop {
                     let start = rows.len();
                     rows.extend(day_rows(
                         selection,
-                        (prayer_tab::day_number(today), today.0),
+                        (today_number, today.0),
                         self.pages.reminders.waiting(),
                         local.offset_min,
                         &|secs| prayer_os::time_label(secs),
                     ));
                     // The picked day's forecast sits under its head: it is about the whole day.
                     rows.splice(start + 1..start + 1, self.calendar_forecast(selection));
-                    // The date row's right side names the Hijri day or days instead of the distance.
-                    if two != 0
+                    if mode != widgets::CalDates::Only
                         && let (Some(caption), Some((_, head))) = (
                             widgets::hijri_range(selection.0, selection.1),
                             rows.get_mut(start),
                         )
                     {
-                        head.truncate(head.find('\t').unwrap_or(head.len()));
-                        head.push('\t');
-                        head.push_str(&caption);
+                        let split = head.find('\t').unwrap_or(head.len());
+                        if mode == widgets::CalDates::HijriOnly {
+                            head.replace_range(..split, &caption);
+                        } else {
+                            head.truncate(split);
+                            head.push('\t');
+                            head.push_str(&caption);
+                        }
                     }
                 }
+                rows.push((
+                    Item::Widget(dock_menu::WidgetAction::CalendarDates),
+                    mode.switch_label().to_owned(),
+                ));
             }
             Button::Water => {
                 let (drank, goal) = (self.water_today(), self.settings.water_cfg[0]);
@@ -725,6 +755,7 @@ impl Desktop {
         use dock_menu::WidgetAction::*;
         let button = match action {
             SetCity => return self.open_city_settings(),
+            PrayerLog => return self.open_prayer_log(crate::tracking::Zoom::Week, true),
             FastTick => {
                 self.toggle_fast();
                 Button::Prayer
@@ -748,10 +779,31 @@ impl Desktop {
                 self.sync_water();
                 Button::Water
             }
+            CalendarDates => {
+                let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+                let shown = self.calendar_month(today);
+                if let Some((day, _)) = self.pages.day
+                    && shown.contains(day)
+                {
+                    self.pages.month = Some(day);
+                }
+                let mode = self.settings.widgets.cal_dates.next();
+                self.preferences.changed();
+                self.settings.widgets.cal_dates = mode;
+                self.store.settings.widgets.cal_dates = mode;
+                self.pending.mark(Instant::now());
+                if let Some(window) = &mut self.settings_window {
+                    window.set_calendar_dates(mode);
+                }
+                if let Some(popup) = &mut self.hover_popup {
+                    popup.cancel_weeks();
+                }
+                Button::Calendar
+            }
             Day(date) => {
-                let today = prayer_os::local_now().ymd;
-                let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
-                let clicked = prayer_tab::day_number((year.into(), month.into(), u32::from(date)));
+                let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+                let shown = self.calendar_month(today);
+                let clicked = shown.first + i64::from(date) - 1;
                 self.pages.day = pick_day(self.pages.day, clicked);
                 Button::Calendar
             }
@@ -782,12 +834,17 @@ impl Desktop {
                 Button::Calendar
             }
             MonthBack | MonthNext => {
-                let today = prayer_os::local_now().ymd;
-                let (year, month) = self.pages.month.unwrap_or((today.0 as u16, today.1 as u16));
-                let next = (i32::from(year) * 12 + i32::from(month) - 1
-                    + if action == MonthBack { -1 } else { 1 })
-                .clamp(1601 * 12, 10_000 * 12 - 1);
-                self.pages.month = Some(((next / 12) as u16, (next % 12 + 1) as u16));
+                let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+                let shown = self.calendar_month(today);
+                let next = if action == MonthBack {
+                    shown.first - 1
+                } else {
+                    shown.first + i64::from(shown.days)
+                };
+                if !(1601..=9999).contains(&widgets::civil(next).0) {
+                    return;
+                }
+                self.pages.month = Some(next);
                 if self.widget_popup_is(Button::Calendar)
                     && let Some(popup) = &mut self.hover_popup
                 {

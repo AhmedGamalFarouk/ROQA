@@ -479,6 +479,11 @@ impl Desktop {
                     self.backup_job(Purpose::Undo, Task::Validate(doc))?;
                 }
             }
+            ExtraAction::PrayerExport
+            | ExtraAction::PrayerImport
+            | ExtraAction::PrayerKeep
+            | ExtraAction::PrayerRestore
+            | ExtraAction::PrayerClear => self.prayer_log_action(action),
             _ => {}
         }
         // Apply always completes through the same host pass as its validated worker result.
@@ -554,6 +559,7 @@ impl Desktop {
     }
     pub(super) fn poll_preferences(&mut self, catalog: &mut Catalog) -> Result<()> {
         self.finish_removal(catalog)?;
+        self.poll_prayer_log();
         // Owner identity survives HWND reuse. Closing Settings cancels a reader and discards only its preview.
         let owner = self
             .settings_window
@@ -647,6 +653,8 @@ impl Desktop {
                         }
                     }
                 }
+                // The prayer record's own worker answers in `poll_prayer_log`.
+                Ok(Some(Done::Prayers(..))) => {}
             }
         }
         self.sync_preferences(false)

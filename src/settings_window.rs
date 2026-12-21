@@ -117,6 +117,7 @@ const WIDGET_FIRST: usize = 311;
 const DOCK_GROUP: usize = 317;
 // temporary: owner compares A and B
 const GROUP_STYLE: usize = 318;
+const GROUP_OPEN: usize = 319;
 const MATCH_ACCENT: usize = 199;
 const DOCK_BADGES: usize = 202;
 const CLIP: usize = 203;
@@ -561,7 +562,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         PPAUSE => &mut s.prayer_pause,
         PMOON => &mut s.dock_moon,
         DOCK_GROUP => &mut s.dock_group,
-        KAHF..=PTRACK | ADHKARM | ADHKARE => muslim::flag(s, id)?,
+        KAHF..=PTRACK | ADHKARM | ADHKARE | PTSTREAK | PTREM..=PTREM_END => muslim::flag(s, id)?,
         WATER => &mut s.water,
         MATCH_ACCENT => &mut s.match_accent,
         NGRACE => &mut s.notice_grace,
@@ -629,7 +630,7 @@ fn fill_combo(h: HWND, id: usize) {
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
-        CALDATE..=SFAST | SOUNDFOR | DHIKRRAND | ASR => muslim::rows(id),
+        CALDATE..=SFAST | SOUNDFOR | DHIKRRAND | ADHKARAT | ASR | PTLEAD => muslim::rows(id),
         RAMADAN => &RAMADAN_ROWS,
         IMSAK => &IMSAK_ROWS,
         SUHOOR => &SUHOOR_ROWS,
@@ -646,7 +647,7 @@ fn fill_combo(h: HWND, id: usize) {
                 .for_each(|d| add_row(h, &format!("Drive {}", *d as char)));
         }
         NSIZE => &["Auto", "115%", "130%", "150%"],
-        NOPEN => &["Hover", "Click"],
+        NOPEN | GROUP_OPEN => &["Hover", "Click"],
         NWAIT => &["None", "Short", "Medium", "Long"],
         FSHIDE => &["Show", "Slim strip", "Hide"],
         ANIM => &["Normal", "Fast"],
@@ -1484,7 +1485,9 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => row_of(&Units::ALL, &settings.units),
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
-                        CALDATE..=SFAST | DHIKRRAND | ASR => muslim::show(item.id, settings),
+                        CALDATE..=SFAST | DHIKRRAND | ADHKARAT | ASR | PTLEAD => {
+                            muslim::show(item.id, settings)
+                        }
                         SOUNDFOR => usize::from(self.picked.which.get()),
                         RAMADAN => usize::from(settings.ramadan),
                         IMSAK => row_of(&IMSAKS, &settings.imsak),
@@ -1493,6 +1496,7 @@ Other hooks stay. A copy of the file is kept.",
                         LIMGROUP => usize::from(settings.limits_group),
                         WIDGET_LIMIT => settings.widget_limit - 1,
                         GROUP_STYLE => usize::from(settings.dock_group_card),
+                        GROUP_OPEN => usize::from(settings.dock_group_click),
                         NETU => usize::from(settings.widgets.net_bits),
                         WEEK1 => usize::from(settings.widgets.week_sunday),
                         LOWAT => row_of(&LOW_ROWS, &settings.widgets.low_at),
@@ -1595,6 +1599,9 @@ Other hooks stay. A copy of the file is kept.",
                         GROUP_STYLE => {
                             next.dock_group_card = row.map_or(next.dock_group_card, |r| r == 1)
                         }
+                        GROUP_OPEN => {
+                            next.dock_group_click = row.map_or(next.dock_group_click, |r| r == 1)
+                        }
                         NETU => {
                             next.widgets.net_bits = row.map_or(next.widgets.net_bits, |r| r == 1)
                         }
@@ -1609,7 +1616,7 @@ Other hooks stay. A copy of the file is kept.",
                         UNITS => pick(&Units::ALL, &mut next.units, row),
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
-                        CALDATE..=SFAST | DHIKRRAND | ASR => {
+                        CALDATE..=SFAST | DHIKRRAND | ADHKARAT | ASR | PTLEAD => {
                             muslim::choose(item.id, &mut next, row)
                         }
                         SOUNDFOR => self
@@ -2351,7 +2358,7 @@ mod ramadan;
 mod sohrus;
 use muslim::*;
 use sohrus::*;
-pub use sohrus::{BackupView, ExtraAction};
+pub use sohrus::{BackupView, ExtraAction, LogView};
 mod draw;
 mod foot;
 pub use foot::{Bar, Foot, FootAction};

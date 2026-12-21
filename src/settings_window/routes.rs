@@ -191,7 +191,12 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Theme",
                 rows: &[
-                    r(THEME, Kind::Combo(170), "Theme", ""),
+                    r(
+                        THEME,
+                        Kind::Combo(170),
+                        "Theme",
+                        "Liquid glass samples the desktop locally. Its panels stay out of screen captures.",
+                    ),
                     r(
                         TEXT_CONTRAST,
                         C,
@@ -312,6 +317,12 @@ pub(super) const PAGES: &[Page] = &[
                 r(WIDGET_FIRST + 5, C, "Timer", "While a countdown runs."),
                 r(DOCK_GROUP, C, "Group widgets", "One button opens them."),
                 r(GROUP_STYLE, Kind::Combo(120), "Group style", ""),
+                r(
+                    GROUP_OPEN,
+                    Kind::Combo(120),
+                    "Group opens on",
+                    "Also applies when widgets group automatically.",
+                ),
             ],
         }],
     },
@@ -671,19 +682,67 @@ pub(super) const PAGES: &[Page] = &[
             },
             Card {
                 label: "Daily practice",
+                rows: &[r(
+                    DHIKRNUDGE,
+                    C,
+                    "Dhikr after prayer",
+                    "A short nudge, 5 min after each prayer.",
+                )],
+            },
+            Card {
+                label: "Prayer tracking",
                 rows: &[
-                    r(
-                        DHIKRNUDGE,
-                        C,
-                        "Dhikr after prayer",
-                        "A short nudge, 5 min after each prayer.",
-                    ),
                     r(
                         PTRACK,
                         C,
                         "Prayer tracking",
-                        "Tap a prayer to mark it. Kept on this PC.",
+                        "Click a prayer to record it, right-click to edit. Kept only on this PC.",
                     ),
+                    r(
+                        PTLEAD,
+                        Kind::Combo(190),
+                        "Reminder to record",
+                        "Only for prayers not yet recorded.",
+                    ),
+                    r(PTREM, C, "Remind for Fajr", ""),
+                    r(PTREM + 1, C, "Remind for Dhuhr", ""),
+                    r(PTREM + 2, C, "Remind for Asr", ""),
+                    r(PTREM + 3, C, "Remind for Maghrib", ""),
+                    r(PTREM_END, C, "Remind for Isha", ""),
+                    r(
+                        PTSTREAK,
+                        C,
+                        "Show streaks",
+                        "Days in a row with all five, in the calendar.",
+                    ),
+                    r(PLOG_TEXT, Kind::Note, "No prayers recorded yet.", ""),
+                    r(
+                        PLOG_EXPORT,
+                        Kind::Btn,
+                        "Export history",
+                        "Save a copy to a file you choose.",
+                    ),
+                    r(
+                        PLOG_IMPORT,
+                        Kind::Btn,
+                        "Restore history",
+                        "Replace this PC's record from a file.",
+                    ),
+                    r(PLOG_KEEP, Kind::Btn, "Cancel", ""),
+                    r(PLOG_RESTORE, Kind::Btn, "Restore", ""),
+                    r(
+                        PLOG_CLEAR,
+                        Kind::Btn,
+                        "Clear history",
+                        "Removes every record. Turning tracking off keeps them.",
+                    ),
+                    r(
+                        PLOG_CLEAR_KEEP,
+                        Kind::Btn,
+                        "Keep",
+                        "Clear all prayer history?",
+                    ),
+                    r(PLOG_CLEAR_YES, Kind::Btn, "Clear", ""),
                 ],
             },
             Card {
@@ -693,13 +752,19 @@ pub(super) const PAGES: &[Page] = &[
                         ADHKARM,
                         C,
                         "Morning adhkar",
-                        "20 min after Fajr. Needs a place.",
+                        "After Fajr. Needs a place, not prayer alerts.",
                     ),
                     r(
                         ADHKARE,
                         C,
                         "Evening adhkar",
-                        "20 min after Asr. Needs a place.",
+                        "After Asr. Needs a place, not prayer alerts.",
+                    ),
+                    r(
+                        ADHKARAT,
+                        Kind::Combo(216),
+                        "Reminder time",
+                        "After Fajr and Asr.",
                     ),
                     r(
                         DHIKRRAND,
@@ -1037,7 +1102,7 @@ mod tests {
                     range(DBTN, 7),
                     vec![EDGE_VOLUME, EDGE_BRIGHTNESS, WIDGET_LIMIT],
                     range(WIDGET_FIRST, 6),
-                    vec![DOCK_GROUP, GROUP_STYLE],
+                    vec![DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
                     vec![PIN, EARLIER, LATER, HIDDEN, SHOW],
                 ]),
             ),
@@ -1070,8 +1135,33 @@ mod tests {
                     vec![PRAYER, PMETHOD, ASR, HIJRIADJ, PLEAD, PPAUSE],
                     vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
                     vec![
-                        JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID, DHIKRNUDGE, PTRACK, ADHKARM,
-                        ADHKARE, DHIKRRAND, PMOON,
+                        JUMUAH,
+                        KAHF,
+                        TAHAJJUD,
+                        DUHA,
+                        SFAST,
+                        EID,
+                        DHIKRNUDGE,
+                        PTRACK,
+                        PTLEAD,
+                        PTREM,
+                        PTREM + 1,
+                        PTREM + 2,
+                        PTREM + 3,
+                        PTREM_END,
+                        PTSTREAK,
+                        PLOG_EXPORT,
+                        PLOG_IMPORT,
+                        PLOG_KEEP,
+                        PLOG_RESTORE,
+                        PLOG_CLEAR,
+                        PLOG_CLEAR_KEEP,
+                        PLOG_CLEAR_YES,
+                        ADHKARM,
+                        ADHKARE,
+                        ADHKARAT,
+                        DHIKRRAND,
+                        PMOON,
                     ],
                     range(PSHIFT, 5),
                     vec![SOUNDFOR, PSOUND, PBROWSE, PTEST],
@@ -1130,7 +1220,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 167);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 183);
     }
 
     #[test]

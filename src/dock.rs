@@ -40,6 +40,34 @@ pub enum Badge {
     Count(u8),
 }
 
+/// Browser titles belong to the selected tab. Only a separately grouped web app
+/// has a title of its own. Windows taskbar flashes are handled by the host.
+fn window_badge(window: &crate::window_model::WindowRecord) -> Badge {
+    let exe = window
+        .executable
+        .as_deref()
+        .and_then(|path| path.rsplit(['\\', '/']).next());
+    let browser = matches!(
+        exe,
+        Some(
+            "ardia.exe"
+                | "arc.exe"
+                | "brave.exe"
+                | "chrome.exe"
+                | "chromium.exe"
+                | "firefox.exe"
+                | "msedge.exe"
+                | "opera.exe"
+                | "vivaldi.exe"
+                | "zen.exe"
+        )
+    );
+    if browser && !matches!(&window.identity, Identity::Application(id) if id.contains("._crx_")) {
+        return Badge::None;
+    }
+    title_badge(&window.title)
+}
+
 /// Only edge tokens are interpreted, avoiding numbers embedded in ordinary titles.
 fn title_badge(title: &str) -> Badge {
     let title = title.trim();
@@ -143,11 +171,12 @@ pub fn items(model: &WindowModel, desktop_only: bool) -> Vec<DockItem> {
         (&a.identity, a.key).cmp(&(&b.identity, b.key))
     });
     for window in windows {
+        let badge = window_badge(window);
         match items.last_mut() {
             Some(item) if item.identity == window.identity => {
                 item.windows.push(window.key);
                 item.active |= window.foreground;
-                item.badge = item.badge.max(title_badge(&window.title));
+                item.badge = item.badge.max(badge);
                 if item.executable.is_none() {
                     item.executable.clone_from(&window.executable);
                 }
@@ -157,7 +186,7 @@ pub fn items(model: &WindowModel, desktop_only: bool) -> Vec<DockItem> {
                 executable: window.executable.clone(),
                 windows: vec![window.key],
                 active: window.foreground,
-                badge: title_badge(&window.title),
+                badge,
                 recent: false,
                 members: Vec::new(),
             }),
@@ -682,6 +711,11 @@ fn centre_px(buttons: Buttons, width_px: i32, dpi: u32) -> i32 {
 #[inline(never)]
 pub fn width_px(buttons: Buttons, slots: usize, dpi: u32) -> i32 {
     lead_px(buttons, dpi) + px(SLOT_DIPS, dpi) * slots.max(1) as i32 + tail_px(buttons, dpi)
+}
+
+/// A standalone widget strip keeps the dock's trailing pad on both ends, without the slot separator.
+pub fn strip_width_px(buttons: Buttons, dpi: u32) -> i32 {
+    tail_px(buttons, dpi) - px(SEP_DIPS - INNER_DIPS, dpi) + px(PAD_DIPS, dpi)
 }
 
 /// The largest extra size of a magnified icon: 1.25x on the hovered icon.

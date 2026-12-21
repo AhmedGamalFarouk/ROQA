@@ -71,7 +71,8 @@ pub(super) fn draw(
 ) -> Result<()> {
     let ink = |alpha: f32| tint(p.ink_dim(false, alpha));
     let surface = match item {
-        Item::Widget(_) | Item::Refresh(_) | Item::Tile(_) => {
+        Item::Tile(_) if hover => crate::theme::TextSurface::Hover,
+        Item::Widget(_) | Item::Refresh(_) => {
             if hover {
                 crate::theme::TextSurface::Hover
             } else {
@@ -256,7 +257,7 @@ pub(super) fn draw(
                         // The next glass to fill reads a little firmer than the rest.
                         // off-ladder: pips need to read over a card that is already raised
                         let alpha = if index == drank { 0.28 } else { 0.16 };
-                        faint(context, p, rect, pip / 2.0, alpha)?;
+                        faint(context, p, rect, (rect.bottom - rect.top) / 2.0, alpha)?;
                     }
                 }
             } else {
@@ -519,15 +520,19 @@ pub(super) fn draw(
             week(context, cell, text, (today, ends, band), 1.0, scale, p)?
         }
         Item::Tile(button) => {
-            faint(
-                context,
-                p,
-                cell,
-                (cell.bottom - cell.top) / 2.0,
-                if hover { HOVER } else { RAISED },
-            )?;
-            let side = 20.0 * scale;
-            let top = (cell.top + cell.bottom - side) / 2.0;
+            if hover {
+                faint(context, p, cell, 16.0 * scale, HOVER)?;
+            }
+            let mid = (cell.top + cell.bottom) / 2.0;
+            let icon = |x: f32, side: f32| {
+                pixel_square(
+                    x - side * scale / 2.0,
+                    mid - side * scale / 2.0,
+                    side * scale,
+                )
+            };
+            let x = cell.left + 22.0 * scale;
+            faint(context, p, icon(x, 32.0), 16.0 * scale, RAISED)?;
             let glyph = match button {
                 Button::Prayer => Glyph::Prayer,
                 Button::Calendar => Glyph::Calendar,
@@ -535,33 +540,38 @@ pub(super) fn draw(
                 Button::System => Glyph::Gauge,
                 _ => Glyph::Cloud,
             };
-            glyphs::draw(
-                context,
-                pixel_square(cell.left + 12.0 * scale, top, side),
-                glyph,
-                ink(1.0),
-            )?;
+            glyphs::draw(context, icon(x, 20.0), glyph, ink(1.0))?;
+            // Separate text boxes keep the longest prayer reading clear of its name.
             let name = D2D_RECT_F {
-                left: cell.left + 44.0 * scale,
+                left: cell.left + 48.0 * scale,
+                right: cell.left + 114.0 * scale,
                 ..cell
             };
             draw_text(
                 context,
                 label,
-                &font(TEXT_FONT, BODY * scale, normal, leading),
+                &font(TEXT_FONT, LABEL * scale, normal, leading),
                 name,
-                text_color(1.0),
+                text_color(STRONG),
             )?;
             let reading = D2D_RECT_F {
-                right: cell.right - 14.0 * scale,
-                ..name
+                left: name.right + 6.0 * scale,
+                right: cell.right - 30.0 * scale,
+                ..cell
             };
+            let missing = value.is_empty() || value == "--";
             draw_text(
                 context,
-                value,
-                &font(TEXT_FONT, BODY * scale, medium, trailing),
+                if missing { "—" } else { value },
+                &font(TEXT_FONT, LABEL * scale, bold, trailing),
                 reading,
-                text_color(SECONDARY),
+                text_color(if missing { SECONDARY } else { 1.0 }),
+            )?;
+            glyphs::draw(
+                context,
+                icon(cell.right - 14.0 * scale, 16.0),
+                Glyph::Forward,
+                ink(if hover { 1.0 } else { SECONDARY }),
             )?;
         }
         Item::Pair => {

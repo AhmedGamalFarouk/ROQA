@@ -113,8 +113,10 @@ pub enum Glyph {
     /// The Command Center's Lock and Sleep tiles: a padlock and a power mark.
     Lock,
     Power,
+    /// The media panel's output button.
+    Headphones,
 }
-const ALL: [Glyph; 68] = [
+const ALL: [Glyph; 69] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -183,6 +185,7 @@ const ALL: [Glyph; 68] = [
     Glyph::Check,
     Glyph::Lock,
     Glyph::Power,
+    Glyph::Headphones,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
@@ -343,6 +346,9 @@ impl Glyph {
                 "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4"
             }
             Glyph::Power => "M12 2v10M18.4 6.6a9 9 0 1 1 -12.77 .04",
+            Glyph::Headphones => {
+                "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2h3"
+            }
             Glyph::Shuffle => {
                 "M18 14l4 4 -4 4M18 2l4 4 -4 4M2 18h1.973a4 4 0 0 0 3.3 -1.7l5.454 -8.6a4 4 0 0 1 3.3 -1.7H22M2 6h1.972a4 4 0 0 1 3.6 2.2M22 18h-6.041a4 4 0 0 1 -3.3 -1.8l-.359 -.45"
             }
@@ -795,7 +801,19 @@ pub(super) fn draw(
 ) -> Result<()> {
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is local.
     let brush = unsafe { context.CreateSolidColorBrush(&color, None)? };
-    draw_with_brush(context, &brush, square, glyph, color)
+    draw_with_brush(context, &brush, square, glyph, color, true)
+}
+
+/// Keep a cached, fixed-size glyph on its fractional animation path.
+pub(super) fn moving(
+    context: &ID2D1RenderTarget,
+    square: D2D_RECT_F,
+    glyph: Glyph,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    // SAFETY: the frame owns both the target and the short-lived brush.
+    let brush = unsafe { context.CreateSolidColorBrush(&color, None)? };
+    draw_with_brush(context, &brush, square, glyph, color, false)
 }
 
 fn draw_with_brush(
@@ -804,9 +822,10 @@ fn draw_with_brush(
     square: D2D_RECT_F,
     glyph: Glyph,
     color: D2D1_COLOR_F,
+    snap: bool,
 ) -> Result<()> {
     let (width, height) = (square.right - square.left, square.bottom - square.top);
-    let (side, left, top) = if glyph.is_transport() {
+    let (side, left, top) = if !snap || glyph.is_transport() {
         (width, square.left, square.top)
     } else {
         let side = width.round().max(1.0);
@@ -1426,6 +1445,7 @@ pub struct GdiBatch<'a> {
     target: &'a ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
     origin: (f32, f32),
+    glass_labels: Cell<bool>,
 }
 
 impl GdiBatch<'_> {
@@ -1471,16 +1491,28 @@ impl GdiBatch<'_> {
         };
         // SAFETY: the batch owns the live target and brush for this draw.
         unsafe {
+            let at = Vector2 {
+                X: rect.left as f32 - self.origin.0,
+                Y: rect.top as f32 - self.origin.1,
+            };
+            if self.glass_labels.get() {
+                // Preview windows use a DC target without the composition shadow effect.
+                self.brush.SetColor(&rgba(0, 0, 0, ink.3 * 0.48));
+                for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+                    self.target.DrawTextLayout(
+                        Vector2 {
+                            X: at.X + x,
+                            Y: at.Y + y,
+                        },
+                        &layout,
+                        &self.brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
             self.brush.SetColor(&color(ink));
-            self.target.DrawTextLayout(
-                Vector2 {
-                    X: rect.left as f32 - self.origin.0,
-                    Y: rect.top as f32 - self.origin.1,
-                },
-                &layout,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
+            self.target
+                .DrawTextLayout(at, &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
     }
 
@@ -1541,83 +1573,66 @@ impl GdiBatch<'_> {
         )
     }
 
-    fn vertical(
+    /// Small glass surface with the same reflections as the dock and notch.
+    pub fn surface(
         &self,
         rect: RECT,
-        top: crate::theme::Rgba,
-        bottom: crate::theme::Rgba,
-    ) -> Result<ID2D1LinearGradientBrush> {
-        use windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2;
-        let shape = self.rounded(rect, 0.0).rect;
-        // SAFETY: the stop collection and brush are owned COM values on the batch target.
-        unsafe {
-            let stops = self.target.CreateGradientStopCollection(
-                &[
-                    D2D1_GRADIENT_STOP {
-                        position: 0.0,
-                        color: color(top),
-                    },
-                    D2D1_GRADIENT_STOP {
-                        position: 1.0,
-                        color: color(bottom),
-                    },
-                ],
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
-            self.target.CreateLinearGradientBrush(
-                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2 {
-                        X: shape.left,
-                        Y: shape.top,
-                    },
-                    endPoint: Vector2 {
-                        X: shape.left,
-                        Y: shape.bottom,
-                    },
-                },
-                None,
-                &stops,
-            )
-        }
-    }
-
-    /// Small glass surface: palette body/sheen and an inner fading rim, without a specular blob.
-    pub fn surface(&self, rect: RECT, radius: i32, rim_width: i32, palette: &Palette) {
+        radius: i32,
+        rim_width: i32,
+        palette: &Palette,
+        backdrop: Option<&Backdrop>,
+    ) {
+        self.glass_labels
+            .set(palette.sheen.is_some() && backdrop.is_some());
         let shape = self.rounded(rect, radius as f32);
-        if let Some(sheen) = palette.sheen
-            && let Ok(brush) = self.vertical(rect, sheen.top, sheen.bottom)
-        {
-            // SAFETY: the shape and brush are live for this batch.
+        let width = rim_width as f32;
+        let half = width / 2.0;
+        let inner = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: shape.rect.left + half,
+                top: shape.rect.top + half,
+                right: shape.rect.right - half,
+                bottom: shape.rect.bottom - half,
+            },
+            radiusX: (shape.radiusX - half).max(0.0),
+            radiusY: (shape.radiusY - half).max(0.0),
+        };
+        let paint = |brush: &ID2D1Brush, stroke: Option<f32>| {
+            // SAFETY: all brushes belong to this batch's target, between BeginDraw and EndDraw.
             unsafe {
-                self.target.FillRoundedRectangle(&shape, &brush);
+                match stroke {
+                    None => self.target.FillRoundedRectangle(&shape, brush),
+                    Some(width) => self.target.DrawRoundedRectangle(&inner, brush, width, None),
+                }
             }
-        } else {
-            self.round_rgba(rect, radius, palette.body);
+        };
+        if let Some(sheen) = &palette.sheen
+            && let Ok(glass) = Glass::new(self.target, palette, sheen)
+        {
+            let light = backdrop.and_then(|b| {
+                b.brush(
+                    self.target,
+                    &shape.rect,
+                    POINT::default(),
+                    radius as f32,
+                    0.0,
+                )
+                .ok()
+                .flatten()
+            });
+            glass.paint(&shape.rect, light.as_ref(), width, &paint);
+            return;
         }
-        if let Some((top, bottom)) = palette.rim
-            && let Ok(brush) = self.vertical(
-                rect,
-                crate::theme::Rgba(255, 255, 255, top),
-                crate::theme::Rgba(255, 255, 255, bottom),
+        self.round_rgba(rect, radius, palette.body);
+        if let Some(rim) = palette.rim
+            && let Ok(brush) = rim_brush(
+                self.target,
+                palette.ink,
+                rim,
+                (shape.rect.top, shape.rect.bottom),
             )
         {
-            let half = rim_width as f32 / 2.0;
-            let inner = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: shape.rect.left + half,
-                    top: shape.rect.top + half,
-                    right: shape.rect.right - half,
-                    bottom: shape.rect.bottom - half,
-                },
-                radiusX: (shape.radiusX - half).max(0.0),
-                radiusY: (shape.radiusY - half).max(0.0),
-            };
-            // SAFETY: target and local gradient brush are live during this draw.
-            unsafe {
-                self.target
-                    .DrawRoundedRectangle(&inner, &brush, rim_width as f32, None);
-            }
+            paint(&brush, Some(width));
         }
     }
 
@@ -1635,7 +1650,7 @@ impl GdiBatch<'_> {
             right: left + side,
             bottom: top + side,
         };
-        let _ = draw_with_brush(self.target, &self.brush, square, glyph, bgr(ink));
+        let _ = draw_with_brush(self.target, &self.brush, square, glyph, bgr(ink), true);
     }
 }
 
@@ -1655,6 +1670,7 @@ pub fn batch_gdi(
             target,
             brush,
             origin: (rect.left as f32, rect.top as f32),
+            glass_labels: Cell::new(false),
         };
         f(&batch);
         Ok(())
@@ -1727,11 +1743,16 @@ pub fn sample(
         SelectObject(dc, old);
         let _ = DeleteObject(dib.into());
         let _ = DeleteDC(dc);
-        // The test thread's Direct2D objects go now: left to thread exit, their release hangs the harness.
-        DC_TARGET.with(|held| held.borrow_mut().take());
-        KIT.with(|kit| kit.borrow_mut().clear());
+        release_test_graphics();
         pixels
     }
+}
+
+/// Release cached Direct2D objects before COM teardown. Dropping them at thread exit can hang later tests.
+#[cfg(test)]
+pub(super) fn release_test_graphics() {
+    DC_TARGET.with(|held| held.borrow_mut().take());
+    KIT.with(|kit| kit.borrow_mut().clear());
 }
 
 #[cfg(test)]
@@ -1898,14 +1919,13 @@ mod tests {
         for theme in Theme::ALL {
             let palette = theme.palette();
             let pixels = sample(100, |dc, rect| {
-                batch_gdi(dc, rect, |draw| draw.surface(rect, 20, 1, &palette));
+                batch_gdi(dc, rect, |draw| draw.surface(rect, 20, 1, &palette, None));
             });
             let top = pixels[5 * 100 + 50];
             let bottom = pixels[94 * 100 + 50];
-            if theme == Theme::Liquid {
+            if palette.sheen.is_some() {
                 assert!(top >> 24 > bottom >> 24, "the sheen fades down");
-                assert!(((top >> 24) as i32 - 235).abs() <= 2);
-                assert!(((bottom >> 24) as i32 - 224).abs() <= 2);
+                assert!(top >> 24 < 255, "glass must remain translucent");
             } else {
                 let alpha = (palette.body.3 * 255.0).round() as i32;
                 assert!(((top >> 24) as i32 - alpha).abs() <= 1);

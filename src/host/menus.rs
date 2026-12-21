@@ -225,7 +225,7 @@ impl Desktop {
             popup.close_at = None;
             return;
         }
-        self.hover_spot = Some((hwnd.0 as usize, hit, Instant::now()));
+        self.hover_spot = Some((hwnd.0 as usize, hit, Some(Instant::now())));
         self.show_hover_popup(hwnd, hit);
     }
     /// The moon's popup over its dock button: today's phase, lit share and Hijri date, then the next full moon,
@@ -972,7 +972,7 @@ impl Desktop {
         &mut self,
         hwnd: HWND,
         lparam: LPARAM,
-        shelf: Option<(Item, String)>,
+        shelf: Option<(Vec<Item>, String)>,
     ) {
         self.dismiss_preview();
         let (old, return_to) = self.hand_over_menu();
@@ -984,7 +984,7 @@ impl Desktop {
         &mut self,
         hwnd: HWND,
         lparam: LPARAM,
-        shelf: Option<(Item, String)>,
+        shelf: Option<(Vec<Item>, String)>,
         return_to: Option<WindowKey>,
     ) -> bool {
         let Some(surface) = self
@@ -1008,9 +1008,15 @@ impl Desktop {
             surface.bounds.y + (shape.height * surface.dpi as f32 / 96.0).round() as i32
         });
         let (mut items, shelf_target) = match shelf {
-            Some((item, target)) => (vec![item], Some(target)),
+            Some((items, target)) => (items, Some(target)),
             None => (dock_menu::APP_ITEMS.to_vec(), None),
         };
+        // A prayer's edit menu carries its title ("Asr, Sun 20 Dec") where a shelf menu carries its target.
+        let prayer = items
+            .iter()
+            .any(|i| matches!(i, Item::PrayerMark(_) | Item::PrayerLog));
+        let title = shelf_target.clone().filter(|_| prayer);
+        let shelf_target = shelf_target.filter(|_| !prayer);
         // The dock offers its Downloads stack until it is pinned.
         if surface.kind() == SurfaceKind::Dock
             && let Some(path) = crate::places::downloads()
@@ -1031,7 +1037,7 @@ impl Desktop {
             dock_bounds: surface.bounds,
             work,
             dpi: surface.dpi,
-            app: if shelf_menu { "Shelf" } else { "ROQA" }.into(),
+            app: title.unwrap_or_else(|| if shelf_menu { "Shelf" } else { "ROQA" }.into()),
             titles: Vec::new(),
             icons: Vec::new(),
             x: surface.bounds.x + point(lparam).0,
@@ -1074,7 +1080,7 @@ impl Desktop {
         else {
             return false;
         };
-        self.open_context_menu(hwnd, lparam, Some((Item::ShowQr, text)));
+        self.open_context_menu(hwnd, lparam, Some((vec![Item::ShowQr], text)));
         true
     }
     /// Show QR code: the card replaces the closing menu in one step, so its notch owner never lapses. Too long
@@ -1323,6 +1329,7 @@ impl Desktop {
                     }
                 }
                 Item::UndoShelf => self.undo_shelf_removal(),
+                Item::PrayerMark(_) | Item::PrayerLog => self.prayer_menu(item),
                 _ => {}
             }
             return;
@@ -1411,6 +1418,8 @@ impl Desktop {
             | Item::RemoveShelf
             | Item::ShowQr
             | Item::UndoShelf
+            | Item::PrayerMark(_)
+            | Item::PrayerLog
             | Item::Group
             | Item::GroupTarget(_)
             | Item::Rename
