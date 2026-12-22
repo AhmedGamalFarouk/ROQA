@@ -143,10 +143,15 @@ mod tests {
     #[test]
     fn a_key_that_types_with_altgr_is_left_to_typing() {
         use windows::{
-            Win32::UI::Input::KeyboardAndMouse::{KLF_NOTELLSHELL, LoadKeyboardLayoutW},
+            Win32::UI::Input::KeyboardAndMouse::{
+                GetKeyboardLayoutList, KLF_NOTELLSHELL, LoadKeyboardLayoutW, UnloadKeyboardLayout,
+            },
             core::w,
         };
-        // SAFETY: loads two system layouts by id into this test process; nothing is activated for the user.
+        let mut loaded = [HKL::default(); 64];
+        // SAFETY: fills a local buffer with the layouts loaded now.
+        let count = unsafe { GetKeyboardLayoutList(Some(&mut loaded)) } as usize;
+        // SAFETY: loads two system layouts by id; nothing is activated for the user.
         let (us, german) = unsafe {
             (
                 LoadKeyboardLayoutW(w!("00000409"), KLF_NOTELLSHELL),
@@ -156,9 +161,15 @@ mod tests {
         let (Ok(us), Ok(german)) = (us, german) else {
             return;
         };
-        assert!(!types_with_ctrl_alt(b'N', us) && !types_with_ctrl_alt(b'7', us));
-        assert!(types_with_ctrl_alt(b'7', german), "AltGr+7 is {{");
-        assert!(!types_with_ctrl_alt(b'N', german));
+        let typed = [(b'N', us), (b'7', us), (b'7', german), (b'N', german)]
+            .map(|(key, layout)| types_with_ctrl_alt(key, layout));
+        // A loaded layout joins the whole session's language switcher, so German goes before any assert can fail.
+        if !loaded[..count].contains(&german) {
+            // SAFETY: releases the layout loaded above.
+            unsafe { UnloadKeyboardLayout(german) }.expect("German stays in the language switcher");
+        }
+        // AltGr+7 is { in German.
+        assert_eq!(typed, [false, false, true, false]);
     }
 
     #[test]
