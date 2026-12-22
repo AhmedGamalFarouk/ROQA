@@ -21,13 +21,10 @@ pub fn between(a: Point, b: Point) -> Point {
 
 /// Half the square root of two: a corner's arc along its diagonal.
 const DIAGONAL: f32 = std::f32::consts::FRAC_1_SQRT_2;
-/// The shell is the logo's capsule at 42 x 27: the radius of its round ends, and from its middle to the middle of each.
-pub const RADIUS: f32 = 13.5;
-pub const HALF: f32 = 7.5;
 /// The light edge around it, outside the shell.
 const EDGE: f32 = 1.0;
-/// Half the neck's width at rest: narrow enough to leave the shell's upper curve in sight.
-const NECK: f32 = 6.0;
+/// The neck's and its fillets' reach to each side of where it hangs.
+const SIDE: f32 = 30.0;
 /// How far the creature is painted under the notch, so a frame that lands late shows a piece of the old notch and
 /// never a gap.
 const ROOT: f32 = 48.0;
@@ -51,7 +48,7 @@ impl Outline {
     /// The part of the flat bottom edge a neck can hang from; its middle when the notch is too narrow for one.
     fn track(&self) -> (f32, f32) {
         let middle = (self.left + self.right) / 2.0;
-        let inset = self.radius + NECK + 3.0;
+        let inset = self.radius + 14.0;
         (
             (self.left + inset).min(middle),
             (self.right - inset).max(middle),
@@ -82,10 +79,15 @@ pub enum Body {
         thin: f32,
         home: Option<Outline>,
     },
-    /// Sits on the dock, which is in front of its lower edge.
-    Sit,
-    /// In the hand or falling, with a tail of what is left of the neck.
-    Air { tail: Point },
+    /// Sits on the dock: the foot's x, the line it stands on, how far the toe slides, the foot's half width.
+    Sit {
+        x: f32,
+        floor: f32,
+        toe: f32,
+        width: f32,
+    },
+    /// In the hand or falling: the belly trails behind the head, and a tail is what is left of the neck.
+    Air { belly: Point, tail: Point },
 }
 
 /// What is left on the notch after the neck snaps, or reaches out to a creature held near it.
@@ -114,16 +116,17 @@ pub struct Eye {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub head: Point,
-    /// Wide and flat (0 is the logo's shape, below 0 is tall).
+    pub radius: f32,
+    /// Wide and flat (0 is round).
     pub squash: f32,
     /// The way it moves (cosine, sine) and how much that stretches the head.
     pub rush: (f32, f32, f32),
     /// 1, and less while it melts into its home.
     pub grow: f32,
     pub body: Body,
+    pub arms: Option<[(Point, Point); 2]>,
     pub drip: Option<Drip>,
-    /// The middle between the eyes, the turn of the shell and the eyes in radians, each eye's distance from the middle,
-    /// and the eyes.
+    /// The middle between the eyes, their turn in radians, each eye's distance from the middle, and the eyes.
     pub gaze: Point,
     pub turn: f32,
     pub spread: f32,
@@ -154,26 +157,19 @@ fn cone(p: Point, a: Point, b: Point, ra: f32, rb: f32) -> f32 {
 }
 
 impl Look {
-    fn shell(&self, p: Point) -> f32 {
-        let turned = |(x, y): Point, cos: f32, sin: f32| (x * cos + y * sin, y * cos - x * sin);
-        // Stretched the way it moves, then turned.
+    fn head(&self, p: Point) -> f32 {
         let (cos, sin, stretch) = self.rush;
-        let (along, across) = turned(between(self.head, p), cos, sin);
-        let moved = turned(
-            (along / (1.0 + stretch), across * (1.0 + stretch)),
-            cos,
-            -sin,
-        );
-        let (sin, cos) = self.turn.sin_cos();
-        let (u, v) = turned(moved, cos, sin);
-        let (u, v) = (u / (1.0 + self.squash * 0.5), v / (1.0 - self.squash));
-        let end = (u.abs() - HALF * self.grow).max(0.0);
-        (length((end, v)) - RADIUS * self.grow) * (1.0 - self.squash.max(0.0))
+        let u = (p.0 - self.head.0) / (1.0 + self.squash);
+        let v = (p.1 - self.head.1) / (1.0 - self.squash);
+        let along = (u * cos + v * sin) / (1.0 + stretch);
+        let across = (v * cos - u * sin) * (1.0 + stretch);
+        (length((along, across)) - self.radius * self.grow) * (1.0 - self.squash)
     }
 
     /// Signed distance to the creature (its home counts as part of it); negative inside.
     pub fn distance(&self, p: Point) -> f32 {
-        let d = self.shell(p);
+        let g = self.grow;
+        let mut d = self.head(p);
         match self.body {
             Body::Hang {
                 root,
@@ -181,26 +177,54 @@ impl Look {
                 thin,
                 home,
             } => {
-                let neck = NECK * self.grow;
-                let neck = cone(p, root, mid, neck, neck * thin).min(cone(
+                let neck = cone(p, root, mid, 10.0 * thin.sqrt() * g, 8.5 * thin * g).min(cone(
                     p,
                     mid,
                     self.head,
-                    neck * thin,
-                    neck * thin,
+                    8.5 * thin * g,
+                    (8.6 * thin + 1.5) * g,
                 ));
-                // Tight at rest, so both shoulders of the shell show; soft like a drop once it stretches.
-                let soft = mix(10.0, 3.0, thin);
-                let d = melt(neck, d, soft);
-                home.map_or(d, |home| melt(d, home.distance(p), soft))
+                d = melt(neck, d, 9.0);
+                if let Some(home) = home {
+                    d = melt(d, home.distance(p), 15.0 * g);
+                }
             }
-            Body::Sit => d,
-            Body::Air { tail } if length(tail) > 1.0 => {
-                let end = (self.head.0 + tail.0, self.head.1 + tail.1);
-                melt(d, cone(p, self.head, end, 8.0, 2.0), 7.0)
+            Body::Sit {
+                x,
+                floor,
+                toe,
+                width,
+            } => {
+                let foot = cone(
+                    p,
+                    (x - toe - width + 9.0, floor - 8.5),
+                    (x - toe * 0.4 + width - 8.0, floor - 6.5),
+                    9.5,
+                    7.5,
+                );
+                let trunk = cone(p, (x - toe * 0.3, floor - 9.0), self.head, 8.5, 8.5);
+                d = melt(melt(d, foot, 13.0), trunk, 8.0);
+                d = self.reach(p, d);
+                return d.max(p.1 - floor - 6.0);
             }
-            Body::Air { .. } => d,
+            Body::Air { belly, tail } => {
+                let at = (self.head.0 + belly.0, self.head.1 + belly.1);
+                d = melt(d, length(between(at, p)) - 9.5, 10.0);
+                if length(tail) > 1.0 {
+                    let end = (self.head.0 + tail.0, self.head.1 + tail.1);
+                    d = melt(d, cone(p, self.head, end, 8.0, 2.0), 7.0);
+                }
+                d = self.reach(p, d);
+            }
         }
+        d
+    }
+
+    fn reach(&self, p: Point, d: f32) -> f32 {
+        self.arms.map_or(d, |arms| {
+            let [left, right] = arms.map(|(from, to)| cone(p, from, to, 2.4, 3.5));
+            melt(d, left.min(right), 4.0)
+        })
     }
 
     /// The part of its notch's bottom edge it covers: no edge line runs across it.
@@ -226,7 +250,7 @@ impl Look {
     fn home(&self) -> Option<Outline> {
         match self.body {
             Body::Hang { home, .. } => home,
-            Body::Sit | Body::Air { .. } => None,
+            Body::Sit { .. } | Body::Air { .. } => None,
         }
     }
 
@@ -239,34 +263,45 @@ impl Look {
             area[2] = area[2].max(x + across);
             area[3] = area[3].max(y + up);
         };
-        // The stretch, squash and turn of the shell, plus what the smooth joins and the edge add.
-        grow(self.head, (HALF + RADIUS) * 1.25 + 5.0, RADIUS * 1.25 + 7.0);
-        // The neck's own width, its fillets on the notch and the edge.
-        let side = NECK + 12.0;
+        // The stretch and squash of the head, plus what the smooth joins and the edge add.
+        let r = self.radius * 1.25 + 5.0;
+        grow(self.head, r, r);
         match self.body {
             Body::Hang {
                 root, mid, home, ..
             } => {
-                grow(root, side, side);
-                grow(mid, side, side);
+                grow(root, SIDE, SIDE);
+                grow(mid, 14.0, 14.0);
                 if let Some(home) = home {
-                    grow((root.0, home.bottom - ROOT / 2.0), side, ROOT / 2.0);
+                    grow((root.0, home.bottom - ROOT / 2.0), SIDE, ROOT / 2.0);
+                    // The head is close enough to the edge to have a fillet of its own.
+                    grow((self.head.0, home.bottom), SIDE, 4.0);
                 }
             }
-            Body::Sit => {}
-            Body::Air { tail } => {
+            Body::Sit {
+                x,
+                floor,
+                toe,
+                width,
+            } => {
+                grow((x - toe - width + 9.0, floor - 8.5), 14.0, 14.0);
+                grow((x - toe * 0.4 + width - 8.0, floor - 6.5), 12.0, 12.0);
+            }
+            Body::Air { belly, tail } => {
+                grow((self.head.0 + belly.0, self.head.1 + belly.1), 14.0, 14.0);
                 grow((self.head.0 + tail.0, self.head.1 + tail.1), 6.0, 6.0);
             }
         }
+        for (_, hand) in self.arms.into_iter().flatten() {
+            grow(hand, 6.0, 6.0);
+        }
         let drip = self.drip.map(|drip| {
             let (x, y) = (drip.root.0, drip.home.bottom);
-            // It is thicker than the neck and joins more softly.
-            let side = side + 6.0;
             [
-                (x - side).min(drip.to.0 - 9.0),
+                (x - SIDE - 6.0).min(drip.to.0 - 9.0),
                 (y - ROOT).min(drip.to.1 - 9.0),
-                (x + side).max(drip.to.0 + 9.0),
-                (y + side).max(drip.to.1 + 9.0),
+                (x + SIDE + 6.0).max(drip.to.0 + 9.0),
+                (y + SIDE + 6.0).max(drip.to.1 + 9.0),
             ]
         });
         [Some(area), drip]

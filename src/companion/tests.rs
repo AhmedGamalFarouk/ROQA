@@ -213,16 +213,16 @@ fn it_covers_the_edge_the_notch_leaves_out() {
         let mut stage = Stage::at(Place::Notch);
         stage.world.notch = Some(outline);
         stage.go(2.0);
-        covers(&stage, 11.0..18.0);
+        covers(&stage, 30.0..56.0);
         stage.go(130.0);
         assert!(stage.c.asleep());
-        covers(&stage, 30.0..50.0);
+        covers(&stage, 30.0..56.0);
         stage.grab();
         let (x, y) = stage.head();
         stage.to(x + 70.0, y, 0.2);
-        covers(&stage, 11.0..30.0);
+        covers(&stage, 20.0..56.0);
         stage.to(x + 70.0, y + 80.0, 0.5);
-        covers(&stage, 11.0..30.0);
+        covers(&stage, 20.0..56.0);
     }
     assert_eq!(Stage::at(Place::Dock).look().gap(), None);
 }
@@ -233,7 +233,7 @@ fn it_slides_along_the_notch() {
     let middle = (CLOSED.left + CLOSED.right) / 2.0;
     let mut stage = Stage::at(Place::Notch);
     let (x, y) = stage.head();
-    assert_eq!((x, y), (middle, CLOSED.bottom + 15.5));
+    assert_eq!((x, y), (middle, CLOSED.bottom + 14.0));
     // Taken by its side, it does not jump to the hand.
     stage.world.pointer = Some((x + 12.0, y + 3.0));
     assert!(stage.c.press((x + 12.0, y + 3.0), stage.now));
@@ -321,13 +321,9 @@ fn the_body_and_the_eyes_stay_inside_the_window_in_every_mood() {
                 for (eye, side) in look.eyes.iter().zip([-1.0, 1.0]) {
                     let x = look.gaze.0 - look.head.0 + side * look.spread;
                     let y = look.gaze.1 - look.head.1 + eye.dy;
-                    // The nearest round end of the shell, seen from the far end of the eye.
-                    let end = (
-                        (x.abs() - HALF).max(0.0),
-                        y.abs() + (eye.h - eye.w).max(0.0) / 2.0,
-                    );
-                    let end = length(end) + eye.w / 2.0;
-                    assert!(end < RADIUS - 0.5, "{mood:?} {pose:?}: {end}");
+                    // The capsule's round end, seen from the head's middle.
+                    let end = length((x, y.abs() + (eye.h - eye.w).max(0.0) / 2.0)) + eye.w / 2.0;
+                    assert!(end < look.radius, "{mood:?} {pose:?}: {end}");
                 }
             }
         }
@@ -446,7 +442,7 @@ fn a_slow_pointer_draws_it_and_stopping_by_greets_once() {
     stage.to(home.0 + 80.0, home.1 + 50.0, 0.5);
     stage.go(1.0);
     let lean = length(between(home, stage.head()));
-    assert!((2.0..14.0).contains(&lean), "{lean}");
+    assert!((5.0..26.0).contains(&lean), "{lean}");
     assert!(stage.events.is_empty(), "only near");
     stage.to(home.0 + 40.0, home.1 + 25.0, 0.2);
     stage.go(3.0);
@@ -466,6 +462,7 @@ fn a_slow_pointer_draws_it_and_stopping_by_greets_once() {
     stage.world.pointer = Some((home.0 + 40.0, home.1 - 10.0));
     stage.go(1.0);
     assert_eq!(stage.events, [Event::Visited]);
+    assert!(stage.look().arms.is_some(), "hands up");
 }
 
 #[test]
@@ -564,12 +561,12 @@ fn it_peeks_from_both_edges_with_both_eyes_and_does_not_lean() {
         match place {
             Place::Notch => {
                 assert_eq!(bounds.y, 20, "from the edge of the work area");
-                assert!(look.head.1 + RADIUS >= 36.0);
+                assert!(look.head.1 + look.radius >= 36.0);
                 assert!(look.gaze.1 - 5.0 >= 20.0);
             }
             Place::Dock => {
                 assert_eq!(bounds.y + bounds.height, 400);
-                assert!(look.head.1 - RADIUS <= 384.0);
+                assert!(look.head.1 - look.radius <= 384.0);
                 assert!(look.gaze.1 + 5.0 <= 400.0);
             }
         }
@@ -600,7 +597,7 @@ fn it_ducks_under_a_popup_and_rises_after() {
     stage.world.ducked = true;
     stage.go(2.0);
     let look = stage.look();
-    let shown = DOCK.top - (look.head.1 - RADIUS);
+    let shown = DOCK.top - (look.head.1 - look.radius);
     assert!((6.0..10.0).contains(&shown), "{shown}");
     stage.world.ducked = false;
     stage.go(3.0);
@@ -682,7 +679,7 @@ fn the_drip_shrinks_to_nothing() {
 
 #[test]
 fn a_drop_merges_anywhere_along_the_notch_and_falls_elsewhere() {
-    let y = CLOSED.bottom + 15.5;
+    let y = CLOSED.bottom + 14.0;
     let mut stage = Stage::at(Place::Dock);
     stage.carry((450.0, y + 40.0));
     assert!(stage.look().drip.is_some(), "a neck reaches out");
@@ -700,7 +697,7 @@ fn a_drop_merges_anywhere_along_the_notch_and_falls_elsewhere() {
     assert_eq!(stage.release(), Drop::Notch);
     stage.world.pointer = None;
     stage.go(5.0);
-    assert!(length(between(stage.head(), (280.0, OPEN.bottom + 15.5))) < 1.0);
+    assert!(length(between(stage.head(), (280.0, OPEN.bottom + 14.0))) < 1.0);
     stage.world.notch = Some(CLOSED);
 
     // Thrown at it and let go while the body still trails behind the hand.
@@ -842,6 +839,7 @@ fn reduced_motion_takes_a_handful_of_frames_and_never_leans() {
         stage.world.pointer = Some((head.0 + 40.0, head.1 + 30.0));
         change(&mut stage, "near");
         assert_eq!(stage.head(), head);
+        assert!(stage.look().arms.is_none());
         stage.world.pointer = None;
         change(&mut stage, "left");
         (stage.world.notch_out, stage.world.dock_out) = (false, false);

@@ -89,7 +89,7 @@ const BASE: (f32, f32) = (5.0, 9.0);
 pub fn eye(mood: Mood, pose: Pose) -> Eye {
     let (sx, sy, top, apart) = match mood {
         Mood::Idle | Mood::Happy | Mood::Adhan => (1.0, 1.0, 0.0, 5.5),
-        Mood::Needs => (1.0, 1.67, 0.0, 6.5),
+        Mood::Needs => (1.0, 1.5, 0.0, 6.0),
         Mood::Busy => (1.2, 1.0, 0.39, 5.5),
     };
     // Pose factors: width, height, dy and extra top lid.

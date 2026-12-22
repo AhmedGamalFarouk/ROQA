@@ -9,7 +9,7 @@ use crate::{
     eyes::{self, Mood, Pose},
     motion::smooth,
 };
-use shape::{Body, Drip, Eye, Look, Outline, Point, RADIUS, between, length, mix};
+use shape::{Body, Drip, Eye, Look, Outline, Point, between, length, mix};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -225,15 +225,9 @@ const FADE_TIME: Duration = Duration::from_millis(120);
 const SUBSTEP: f32 = 1.0 / 240.0;
 const LONGEST: f32 = 0.05;
 /// While it peeks at the bottom it stands this far below the work area.
-const PEEK_LEDGE: f32 = 6.0;
-/// The air between the notch and the shell: the logo's upper curve shows on both sides of the neck.
-const GAP: f32 = 2.0;
-/// The middle of the shell above the dock's edge: it sinks in by one, so no light shows under it.
-const SEAT: f32 = RADIUS - 1.0;
-/// The furthest it tilts, in radians (7 degrees).
-const TILT: f32 = 0.122;
+const PEEK_LEDGE: f32 = 14.0;
 /// How far a working face reads to the left, in units of the gaze.
-const ASIDE: f32 = -1.2;
+const ASIDE: f32 = -0.6;
 
 #[derive(Clone, Copy, Debug)]
 struct Spring {
@@ -321,6 +315,7 @@ pub struct Companion {
     wide: f32,
     happy: f32,
     lit: f32,
+    hands: f32,
     grow: f32,
     fade: f32,
     sway: f32,
@@ -360,8 +355,8 @@ impl Companion {
             along: 0.5,
             x: Spring::new(0.0, 13.0, 0.42),
             y: Spring::new(0.0, 13.0, 0.42),
-            h: Spring::new(SEAT, 15.0, 0.36),
-            lean: Spring::new(0.0, 12.0, 0.5),
+            h: Spring::new(24.0, 15.0, 0.36),
+            lean: Spring::new(4.5, 12.0, 0.5),
             sink: Spring::new(0.0, 15.0, 0.62),
             floor: Spring::new(0.0, 16.0, 0.9),
             tuck: Spring::new(0.0, 16.0, 0.9),
@@ -377,6 +372,7 @@ impl Companion {
             wide: 0.0,
             happy: 0.0,
             lit: 0.0,
+            hands: 0.0,
             grow: 1.0,
             fade: 1.0,
             sway: 0.0,
@@ -595,9 +591,9 @@ impl Companion {
             self.x.set(x);
             self.y.set(y);
         }
-        self.h.set(SEAT);
-        self.sink.set(40.0);
-        self.lean.set(0.0);
+        self.h.set(12.0);
+        self.sink.set(50.0);
+        self.lean.set(4.5);
         self.drip.set(0.0);
         self.tail = 0.0;
         self.grow = 0.3;
@@ -636,8 +632,8 @@ impl Companion {
         let y = |below: f32, edge: f32| (x, mix(notch.bottom + below, world.top + edge, t));
         Hang {
             root: y(-7.0, -9.0),
-            head: y(GAP + RADIUS, 6.0),
-            asleep: y(5.0, 2.0),
+            head: y(14.0, 6.0),
+            asleep: y(3.0, 2.0),
         }
     }
 
@@ -815,11 +811,10 @@ impl Companion {
                 let pull = if self.petted && !world.calm {
                     far * 0.3
                 } else {
-                    (12.0 * near).min((far - RADIUS).max(0.0))
+                    (24.0 * near).min((far - 13.0).max(0.0))
                 };
-                x += way.0 / far * pull + sway(0.9);
-                // Never up into the notch.
-                y = (y + way.1 / far * pull + sway(1.35)).max(y);
+                x += way.0 / far * pull + sway(0.9) * 1.5;
+                y = (y + way.1 / far * pull + sway(1.35)).max(hang.root.1 + 13.0);
             }
             (self.x.to, self.y.to) = (x, y);
             let (f, z) = match (self.asleep, self.petted) {
@@ -834,18 +829,21 @@ impl Companion {
         let side = pointer.map_or(0.0, |p| p.0 - self.head(world).0);
         let above = pointer.is_some_and(|p| p.1 < self.floor.v - self.h.v);
         self.lean.to = if self.asleep {
-            0.0
+            5.0
         } else if self.petted && !peeks && !world.calm {
-            (side * 0.4).clamp(-4.0, 4.0)
+            (side * 0.4).clamp(-6.0, 6.0)
+        } else if near > 0.05 {
+            (side / 40.0).clamp(-1.0, 1.0) * 12.0 * near
         } else {
-            (side / 40.0).clamp(-1.0, 1.0) * 6.0 * near + sway(0.8) * 0.6
+            4.5 + sway(0.8) * 1.2
         };
-        self.h.to = if self.asleep || quiet && peeks {
-            SEAT - 4.0
-        } else if self.petted && !peeks {
-            SEAT - 2.0
-        } else {
-            SEAT + if above { near } else { 0.0 } + sway(1.5) * 0.4
+        self.h.to = match (peeks, self.asleep || quiet) {
+            // Only the eyes tell anything while it peeks.
+            (true, true) => 20.0,
+            (true, false) => 24.0,
+            (false, _) if self.asleep => 13.0,
+            (false, _) if self.petted => 16.0,
+            _ => 24.0 + if above { 6.0 * near } else { 0.0 } + sway(1.5) * 0.7,
         };
         let (f, z) = if self.asleep {
             (6.0, 1.0)
@@ -854,20 +852,20 @@ impl Companion {
         };
         self.h.tune(f, z);
         self.sink.to = if matches!(self.phase, Phase::Leaving(_)) {
-            40.0
+            52.0
         } else if world.ducked && !peeks {
             // Eight DIPs of head stay above the dock under an open popup.
-            self.h.to + RADIUS - 8.0
+            self.h.to + 11.5 - 8.0
         } else {
             0.0
         };
 
-        // A wave: it hops.
+        // A wave: it hops, with its hands up on the dock.
         let waved = std::mem::replace(&mut self.pose, world.frame.pose) != Pose::Wave
             && world.frame.pose == Pose::Wave;
         if waved && plain && home && !world.calm {
             self.y.d += 90.0;
-            self.sink.d -= 120.0;
+            self.sink.d -= 190.0;
             self.hello = self.hello.max(Some(now + Duration::from_millis(900)));
         }
         if let Phase::Held(hold) = self.phase {
@@ -964,7 +962,7 @@ impl Companion {
             for spring in [&mut self.lean, &mut self.h, &mut self.sink] {
                 moving |= spring.run(dt, calm);
             }
-            self.h.v = self.h.v.clamp(SEAT - 5.0, SEAT + 3.5);
+            self.h.v = self.h.v.clamp(8.0, 46.0);
         } else {
             for spring in [&mut self.x, &mut self.y] {
                 moving |= spring.run(dt, calm);
@@ -980,7 +978,7 @@ impl Companion {
         self.express(dt, now, world) | moving
     }
 
-    /// The eyes and everything else that eases.
+    /// The eyes, the hands and everything else that eases.
     fn express(&mut self, dt: f32, now: Instant, world: &World) -> bool {
         let held = self.held() || self.phase == Phase::Falling;
         let quiet = self.hushed(world);
@@ -1054,6 +1052,15 @@ impl Companion {
         );
         let lit = frame.mood == Mood::Needs && !world.quiet;
         ease(&mut self.lit, f32::from(lit), 9.0);
+        let greets = self.hello.is_some() || self.visiting && !world.event;
+        let on_dock = self.place == Place::Dock && self.phase == Phase::Home;
+        let hands = match self.phase {
+            _ if world.calm => 0.0,
+            Phase::Falling | Phase::Held(Hold { free: true, .. }) => 0.8,
+            _ if on_dock && shown && awake && greets && !self.petted && !world.ducked => 1.0,
+            _ => 0.0,
+        };
+        ease(&mut self.hands, hands, 11.0);
         ease(&mut self.tail, 0.0, 9.0);
         let melting = matches!(self.phase, Phase::Leaving(_));
         ease(&mut self.grow, if melting { 0.3 } else { 1.0 }, 11.0);
@@ -1074,7 +1081,7 @@ impl Companion {
             }
             return;
         };
-        let line = dock.top - SEAT;
+        let line = dock.top - 20.0;
         let to = self.x.v.clamp(dock.left, dock.right.max(dock.left));
         let beside = (to - self.x.v).abs() > 12.0 && self.y.v > line - 8.0;
         if self.fall >= 0.0 && (beside || self.y.v > line + 40.0) {
@@ -1097,9 +1104,8 @@ impl Companion {
             self.along = dock.along(self.x.v);
             self.peeks = false;
             self.lean.set(0.0);
-            self.h.set(SEAT);
-            // It lands flat and springs back up.
-            self.h.d = -(self.fall * 0.1).min(90.0);
+            self.h.set(20.0);
+            self.h.d = -self.fall * 0.3;
             self.sink.set(0.0);
             self.floor.set(dock.top);
             self.drip.set(0.0);
@@ -1119,44 +1125,48 @@ impl Companion {
             _ => (self.x.d, self.y.d),
         };
         let rush = length(speed);
-        let stretch = (rush / 4000.0).min(0.1);
+        let stretch = (rush / 1500.0).min(0.22);
         let rush = if stretch > 0.01 {
             (speed.0 / rush, speed.1 / rush, stretch)
         } else {
             (1.0, 0.0, 0.0)
         };
-        let swing = self.x.d * 0.0004;
-        let (body, squash, turn) = if loose {
-            let tail = if self.tail > 1.0 {
-                self.tail + 6.0
-            } else {
-                0.0
-            };
-            let tail = (self.tail_way.0 * tail, self.tail_way.1 * tail);
-            // A little rounder in the air.
-            (Body::Air { tail }, -0.04, swing)
+        let (body, radius, squash) = if loose {
+            (self.airborne(), 12.0, 0.0)
         } else if sitting {
-            // Taller, its lower edge stays in the dock; lower, half of it sinks in and half goes flat.
-            let short = (SEAT - self.h.v) / RADIUS;
-            let squash = if short > 0.0 { short * 0.5 } else { short };
-            (Body::Sit, squash + 0.1 * self.happy, self.lean.v * 0.02)
+            let short = ((24.0 - self.h.v) / 16.0).clamp(-0.4, 1.0);
+            let body = Body::Sit {
+                x: self.foot(world),
+                floor: self.floor.v + self.sink.v,
+                toe: (self.lean.v * 0.9).clamp(-6.0, 6.0),
+                width: (15.5 * (24.0 / self.h.v).powf(0.75)).clamp(11.0, 25.0),
+            };
+            (body, 11.5 - short * 1.2, 0.16 * self.happy)
         } else {
             let root = world
                 .notch
                 .map_or(head, |notch| self.hang(&notch, world).root);
+            let far = length(between(root, head));
             let body = Body::Hang {
                 root,
                 mid: (
                     (root.0 + head.0) / 2.0 - (self.x.d * 0.02).clamp(-7.0, 7.0),
                     (root.1 + head.1) / 2.0 - (self.y.d * 0.012).clamp(-5.0, 5.0),
                 ),
-                thin: (1.0 - (length(between(root, head)) - 24.0) / 60.0).clamp(0.3, 1.0),
+                thin: (1.0 - (far - 22.0) / 70.0).clamp(0.2, 1.0),
                 home: world.notch.filter(|_| world.notch_out),
             };
-            let turn = (root.0 - head.0) * 0.006 + swing;
-            (body, 0.13 * self.happy, turn)
+            let thin = ((far - 30.0) / 60.0).clamp(0.0, 1.0) * 1.6;
+            (body, 12.5 - thin, 0.13 * self.happy)
         };
-        let turn = turn.clamp(-TILT, TILT);
+        let swing = (self.x.d * 0.0004).clamp(-0.3, 0.3);
+        let turn = match body {
+            Body::Sit { .. } => {
+                (self.lean.v / self.h.v * 0.75).clamp(-0.3, 0.3) * mix(0.4, 1.0, self.lid)
+            }
+            Body::Hang { root, .. } => ((head.0 - root.0) / 60.0).clamp(-0.5, 0.5) * -0.35 + swing,
+            Body::Air { .. } => swing,
+        };
         let drip = world
             .notch
             .filter(|_| world.notch_out && loose && self.drip.v > 0.6)
@@ -1170,7 +1180,10 @@ impl Companion {
                     home,
                 }
             });
-        let mut gaze = (head.0 + self.gaze.0 * 3.3, head.1 + self.gaze.1 * 2.6);
+        let mut gaze = (
+            head.0 + self.gaze.0 * 3.3,
+            head.1 + f32::from(!sitting) + self.gaze.1 * 2.6,
+        );
         if self.peeks() {
             // Both eyes stay on the screen.
             gaze.1 = gaze.1.clamp(world.top + 6.0, world.bottom - 6.0);
@@ -1180,10 +1193,12 @@ impl Companion {
         }
         Look {
             head,
+            radius,
             squash,
             rush,
             grow: if loose || sitting { 1.0 } else { self.grow },
             body,
+            arms: self.arms(head, world),
             drip,
             gaze,
             turn,
@@ -1215,6 +1230,48 @@ impl Companion {
         [0.0, top, width, bottom.min(height)]
     }
 
+    fn airborne(&self) -> Body {
+        let sag = if self.held() {
+            11.0
+        } else {
+            (9.0 - self.fall * 0.012).clamp(-9.0, 9.0)
+        };
+        let tail = if self.tail > 1.0 {
+            self.tail + 6.0
+        } else {
+            0.0
+        };
+        Body::Air {
+            belly: ((-self.x.d * 0.016).clamp(-9.0, 9.0), sag),
+            tail: (self.tail_way.0 * tail, self.tail_way.1 * tail),
+        }
+    }
+
+    fn arms(&self, head: Point, world: &World) -> Option<[(Point, Point); 2]> {
+        let up = self.hands;
+        if up <= 0.05 || !self.loose() && !self.sitting() {
+            return None;
+        }
+        Some([-1.0, 1.0].map(|side: f32| {
+            if self.loose() {
+                let from = (head.0 + side * 8.0, head.1 + 7.0);
+                return (from, (from.0 + side * 10.0 * up, head.1 + 1.0));
+            }
+            let from = (
+                self.foot(world) + self.lean.v * 0.45 + side * 9.0,
+                self.floor.v + self.sink.v - 14.0,
+            );
+            // One hand points at you.
+            let rise = match self.seen {
+                Some((p, _)) if self.hello.is_none() && (p.0 - head.0) * side > 0.0 => {
+                    ((p.1 - from.1) / 40.0).clamp(-1.0, 0.3)
+                }
+                _ => -0.75,
+            };
+            (from, (from.0 + side * 11.0 * up, from.1 + rise * 9.0 * up))
+        }))
+    }
+
     /// How much the eyes are the quiet bars: closed and level.
     fn level(&self) -> f32 {
         (1.0 - self.lid) * (1.0 - self.bend.abs())
@@ -1231,7 +1288,7 @@ impl Companion {
         let mut pair = [Eye {
             w: shape.w + self.wide * 0.5,
             h: shape.h + self.wide * 2.6,
-            dy: shape.dy + 4.75 * self.level(),
+            dy: shape.dy + 3.75 * self.level(),
             top: shape.top,
             open: self.lid,
             bend: self.bend,
