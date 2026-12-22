@@ -1,0 +1,1124 @@
+use super::{shape::*, *};
+use crate::{layout::Bounds, theme::Theme};
+
+const CLOSED: Outline = Outline {
+    left: 189.0,
+    right: 523.0,
+    bottom: 30.0,
+    radius: 15.0,
+};
+const OPEN: Outline = Outline {
+    left: 176.0,
+    right: 536.0,
+    bottom: 160.0,
+    radius: 40.0,
+};
+const DOCK: Ledge = Ledge {
+    left: 60.0,
+    right: 652.0,
+    top: 376.0,
+};
+const REST: eyes::Frame = eyes::Frame {
+    mood: Mood::Idle,
+    pose: Pose::Rest,
+    alpha: 1.0,
+    look: 0.0,
+};
+const MOODS: [Mood; 8] = [
+    Mood::Idle,
+    Mood::Happy,
+    Mood::Sleepy,
+    Mood::Surprised,
+    Mood::Wince,
+    Mood::Adhan,
+    Mood::Rain,
+    Mood::Busy,
+];
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// A creature in a small world, stepped the way the host does: with each frame while it asks for one, else when it
+/// is due or the pointer moves.
+struct Stage {
+    c: Companion,
+    world: World,
+    now: Instant,
+    due: Option<Instant>,
+    again: bool,
+    frames: u32,
+    paints: u32,
+    events: Vec<Event>,
+}
+
+impl Stage {
+    fn empty() -> Self {
+        let now = Instant::now();
+        Self {
+            c: Companion::new(now),
+            world: World {
+                pointer: None,
+                notch: Some(CLOSED),
+                notch_out: true,
+                dock: Some(DOCK),
+                dock_out: true,
+                size: (712.0, 440.0),
+                top: 0.0,
+                bottom: 440.0,
+                frame: REST,
+                event: false,
+                quiet: false,
+                waiting: false,
+                calm: false,
+                ducked: false,
+            },
+            now,
+            due: None,
+            again: false,
+            frames: 0,
+            paints: 0,
+            events: Vec::new(),
+        }
+    }
+    /// Settled at `place`.
+    fn at(place: Place) -> Self {
+        let mut stage = Self::empty();
+        stage.c.arrive(place, 0.62, stage.now);
+        stage.go(3.0);
+        stage.events.clear();
+        stage
+    }
+    fn step(&mut self) {
+        let step = self.c.step(self.now, &self.world);
+        self.frames += 1;
+        self.paints += u32::from(step.changed);
+        (self.again, self.due) = (step.again, step.due);
+        self.events.extend(step.event);
+    }
+    fn go(&mut self, seconds: f32) {
+        let end = self.now + Duration::from_secs_f32(seconds);
+        self.step();
+        while self.now < end {
+            self.now = if self.again {
+                (self.now + FRAME).min(end)
+            } else {
+                self.due.unwrap_or(end).min(end)
+            };
+            self.step();
+        }
+    }
+    fn to(&mut self, x: f32, y: f32, seconds: f32) {
+        let from = self.world.pointer.unwrap_or((x, y));
+        let steps = (seconds * 60.0).round().max(1.0) as u32;
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            self.world.pointer = Some((mix(from.0, x, t), mix(from.1, y, t)));
+            self.now += FRAME;
+            self.step();
+        }
+    }
+    fn look(&self) -> Look {
+        *self.c.look().unwrap()
+    }
+    fn head(&self) -> Point {
+        self.look().head
+    }
+    fn grab(&mut self) {
+        let p = self.head();
+        self.world.pointer = Some(p);
+        assert!(self.c.press(p, self.now));
+        self.step();
+    }
+    fn release(&mut self) -> Drop {
+        let drop = self.c.release(self.now, &self.world);
+        self.step();
+        drop
+    }
+    /// Pulls it off its home and holds it at `p`.
+    fn carry(&mut self, p: Point) {
+        self.grab();
+        self.to(p.0, p.1, 0.5);
+        self.go(1.0);
+        assert!(self.c.held() && self.c.loose());
+    }
+    fn rests(&mut self) {
+        self.go(6.0);
+        assert!(!self.again, "still moving: {:?}", self.c);
+        let frames = self.frames;
+        self.go(20.0);
+        assert!(self.frames - frames < 6, "it wakes for nothing");
+    }
+}
+
+fn picture(look: &Look, scale: f32, theme: Theme) -> (Bounds, Vec<u8>) {
+    let bounds = look.bounds(scale).unwrap();
+    let mut pixels = vec![0; (bounds.width * bounds.height * 4) as usize];
+    raster(
+        look,
+        scale,
+        &Skin::new(&theme.palette()),
+        bounds,
+        &mut pixels,
+    );
+    (bounds, pixels)
+}
+
+fn alpha((bounds, pixels): &(Bounds, Vec<u8>), x: i32, y: i32) -> u8 {
+    let (x, y) = (x - bounds.x, y - bounds.y);
+    if x < 0 || y < 0 || x >= bounds.width || y >= bounds.height {
+        return 0;
+    }
+    pixels[((y * bounds.width + x) * 4 + 3) as usize]
+}
+
+#[test]
+fn it_melts_into_the_notch_without_a_gap_at_every_scale() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        for (outline, seconds) in [
+            (CLOSED, 0.0),
+            (OPEN, 0.05),
+            (OPEN, 0.1),
+            (OPEN, 0.2),
+            (OPEN, 2.0),
+        ] {
+            let mut stage = Stage::at(Place::Notch);
+            stage.world.notch = Some(outline);
+            stage.go(seconds);
+            let picture = picture(&stage.look(), scale, Theme::Classic);
+            // From the head to the corner of the notch and on into it, everything is solid.
+            let (head, root) = (stage.head(), outline.corner(44.0));
+            for i in 0..=200 {
+                let t = i as f32 / 200.0;
+                let x = mix(head.0, root.0, t) * scale;
+                let y = mix(head.1, root.1, t) * scale;
+                let a = alpha(&picture, x as i32, y as i32);
+                assert!(a == 255 || y < 0.0, "{scale} {seconds} {t}");
+            }
+            // Under the notch it goes no further than the root.
+            let edge = outline.corner(0.0);
+            assert!(picture.0.x as f32 >= (edge.0 - 36.0) * scale - 1.0);
+            assert!(picture.0.y as f32 >= (edge.1 - 36.0) * scale - 1.0);
+        }
+    }
+}
+
+/// The notch's edge line stops where the neck covers it, not before: no bare piece of edge is left without a line.
+#[test]
+fn the_neck_covers_the_edge_the_notch_leaves_out() {
+    for outline in [CLOSED, OPEN] {
+        let mut stage = Stage::at(Place::Notch);
+        stage.world.notch = Some(outline);
+        stage.go(2.0);
+        let look = stage.look();
+        assert!(look.joined());
+        let (x, y) = outline.seam();
+        let (r, right, bottom) = (outline.radius, outline.right, outline.bottom);
+        for i in 0..=200 {
+            let t = i as f32 / 200.0;
+            // Along the bottom, round the corner and up the side.
+            let (sin, cos) = (std::f32::consts::FRAC_PI_2 * t).sin_cos();
+            for p in [
+                (mix(right - 60.0, right - r, t), bottom),
+                (right, mix(bottom - 60.0, bottom - r, t)),
+                (right - r + r * sin, bottom - r + r * cos),
+            ] {
+                if p.0 > x && p.1 > y.max(0.0) {
+                    let d = look.distance(p);
+                    assert!(d < -0.5, "{outline:?} {p:?}: {d}");
+                }
+            }
+        }
+    }
+}
+
+/// Nothing is cut off by the window's own edge, except where the area ends or the notch is in front.
+fn uncut(look: &Look, name: &str) {
+    let (bounds, pixels) = picture(look, 2.0, Theme::Classic);
+    let homes = [
+        match look.body {
+            Body::Hang { home, .. } => home,
+            _ => None,
+        },
+        look.drip.map(|drip| drip.home),
+    ];
+    let [left, top, right, bottom] = look.area.map(|v| (v * 2.0) as i32);
+    for y in 0..bounds.height {
+        for x in 0..bounds.width {
+            if x > 0 && y > 0 && x + 1 < bounds.width && y + 1 < bounds.height {
+                continue;
+            }
+            let (sx, sy) = (bounds.x + x, bounds.y + y);
+            let cut = sx <= left || sy <= top || sx + 1 >= right || sy + 1 >= bottom;
+            let p = (sx as f32 / 2.0, sy as f32 / 2.0);
+            let under = homes.iter().flatten().any(|home| home.distance(p) < 1.0);
+            if !cut && !under {
+                let a = pixels[((y * bounds.width + x) * 4 + 3) as usize];
+                assert_eq!(a, 0, "{name}: cut at {x},{y} of {bounds:?}, {look:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_body_and_the_eyes_stay_inside_the_window_in_every_mood() {
+    for place in [Place::Notch, Place::Dock] {
+        for mood in MOODS {
+            for pose in [
+                Pose::Rest,
+                Pose::Squash,
+                Pose::Stretch,
+                Pose::Bump,
+                Pose::Doze,
+                Pose::Wave,
+                Pose::Wink,
+            ] {
+                let mut stage = Stage::at(place);
+                stage.world.frame = eyes::Frame { mood, pose, ..REST };
+                stage.go(0.1);
+                uncut(&stage.look(), "early");
+                stage.go(3.0);
+                let look = stage.look();
+                uncut(&look, "settled");
+                for (eye, side) in look.eyes.iter().zip([-1.0, 1.0]) {
+                    let x = look.gaze.0 - look.head.0 + side * look.spread;
+                    let y = look.gaze.1 - look.head.1 + eye.dy;
+                    // The capsule's round end, seen from the head's middle.
+                    let end = length((x, y.abs() + (eye.h - eye.w).max(0.0) / 2.0)) + eye.w / 2.0;
+                    assert!(end < look.radius, "{mood:?} {pose:?}: {end}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_window_holds_every_frame_of_a_drag_and_a_fall() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.grab();
+    for p in [
+        (560.0, 100.0),
+        (600.0, 180.0),
+        (300.0, 200.0),
+        (430.0, 90.0),
+    ] {
+        for i in 1..=12 {
+            let from = stage.world.pointer.unwrap();
+            let t = i as f32 / 12.0;
+            stage.to(mix(from.0, p.0, t), mix(from.1, p.1, t), 0.02);
+            uncut(&stage.look(), "held");
+        }
+    }
+    stage.to(300.0, 200.0, 0.3);
+    stage.release();
+    while stage.c.loose() {
+        stage.go(0.016);
+        uncut(&stage.look(), "falling");
+    }
+}
+
+#[test]
+fn every_state_comes_to_rest_with_a_still_pointer() {
+    for place in [Place::Notch, Place::Dock] {
+        for mood in MOODS {
+            let mut stage = Stage::at(place);
+            stage.world.frame.mood = mood;
+            stage.rests();
+        }
+        let mut stage = Stage::at(place);
+        let (x, y) = stage.head();
+        stage.to(x + 40.0, y + 20.0, 0.3);
+        stage.rests();
+        let (x, y) = stage.head();
+        stage.to(x + 2.0, y, 0.3);
+        stage.rests();
+        stage.world.pointer = None;
+        stage.world.quiet = true;
+        stage.rests();
+        stage.world.quiet = false;
+        (stage.world.notch_out, stage.world.dock_out) = (false, false);
+        stage.rests();
+        (stage.world.notch_out, stage.world.dock_out) = (true, true);
+        stage.rests();
+        stage.carry((300.0, 200.0));
+        stage.rests();
+        assert!(stage.c.held(), "a hold without movement asks for nothing");
+        stage.release();
+        stage.world.pointer = None;
+        stage.rests();
+        stage.go(130.0);
+        assert!(stage.c.asleep());
+        stage.rests();
+    }
+}
+
+#[test]
+fn eight_hours_of_rest_are_one_small_step() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.rests();
+    stage.now += Duration::from_secs(8 * 3600);
+    let before = stage.head();
+    stage.step();
+    assert!(length(between(before, stage.head())) < 0.1, "nothing jumps");
+    stage.rests();
+}
+
+#[test]
+fn a_fast_pass_moves_only_the_eyes() {
+    for place in [Place::Notch, Place::Dock] {
+        let mut stage = Stage::at(place);
+        let before = stage.look();
+        let (x, y) = before.head;
+        stage.world.pointer = Some((x - 200.0, y + 30.0));
+        stage.step();
+        let mut looked = false;
+        for i in 1..=24 {
+            stage.to(x - 200.0 + 16.7 * i as f32, y + 30.0, 0.016);
+            let now = stage.look();
+            assert_eq!(
+                (now.head, now.body),
+                (before.head, before.body),
+                "{place:?}"
+            );
+            looked |= now.gaze != before.gaze;
+        }
+        assert!(stage.events.is_empty() && looked);
+    }
+    // Asleep it does not even look.
+    let mut stage = Stage::at(Place::Notch);
+    stage.go(130.0);
+    let before = stage.look();
+    let (x, y) = before.head;
+    stage.world.pointer = Some((x - 200.0, y + 30.0));
+    for i in 1..=24 {
+        stage.to(x - 200.0 + 16.7 * i as f32, y + 30.0, 0.016);
+    }
+    assert!(stage.c.asleep() && stage.look() == before);
+}
+
+#[test]
+fn a_slow_pointer_draws_it_and_stopping_by_greets_once() {
+    let mut stage = Stage::at(Place::Notch);
+    let home = stage.head();
+    stage.world.pointer = Some((home.0 + 140.0, home.1 + 60.0));
+    stage.to(home.0 + 80.0, home.1 + 50.0, 0.5);
+    stage.go(1.0);
+    let lean = length(between(home, stage.head()));
+    assert!((5.0..26.0).contains(&lean), "{lean}");
+    assert!(stage.events.is_empty(), "only near");
+    stage.to(home.0 + 40.0, home.1 + 25.0, 0.2);
+    stage.go(3.0);
+    assert_eq!(stage.events[0], Event::Visited);
+    assert_eq!(
+        stage
+            .events
+            .iter()
+            .filter(|e| **e == Event::Visited)
+            .count(),
+        1
+    );
+
+    // The pointer may stop between two reads: a rest is counted without another word from the mouse.
+    let mut stage = Stage::at(Place::Dock);
+    let home = stage.head();
+    stage.world.pointer = Some((home.0 + 40.0, home.1 - 10.0));
+    stage.go(1.0);
+    assert_eq!(stage.events, [Event::Visited]);
+    assert!(stage.look().arms.is_some(), "hands up");
+}
+
+#[test]
+fn it_is_stroked_by_resting_or_rubbing() {
+    let mut stage = Stage::at(Place::Notch);
+    let (x, y) = stage.head();
+    stage.world.pointer = Some((x + 6.0, y + 4.0));
+    stage.go(0.3);
+    assert!(!stage.events.contains(&Event::Petted));
+    stage.go(1.2);
+    assert!(stage.events.contains(&Event::Petted));
+    let eye = stage.look().eyes[0];
+    assert!(eye.open < 0.05 && eye.bend < -0.9, "happy: {eye:?}");
+
+    let mut stage = Stage::at(Place::Notch);
+    let (x, y) = stage.head();
+    for i in 0..9 {
+        let side = if i % 2 == 0 { 7.0 } else { -7.0 };
+        stage.to(x + side, y, 0.034);
+    }
+    assert!(stage.events.contains(&Event::Petted), "a quick rub");
+}
+
+#[test]
+fn it_sleeps_alone_and_only_a_visit_or_an_event_wakes_it() {
+    for wake in 0..3 {
+        let mut stage = Stage::at(Place::Notch);
+        stage.go(100.0);
+        assert!(!stage.c.asleep());
+        stage.go(25.0);
+        assert!(stage.c.asleep() && stage.look().eyes[0].bend > 0.9);
+        match wake {
+            0 => {
+                let (x, y) = stage.head();
+                stage.world.pointer = Some((x + 30.0, y + 30.0));
+                stage.go(0.5);
+            }
+            1 => stage.world.event = true,
+            _ => stage.world.waiting = true,
+        }
+        stage.go(1.0);
+        assert!(!stage.c.asleep());
+    }
+    // A finished timer that is still on show keeps it awake.
+    let mut stage = Stage::at(Place::Dock);
+    stage.world.waiting = true;
+    stage.go(200.0);
+    assert!(!stage.c.asleep());
+}
+
+#[test]
+fn quiet_closes_the_eyes_level_and_ignores_the_pointer() {
+    let mut stage = Stage::at(Place::Notch);
+    let (x, y) = stage.head();
+    stage.world.quiet = true;
+    stage.world.pointer = Some((x + 3.0, y));
+    stage.go(3.0);
+    assert!(stage.events.is_empty());
+    let eye = stage.look().eyes[0];
+    assert!(eye.open < 0.01 && eye.bend.abs() < 0.01);
+    // It can still be dragged.
+    stage.carry((300.0, 200.0));
+    assert!(stage.look().eyes[0].open > 0.9);
+}
+
+#[test]
+fn the_first_state_that_applies_wins() {
+    let mut stage = Stage::at(Place::Notch);
+    let (x, y) = stage.head();
+    // A mood's show outranks the lean.
+    stage.world.event = true;
+    stage.world.pointer = Some((x + 40.0, y + 30.0));
+    stage.go(1.5);
+    let lean = length(between((x, y), stage.head()));
+    assert!(lean < 2.0, "it breathes and no more: {lean}");
+    // Stroking outranks the show, quiet outranks stroking, and the hand outranks quiet.
+    stage.to(x + 4.0, y + 4.0, 0.2);
+    stage.go(1.0);
+    assert!(stage.look().eyes[0].bend < -0.9);
+    stage.world.quiet = true;
+    stage.go(2.0);
+    assert!(stage.look().eyes[0].bend.abs() < 0.01);
+    stage.carry((300.0, 200.0));
+    assert!(stage.look().eyes[0].open > 0.9);
+}
+
+#[test]
+fn it_peeks_from_both_edges_with_both_eyes_and_does_not_lean() {
+    for place in [Place::Notch, Place::Dock] {
+        let mut stage = Stage::at(place);
+        (stage.world.top, stage.world.bottom) = (20.0, 400.0);
+        (stage.world.notch_out, stage.world.dock_out) = (false, false);
+        stage.go(3.0);
+        let look = stage.look();
+        let (bounds, _) = picture(&look, 1.0, Theme::Classic);
+        match place {
+            Place::Notch => {
+                assert_eq!(bounds.y, 20, "from the edge of the work area");
+                assert!(look.head.1 + look.radius >= 36.0);
+                assert!(look.gaze.1 - 5.0 >= 20.0);
+            }
+            Place::Dock => {
+                assert_eq!(bounds.y + bounds.height, 400);
+                assert!(look.head.1 - look.radius <= 384.0);
+                assert!(look.gaze.1 + 5.0 <= 400.0);
+            }
+        }
+        assert!(!stage.c.press(look.head, stage.now), "nothing picks it up");
+        let head = look.head;
+        stage.world.pointer = Some((head.0 + 50.0, head.1.clamp(60.0, 340.0)));
+        stage.go(3.0);
+        let now = stage.look();
+        assert_eq!((now.head, now.body), (head, look.body), "only the eyes");
+        assert_ne!(now.gaze, look.gaze);
+        // It can still be stroked, and asleep it draws back.
+        stage.world.pointer = Some(head);
+        stage.go(1.5);
+        assert!(stage.events.contains(&Event::Petted));
+        stage.world.pointer = None;
+        stage.go(130.0);
+        assert!(stage.c.asleep());
+        assert!((stage.head().1 - head.1).abs() > 3.0);
+        (stage.world.notch_out, stage.world.dock_out) = (true, true);
+        stage.rests();
+    }
+}
+
+#[test]
+fn it_ducks_under_a_popup_and_rises_after() {
+    let mut stage = Stage::at(Place::Dock);
+    let before = stage.head();
+    stage.world.ducked = true;
+    stage.go(2.0);
+    let look = stage.look();
+    let shown = DOCK.top - (look.head.1 - look.radius);
+    assert!((6.0..10.0).contains(&shown), "{shown}");
+    stage.world.ducked = false;
+    stage.go(3.0);
+    assert!((stage.head().1 - before.1).abs() < 0.1);
+}
+
+#[test]
+fn a_click_only_widens_the_eyes() {
+    for place in [Place::Notch, Place::Dock] {
+        let mut stage = Stage::at(place);
+        let head = stage.head();
+        stage.grab();
+        let (x, y) = stage.world.pointer.unwrap();
+        stage.to(x + 4.0, y, 0.05);
+        stage.go(0.1);
+        assert_eq!(stage.release(), Drop::Back);
+        stage.go(0.2);
+        assert!(stage.look().eyes[0].h > 11.0, "wide");
+        assert!(stage.c.settled() && !stage.c.loose());
+        assert!(length(between(head, stage.head())) < 12.0);
+        stage.world.pointer = None;
+        stage.go(5.0);
+        assert!(length(between(head, stage.head())) < 0.1);
+        assert_eq!(stage.look().eyes[0].h, 10.0);
+    }
+}
+
+#[test]
+fn the_neck_springs_back_before_112_dips_and_snaps_past_them() {
+    let root = CLOSED.corner(7.0);
+    let mut stage = Stage::at(Place::Notch);
+    stage.grab();
+    stage.to(root.0, root.1 + 108.0, 0.5);
+    stage.go(1.0);
+    assert!(stage.c.held() && !stage.c.loose());
+    let head = stage.head().1 - root.1;
+    assert!((78.0..84.0).contains(&head), "it resists: {head}");
+    assert_eq!(stage.release(), Drop::Back);
+    stage.world.pointer = None;
+    stage.rests();
+    assert_eq!(stage.c.place(), Place::Notch);
+
+    stage.grab();
+    stage.to(root.0, root.1 + 116.0, 0.5);
+    assert!(stage.c.loose());
+    assert!(stage.look().drip.is_some(), "a drip stays on the notch");
+    // Off the dock it lifts at once.
+    let mut stage = Stage::at(Place::Dock);
+    stage.grab();
+    let (x, y) = stage.head();
+    stage.to(x, y - 8.0, 0.1);
+    assert!(stage.c.loose());
+}
+
+/// What is left on the notch goes back in without a jump of the corner.
+#[test]
+fn the_drip_shrinks_to_nothing() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.grab();
+    let (x, y) = stage.head();
+    while stage.look().drip.is_none() {
+        let (x, y) = stage.world.pointer.unwrap_or((x, y));
+        stage.to(x + 1.0, y + 6.0, 0.02);
+    }
+    let mut look = stage.look();
+    let drip = look.drip.as_mut().expect("a piece is left on the notch");
+    // Nearly in: the notch's own corner is all there is.
+    drip.size = 0.02;
+    drip.to = drip.home.corner(6.4);
+    let home = drip.home;
+    let picture = picture(&look, 1.0, Theme::Classic);
+    for (x, y) in (490..530).flat_map(|x| (0..40).map(move |y| (x, y))) {
+        let out = home.distance((x as f32 + 0.5, y as f32 + 0.5)) > 1.0;
+        assert!(!out || alpha(&picture, x, y) == 0, "{x} {y}");
+    }
+    stage.go(1.5);
+    assert_eq!(stage.look().drip, None);
+}
+
+#[test]
+fn a_drop_merges_near_the_corner_and_falls_elsewhere() {
+    let mut stage = Stage::at(Place::Dock);
+    let corner = CLOSED.corner(0.0);
+    stage.carry((corner.0 + 40.0, corner.1 + 20.0));
+    assert!(stage.look().drip.is_some(), "a neck reaches out");
+    assert_eq!(stage.release(), Drop::Notch);
+    stage.world.pointer = None;
+    stage.go(5.0);
+    assert_eq!((stage.c.place(), stage.look().drip), (Place::Notch, None));
+
+    // On the notch's far side it comes out of the corner.
+    stage.carry((300.0, 200.0));
+    stage.to(200.0, 15.0, 0.4);
+    stage.go(0.5);
+    assert_eq!(stage.release(), Drop::Notch);
+    stage.world.pointer = None;
+    stage.go(5.0);
+    let home = (corner.0 + 1.0, corner.1 + 16.0);
+    assert!(length(between(stage.head(), home)) < 0.5);
+
+    // Thrown at it and let go while the body still trails behind the hand.
+    stage.carry((300.0, 240.0));
+    stage.to(corner.0, corner.1, 0.05);
+    assert_eq!(stage.release(), Drop::Notch);
+    stage.world.pointer = None;
+    stage.go(5.0);
+    assert!(length(between(stage.head(), home)) < 0.5);
+
+    stage.carry((300.0, 200.0));
+    assert_eq!(stage.release(), Drop::Falls);
+    stage.go(2.0);
+    let landed = stage.events.iter().find_map(|event| match event {
+        Event::Landed(along) => Some(*along),
+        _ => None,
+    });
+    assert!((landed.unwrap() - 0.405).abs() < 0.05, "{landed:?}");
+    assert_eq!(stage.c.place(), Place::Dock);
+}
+
+#[test]
+fn a_fall_beside_the_dock_drifts_to_it_and_one_without_a_dock_is_lost() {
+    for (x, y) in [
+        (40.0, 100.0),
+        (690.0, 100.0),
+        (30.0, 400.0),
+        (690.0, 420.0),
+        (300.0, 420.0),
+    ] {
+        let mut stage = Stage::at(Place::Notch);
+        stage.world.dock = Some(Ledge {
+            left: 250.0,
+            right: 450.0,
+            top: 376.0,
+        });
+        stage.carry((x, y - 21.0));
+        assert_eq!(stage.release(), Drop::Falls);
+        let mut last = stage.head();
+        while stage.c.loose() {
+            stage.go(0.016);
+            let next = stage.head();
+            let jump = length(between(last, next));
+            assert!(jump < 60.0, "from {last:?} to {next:?}");
+            last = next;
+        }
+        assert!(matches!(stage.events[..], [.., Event::Landed(_)]));
+        stage.world.pointer = None;
+        stage.go(5.0);
+        assert!((250.0..=456.0).contains(&stage.head().0));
+    }
+    let mut stage = Stage::at(Place::Notch);
+    stage.world.dock_out = false;
+    stage.carry((300.0, 200.0));
+    stage.release();
+    stage.go(2.0);
+    assert_eq!(stage.events.last(), Some(&Event::Lost));
+    assert!(stage.c.away() && stage.c.look().is_none());
+}
+
+#[test]
+fn it_melts_from_one_home_into_the_other_and_survives_a_target_that_goes() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.c.leave(stage.now, false);
+    stage.go(0.2);
+    assert!(!stage.c.settled() && stage.c.look().is_some());
+    // Leaving twice, or the notch going meanwhile, changes nothing.
+    stage.c.leave(stage.now, false);
+    stage.world.notch_out = false;
+    stage.go(0.3);
+    assert_eq!(stage.events, [Event::Gone]);
+    assert!(stage.c.away());
+    stage.world.notch_out = true;
+    stage.c.arrive(Place::Dock, 0.25, stage.now);
+    stage.go(4.0);
+    assert!((stage.head().0 - (60.0 + 592.0 * 0.25)).abs() < 6.0);
+    stage.rests();
+}
+
+#[test]
+fn a_hold_ends_once_and_a_late_loss_does_nothing() {
+    let mut stage = Stage::at(Place::Dock);
+    stage.carry((300.0, 200.0));
+    assert_eq!(stage.release(), Drop::Falls);
+    assert_eq!(stage.release(), Drop::Back);
+    assert!(stage.c.loose(), "it goes on falling");
+    stage.go(3.0);
+    assert_eq!(stage.c.place(), Place::Dock);
+}
+
+#[test]
+fn a_notch_that_opens_leaves_it_in_the_hand() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.grab();
+    let root = CLOSED.corner(7.0);
+    stage.to(root.0 + 20.0, root.1 + 60.0, 0.2);
+    stage.world.notch = Some(OPEN);
+    stage.go(1.0);
+    assert!(stage.c.held());
+    // A notch that hides lets go.
+    stage.world.notch_out = false;
+    stage.go(0.1);
+    assert!(stage.c.loose());
+}
+
+#[test]
+fn another_monitor_keeps_it_under_the_pointer() {
+    let mut stage = Stage::at(Place::Dock);
+    stage.carry((300.0, 200.0));
+    // The next monitor starts 712 DIPs to the right, at one and a half times the scale.
+    let map = |(x, y): Point| ((x - 712.0) / 1.5, y / 1.5);
+    let to = map(stage.head());
+    stage.c.rebase(map, 1.0 / 1.5);
+    stage.world.pointer = Some(map((300.0, 200.0)));
+    stage.step();
+    // The hand holds it 21 DIPs under the pointer at every scale, so it only sways a little.
+    assert!(length(between(to, stage.head())) < 3.0);
+}
+
+#[test]
+fn reduced_motion_takes_a_handful_of_frames_and_never_leans() {
+    fn change(stage: &mut Stage, name: &str) {
+        let paints = stage.paints;
+        stage.go(3.0);
+        let paints = stage.paints - paints;
+        assert!(!stage.again && paints <= 10, "{name}: {paints}");
+    }
+    for place in [Place::Notch, Place::Dock] {
+        let mut stage = Stage::empty();
+        stage.world.calm = true;
+        stage.c.arrive(place, 0.62, stage.now);
+        change(&mut stage, "start");
+        let head = stage.head();
+        stage.world.frame.mood = Mood::Surprised;
+        change(&mut stage, "mood");
+        stage.world.frame = REST;
+        change(&mut stage, "back");
+        assert_eq!(stage.head(), head);
+        stage.world.pointer = Some((head.0 + 40.0, head.1 + 30.0));
+        change(&mut stage, "near");
+        assert_eq!(stage.head(), head);
+        assert!(stage.look().arms.is_none());
+        stage.world.pointer = None;
+        change(&mut stage, "left");
+        (stage.world.notch_out, stage.world.dock_out) = (false, false);
+        change(&mut stage, "peek");
+        (stage.world.notch_out, stage.world.dock_out) = (true, true);
+        change(&mut stage, "out");
+        stage.world.notch = Some(OPEN);
+        change(&mut stage, "open");
+        stage.world.notch = Some(CLOSED);
+        change(&mut stage, "closed");
+        stage.c.leave(stage.now, true);
+        change(&mut stage, "leave");
+        stage.c.arrive(place, 0.62, stage.now);
+        change(&mut stage, "arrive");
+        stage.carry((300.0, 200.0));
+        assert_eq!(stage.head(), (300.0, 221.0));
+        stage.release();
+        change(&mut stage, "drop");
+        assert_eq!(stage.c.place(), Place::Dock);
+    }
+}
+
+#[test]
+fn an_idle_show_left_alone_is_a_few_steps() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.go(5.0);
+    let head = stage.head();
+    for (pose, look) in [
+        (Pose::Squash, 0.0),
+        (Pose::Stretch, 0.0),
+        (Pose::Rest, -4.0),
+        (Pose::Rest, 4.0),
+    ] {
+        for frame in [eyes::Frame { pose, look, ..REST }, REST] {
+            let paints = stage.paints;
+            stage.world.frame = frame;
+            stage.step();
+            assert!(!stage.again, "{frame:?}");
+            assert_eq!((stage.paints - paints, stage.head()), (1, head));
+        }
+    }
+}
+
+#[test]
+fn eyes_read_on_the_body_in_every_theme() {
+    for theme in Theme::ALL {
+        let skin = Skin::new(&theme.palette());
+        let crate::theme::Rgba(r, g, b, _) = skin.body;
+        assert!(crate::theme::contrast(skin.eyes, (r, g, b)) >= 3.0);
+        // Glass over a white window.
+        let seen = |v: u8| 255 - ((255.0 - f32::from(v)) * skin.body.3) as u8;
+        assert!(crate::theme::contrast(skin.eyes, (seen(r), seen(g), seen(b))) >= 3.0);
+        for mood in [Mood::Idle, Mood::Sleepy, Mood::Adhan, Mood::Busy] {
+            let mut stage = Stage::at(Place::Notch);
+            stage.world.frame.mood = mood;
+            stage.go(2.0);
+            let (_, pixels) = picture(&stage.look(), 1.0, theme);
+            let (r, g, b) = skin.eyes;
+            let full = pixels.as_chunks::<4>().0.contains(&[b, g, r, 255]);
+            assert!(full, "{theme:?} {mood:?}");
+        }
+    }
+}
+
+/// Behind its glass home it paints nothing, or it would show through as a dark patch.
+#[test]
+fn smoked_glass_stops_at_the_notch() {
+    let look = Stage::at(Place::Notch).look();
+    let picture = picture(&look, 1.0, Theme::Liquid);
+    let (head, root) = (look.head, CLOSED.corner(8.0));
+    assert_eq!(alpha(&picture, root.0 as i32, root.1 as i32), 0);
+    assert!(alpha(&picture, head.0 as i32, head.1 as i32 + 9) > 200);
+}
+
+/// A frame at 200 % must take under 4 ms.
+#[test]
+#[ignore = "a timing, for the release build"]
+fn a_frame_at_200_percent_is_quick() {
+    let mut stage = Stage::at(Place::Notch);
+    stage.grab();
+    let (x, y) = stage.head();
+    stage.to(x + 60.0, y + 110.0, 0.3);
+    assert!(stage.look().drip.is_some());
+    for (name, look) in [
+        ("drag and drip", stage.look()),
+        ("notch", Stage::at(Place::Notch).look()),
+        ("dock", Stage::at(Place::Dock).look()),
+    ] {
+        let bounds = look.bounds(2.0).unwrap();
+        let mut buffer = vec![0; (bounds.width * bounds.height * 4) as usize];
+        let skin = Skin::new(&Theme::Classic.palette());
+        let start = Instant::now();
+        for _ in 0..100 {
+            raster(&look, 2.0, &skin, bounds, &mut buffer);
+        }
+        let each = start.elapsed() / 100;
+        println!("{name}: {each:?} for {bounds:?}");
+        assert!(each < Duration::from_millis(4));
+    }
+}
+
+#[test]
+fn an_hour_of_random_events_ends_with_one_home_at_rest() {
+    let mut seed = 7u32;
+    let mut roll = |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % n
+    };
+    for _ in 0..4 {
+        let mut stage = Stage::at(Place::Notch);
+        let end = stage.now + Duration::from_secs(900);
+        while stage.now < end {
+            match roll(12) {
+                0 => stage.world.notch = Some(if roll(2) == 0 { OPEN } else { CLOSED }),
+                1 => stage.world.notch_out = roll(3) > 0,
+                2 => stage.world.dock_out = roll(3) > 0,
+                3 => stage.world.quiet = roll(4) == 0,
+                4 => stage.world.event = roll(3) == 0,
+                5 => stage.world.frame.mood = MOODS[roll(8) as usize],
+                6 => stage.world.pointer = None,
+                7 => {
+                    if let Some(head) = stage.c.look().map(|look| look.head) {
+                        stage.world.pointer = Some(head);
+                        stage.c.press(head, stage.now);
+                    }
+                }
+                8 => {
+                    stage.c.release(stage.now, &stage.world);
+                }
+                9 => stage.c.leave(stage.now, false),
+                10 => stage.world.ducked = roll(3) == 0,
+                _ => {
+                    let (x, y) = (roll(712) as f32, roll(440) as f32);
+                    stage.to(x, y, 0.1 + roll(8) as f32 / 10.0);
+                }
+            }
+            stage.go(0.1 + roll(30) as f32 / 10.0);
+            if stage.c.away() {
+                let place = [Place::Notch, Place::Dock][roll(2) as usize];
+                stage.c.arrive(place, roll(100) as f32 / 100.0, stage.now);
+                stage.step();
+            }
+            if let Some(look) = stage.c.look() {
+                assert!((-40.0..760.0).contains(&look.head.0), "{look:?}");
+                assert!((-60.0..600.0).contains(&look.head.1), "{look:?}");
+            }
+        }
+        stage.c.release(stage.now, &stage.world);
+        stage.world = Stage::empty().world;
+        stage.go(5.0);
+        if stage.c.away() {
+            stage.c.arrive(Place::Notch, 0.5, stage.now);
+        }
+        stage.rests();
+        assert!(stage.c.settled());
+    }
+}
+
+/// The poses of the prototype's `sheet.png`, then every mood and quiet on both homes, at 200 %.
+/// `ROQA_SHEET=<file.ppm>` names the picture.
+#[test]
+#[ignore = "writes a picture for a person to look at"]
+fn pose_sheet() {
+    let mut cells: Vec<Vec<u8>> = Vec::new();
+    let mut s = Stage::at(Place::Notch);
+    s.go(2.0);
+    cells.push(cell(&s));
+    let (x, y) = s.head();
+    s.world.pointer = Some((x + 140.0, y + 80.0));
+    s.to(x + 75.0, y + 45.0, 0.4);
+    s.go(0.6);
+    cells.push(cell(&s));
+    let (x, y) = s.head();
+    s.to(x + 4.0, y + 3.0, 0.3);
+    s.go(1.0);
+    cells.push(cell(&s));
+    s.world.pointer = None;
+    s.world.notch = Some(OPEN);
+    s.go(1.2);
+    cells.push(cell(&s));
+    s.world.notch = Some(CLOSED);
+    s.go(1.5);
+    s.grab();
+    cells.push(cell(&s));
+    let (x, y) = s.head();
+    s.to(x + 30.0, y + 62.0, 0.5);
+    s.go(0.3);
+    cells.push(cell(&s));
+    s.to(x + 45.0, y + 110.0, 0.2);
+    s.go(0.02);
+    cells.push(cell(&s));
+    s.go(0.4);
+    cells.push(cell(&s));
+    s.release();
+    s.go(0.14);
+    cells.push(cell(&s));
+    while s.c.loose() {
+        s.go(0.005);
+    }
+    s.go(0.05);
+    cells.push(cell(&s));
+    s.go(0.5);
+    cells.push(cell(&s));
+    s.world.pointer = None;
+    s.go(3.0);
+    cells.push(cell(&s));
+    let (x, y) = s.head();
+    s.world.pointer = Some((x + 90.0, y - 30.0));
+    s.to(x + 48.0, y - 18.0, 0.4);
+    s.go(0.6);
+    cells.push(cell(&s));
+    let (x, y) = s.head();
+    s.to(x + 6.0, y, 0.4);
+    s.go(1.2);
+    cells.push(cell(&s));
+    s.world.pointer = None;
+    s.go(125.0);
+    cells.push(cell(&s));
+    for place in [Place::Dock, Place::Notch] {
+        let mut s = Stage::at(place);
+        (s.world.dock_out, s.world.notch_out) = (false, false);
+        s.go(2.0);
+        cells.push(cell(&s));
+    }
+    let mut s = Stage::at(Place::Notch);
+    s.go(125.0);
+    cells.push(cell(&s));
+    for place in [Place::Notch, Place::Dock] {
+        for mood in MOODS {
+            let mut s = Stage::at(place);
+            s.world.frame.mood = mood;
+            s.go(3.0);
+            cells.push(cell(&s));
+        }
+        let mut s = Stage::at(place);
+        s.world.quiet = true;
+        s.go(3.0);
+        cells.push(cell(&s));
+    }
+    let rows = cells.len().div_ceil(3);
+    let mut out = format!("P6 1380 {} 255\n", rows * 300).into_bytes();
+    for row in 0..rows {
+        for y in 0..300 {
+            for column in 0..3 {
+                match cells.get(row * 3 + column) {
+                    Some(cell) => out.extend_from_slice(&cell[y * 1380..][..1380]),
+                    None => out.extend([255; 1380]),
+                }
+            }
+        }
+    }
+    let path = std::env::var("ROQA_SHEET").expect("set ROQA_SHEET");
+    #[expect(clippy::disallowed_methods, reason = "a test picture, not saved data")]
+    std::fs::write(path, out).unwrap();
+}
+
+/// 230 x 150 DIPs around the head at 200 %: the creature over a backdrop, then its home in front of it.
+fn cell(stage: &Stage) -> Vec<u8> {
+    let look = stage.look();
+    let (bounds, pixels) = picture(&look, 2.0, Theme::Classic);
+    let x0 = ((look.head.0 - 125.0).clamp(0.0, 482.0) * 2.0) as i32;
+    let y0 = ((look.head.1 - 75.0).clamp(0.0, 290.0) * 2.0) as i32;
+    let world = &stage.world;
+    let mut out = Vec::with_capacity(460 * 300 * 3);
+    for y in y0..y0 + 300 {
+        for x in x0..x0 + 460 {
+            let p = ((x as f32 + 0.5) / 2.0, (y as f32 + 0.5) / 2.0);
+            let dark = 14.0 + p.1 * 0.35;
+            let mut rgb = [dark * 0.75, dark, dark * 1.5 + 20.0];
+            let (px, py) = (x - bounds.x, y - bounds.y);
+            if (0..bounds.width).contains(&px) && (0..bounds.height).contains(&py) {
+                let at = ((py * bounds.width + px) * 4) as usize;
+                let keep = 1.0 - f32::from(pixels[at + 3]) / 255.0;
+                for (i, value) in rgb.iter_mut().enumerate() {
+                    *value = *value * keep + f32::from(pixels[at + 2 - i]);
+                }
+            }
+            let notch = world.notch.filter(|_| world.notch_out);
+            let dock = world.dock.filter(|_| world.dock_out);
+            if notch.is_some_and(|n| n.distance(p) < 0.0) || dock.is_some_and(|d| p.1 > d.top) {
+                rgb = [0.0; 3];
+            }
+            out.extend(rgb.map(|v| v.clamp(0.0, 255.0) as u8));
+        }
+    }
+    out
+}
+
+/// One case for each step of the order; a saved home that is away is never replaced here, only passed over.
+#[test]
+fn the_home_is_its_own_then_the_same_kind_then_the_other_kind() {
+    use Place::{Dock, Notch};
+    let monitors = ["main", "left", "right"];
+    let at = |open: &[(Place, &str)], saved| {
+        home(Dock, saved, &monitors, |place, monitor| {
+            open.contains(&(place, monitor))
+        })
+    };
+    let mut open = vec![
+        (Notch, "right"),
+        (Notch, "main"),
+        (Notch, "left"),
+        (Dock, "right"),
+        (Dock, "main"),
+        (Dock, "left"),
+    ];
+    for expected in [
+        (Dock, "left"),
+        (Dock, "main"),
+        (Dock, "right"),
+        (Notch, "left"),
+        (Notch, "main"),
+        (Notch, "right"),
+    ] {
+        assert_eq!(at(&open, Some("left")), Some(expected));
+        open.retain(|home| *home != expected);
+    }
+    assert_eq!(at(&open, Some("left")), None);
+    // Never saved, or a monitor that is not there now: the main one first.
+    let both = [(Dock, "left"), (Dock, "main")];
+    assert_eq!(at(&both, None), Some((Dock, "main")));
+    assert_eq!(at(&both, Some("gone")), Some((Dock, "main")));
+}

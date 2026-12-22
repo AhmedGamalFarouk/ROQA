@@ -51,7 +51,7 @@ fn monitor(n: i32, x: i32) -> Monitor {
 /// A hidden window in a work area `width` by `height` (a small one makes the compact layout and a long scroll).
 /// Setting the starting values posts the edits' change notes: they are taken off the queue, so a test sees only
 /// what it causes.
-fn sample(width: i32, height: i32) -> SettingsWindow {
+pub(super) fn sample(width: i32, height: i32) -> SettingsWindow {
     let window = SettingsWindow::open(
         &Settings::default(),
         &[monitor(1, 0), monitor(2, 1920)],

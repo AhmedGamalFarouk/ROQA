@@ -278,6 +278,7 @@ impl Desktop {
         self.configure_limits();
         self.settings.apply_globals();
         self.water_due = None; // the schedule follows the new hours
+        self.adhkar.due = None; // frequency and prayer exclusions may have changed
         if old.notifications != self.settings.notifications {
             self.toasts = self.settings.notifications.then(toast::Toasts::new);
         }
@@ -401,8 +402,7 @@ impl Desktop {
         if !self.settings.agent_status {
             self.agents.clear();
         }
-        let eyes_changed = old.eyes != self.settings.eyes;
-        if eyes_changed {
+        if old.eyes != self.settings.eyes {
             self.pages.eyes = self.settings.eyes.then(Eyes::default);
         }
         if old.privacy != self.settings.privacy
@@ -469,7 +469,7 @@ impl Desktop {
                 }
             }
         }
-        if tabs_changed || eyes_changed || widgets_changed {
+        if tabs_changed || widgets_changed {
             self.request_notches(Repaint::Full, |_| true);
         }
         let cap = self.settings.shelf_cap;

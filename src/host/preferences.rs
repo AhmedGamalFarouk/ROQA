@@ -276,8 +276,10 @@ impl Desktop {
             self.power.clear();
         }
         self.show_notice_with(text.into(), now, power::Extra::Hello(line != Line::Menu));
-        if line == Line::Open && self.pages.eyes.as_mut().is_some_and(|eyes| eyes.poke(now)) {
-            self.request_notches(Repaint::Full, |_| true);
+        if line == Line::Open
+            && let Some(eyes) = &mut self.pages.eyes
+        {
+            eyes.poke(now);
         }
     }
     pub(super) fn mark_guide_seen(&mut self) {
@@ -425,6 +427,7 @@ impl Desktop {
                 self.preferences.result.clear();
                 self.sync_preferences(false)?;
             }
+            ExtraAction::MascotHere => self.call_mascot(),
             ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
             ExtraAction::Update => self.update_click(),
             ExtraAction::Remove if self.preferences.removal.is_none() => self.start_removal()?,

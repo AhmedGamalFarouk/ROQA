@@ -45,6 +45,8 @@ pub enum ExtraAction {
     Undo,
     Keep,
     DismissResult,
+    /// The mascot comes to the monitor this window is on.
+    MascotHere,
     /// Replay the hello: it plays on the notch once Settings closes.
     Hello,
     /// The About update row's button: Update, Cancel, Restart or Open release page.
@@ -95,6 +97,8 @@ pub(super) struct Extras {
     /// The prayer record rows, and whether Clear asks its question in place.
     pub log: LogView,
     pub clearing: bool,
+    /// Why the mascot is not where it lives; empty at home.
+    pub mascot: &'static str,
 }
 /// The removal steps and what happened to each (`None` until it ran), the delete switch, and whether it runs now.
 #[derive(Default)]

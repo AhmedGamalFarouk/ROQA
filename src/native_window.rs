@@ -15,11 +15,12 @@ use windows::Win32::{
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
-        CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint,
-        EnumDisplayMonitors, ExtCreateRegion, GetDC, GetMonitorInfoW, HDC, HMONITOR,
-        MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW,
-        MonitorFromPoint, MonitorFromWindow, PAINTSTRUCT, RDH_RECTANGLES, RGNDATA, RGNDATAHEADER,
-        ReleaseDC, SelectObject, SetBkColor, SetTextColor, SetWindowRgn,
+        CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DISPLAY_DEVICEW, DeleteDC,
+        DeleteObject, EndPaint, EnumDisplayDevicesW, EnumDisplayMonitors, ExtCreateRegion, GetDC,
+        GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+        MONITORINFO, MONITORINFOEXW, MonitorFromPoint, MonitorFromWindow, PAINTSTRUCT,
+        RDH_RECTANGLES, RGNDATA, RGNDATAHEADER, ReleaseDC, SelectObject, SetBkColor, SetTextColor,
+        SetWindowRgn,
     },
     System::{
         LibraryLoader::GetModuleHandleW,
@@ -405,6 +406,30 @@ impl NativeWindow {
     /// Puts a picture of `at.width` x `at.height` pixels on an overlay at `at`. `draw` paints a fresh, fully
     /// transparent 32-bit DC with Direct2D (premultiplied alpha); what it leaves transparent also passes input.
     pub fn present(&self, at: Bounds, draw: impl FnOnce(HDC, RECT)) -> Result<()> {
+        let panel = RECT {
+            left: 0,
+            top: 0,
+            right: at.width,
+            bottom: at.height,
+        };
+        self.present_with(at, 255, |dc, _| draw(dc, panel))
+    }
+    /// As `present`, for a picture made on the CPU: `draw` fills the premultiplied BGRA pixels, top row first, and
+    /// `opacity` fades the whole of it.
+    pub fn present_pixels(
+        &self,
+        at: Bounds,
+        opacity: u8,
+        draw: impl FnOnce(&mut [u8]),
+    ) -> Result<()> {
+        let bytes = at.width as usize * at.height as usize * 4;
+        // SAFETY: the section is a top-down 32-bit picture of exactly this size, writable until the call returns,
+        // and nothing else draws into it.
+        self.present_with(at, opacity, |_, bits| unsafe {
+            draw(std::slice::from_raw_parts_mut(bits, bytes));
+        })
+    }
+    fn present_with(&self, at: Bounds, opacity: u8, draw: impl FnOnce(HDC, *mut u8)) -> Result<()> {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -426,18 +451,10 @@ impl NativeWindow {
             let picture = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0);
             let result = picture.and_then(|picture| {
                 let old = SelectObject(memory, picture.into());
-                draw(
-                    memory,
-                    RECT {
-                        left: 0,
-                        top: 0,
-                        right: at.width,
-                        bottom: at.height,
-                    },
-                );
+                draw(memory, bits.cast());
                 let blend = BLENDFUNCTION {
                     BlendOp: AC_SRC_OVER as u8,
-                    SourceConstantAlpha: 255,
+                    SourceConstantAlpha: opacity,
                     AlphaFormat: AC_SRC_ALPHA as u8,
                     ..Default::default()
                 };
@@ -675,6 +692,30 @@ fn device_name(info: &MONITORINFOEXW) -> String {
         .position(|&unit| unit == 0)
         .unwrap_or(name.len());
     String::from_utf16_lossy(&name[..length])
+}
+
+/// The device path of the monitor on `device` (its GDI name), which stays the same over restarts; empty if unknown.
+pub fn monitor_path(device: &str) -> String {
+    let mut display = DISPLAY_DEVICEW {
+        cb: size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `display` is a live, sized DISPLAY_DEVICEW; the name outlives the call.
+    let found = unsafe {
+        EnumDisplayDevicesW(
+            &HSTRING::from(device),
+            0,
+            &mut display,
+            EDD_GET_DEVICE_INTERFACE_NAME,
+        )
+    };
+    let path = &display.DeviceID;
+    let length = path.iter().position(|&unit| unit == 0).unwrap_or(0);
+    if found.as_bool() {
+        String::from_utf16_lossy(&path[..length])
+    } else {
+        String::new()
+    }
 }
 
 /// A foreground candidate covers its monitor but still needs shell confirmation.
@@ -917,6 +958,7 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
         }
         if message == WM_INPUT {
             crate::click_key::raw(lparam);
+            crate::mouse_sense::raw(lparam);
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         if message == WM_WTSSESSION_CHANGE {
@@ -1000,6 +1042,9 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
             }
             return LRESULT(isize::from(message == WM_POWERBROADCAST));
         }
+        if message == WM_DPICHANGED && layered(hwnd) {
+            return LRESULT(0); // it only follows a surface or the pointer to another monitor
+        }
         if let Some(reconnect) =
             repositions(message, wparam, TASKBAR_CREATED.load(Ordering::Relaxed))
         {
@@ -1062,6 +1107,51 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
     }
+}
+
+/// A window that only follows another one or the pointer: an overlay picture or the notch's shadow.
+fn layered(window: HWND) -> bool {
+    // SAFETY: scalar style query on the window this message is for.
+    unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 }
+}
+
+/// Puts `window` right behind `front`; nothing when it is already there.
+pub fn put_behind(window: HWND, front: HWND) {
+    // SAFETY: scalar order query and a move in the order alone, on this process's own window; never activates.
+    unsafe {
+        if GetWindow(front, GW_HWNDNEXT).ok() != Some(window) {
+            put(window, front);
+        }
+    }
+}
+
+/// Puts `window` above every other one that stays on top, unless none of `under` is in front of it.
+pub fn put_in_front(window: HWND, under: &[HWND]) {
+    let mut above = window;
+    // SAFETY: scalar order queries, then a move in the order alone; never activates.
+    unsafe {
+        while let Ok(next) = GetWindow(above, GW_HWNDPREV) {
+            if under.contains(&next) {
+                return put(window, HWND_TOPMOST);
+            }
+            above = next;
+        }
+    }
+}
+
+fn put(window: HWND, after: HWND) {
+    // SAFETY: a move in the window order alone, on this process's own window; a refusal leaves the old order.
+    let _ = unsafe {
+        SetWindowPos(
+            window,
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        )
+    };
 }
 
 /// Messages after which the host re-reads the topology and the clock: display, DPI, settings and
@@ -1161,10 +1251,14 @@ mod tests {
     }
     use super::*;
 
+    /// The class can be registered once: tests that make a window take turns.
+    static CLASS_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A notch shadow made and kept hidden (a full-screen app on its monitor) paints once, not in a loop that kept
     /// the host thread busy and its wait unreached.
     #[test]
     fn a_hidden_shadow_paints_once_not_forever() {
+        let _turn = CLASS_TURN.lock();
         let _class = WindowClass::register().unwrap();
         let shadow = NativeWindow::create_shadow(Bounds {
             x: 0,
@@ -1184,6 +1278,59 @@ mod tests {
         }
         drop(shadow);
         assert!(paints <= 1, "{paints} paints");
+    }
+
+    /// The creature's place: right behind its home, or in front of both; asking again changes nothing. A layered
+    /// window that meets another scale does not report a new desktop.
+    #[test]
+    fn an_overlay_goes_behind_one_window_or_in_front_of_all() {
+        let _turn = CLASS_TURN.lock();
+        let _class = WindowClass::register().unwrap();
+        let [notch, dock, creature] =
+            ["Notch", "Dock", "Creature"].map(|n| NativeWindow::create_overlay(n, None).unwrap());
+        let above = |a: HWND, b: HWND| {
+            let mut at = a;
+            // SAFETY: scalar order queries.
+            while let Ok(next) = unsafe { GetWindow(at, GW_HWNDNEXT) } {
+                if next == b {
+                    return true;
+                }
+                at = next;
+            }
+            false
+        };
+        for home in [notch.0, dock.0] {
+            for _ in 0..2 {
+                put_behind(creature.0, home);
+                // SAFETY: scalar order query.
+                let next = unsafe { GetWindow(home, GW_HWNDNEXT) }.ok();
+                assert_eq!(next, Some(creature.0));
+            }
+            for _ in 0..2 {
+                put_in_front(creature.0, &[notch.0, dock.0]);
+                assert!(above(creature.0, notch.0) && above(creature.0, dock.0));
+            }
+        }
+        let mut message = MSG::default();
+        let rect = RECT::default();
+        // SAFETY: this thread's own live windows and queue; the rectangle outlives the send.
+        unsafe {
+            let at = LPARAM(&raw const rect as isize);
+            SendMessageW(
+                creature.0,
+                WM_DPICHANGED,
+                Some(WPARAM(144 << 16 | 144)),
+                Some(at),
+            );
+            let posted = PeekMessageW(
+                &mut message,
+                Some(creature.0),
+                REPOSITION,
+                REPOSITION,
+                PM_REMOVE,
+            );
+            assert!(!posted.as_bool());
+        }
     }
 
     #[test]

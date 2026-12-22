@@ -196,7 +196,7 @@ enum Repaint {
 /// What the notches show besides the media session (features tabs-eyes): the tabs, and the mascot.
 struct Pages {
     tabs: Tabs,
-    /// `None` with "Mascot eyes" off: no state, no deadline and no drawing.
+    /// `None` with "Mascot" off: no state, no deadline and no drawing.
     eyes: Option<Eyes>,
     /// The consent-store watch (features B5): `None` with "Privacy indicator" off, which closes its handle.
     watch: Option<privacy::Watch>,
@@ -411,6 +411,10 @@ struct Surface {
     played: Option<Progress>,
     /// Notch: the visualizer bar heights last drawn.
     bars: [i32; audio::BARS],
+    /// Notch: the drawn lower edge the mascot hangs from (`layout::notch_corners`).
+    corners: Option<[f32; 4]>,
+    /// Notch: when it was last painted.
+    drawn: Option<Instant>,
     /// Notch: what this pass has asked to repaint (`Desktop::paint_requested`).
     repaint: Repaint,
     /// Notch: the tab cell under the pointer (a position in the visible tabs), for its hover wash.
@@ -554,6 +558,8 @@ impl Surface {
             leaving: false,
             played: None,
             bars: [0; audio::BARS],
+            corners: None,
+            drawn: None,
             repaint: Repaint::Nothing,
             tab_hover: None,
             rail_fx: RailFx::new(),
@@ -881,6 +887,8 @@ impl Surface {
         };
         self.bars = layout::meter_heights(peaks, self.dpi);
         let rail = self.tab_rail(pages, track.is_some(), now);
+        let next = motion::next_frame(self.drawn.replace(now), now);
+        let slim_next = self.slim(next);
         let Role::Notch { shadow, area, .. } = &mut self.role else {
             return Ok(());
         };
@@ -906,7 +914,24 @@ impl Surface {
             }
         }
         // Input and drawing use the same frame progress and shape, without a speculative growth lead.
-        let rows = layout::notch_rows(self.bounds, self.dpi, progress, track.is_some(), rail);
+        let media_on = track.is_some();
+        // Windows shows the mascot's layered window one frame after this surface, so it gets the next frame's shape.
+        layout::set_slim(slim_next);
+        layout::set_notice_shown(if notice.is_some() {
+            self.notice_fx.value(next)
+        } else {
+            0.0
+        });
+        self.corners = Some(layout::notch_corners(
+            self.bounds.width,
+            self.dpi,
+            self.motion.value(next),
+            media_on,
+            rail,
+        ));
+        layout::set_slim(slim);
+        layout::set_notice_shown(if notice.is_some() { shown } else { 0.0 });
+        let rows = layout::notch_rows(self.bounds, self.dpi, progress, media_on, rail);
         if *area != rows {
             self.window.set_notch_region(&rows)?;
             *area = rows;
@@ -1011,7 +1036,6 @@ impl Surface {
                     rail,
                 )
             }),
-            eyes: pages.eyes.map(|eyes| eyes.scene(progress > 0.5)),
             privacy: pages.dots.alpha(),
             grip: self.grip,
             line_wash: self.rail_fx.line.value(now),
@@ -1664,6 +1688,7 @@ struct Desktop {
     brightness: Option<crate::brightness::Brightness>,
     /// The tabs and the mascot (features tabs-eyes).
     pages: Pages,
+    mascot: mascot::Mascot,
     /// The weather place, report and back-off, the worker channel and the locale's region (features W1).
     weather: Feed,
     weather_io: weather_os::Io,
@@ -1708,6 +1733,8 @@ struct PrayerRun {
     sound_end: Option<Instant>,
     /// The reminder's notice ends here: the mascot's adhan mood lasts as long.
     adhan_until: Option<Instant>,
+    /// The mascot keeps still until here: the adhan's notice or its sound, whichever ends later.
+    quiet_until: Option<Instant>,
 }
 /// How long a prayer reminder holds the notch open.
 const PRAYER_NOTICE: Duration = Duration::from_secs(8);
@@ -1873,6 +1900,7 @@ impl Desktop {
             brightness: None,
             recent: Vec::new(),
             pages,
+            mascot: mascot::Mascot::new(now),
             weather,
             weather_io: weather_os::Io::new(),
             region: weather_os::region(),
@@ -2651,7 +2679,8 @@ impl Desktop {
         if settled {
             self.apply_visibility()?;
         }
-        Ok(running)
+        // After the notch and the dock, so that it joins the shape they show in this frame.
+        Ok(self.refresh_mascot(now) || running)
     }
     fn close(&mut self, kind: SurfaceKind) {
         self.shown.retain(|shown| *shown != kind);
@@ -3667,10 +3696,7 @@ impl Desktop {
                 // the post from every surface costs one re-read.
                 self.media.reconnect();
                 self.audio.reconnect();
-                if let Some(eyes) = &mut self.pages.eyes {
-                    eyes.wake(now);
-                    self.request_notches(Repaint::Full, |s| !s.live && s.motion.value(now) < 0.1);
-                }
+                self.wake_mascot(now);
             }
             return Ok(());
         }
@@ -3818,7 +3844,6 @@ impl Desktop {
                     layout::set_slim(surface.slim(now));
                     let over = layout::notch_hit(width, surface.dpi, progress, media, rail, x, y);
                     // While a menu is open the notch does not open under it.
-                    let was = matches!(surface.role, Role::Notch { engaged: true, .. });
                     surface.notice_hover(over && self.menu.is_none(), media, message);
                     // The tab cell under the pointer washes lighter.
                     let tab = rail.and_then(|rail| {
@@ -3835,29 +3860,6 @@ impl Desktop {
                         surface.request(Repaint::Full);
                     }
                     self.pages.touch();
-                    let page = self.pages.page(media);
-                    if let Some(eyes) = &mut self.pages.eyes {
-                        let old = self.store.companion;
-                        let active =
-                            over && self.menu.is_none() && message.wParam.0 & MK_LBUTTON == 0;
-                        let pointer = mascot::Pointer {
-                            x,
-                            y,
-                            width,
-                            dpi: surface.dpi,
-                            progress,
-                            media,
-                            page,
-                            active,
-                            entered: !was,
-                        };
-                        if pointer.react(eyes, now, &mut self.store.companion) {
-                            surface.request(Repaint::Full);
-                        }
-                        if old != self.store.companion {
-                            self.pending.mark(now);
-                        }
-                    }
                     if volume_ui {
                         let bar = layout::volume_at(width, surface.dpi, progress, x, y).is_some();
                         if surface.grip.drag {
@@ -3948,12 +3950,6 @@ impl Desktop {
                 }
             }
             WM_MOUSELEAVE => {
-                if surface.kind() == SurfaceKind::Notch
-                    && let Some(eyes) = &mut self.pages.eyes
-                    && eyes.leave()
-                {
-                    surface.request(Repaint::Full);
-                }
                 let tuck = match surface.kind() {
                     SurfaceKind::Dock => &mut self.tuck,
                     SurfaceKind::Notch => &mut self.tuck_notch,
@@ -4119,11 +4115,7 @@ impl Desktop {
         self.device_wakes();
         if native_window::wake_read() {
             self.track_woke();
-            let now = Instant::now();
-            if let Some(eyes) = &mut self.pages.eyes {
-                eyes.wake(now);
-                self.request_notches(Repaint::Full, |s| !s.live && s.motion.value(now) < 0.1);
-            }
+            self.wake_mascot(Instant::now());
         }
         if let Some((letter, answer)) = crate::system_os::ejected() {
             let text = answer.notice(letter);
@@ -4302,7 +4294,9 @@ impl Desktop {
         }
         let wait = wait.min(self.refresh_notice_open());
         let running = self.animate()?;
-        let wait = wait.min(self.refresh_footer_hover());
+        let wait = wait
+            .min(self.refresh_footer_hover())
+            .min(self.mascot.wait());
         Ok((wait, running))
     }
     /// A device loss schedules a rebuild and yields `fallback`; any other failure still ends the host.
@@ -4628,7 +4622,8 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.dismiss_preview();
                 continue;
             }
-            if desktop.group_message(&message)
+            if desktop.mascot_message(&message)
+                || desktop.group_message(&message)
                 || desktop.hover_popup_message(&message, catalog)
                 || desktop.menu_message(&message)
             {

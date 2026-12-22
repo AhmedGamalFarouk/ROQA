@@ -9,7 +9,6 @@ use crate::{
     audio::{BARS, Level},
     dock,
     edge::{ListRow, MIX_PERCENT, TEXT_INSET},
-    eyes::{Frame, Mood, Pose},
     icons::IconPixels,
     layout::{self, Bounds},
     media::{PLAY_PAUSE, Progress, Track},
@@ -296,8 +295,6 @@ pub struct NotchScene<'a> {
     pub rail: Option<RailScene<'a>>,
     /// The keyboard focus ring's control in window pixels (`media::focus_ring`); none without keys.
     pub ring: Option<Bounds>,
-    /// The mascot's frame (`None` with the setting off); alpha 0 at rest, when the pill shows only the time.
-    pub eyes: Option<Frame>,
     /// Opacity of the microphone (orange), camera (green) and muted-mic (accent) dots at the right of the pill and header,
     /// and of the Keep awake mark at the pill's left.
     pub privacy: [f32; 4],
@@ -459,6 +456,8 @@ pub struct Canvas {
     draw_origin: Cell<POINT>,
     /// The fallback tint and rim brushes live as long as the canvas.
     glass: RefCell<Option<(Sheen, Glass)>>,
+    /// The mascot hangs from the notch's lower right corner: no edge line runs across it.
+    parted: Cell<bool>,
     /// The whole visual's opacity (1 except while the click-through key is held).
     opacity: Cell<f32>,
 }
@@ -489,12 +488,18 @@ impl Canvas {
                 backdrop: Backdrop::new(hwnd, &palette),
                 draw_origin: Cell::default(),
                 glass: RefCell::default(),
+                parted: Cell::default(),
                 opacity: Cell::new(1.0),
             };
             // Transparent until the host paints real content, so no placeholder rectangle flashes.
             canvas.draw(|_, _| Ok(()))?;
             Ok(canvas)
         }
+    }
+    /// Leaves the edge line out where the mascot joins, or closes it again; true when that needs a repaint.
+    pub fn part_edge(&self, on: bool) -> bool {
+        let line = self.palette.rim.is_some() || self.palette.ink.0 < 128;
+        self.parted.replace(on) != on && line
     }
     /// Sets how see-through the whole canvas is; a value it already has costs nothing.
     pub fn set_opacity(&self, value: f32) -> Result<()> {
@@ -592,13 +597,35 @@ impl Canvas {
                     &p,
                 )?;
             }
+            let shape = geometry_shape(context, &outline);
+            let seam = companion_seam(surface.bounds, radius, scale);
             self.body(
                 context,
                 &surface_rect(rect, surface.span()),
                 (liquid::Profile::Notch(surface), 0.0),
                 // A faint edge so the panel does not merge into a dark backdrop.
                 (p.ink.0 < 128).then_some(0.14),
-                &geometry_shape(context, &outline),
+                &|brush, width| {
+                    if width.is_none() || !self.parted.get() {
+                        return shape(brush, width);
+                    }
+                    let (x, y) = (rect.left + seam.0, rect.top + seam.1);
+                    for part in [
+                        D2D_RECT_F { right: x, ..rect },
+                        D2D_RECT_F {
+                            left: x,
+                            bottom: y,
+                            ..rect
+                        },
+                    ] {
+                        // SAFETY: context is live between surface BeginDraw/EndDraw; each clip is popped here.
+                        unsafe {
+                            context.PushAxisAlignedClip(&part, D2D1_ANTIALIAS_MODE_ALIASED);
+                            shape(brush, width);
+                            context.PopAxisAlignedClip();
+                        }
+                    }
+                },
             )?;
             // SAFETY: context is live between surface BeginDraw/EndDraw; the clip is popped below.
             unsafe {
@@ -1152,9 +1179,6 @@ fn notch_text(
     timer_text(context, scene, body, scale, p)?;
     notice_text(context, scene, body, scale, p)?;
     let glance = notice_footer::glance_body(scene, *body, scale);
-    if let Some(frame) = scene.eyes {
-        tab_art::draw_eyes(context, scene, frame, &glance, scale, p)?;
-    }
     tab_art::draw_privacy(context, scene, &glance, scale, p)?;
     tab_art::draw_awake(context, scene, &glance, scale, p)?;
     tab_art::draw_low(context, scene, &glance, scale, p)?;
@@ -2173,6 +2197,18 @@ fn line<const N: usize>(
 
 /// Alpha of the content backing for a tinted panel without live glass.
 const GLASS_BACKING: f32 = 0.97;
+
+/// Where the notch's edge line stops beside the mascot (x along the bottom, y down the right side), in window pixels.
+fn companion_seam(body: Bounds, radius: f32, scale: f32) -> (f32, f32) {
+    let cut = crate::companion::shape::Outline {
+        left: body.x as f32 / scale,
+        right: (body.x + body.width) as f32 / scale,
+        bottom: (body.y + body.height) as f32 / scale,
+        radius: radius / scale,
+    }
+    .seam();
+    (cut.0 * scale, cut.1 * scale)
+}
 
 /// Glass themes only: a near-opaque body-coloured backing under the panel's content, following the body's own
 /// outline inset by `layout::BACKING_INSET` so every label and control sits inside it and only an unoccupied

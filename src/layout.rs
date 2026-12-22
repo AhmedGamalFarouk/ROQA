@@ -258,6 +258,25 @@ impl NotchBody {
     }
 }
 
+/// The lower part of the drawn silhouette in window pixels, where the mascot joins it: left, right, bottom, corner radius.
+pub fn notch_corners(
+    window_width: i32,
+    dpi: u32,
+    progress: f32,
+    media: bool,
+    rail: Option<Rail>,
+) -> [f32; 4] {
+    let shape = notch_shape(progress, media);
+    let body = notch_body(window_width, dpi, shape).with_tabs(dpi, progress, rail);
+    let radius = notch_radius(body, shape, dpi);
+    [
+        body.left as f32,
+        (body.left + body.width) as f32,
+        body.height as f32,
+        radius,
+    ]
+}
+
 /// One-pixel rows contain the anti-aliased outline, with at most a one-pixel edge fringe. They
 /// exclude the shadow and empty corners; the height is bounded by the actual HWND.
 pub fn notch_rows(
@@ -718,14 +737,10 @@ const TIMER_PILL: (f32, f32, f32, f32) = (108.0, 8.0, 30.0, 14.0);
 
 /// The pages other than Media (Timer, Shelf), in DIPs from the body's left and top edges: a title row, the
 /// Timer page's big value under it, and a small clock at the top right (right-aligned, 16 from the edge).
-/// The title ends before the mascot's eyes (centred, 171 to 189) and the action slot starts after them.
 const PAGE_TITLE: (f32, f32, f32, f32) = (PAD, HEAD_Y, 150.0, HEAD_H);
 const PAGE_VALUE: (f32, f32, f32, f32) = (PAD, 46.0, 132.0, 36.0);
 // The header's right slot, centred on the header line (the clock lives on the Media page only).
 const PAGE_TUNE: (f32, f32, f32, f32) = (0.0, HEAD_Y - 3.0, 24.0, 24.0);
-/// The mascot's resting eyes in the header, centred on the panel: their box in DIPs from the body's left edge.
-pub const HEAD_EYES: (f32, f32) = (18.0, 18.0);
-
 pub fn page_title(dpi: u32) -> Bounds {
     scaled_bounds(PAGE_TITLE, dpi)
 }
@@ -747,18 +762,12 @@ fn page_tune(_media: bool, dpi: u32) -> Bounds {
     let (_, y, w, h) = PAGE_TUNE;
     scaled_bounds((panel_width() - PAD - w, y, w, h), dpi)
 }
-/// The header row's rects on a page `width` wide, in DIPs: title, eyes box, action, clock. They never overlap.
+/// The header row's rects on a page `width` wide, in DIPs: title, action, clock. They never overlap.
 #[cfg(test)]
-fn header_rects(width: f32) -> [(f32, f32, f32, f32); 4] {
+fn header_rects(width: f32) -> [(f32, f32, f32, f32); 3] {
     let (_, y, w, h) = PAGE_TUNE;
     [
         PAGE_TITLE,
-        (
-            width / 2.0 - HEAD_EYES.0 / 2.0,
-            HEAD_Y,
-            HEAD_EYES.0,
-            HEAD_EYES.1,
-        ),
         (
             width - PAD - w - GUTTER - ACTION.2,
             ACTION.1,

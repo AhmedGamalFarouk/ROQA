@@ -38,6 +38,7 @@ impl SettingsWindow {
                 "Turn on the Media tab first.",
             ),
             (PTEST, sound, PSOUND, "Choose a sound to test."),
+            (MASCOT_HOME, settings.eyes, EYES, "Turn on Mascot above."),
         ] {
             let Some(item) = self.items.iter().find(|i| i.id == id) else {
                 continue;
@@ -55,6 +56,11 @@ impl SettingsWindow {
                 .flat_map(|c| c.rows)
                 .find(|r| r.id == id)
                 .map_or("", |r| r.caption);
+            let normal = if id == MASCOT_HOME && !self.extras.mascot.is_empty() {
+                self.extras.mascot
+            } else {
+                normal
+            };
             let words = if live { normal } else { reason };
             // A button row's caption is its label; other rows grey their label and keep a caption line.
             if item.kind == Kind::Btn {

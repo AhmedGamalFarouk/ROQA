@@ -67,6 +67,8 @@ pub struct Settings {
     pub dock_group_click: bool,
     /// The mascot eyes in the pill; off removes their state, deadlines and drawing.
     pub eyes: bool,
+    /// The mascot lives on the dock; off means on the notch.
+    pub mascot_dock: bool,
     /// A coding agent's reports (`roqa.exe agent`) show on the eyes and the pill; off ignores them.
     pub agent_status: bool,
     /// The mic and camera dots (features B5); off closes the registry watch.
@@ -221,6 +223,7 @@ impl Default for Settings {
             dock_group_card: false,
             dock_group_click: false,
             eyes: true,
+            mascot_dock: false,
             agent_status: false,
             privacy: true,
             clipboard: true,
@@ -491,6 +494,7 @@ impl Settings {
             "edgevol" => flag(value).map(|v| self.edge_volume = v).is_some(),
             "edgebri" => flag(value).map(|v| self.edge_brightness = v).is_some(),
             "eyes" => flag(value).map(|v| self.eyes = v).is_some(),
+            "mascotdock" => flag(value).map(|v| self.mascot_dock = v).is_some(),
             "agents" => flag(value).map(|v| self.agent_status = v).is_some(),
             "privacy" => flag(value).map(|v| self.privacy = v).is_some(),
             "clipcopy" => flag(value).map(|v| self.clipboard = v).is_some(),
@@ -763,8 +767,9 @@ impl Settings {
             u8::from(self.edge_brightness)
         ));
         out.push_str(&format!(
-            "eyes={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\ndockreserve={}\n",
+            "eyes={}\nmascotdock={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\ndockreserve={}\n",
             u8::from(self.eyes),
+            u8::from(self.mascot_dock),
             u8::from(self.agent_status),
             u8::from(self.privacy),
             u8::from(self.detect),
@@ -1612,6 +1617,7 @@ mod tests {
             limits_agy: true,
             limits_group: 1,
             eyes: false,
+            mascot_dock: true,
             agent_status: true,
             notifications: false,
             city: "Washington, D.C.".into(),
@@ -1695,6 +1701,7 @@ mod tests {
                 cal_dates: crate::widgets::CalDates::Only,
             },
             eyes: false,
+            mascot_dock: true,
             agent_status: true,
             privacy: false,
             clipboard: false,

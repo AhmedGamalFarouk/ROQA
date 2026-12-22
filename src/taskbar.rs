@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM},
+    Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromWindow},
     System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
         GetCurrentProcess, INFINITE, InitializeProcThreadAttributeList,
@@ -18,8 +19,9 @@ use windows::Win32::{
     UI::{
         Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
         WindowsAndMessaging::{
-            FindWindowExW, GetClassNameW, GetShellWindow, GetWindowThreadProcessId,
-            IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindowAsync,
+            FindWindowExW, GWL_EXSTYLE, GetClassNameW, GetShellWindow, GetWindowLongPtrW,
+            GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindowAsync,
+            WS_EX_TOPMOST,
         },
     },
 };
@@ -52,6 +54,28 @@ fn show_all(show: bool) {
             after = Some(window);
         }
     }
+}
+
+/// The taskbar on the monitor `window` is on, while it shows (or waits past the screen's edge) and stays on top.
+pub fn beside(window: HWND) -> Option<HWND> {
+    // SAFETY: a scalar monitor query on this process's own window.
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    TRAY_CLASSES.into_iter().find_map(|class| {
+        let mut after = None;
+        // SAFETY: a top-level window search by class and scalar queries; a window that vanished meanwhile fails them.
+        unsafe {
+            while let Ok(bar) = FindWindowExW(None, after, class, None) {
+                if MonitorFromWindow(bar, MONITOR_DEFAULTTONULL) == monitor
+                    && IsWindowVisible(bar).as_bool()
+                    && GetWindowLongPtrW(bar, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0
+                {
+                    return Some(bar);
+                }
+                after = Some(bar);
+            }
+        }
+        None
+    })
 }
 
 pub(crate) fn explorer_window(window: HWND) -> bool {

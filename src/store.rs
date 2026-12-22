@@ -65,6 +65,8 @@ pub struct Store {
     pub history_hold: bool,
     /// Local greeting day and capped familiarity. No pointer history.
     pub companion: crate::eyes::Memory,
+    /// The monitor the mascot was left on and its place along the dock.
+    pub home: Option<crate::companion::Spot>,
     /// Today's morning and evening adhkar counts: numbers only.
     pub adhkar: crate::dhikr::Progress,
     /// The adhkar reader's expanded-list counts, panels and the recordings the user chose.
@@ -362,6 +364,7 @@ fn parse(text: &str) -> Option<Store> {
             Some(("fastnudge", value)) => store.nudged = value.parse().unwrap_or(0),
             Some(("dhikr", value)) => store.dhikr = crate::dhikr::Count::from_line(value),
             Some(("companion", value)) => store.companion = crate::eyes::Memory::parse(value),
+            Some(("home", value)) => store.home = crate::companion::Spot::parse(value),
             Some(("adhkar", value)) => {
                 let active = crate::dhikr::Progress::from_line(value);
                 store.adhkar.day = active.day;
@@ -458,6 +461,9 @@ impl Store {
                 "companion={},{}\n",
                 self.companion.day, self.companion.bond
             ));
+        }
+        if let Some(home) = &self.home {
+            out.push_str(&format!("home={},{}\n", home.along, home.monitor));
         }
         if let Some(line) = self.adhkar.line() {
             out.push_str(&format!("adhkar={line}\n"));
@@ -828,6 +834,7 @@ mod tests {
             },
             history_hold: false,
             companion: Default::default(),
+            home: None,
             adhkar: crate::dhikr::Progress {
                 day: 20_800,
                 previous: None,
@@ -1118,6 +1125,24 @@ mod tests {
     }
 
     #[test]
+    fn the_mascot_home_round_trips_and_a_bad_line_means_none() {
+        let mut store = Store::default();
+        assert_eq!(parse(&store.serialize()).unwrap().home, None);
+        store.home = Some(crate::companion::Spot {
+            monitor: r"\\?\DISPLAY#ABC,1#5&2".into(),
+            along: 0.25,
+        });
+        let text = store.serialize();
+        assert_eq!(parse(&text).unwrap().home, store.home);
+        for bad in [
+            "NaN,x", "inf,x", "-0.1,x", "1.5,x", "0.5,", "0.5", "", "x,y",
+        ] {
+            let text = text.replace(r"0.25,\\?\DISPLAY#ABC,1#5&2", bad);
+            assert_eq!(parse(&text).unwrap().home, None, "{bad}");
+        }
+    }
+
+    #[test]
     fn unknown_fields_and_junk_lines_are_ignored() {
         let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\ntimertotal=77,300\ntimertotal=78,5\ntimertotal=x\npomo=1,x,2,3\nheld=5\nfuture2=x=y\nend\nafter end=ignored\n";
         assert_eq!(
@@ -1143,6 +1168,7 @@ mod tests {
                 history: crate::tracking::History::default(),
                 history_hold: false,
                 companion: Default::default(),
+                home: None,
                 adhkar: crate::dhikr::Progress::default(),
                 reader: crate::dhikr::Reader::default(),
             })

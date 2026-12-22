@@ -1,14 +1,11 @@
-//! Draws the tab controls, page transitions, non-media pages and mascot eyes.
+//! Draws the tab controls, page transitions and non-media pages.
 //! The notch surface owns the fill and rim behind the tabs.
 
 mod forecast;
 mod prayer_log;
 mod reading;
 use super::*;
-use crate::{
-    eyes::{self, Eye},
-    tabs::Tab,
-};
+use crate::tabs::Tab;
 use forecast::{days_disc, weather_page};
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN},
@@ -502,18 +499,6 @@ pub(super) fn page(
             g.slot(layout::page_title(scene.dpi)),
             g.text_ink(1.0, crate::theme::TextSurface::Body),
         )?;
-    }
-    // The mascot keeps a small watch in the header's middle, leaning to a running countdown.
-    if let Some(frame) = scene.eyes.filter(|_| !own_header) {
-        let toward =
-            if tab == Tab::Timer && scene.timer.is_some_and(|view| !view.done && !view.paused) {
-                -5.0
-            } else {
-                0.0
-            };
-        let middle = (body.right - body.left) / scale / 2.0;
-        let eyes = (middle, layout::HEAD_Y + layout::HEAD_EYES.1 / 2.0, 0.55);
-        panel_eyes(context, body, scale, reveal, frame, (eyes, toward), p)?;
     }
     if tab == Tab::Weather && scene.weather.is_some_and(|view| view.message.is_none()) {
         days_disc(&g, scene)?;
@@ -1577,164 +1562,6 @@ fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
             },
             &passed,
         );
-    }
-    Ok(())
-}
-
-/// How visible the eyes are at an open `progress`: fully until the hover swell, gone as the body opens.
-fn eye_alpha(progress: f32) -> f32 {
-    1.0 - motion::smooth((progress - 0.08) / 0.15)
-}
-
-/// How much of the pill's time (plain) or title (media) the eyes have replaced right now, 0 to 1.
-fn eyes_shown(scene: &NotchScene) -> f32 {
-    scene
-        .eyes
-        .map_or(0.0, |frame| frame.alpha * eye_alpha(scene.progress))
-}
-
-/// Fade through a clear midpoint: clock and eyes never share visible pixels.
-pub(super) fn clock_shown(scene: &NotchScene) -> f32 {
-    (1.0 - 2.0 * eyes_shown(scene)).max(0.0)
-}
-
-/// The two capsules for the scene's mood and pose, at the pill's middle. Lids are flat cuts of the capsule
-/// (a clip), not body-coloured overpaint, so they hold on every theme.
-pub(super) fn draw_eyes(
-    context: &ID2D1DeviceContext,
-    scene: &NotchScene,
-    frame: eyes::Frame,
-    body: &D2D_RECT_F,
-    scale: f32,
-    p: &Palette,
-) -> Result<()> {
-    let alpha = (2.0 * eyes_shown(scene) - 1.0).max(0.0);
-    if alpha <= 0.0 {
-        return Ok(());
-    }
-    let media = scene.track.is_some();
-    // The close spring's undershoot briefly makes the pill shorter than 30: keep the row centred.
-    let middle = (layout::notch_shape(scene.progress, media).height / 2.0).min(15.0);
-    let Eye {
-        w,
-        h,
-        dy,
-        top,
-        bottom,
-    } = eyes::eye(frame.mood, frame.pose);
-    let (w, h) = (w * scale, h * scale);
-    let centre_y = body.top + (middle + dy) * scale;
-    // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw and
-    // every clip pushed below is popped in the same iteration.
-    unsafe {
-        let brush =
-            context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
-        for side in [-1.0f32, 1.0] {
-            let h = if frame.pose == eyes::Pose::Wink && side < 0.0 {
-                2.5 * scale
-            } else {
-                h
-            };
-            let middle_x =
-                body.left + eyes::pill_x(media, (body.right - body.left) / scale) * scale;
-            let centre_x = middle_x + (side * eyes::GAP / 2.0 + frame.look) * scale;
-            // Wave: the right eye hops 5 DIPs and tilts 22 degrees about its centre.
-            let wave = frame.pose == eyes::Pose::Wave && side > 0.0;
-            let centre_y = if wave {
-                centre_y - 5.0 * scale
-            } else {
-                centre_y
-            };
-            let capsule = D2D_RECT_F {
-                left: centre_x - w / 2.0,
-                top: centre_y - h / 2.0,
-                right: centre_x + w / 2.0,
-                bottom: centre_y + h / 2.0,
-            };
-
-            let lids = D2D_RECT_F {
-                top: capsule.top + top * h,
-                bottom: capsule.bottom - bottom * h,
-                ..capsule
-            };
-            if lids.bottom <= lids.top {
-                continue;
-            }
-            context.PushAxisAlignedClip(&lids, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            if wave {
-                context.SetTransform(&Matrix3x2::rotation_around(
-                    22.0,
-                    Vector2 {
-                        X: centre_x,
-                        Y: centre_y,
-                    },
-                ));
-            }
-            context.FillRoundedRectangle(&rounded(capsule, w.min(h) / 2.0), &brush);
-            if wave {
-                context.SetTransform(&Matrix3x2::identity());
-            }
-            context.PopAxisAlignedClip();
-        }
-    }
-    Ok(())
-}
-
-/// Panel eyes rest between direct interactions. `spot` is
-/// the pair's centre (DIPs from the body's corner) and its size factor on the base capsule; `toward` shifts them
-/// (DIPs) to look at the page's content.
-pub(super) fn panel_eyes(
-    context: &ID2D1DeviceContext,
-    body: &D2D_RECT_F,
-    scale: f32,
-    alpha: f32,
-    frame: eyes::Frame,
-    ((cx, cy, k), toward): ((f32, f32, f32), f32),
-    p: &Palette,
-) -> Result<()> {
-    if alpha <= 0.0 {
-        return Ok(());
-    }
-    let Eye {
-        w,
-        h,
-        dy,
-        top,
-        bottom,
-    } = eyes::eye(frame.mood, frame.pose);
-    let (w, h) = (w * k * scale, h * k * scale);
-    let y = body.top + (cy + dy * k) * scale;
-    // SAFETY: a brush and fills on the frame's own device context; each clip is popped in its iteration.
-    unsafe {
-        let brush =
-            context.CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(alpha)), None)?;
-        for side in [-1.0f32, 1.0] {
-            let h = if frame.pose == eyes::Pose::Wink && side < 0.0 {
-                2.5 * scale * k
-            } else {
-                h
-            };
-            let y = if frame.pose == eyes::Pose::Wave && side > 0.0 {
-                y - 5.0 * scale * k
-            } else {
-                y
-            };
-            let x = body.left + (cx + (side * eyes::GAP / 2.0 + frame.look) * k + toward) * scale;
-            let capsule = D2D_RECT_F {
-                left: x - w / 2.0,
-                top: y - h / 2.0,
-                right: x + w / 2.0,
-                bottom: y + h / 2.0,
-            };
-            let lids = D2D_RECT_F {
-                top: capsule.top + top * h,
-                bottom: capsule.bottom - bottom * h,
-                ..capsule
-            };
-            context.PushAxisAlignedClip(&lids, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            context.FillRoundedRectangle(&rounded(capsule, w.min(h) / 2.0), &brush);
-            context.PopAxisAlignedClip();
-        }
     }
     Ok(())
 }

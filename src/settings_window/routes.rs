@@ -389,7 +389,18 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "In the notch",
                 rows: &[
-                    r(EYES, C, "Mascot eyes", ""),
+                    r(
+                        EYES,
+                        C,
+                        "Mascot",
+                        "Stroke it, or drag it between the notch and the dock.",
+                    ),
+                    r(
+                        MASCOT_HOME,
+                        Kind::Combo(120),
+                        "Mascot lives",
+                        "Choosing brings it to this display.",
+                    ),
                     r(
                         SYSBAR,
                         C,
@@ -770,7 +781,7 @@ pub(super) const PAGES: &[Page] = &[
                         DHIKRRAND,
                         Kind::Combo(216),
                         "Random dhikr",
-                        "A quiet phrase, between 9 and 21.",
+                        "A quiet phrase and its meaning, 9 am to 9 pm.",
                     ),
                 ],
             },
@@ -1110,8 +1121,21 @@ mod tests {
                 "Notch",
                 cat(&[
                     vec![
-                        NSIZE, NOPEN, NWAIT, NGRACE, NOTCH_HIDE, EYES, SYSBAR, PRIVACY, NOTIFS,
-                        LYRICS, CAPS_PILL, DOWNLOADS, CLIP, SHELF,
+                        NSIZE,
+                        NOPEN,
+                        NWAIT,
+                        NGRACE,
+                        NOTCH_HIDE,
+                        EYES,
+                        MASCOT_HOME,
+                        SYSBAR,
+                        PRIVACY,
+                        NOTIFS,
+                        LYRICS,
+                        CAPS_PILL,
+                        DOWNLOADS,
+                        CLIP,
+                        SHELF,
                     ],
                     range(TAB, 5),
                     vec![TAB + 6, TAB + 7],
@@ -1220,7 +1244,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 183);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 184);
     }
 
     #[test]

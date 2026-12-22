@@ -47,6 +47,13 @@ fn paced(fast: bool, duration: Duration, curve: Curve) -> (Duration, Curve) {
     };
     (duration.mul_f32(FAST_SCALE), curve)
 }
+/// When the frame after this one shows: a running animation keeps its last step, a new one starts with a 60 Hz step.
+pub fn next_frame(last: Option<std::time::Instant>, now: std::time::Instant) -> std::time::Instant {
+    let step = last
+        .map(|last| now.saturating_duration_since(last))
+        .filter(|step| (4..40).contains(&step.as_millis()));
+    now + step.unwrap_or(Duration::from_millis(16))
+}
 /// Reduced motion (the Settings "fast" choice): no looping or overshooting extras.
 pub fn calm() -> bool {
     FAST.load(Relaxed)
@@ -240,6 +247,16 @@ impl Tween {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_next_frame_keeps_the_running_pace_only() {
+        let now = std::time::Instant::now() + Duration::from_secs(5);
+        let step = |ago| next_frame(Some(now - Duration::from_millis(ago)), now) - now;
+        assert_eq!(step(7), Duration::from_millis(7));
+        for ago in [0, 900] {
+            assert_eq!(step(ago), Duration::from_millis(16));
+        }
+        assert_eq!(next_frame(None, now) - now, Duration::from_millis(16));
+    }
     #[test]
     fn fast_shortens_time_and_keeps_the_spring_shape() {
         let (d, c) = paced(true, OPEN_TIME, OPEN);

@@ -248,7 +248,6 @@ fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
         tab: Tab::Media,
         rail: None,
         ring: None,
-        eyes: None,
         privacy: [0.0; 4],
         grip: Grip::default(),
         line_wash: 0.0,

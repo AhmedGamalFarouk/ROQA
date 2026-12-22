@@ -17,6 +17,7 @@ const KEYS: &[&str] = &[
     "edgevol",
     "edgebri",
     "eyes",
+    "mascotdock",
     "agents",
     "privacy",
     "clipcopy",
@@ -758,6 +759,7 @@ fn display(key: &str, value: &str) -> String {
         "hanafi" => return if value == "1" { "Hanafi" } else { "Standard" }.into(),
         "dockgroupstyle" => return if value == "card" { "Card" } else { "Strip" }.into(),
         "dockgroupopen" => return if value == "click" { "Click" } else { "Hover" }.into(),
+        "mascotdock" => return if value == "1" { "Dock" } else { "Notch" }.into(),
         "animspeed" => return if value == "fast" { "Fast" } else { "Normal" }.into(),
         _ => {}
     }
@@ -818,7 +820,8 @@ pub fn setting_name(key: &str) -> String {
         "Current desktop only",
         "Volume",
         "Brightness",
-        "Mascot eyes",
+        "Mascot",
+        "Mascot lives",
         "Agent status",
         "Privacy indicator",
         "Keep copied text",
@@ -1542,6 +1545,7 @@ mod tests {
         assert_eq!(display("dockwidgets", "17"), "Weather · System");
         assert_eq!(display("dockwidgets", "0"), "None");
         assert_eq!(display("eyes", "0"), "Off");
+        assert_eq!(display("mascotdock", "1"), "Dock");
         assert_eq!(display("city", ""), "None");
         assert_eq!(display("city", "1"), "1");
         assert!(display("pshift", "1,2,3,4,5").contains("Isha minutes: 5"));

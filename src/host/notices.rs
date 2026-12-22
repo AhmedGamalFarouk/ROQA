@@ -28,6 +28,9 @@ impl Desktop {
             .to_owned();
             self.play_sound(&sound, now);
         }
+        // The mascot is quiet for the adhan itself: its notice, or its sound when that is longer.
+        self.prayer.quiet_until = (event.lead == 0 && event.kind != prayer_tab::Kind::Suhoor)
+            .then(|| (now + PRAYER_NOTICE).max(self.prayer.sound_end.unwrap_or(now)));
         // Pausing is one request at the prayer time (not the heads-up), never undone; nothing happens when
         // nothing plays or the Media tab is off (no session is read then).
         let playing = self
@@ -925,6 +928,7 @@ Reminder",
     }
     /// The prayer notice's Mute button: ends the playing sound now.
     pub(super) fn mute_prayer_sound(&mut self) {
+        self.prayer.quiet_until = None;
         self.prayer.sound_end = None;
         self.prayer.player.stop();
     }

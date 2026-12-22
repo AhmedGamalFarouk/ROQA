@@ -649,6 +649,7 @@ fn fill_combo(h: HWND, id: usize) {
         NSIZE => &["Auto", "115%", "130%", "150%"],
         NOPEN | GROUP_OPEN => &["Hover", "Click"],
         NWAIT => &["None", "Short", "Medium", "Long"],
+        MASCOT_HOME => &["Notch", "Dock"],
         FSHIDE => &["Show", "Slim strip", "Hide"],
         ANIM => &["Normal", "Fast"],
         REVEAL | HIDE => &["Short", "Medium", "Long"],
@@ -1504,6 +1505,7 @@ Other hooks stay. A copy of the file is kept.",
                         NSIZE => row_of(&NOTCH_SIZES, &settings.notch_size),
                         NOPEN => usize::from(settings.open_click),
                         NWAIT => usize::from(settings.open_wait),
+                        MASCOT_HOME => usize::from(settings.mascot_dock),
                         FSHIDE => fullscreen_row(settings),
                         ANIM => usize::from(settings.anim_fast),
                         REVEAL => usize::from(settings.reveal_delay),
@@ -1630,6 +1632,7 @@ Other hooks stay. A copy of the file is kept.",
                         NSIZE => pick(&NOTCH_SIZES, &mut next.notch_size, row),
                         NOPEN => next.open_click = row.map_or(next.open_click, |r| r == 1),
                         NWAIT => next.open_wait = row.map_or(next.open_wait, |r| r as u8),
+                        MASCOT_HOME => next.mascot_dock = row == Some(1),
                         FSHIDE => {
                             if let Some(row) = row {
                                 (next.hide_fullscreen, next.fullscreen_strip) = (row > 0, row == 1);
@@ -1918,6 +1921,7 @@ Other hooks stay. A copy of the file is kept.",
                     (OK, _) => self.commit()?,
                     (foot::RESTORE | foot::ACT, _) => self.foot_click(id),
                     (_, Some(Kind::Check)) if notification == BN_CLICKED => self.commit()?,
+                    (MASCOT_HOME, _) if notification == CBN_SELENDOK => self.call_mascot(),
                     (PIN, _) if notification == CBN_SELCHANGE => self.pin_buttons(),
                     (_, Some(Kind::Combo(_))) if notification == CBN_SELCHANGE => self.commit()?,
                     (_, Some(Kind::Edit(_))) if notification == EN_KILLFOCUS => self.commit()?,
@@ -2353,9 +2357,11 @@ fn footer_status(kept_a_kind: bool, monitor_kept: bool, changed: bool) -> Option
 
 mod dependents;
 mod displays;
+mod mascot;
 mod muslim;
 mod ramadan;
 mod sohrus;
+use mascot::*;
 use muslim::*;
 use sohrus::*;
 pub use sohrus::{BackupView, ExtraAction, LogView};

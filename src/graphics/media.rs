@@ -31,9 +31,6 @@ pub(super) fn media_page(
         return output_button(context, scene, body, p);
     }
     let open = motion::smooth(scene.progress);
-    // The clock, date and Hijri date sit on the left margin and the mascot at the right one with the status under
-    // it (`cook/design/notch-spacing.md`); the pill's own clock is the same text centred, so opening slides it
-    // from the pill's middle to the margin.
     let zone = 130.0 * open;
     let row = |middle: f32, half: f32| D2D_RECT_F {
         left: body.left + layout::NOW_PAD * scale,
@@ -64,13 +61,7 @@ pub(super) fn media_page(
             right: left + width,
             ..row(15.0 + 38.0 * open, 24.0)
         },
-        text_ink(
-            p,
-            1.0,
-            tab_art::clock_shown(scene),
-            crate::theme::TextSurface::Body,
-            false,
-        ),
+        text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
     )?;
     if let Some(view) = scene.sysbar {
         // The wings clear the widest clock of this format ("00:00 pm" for "9:41 pm"), so they never move per minute.
@@ -153,24 +144,7 @@ pub(super) fn media_page(
         },
         text_ink(p, 1.0, date, crate::theme::TextSurface::Body, false),
     )?;
-    // The mascot rests at the right margin, even with its shows off (then a still pair), the status line under it.
     let right = layout::NOTCH_EXPANDED.width - layout::NOW_PAD;
-    let centre = crate::eyes::media_x();
-    let frame = scene.eyes.unwrap_or(Frame {
-        mood: Mood::Idle,
-        pose: Pose::Rest,
-        alpha: 1.0,
-        look: 0.0,
-    });
-    tab_art::panel_eyes(
-        context,
-        body,
-        scale,
-        date,
-        frame,
-        ((centre, 56.0, 1.0), 0.0),
-        p,
-    )?;
     let Some(line) = status else {
         return Ok(());
     };
@@ -635,12 +609,10 @@ fn media_plan<'a>(
     let dim = if track.playing { 1.0 } else { SECONDARY };
     // The travelling elapsed label crosses the artist's row until open ~ 0.93: the artist waits for it.
     let artist = motion::smooth((open - 0.93) / 0.07);
-    // The title makes way while the mascot's eyes are in its lane.
-    let title_fade = tab_art::clock_shown(scene);
     // The pill's lane: five level bars, then the elapsed time. They fade with the title's lane.
     let pill_text = leading + 24.0 * scale;
     // The pill's lane is gone by 40 % open and the title only starts there, so the two never overlap.
-    let fade = title_fade * (1.0 - open / 0.4).max(0.0);
+    let fade = (1.0 - open / 0.4).max(0.0);
     // With lyrics the pill's lane carries the line (or the title in a gap) in place of the bars and elapsed time.
     let lyric = scene.lyric;
     let band = lyric.map_or(0.0, |l| l.band);
@@ -683,7 +655,7 @@ fn media_plan<'a>(
             ),
             rect: row(title, at(middle, 30.0), 12.0),
             // The pill shows the elapsed time and level bars instead; the title arrives with the panel.
-            alpha: title_fade * ((open - 0.4) / 0.6).max(0.0),
+            alpha: ((open - 0.4) / 0.6).max(0.0),
         },
         Line {
             strength: SECONDARY,
@@ -716,7 +688,7 @@ fn media_plan<'a>(
                     at(12.0, height / 2.0 + 1.0),
                 )
             },
-            alpha: at(title_fade * (1.0 - band), 1.0),
+            alpha: at(1.0 - band, 1.0),
         },
     ];
     let lane = (leading, title.1.max(pill_text));

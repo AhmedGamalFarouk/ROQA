@@ -8,7 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 /// The click-through key fades the dock and notch by this much, over `motion::SETTLE_TIME`.
-const CLICK_THROUGH_FADE: f32 = 0.45;
+pub(super) const CLICK_THROUGH_FADE: f32 = 0.45;
 
 /// A dock lost its pointer (capture taken away, or the pointer left with the button up elsewhere): its press and
 /// drag end with no click and no write, so a later release cannot complete them. `unless_captured` keeps them
@@ -288,7 +288,7 @@ impl Desktop {
                 native_window::window_frame,
             );
         }
-        let surfaces = &self.surfaces;
+        let (surfaces, mascot) = (&self.surfaces, &self.mascot);
         let owners = self.interaction_owners();
         let notice = self.power.extra().footer();
         let popup = |s: &Surface| owners.contains(&Some(s.window.0));
@@ -296,12 +296,18 @@ impl Desktop {
             surfaces.iter().any(|s| {
                 s.kind() == SurfaceKind::Notch
                     && s.monitor == device
-                    && (s.hovered || s.motion.target() > 0.0 || (notice && s.visible) || popup(s))
+                    && (s.hovered
+                        || s.motion.target() > 0.0
+                        || (notice && s.visible)
+                        || popup(s)
+                        || mascot.keeps(s))
             })
         });
         changed |= self.tuck.tick(now, |device| {
             surfaces.iter().any(|s| {
-                s.kind() == SurfaceKind::Dock && s.monitor == device && (s.hovered || popup(s))
+                s.kind() == SurfaceKind::Dock
+                    && s.monitor == device
+                    && (s.hovered || popup(s) || mascot.keeps(s))
             })
         });
         if changed {
@@ -343,7 +349,7 @@ impl Desktop {
         let leave = dock_tuck::LEAVE[usize::from(self.settings.hide_delay)];
         let media = self.pages.track(&self.media).is_some();
         for surface in &mut self.surfaces {
-            let held = owners.contains(&Some(surface.window.0));
+            let held = owners.contains(&Some(surface.window.0)) || self.mascot.keeps(surface);
             // A menu or popup this notch held open just closed. Its hover was forced off meanwhile and a closing
             // popup sends no move, so read the real pointer: on the notch it stays open, elsewhere the grace runs.
             if matches!(&surface.role, Role::Notch { linger, engaged: false, .. } if linger.released(held))

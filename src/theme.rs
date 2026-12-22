@@ -741,7 +741,7 @@ fn over(top: Rgb, alpha: f32, bottom: Rgb) -> Rgb {
     )
 }
 
-fn contrast(a: Rgb, b: Rgb) -> f32 {
+pub fn contrast(a: Rgb, b: Rgb) -> f32 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }

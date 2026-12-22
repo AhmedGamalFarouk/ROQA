@@ -205,13 +205,19 @@ pub fn next_slot(day: i64, n: u8, secs: i32, prayers: &[i32]) -> Option<i32> {
         .find(|&at| at > secs && prayers.iter().all(|&p| (at - p).abs() > KEEP_OUT))
 }
 
-/// A pool phrase for the slot at `at` on `day`, never the `last` one shown.
-pub fn pick(day: i64, at: i32, last: Option<usize>) -> usize {
-    let n = POOL.len();
-    let chosen =
-        (mix((day as u64).wrapping_mul(1 << 20).wrapping_add(at as u64)) % n as u64) as usize;
+/// Deal one phrase per time band from a daily shuffle. Skipped slots and restarts
+/// leave later choices intact. Keep a spare for a repeat across midnight.
+pub fn pick(day: i64, at: i32, count: u8, last: Option<usize>) -> usize {
+    let mut order: [usize; POOL.len()] = std::array::from_fn(|i| i);
+    let mut seed = mix(day as u64);
+    for end in (1..order.len()).rev() {
+        seed = mix(seed);
+        order.swap(end, (seed % (end + 1) as u64) as usize);
+    }
+    let band = (at - DAY_START) * i32::from(count) / DAY_LEN;
+    let chosen = order[band as usize];
     if Some(chosen) == last {
-        (chosen + 1) % n
+        order[order.len() - 1]
     } else {
         chosen
     }
@@ -1315,13 +1321,21 @@ mod tests {
     #[test]
     fn a_phrase_never_repeats_the_last_one_and_every_line_is_short_and_calm() {
         for day in 20_000..20_050 {
-            for at in [32_400, 40_000, 70_000] {
-                for last in 0..POOL.len() {
-                    assert_ne!(pick(day, at, Some(last)), last);
+            for count in RANDOMS {
+                for previous in 0..POOL.len() {
+                    let mut last = Some(previous);
+                    let mut seen = [false; POOL.len()];
+                    for at in slots(day, count) {
+                        let phrase = pick(day, at, count, last);
+                        assert_ne!(Some(phrase), last);
+                        assert!(!seen[phrase]);
+                        seen[phrase] = true;
+                        last = Some(phrase);
+                    }
                 }
             }
         }
-        assert!(pick(20_000, 40_000, None) < POOL.len());
+        assert!(pick(20_000, 40_000, 4, None) < POOL.len());
         let lines = POOL.iter().map(|&(ar, en)| (ar, en)).chain(
             MORNING
                 .iter()

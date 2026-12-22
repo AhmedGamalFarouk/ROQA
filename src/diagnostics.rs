@@ -35,8 +35,10 @@ static STORE_WRITES: AtomicU64 = AtomicU64::new(NOT_WIRED);
 /// Media wakes handled, and `Media::refresh` calls that did work (a wake or a grace expiry).
 pub static MEDIA_WAKES: AtomicU64 = AtomicU64::new(0);
 pub static MEDIA_REFRESHES: AtomicU64 = AtomicU64::new(0);
-/// Committed canvas draws: every notch, notch-shadow, meter-slot and dock paint (a notch paint with a shadow counts 2).
+/// Committed draws: every mascot, notch, notch-shadow, meter-slot and dock paint (a notch paint with a shadow counts 2).
 pub static PAINTS: AtomicU64 = AtomicU64::new(0);
+/// Wakes of the mascot's pointer sensor: a mouse that moved, and each time the sensor is set again.
+pub static SENSOR_WAKES: AtomicU64 = AtomicU64::new(0);
 /// Cached icons, published by the icon service.
 pub static ICON_CACHE: AtomicU64 = AtomicU64::new(0);
 
@@ -86,6 +88,7 @@ pub struct Counters {
     pub media_wakes: u64,
     pub media_refreshes: u64,
     pub paints: u64,
+    pub sensor_wakes: u64,
     pub icon_cache: u64,
     pub icon_cache_cap: u64,
     pub handles: Option<u64>,
@@ -126,6 +129,7 @@ impl Counters {
             media_wakes: MEDIA_WAKES.load(Ordering::Relaxed),
             media_refreshes: MEDIA_REFRESHES.load(Ordering::Relaxed),
             paints: PAINTS.load(Ordering::Relaxed),
+            sensor_wakes: SENSOR_WAKES.load(Ordering::Relaxed),
             icon_cache: ICON_CACHE.load(Ordering::Relaxed),
             icon_cache_cap: crate::icons::CACHE_LIMIT as u64,
             handles,
@@ -199,7 +203,7 @@ pub fn report(catalog: &CatalogView, c: &Counters, stopped: bool) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"generation\":{},\"complete\":{},\"groups\":{},\"full_scans\":{},\"delta_batches\":{},\"inspected\":{},\"scans\":{},\"discarded\":{},\"invalidations\":{},\"reconciliations\":{},\"hooks_live\":{},\"stopped\":{},\"windows\":[{}],\"counters\":{{\"store_writes\":{},\"media_wakes\":{},\"media_refreshes\":{},\"paints\":{},\"icon_cache\":{},\"handles\":{},\"gdi\":{},\"user\":{},\"private_bytes\":{},\"monitors\":{}}},\"budgets\":[{}]}}\n",
+        "{{\"generation\":{},\"complete\":{},\"groups\":{},\"full_scans\":{},\"delta_batches\":{},\"inspected\":{},\"scans\":{},\"discarded\":{},\"invalidations\":{},\"reconciliations\":{},\"hooks_live\":{},\"stopped\":{},\"windows\":[{}],\"counters\":{{\"store_writes\":{},\"media_wakes\":{},\"media_refreshes\":{},\"paints\":{},\"sensor_wakes\":{},\"icon_cache\":{},\"handles\":{},\"gdi\":{},\"user\":{},\"private_bytes\":{},\"monitors\":{}}},\"budgets\":[{}]}}\n",
         model.generation,
         model.incomplete.is_none(),
         model.groups().len(),
@@ -217,6 +221,7 @@ pub fn report(catalog: &CatalogView, c: &Counters, stopped: bool) -> String {
         c.media_wakes,
         c.media_refreshes,
         c.paints,
+        c.sensor_wakes,
         c.icon_cache,
         number(c.handles),
         number(c.gdi),
@@ -293,6 +298,7 @@ mod tests {
             media_wakes: 5,
             media_refreshes: 9,
             paints: 4,
+            sensor_wakes: 6,
             icon_cache: 3,
             icon_cache_cap: 256,
             handles: Some(120),
@@ -352,6 +358,7 @@ mod tests {
             "media_wakes",
             "media_refreshes",
             "paints",
+            "sensor_wakes",
             "icon_cache",
             "handles",
             "gdi",
@@ -382,7 +389,7 @@ mod tests {
     fn counters_format_as_integers_or_null() {
         let model = model();
         let output = report(&view(&model), &counters(), false);
-        assert!(output.contains("\"counters\":{\"store_writes\":2,\"media_wakes\":5,\"media_refreshes\":9,\"paints\":4,\"icon_cache\":3,\"handles\":120,\"gdi\":30,\"user\":null,\"private_bytes\":73400320,\"monitors\":1}"));
+        assert!(output.contains("\"counters\":{\"store_writes\":2,\"media_wakes\":5,\"media_refreshes\":9,\"paints\":4,\"sensor_wakes\":6,\"icon_cache\":3,\"handles\":120,\"gdi\":30,\"user\":null,\"private_bytes\":73400320,\"monitors\":1}"));
         let unwired = Counters {
             store_writes: None,
             ..counters()

@@ -126,19 +126,26 @@ impl Desktop {
     /// A random dhikr is due: dropped, never queued, when the row is busy or a gate blocks it.
     fn show_random(&mut self, day: i64, at: i32, now: Instant) {
         let beads = power::Extra::Peek(power::Mark::Beads);
-        let phrase = dhikr::pick(day, at, self.adhkar.last);
         if self.quiet_blocked()
+            || (matches!(self.page(), Tab::Dhikr | Tab::Prayer)
+                && self.surfaces.iter().any(|s| s.expanded()))
             || self.power.text().is_some()
             || self.shelf.shots.showing()
             || !self.power.admits(now, PRAYER_NOTICE, beads)
         {
             return;
         }
+        let phrase = dhikr::pick(day, at, self.settings.dhikr_random, self.adhkar.last);
         if self
             .power
             .announce(dhikr::random_text(phrase), now, PRAYER_NOTICE, beads)
         {
             self.adhkar.last = Some(phrase);
+            if !motion::calm()
+                && let Some(eyes) = &mut self.pages.eyes
+            {
+                eyes.dhikr(now);
+            }
             self.present_notice();
         }
     }
