@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
+pub mod kept;
+
 const VERSION: u32 = 2;
 /// Bigger files are never parsed (a newer build's head is still checked); saves refuse to exceed it.
 pub const MAX_BYTES: u64 = 64 * 1024;
@@ -63,6 +65,8 @@ pub struct Store {
     pub history: crate::tracking::History,
     /// That file could not be read (locked, or from a newer ROQA): this run never writes over it.
     pub history_hold: bool,
+    /// That file was damaged and is kept under another name (or left where it is when none was free).
+    pub history_damaged: bool,
     /// Local greeting day and capped familiarity. No pointer history.
     pub companion: crate::eyes::Memory,
     /// The monitor the mascot was left on and its place along the dock.
@@ -120,13 +124,15 @@ fn flush_decision_capped(first_change: Instant, last_change: Instant, now: Insta
 
 /// Unwritten changes: when the first and the latest happened (clean is `None`, which has no deadline), whether one
 /// came since `take_changed` last asked, the revision of the latest change, and the revision a background write is
-/// saving now.
+/// saving now. A run of failed writes is told once (`unsaid`), and `failing` lasts until a write lands.
 #[derive(Debug, Default)]
 pub struct Pending {
     span: Option<(Instant, Instant)>,
     changed: bool,
     rev: u64,
     flying: Option<u64>,
+    failing: bool,
+    told: bool,
 }
 
 impl Pending {
@@ -152,6 +158,18 @@ impl Pending {
     pub fn written(&mut self) {
         self.span = None;
         self.flying = None;
+        (self.failing, self.told) = (false, false);
+    }
+    pub fn failing(&self) -> bool {
+        self.failing
+    }
+    /// This run of failures has not been told yet.
+    pub fn unsaid(&self) -> bool {
+        self.failing && !self.told
+    }
+    /// The notice shows or waits its turn.
+    pub fn said(&mut self) {
+        self.told = true;
     }
     pub fn dirty(&self) -> bool {
         self.span.is_some()
@@ -169,8 +187,10 @@ impl Pending {
     pub fn landed(&mut self, rev: u64, ok: bool, now: Instant) {
         self.flying = None;
         if !ok {
-            self.retry(now);
-        } else if rev == self.rev {
+            return self.retry(now);
+        }
+        (self.failing, self.told) = (false, false);
+        if rev == self.rev {
             self.span = None;
         } else if let Some((_, last)) = self.span {
             self.span = Some((last, last));
@@ -187,6 +207,7 @@ impl Pending {
     pub fn retry(&mut self, now: Instant) {
         let at = now + RETRY - COALESCE;
         self.span = Some((at, at));
+        self.failing = true;
     }
 }
 
@@ -267,16 +288,30 @@ pub fn open(path: Option<PathBuf>) -> (Store, Option<PathBuf>) {
     (store, path)
 }
 
-pub fn open_with_provenance(path: Option<PathBuf>) -> (Store, Option<PathBuf>, bool) {
+/// What to say once at start when a file was damaged, set aside and started fresh, or the prayer record is held.
+pub fn damaged(load: &Load, store: &Store) -> Option<&'static str> {
+    if store.history_hold {
+        return Some("Couldn't read prayer history.\nNew marks won't be saved.");
+    }
+    match (*load == Load::Quarantined, store.history_damaged) {
+        (true, false) => Some("Settings were damaged. Started fresh.\nThe old file was kept."),
+        (false, true) => Some("Prayer history was damaged.\nThe old file was kept."),
+        (true, true) => Some("Settings and prayer history were damaged.\nThe old files were kept."),
+        (false, false) => None,
+    }
+}
+
+/// `open`, with how the store file was found (`Unreadable` with no place for one).
+pub fn open_with_provenance(path: Option<PathBuf>) -> (Store, Option<PathBuf>, Load) {
     let Some(path) = path else {
-        return (Store::default(), None, false);
+        return (Store::default(), None, Load::Unreadable);
     };
     let (store, load) = load(&path);
     if load == Load::Unreadable {
         eprintln!("Store: could not be read; changes are not saved in this run.");
-        return (store, None, false);
+        return (store, None, load);
     }
-    (store, Some(path), load == Load::Missing)
+    (store, Some(path), load)
 }
 
 fn version(text: &str) -> Option<u32> {
@@ -558,6 +593,7 @@ fn load_history(path: &Path, store: &mut Store) {
             n => file.with_extension(format!("roqa.{n}.bad")),
         })
         .find(|bad| !bad.exists());
+    store.history_damaged = !newer;
     #[expect(
         clippy::disallowed_methods,
         reason = "quarantine of a bad prayer record, never new data"
@@ -606,15 +642,40 @@ fn write_pair(path: &Path, text: &str, history: Option<&str>) -> io::Result<()> 
     write_text(path, text)
 }
 
+/// Keeps a copy of the prayer record beside the store at `path` before it is cleared or replaced (`kept::keep`).
+pub fn keep_copy(path: &Path, history: &crate::tracking::History, stamp: &str) -> io::Result<bool> {
+    let writes = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+    if *writes == SHUT {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
+    kept::keep(folder, history, stamp)
+}
+
+/// The licences of the work ROQA is built from (`scripts/third-party-notices.ps1`).
+const NOTICES: &str = include_str!("../assets/THIRD-PARTY-NOTICES.txt");
+
+/// Writes the notices beside the store at `path`, for the person to read in their own editor.
+pub fn write_notices(path: &Path) -> io::Result<PathBuf> {
+    let writes = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+    if *writes == SHUT {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let file = path.with_file_name("Licences.txt");
+    write_capped(&file, NOTICES, NOTICES.len() as u64)?;
+    Ok(file)
+}
+
 /// The atomic writer for store saves and explicitly selected backups; flush before rename so a power cut cannot leave an
 /// empty store in place of the old one.
 pub(crate) fn write_text(path: &Path, text: &str) -> io::Result<()> {
     write_capped(path, text, MAX_BYTES)
 }
 
-/// `write_text` with its own size cap (the prayer record's is larger).
-pub(crate) fn write_capped(path: &Path, text: &str, cap: u64) -> io::Result<()> {
+/// `write_text` with its own size cap (the prayer record's is larger), and for bytes of any kind.
+pub(crate) fn write_capped(path: &Path, text: impl AsRef<[u8]>, cap: u64) -> io::Result<()> {
     use std::io::Write;
+    let text = text.as_ref();
     if text.len() as u64 > cap {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -630,9 +691,7 @@ pub(crate) fn write_capped(path: &Path, text: &str, cap: u64) -> io::Result<()> 
     let temporary = path.with_extension(format!("roqa-{}-{serial}.tmp", std::process::id()));
     #[expect(clippy::disallowed_methods, reason = "this is the store's atomic save")]
     let mut file = std::fs::File::create_new(&temporary)?;
-    let written = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all());
+    let written = file.write_all(text).and_then(|()| file.sync_all());
     drop(file);
     #[expect(clippy::disallowed_methods, reason = "this is the store's atomic save")]
     written
@@ -705,6 +764,50 @@ pub fn save_unsaved() -> io::Result<()> {
     })
 }
 
+/// `NEWEST` once ROQA's folder was removed: no revision is newer, so nothing writes the folder back.
+const SHUT: u64 = u64::MAX;
+
+/// Removes ROQA's folder `dir`: true once it is gone, and from then on nothing writes it back (a held copy, a save
+/// that waits on this lock, a later change). When only part of it went, what is known to be on disk is forgotten, so
+/// the next save writes the prayer record again, and the held copy stays for a sign-out before that.
+pub fn delete_folder(dir: &Path) -> bool {
+    let mut newest = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let gone = std::fs::remove_dir_all(dir).is_ok() || matches!(dir.try_exists(), Ok(false));
+    if gone {
+        *newest = SHUT;
+        *UNSAVED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    } else {
+        *HISTORY_ON_DISK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+    gone
+}
+
+/// Why a save failed, in plain words.
+pub fn reason(error: &io::Error) -> &'static str {
+    match error.raw_os_error() {
+        Some(39 | 112) => "The disk is full.",
+        Some(5) => "Windows refused access to the file.",
+        Some(32 | 33) => "Another app is using the file.",
+        Some(19) => "The disk is read-only.",
+        _ if error.kind() == io::ErrorKind::InvalidInput => "There is too much to save.",
+        _ => "Windows couldn't write the file.",
+    }
+}
+
+/// Saves until it works, or until `ask` (told why it failed) gives up.
+pub fn save_or_ask(
+    mut save: impl FnMut() -> io::Result<()>,
+    mut ask: impl FnMut(&io::Error) -> bool,
+) {
+    while let Err(error) = save() {
+        if !ask(&error) {
+            return;
+        }
+    }
+}
+
 /// Starts the debounced write of what `keep_unsaved` holds on one short-lived worker; false when nothing is held
 /// or no worker could start. The held copy stays until the host sees the write land.
 pub fn save_in_background() -> bool {
@@ -734,6 +837,9 @@ pub fn take_done() -> Option<(u64, bool)> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::Writes;
+
+#[cfg(test)]
 #[expect(
     clippy::disallowed_methods,
     reason = "a test writes a temp file, never the store"
@@ -759,6 +865,23 @@ mod tests {
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The held copy and the write lock are the process's: one test at a time, and each leaves them as at the start.
+    pub(crate) struct Writes(
+        #[expect(dead_code, reason = "held")] std::sync::MutexGuard<'static, ()>,
+    );
+    impl Writes {
+        pub(crate) fn alone() -> Self {
+            static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            Self(ONE.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+    }
+    impl Drop for Writes {
+        fn drop(&mut self) {
+            *UNSAVED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            *NEWEST.lock().unwrap_or_else(PoisonError::into_inner) = 0;
         }
     }
 
@@ -833,6 +956,7 @@ mod tests {
                 history
             },
             history_hold: false,
+            history_damaged: false,
             companion: Default::default(),
             home: None,
             adhkar: crate::dhikr::Progress {
@@ -865,22 +989,24 @@ mod tests {
 
     #[test]
     fn first_steps_require_a_real_missing_store_at_an_available_path() {
-        assert!(!open_with_provenance(None).2);
+        assert_eq!(open_with_provenance(None).2, Load::Unreadable);
         let dir = Dir::new("guide-provenance");
-        assert!(open_with_provenance(Some(dir.file())).2);
+        assert_eq!(open_with_provenance(Some(dir.file())).2, Load::Missing);
         std::fs::write(dir.file(), "version=2\nend\n").unwrap();
-        assert!(
-            !open_with_provenance(Some(dir.file())).2,
+        assert_eq!(
+            open_with_provenance(Some(dir.file())).2,
+            Load::Loaded,
             "upgrade without a marker"
         );
         std::fs::write(dir.file(), "bad").unwrap();
-        assert!(
-            !open_with_provenance(Some(dir.file())).2,
+        assert_eq!(
+            open_with_provenance(Some(dir.file())).2,
+            Load::Quarantined,
             "quarantine is recovery"
         );
         std::fs::write(dir.file(), "version=999\nend\n").unwrap();
-        let (_, path, fresh) = open_with_provenance(Some(dir.file()));
-        assert!(!fresh && path.is_none());
+        let (_, path, load) = open_with_provenance(Some(dir.file()));
+        assert!(load == Load::Unreadable && path.is_none());
         assert_eq!(
             std::fs::read_to_string(dir.file()).unwrap(),
             "version=999\nend\n"
@@ -1078,6 +1204,41 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_file_is_said_once_and_a_newer_record_each_time() {
+        let dir = Dir::new("said");
+        let (path, record) = (dir.file(), history_path(&dir.file()));
+        let said = || {
+            let (store, _, load) = open_with_provenance(Some(path.clone()));
+            damaged(&load, &store)
+        };
+        assert_eq!(said(), None, "a first start");
+        std::fs::write(&path, "bad").unwrap();
+        assert_eq!(
+            said(),
+            Some("Settings were damaged. Started fresh.\nThe old file was kept.")
+        );
+        assert_eq!(said(), None, "once");
+        std::fs::write(&record, "bad").unwrap();
+        assert_eq!(
+            said(),
+            Some("Prayer history was damaged.\nThe old file was kept.")
+        );
+        assert_eq!(said(), None, "once");
+        std::fs::write(&record, "roqa-prayers=2\nend\n").unwrap();
+        assert_eq!(
+            said(),
+            Some("Couldn't read prayer history.\nNew marks won't be saved."),
+            "a newer record is held, not damaged"
+        );
+        std::fs::write(&path, "bad").unwrap();
+        std::fs::write(&record, "bad").unwrap();
+        assert_eq!(
+            said(),
+            Some("Settings and prayer history were damaged.\nThe old files were kept.")
+        );
+    }
+
+    #[test]
     fn a_report_is_kept_only_with_its_place_and_junk_weather_lines_are_ignored() {
         let mut orphan = sample();
         orphan.place = None;
@@ -1167,6 +1328,7 @@ mod tests {
                 dhikr: crate::dhikr::Count::default(),
                 history: crate::tracking::History::default(),
                 history_hold: false,
+                history_damaged: false,
                 companion: Default::default(),
                 home: None,
                 adhkar: crate::dhikr::Progress::default(),
@@ -1491,6 +1653,7 @@ end
 
     #[test]
     fn a_sign_out_writes_what_the_host_kept_and_a_failed_write_keeps_it() {
+        let _writes = Writes::alone();
         let dir = Dir::new("signout");
         let path = dir.file();
         keep_unsaved(&path, &sample(), true, 1);
@@ -1507,6 +1670,120 @@ end
         std::fs::remove_dir(&path).unwrap();
         save_unsaved().unwrap();
         assert_eq!(load(&path).0, sample());
+    }
+
+    #[test]
+    fn a_run_of_failed_saves_is_told_once_and_the_next_run_again() {
+        let t0 = Instant::now();
+        let mut pending = Pending::default();
+        let write = |pending: &mut Pending, ok| {
+            pending.mark(t0);
+            pending.fly();
+            pending.landed(pending.rev(), ok, t0);
+        };
+        write(&mut pending, false);
+        assert!(pending.failing() && pending.unsaid());
+        // The row was taken and the queue full: it is still to be said.
+        write(&mut pending, false);
+        assert!(pending.unsaid());
+        pending.said();
+        write(&mut pending, false);
+        assert!(pending.failing() && !pending.unsaid());
+        write(&mut pending, true);
+        assert!(!pending.failing() && !pending.unsaid());
+        write(&mut pending, false);
+        assert!(pending.unsaid());
+        // A save on the spot that works ends the run as well.
+        pending.said();
+        pending.written();
+        pending.retry(t0);
+        assert!(pending.unsaid());
+    }
+
+    #[test]
+    fn quitting_asks_with_the_reason_until_the_save_works_or_the_person_gives_up() {
+        for (code, words) in [
+            (112, "The disk is full."),
+            (5, "Windows refused access to the file."),
+            (32, "Another app is using the file."),
+            (1, "Windows couldn't write the file."),
+        ] {
+            assert_eq!(reason(&io::Error::from_raw_os_error(code)), words);
+        }
+        for (failures, patience, tries, asked) in [(0, 9, 1, 0), (2, 9, 3, 2), (9, 2, 3, 3)] {
+            let (mut saves, mut asks) = (0, 0);
+            save_or_ask(
+                || {
+                    saves += 1;
+                    if saves > failures {
+                        Ok(())
+                    } else {
+                        Err(io::Error::from_raw_os_error(112))
+                    }
+                },
+                |_| {
+                    asks += 1;
+                    asks <= patience
+                },
+            );
+            assert_eq!((saves, asks), (tries, asked));
+        }
+    }
+
+    #[test]
+    fn the_notices_are_written_whole_beside_the_store() {
+        let _writes = Writes::alone();
+        let dir = Dir::new("notices");
+        for _ in 0..2 {
+            let file = write_notices(&dir.file()).unwrap();
+            assert_eq!(std::fs::read_to_string(file).unwrap(), NOTICES);
+        }
+        assert!(NOTICES.contains("Apache License"));
+    }
+
+    #[test]
+    fn a_removed_folder_is_not_written_back_by_a_held_copy_or_a_running_save() {
+        let _writes = Writes::alone();
+        let dir = Dir::new("removed");
+        let path = dir.file();
+        keep_unsaved(&path, &sample(), true, 1);
+        save_unsaved().unwrap();
+        // A change waits for its write, and a background save of it is out, when the folder goes.
+        keep_unsaved(&path, &sample(), true, 2);
+        assert!(delete_folder(&dir.0));
+        save_unsaved().unwrap();
+        assert!(!dir.0.exists(), "a sign-out wrote the held copy back");
+        write_rev(&NEWEST, &path, &sample().serialize(), 3, Some("x")).unwrap();
+        assert!(!dir.0.exists(), "a running save wrote it back");
+        // ROQA still runs on the results page: a later change and a kept copy write nothing either.
+        keep_unsaved(&path, &sample(), true, 4);
+        save_unsaved().unwrap();
+        assert!(keep_copy(&path, &sample().history, "s").is_err());
+        assert!(write_notices(&path).is_err());
+        assert!(!dir.0.exists(), "a later change wrote it back");
+    }
+
+    #[test]
+    fn a_half_failed_removal_writes_the_record_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _writes = Writes::alone();
+        let dir = Dir::new("half-removed");
+        let path = dir.file();
+        keep_unsaved(&path, &sample(), true, 1);
+        save_unsaved().unwrap();
+        let record = history_path(&path);
+        // Another program holds the store open without delete sharing, so the record goes and the folder stays.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        keep_unsaved(&path, &sample(), true, 2);
+        assert!(!delete_folder(&dir.0));
+        assert!(!record.exists(), "the test needs the record gone");
+        drop(held);
+        save_unsaved().unwrap();
+        assert_eq!(load(&path).0, sample(), "nothing was lost");
     }
 
     #[test]

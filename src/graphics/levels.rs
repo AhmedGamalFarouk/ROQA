@@ -49,6 +49,7 @@ impl Canvas {
                 align: DWRITE_TEXT_ALIGNMENT_LEADING,
             };
             let ink = text_ink(&p, STRONG, 1.0, crate::theme::TextSurface::Body, false);
+            let over = (HOVER, crate::theme::Stand::Hover);
             for (index, &bounds) in scene.layout.rows.iter().enumerate() {
                 let index = index + scene.offset;
                 let item = scene.items[index];
@@ -63,7 +64,8 @@ impl Canvas {
                 };
                 if let Role::Device(current) = role {
                     if scene.selected == Some(index) {
-                        capsule(context, cell, p.ink_dim(false, 0.12))?;
+                        let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+                        face::surface(context, &p, &shape, over, (1.0, scale))?;
                     }
                     if current {
                         let dot = pixel_square(
@@ -121,7 +123,8 @@ impl Canvas {
                 }
                 let icon = surface_rect(origin, levels::icon(bounds, scene.layout.dpi));
                 if scene.icon_hover == Some(index) {
-                    capsule(context, icon, p.ink_dim(false, 0.12))?;
+                    let shape = rounded(icon, (icon.bottom - icon.top) / 2.0);
+                    face::surface(context, &p, &shape, over, (1.0, scale))?;
                 }
                 let muted = matches!(item, Item::Level(_, true));
                 let glyph_box = pixel_square(

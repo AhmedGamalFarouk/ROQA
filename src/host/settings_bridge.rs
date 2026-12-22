@@ -2,21 +2,116 @@
 //! One `impl Desktop` block moved out of `host.rs` unchanged; the methods are `pub(super)` so the host reaches them.
 
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDRETRY, MB_ICONWARNING, MB_RETRYCANCEL, MB_SETFOREGROUND, MessageBoxW,
+};
+
+/// Said at the first failed save of a run of them.
+pub(super) const UNSAVED: &str = "Couldn't save changes. Trying again.";
 
 impl Desktop {
-    /// Milliseconds until the debounced store write is due; `INFINITE` with no unwritten change.
+    /// Milliseconds until the debounced store write is due; `INFINITE` with no unwritten change. A write that is out,
+    /// or a drive's eject or identity, is read within `RESULT_WAIT`, should its wake be lost.
     pub(super) fn store_wait(&self) -> u32 {
         let now = Instant::now();
+        let out = self.pending.flying() || crate::system_os::working();
         match self.pending.decision(now) {
             Flush::Idle => INFINITE,
             Flush::Wait(due) => milliseconds_until(due, now),
             Flush::Now => 0,
         }
+        .min(if out { RESULT_WAIT } else { INFINITE })
     }
-    /// Saves the store once its deadline passed, on a short worker so a slow disk never stops the host; at quit,
-    /// anything unwritten is saved here and now. A failure stays pending and retries after `store::RETRY`.
-    pub(super) fn flush_store(&mut self, quit: bool) {
+    /// Saves the store once its deadline passed, on a short worker so a slow disk never stops the host. A failure stays
+    /// pending, retries after `store::RETRY` and is told: once on the notch, and in Settings until a write lands.
+    pub(super) fn flush_store(&mut self) {
         let now = Instant::now();
+        if self.ready_save(now) && self.pending.should_write(now, false) {
+            if store::save_in_background() {
+                self.pending.fly();
+            } else {
+                self.pending.retry(now);
+                self.import_saved(false);
+            }
+        }
+        if self.pending.unsaid() {
+            self.show_notice(UNSAVED.into(), now);
+            if self.power.holds(UNSAVED) {
+                self.pending.said();
+            }
+        }
+        let unsaved = self.pending.failing() || self.store_path.is_none();
+        if let Some(window) = &mut self.settings_window {
+            window.set_unsaved(unsaved);
+        }
+    }
+    /// Saves anything unwritten here and now: at quit, and before an update restarts ROQA. A failed write stays pending,
+    /// held for the sign-out save or the next try.
+    pub(super) fn save_now(&mut self) -> std::io::Result<()> {
+        let now = Instant::now();
+        if !self.ready_save(now) || !self.pending.should_write(now, true) {
+            return Ok(());
+        }
+        let saved = store::save_unsaved();
+        match saved {
+            Ok(()) => self.pending.written(),
+            Err(_) => self.pending.retry(now),
+        }
+        saved
+    }
+    /// The last save. When the person quit from ROQA itself (`asks`), a failed one says why and waits for an answer;
+    /// `--quit` and an update's restart try once more and leave it in the log.
+    pub(super) fn save_at_quit(&mut self, asks: bool) {
+        self.quit_removal();
+        if self.save_now().is_ok() {
+            return;
+        }
+        if !asks || self.pages.update.restarting {
+            let _ = self.save_now();
+            return;
+        }
+        let owner = self.box_owner();
+        store::save_or_ask(
+            || self.save_now(),
+            |error| {
+                let body = crate::dialog::wide(&format!(
+                    "Couldn't save changes.\n{}\n\nCancel quits without saving.",
+                    store::reason(error)
+                ));
+                // SAFETY: a terminated string; the owner, when there is one, is a live window of this thread.
+                let answer = unsafe {
+                    MessageBoxW(
+                        owner,
+                        windows::core::PCWSTR(body.as_ptr()),
+                        w!("ROQA"),
+                        MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND,
+                    )
+                };
+                answer == IDRETRY
+            },
+        );
+    }
+    /// The window a message box belongs to, so it opens on that window's monitor: Settings, else a surface that shows,
+    /// first on the monitor under the pointer.
+    fn box_owner(&self) -> Option<HWND> {
+        if let Some(window) = self.settings_window.as_ref().filter(|w| !w.closed()) {
+            return Some(window.owner_hwnd());
+        }
+        let work = self.dialog_work_area().ok();
+        let here = |device: &str| {
+            self.monitors
+                .iter()
+                .any(|m| m.device == device && Some(m.work) == work)
+        };
+        let mut shown = self.surfaces.iter().filter(|s| s.visible);
+        shown
+            .clone()
+            .find(|s| here(&s.monitor))
+            .or_else(|| shown.next())
+            .map(|s| s.window.0)
+    }
+    /// Takes a background write that finished and keeps the copy the next write saves; false with no place to save.
+    fn ready_save(&mut self, now: Instant) -> bool {
         if self.pending.flying()
             && let Some((rev, ok)) = store::take_done()
         {
@@ -30,26 +125,13 @@ impl Desktop {
         let dirty = self.pending.dirty();
         let Some(path) = &self.store_path else {
             self.pending.written();
-            return;
+            return false;
         };
         if !dirty || self.pending.take_changed() {
             let store = taskbar_trial::saved(&self.store, self.safety.trial.is_some());
             store::keep_unsaved(path, &store, dirty, self.pending.rev());
         }
-        if !self.pending.should_write(now, quit) {
-            return;
-        }
-        if quit {
-            // A failed write stays pending, held for the sign-out save or the next try.
-            if store::save_unsaved().is_ok() {
-                self.pending.written();
-            }
-        } else if store::save_in_background() {
-            self.pending.fly();
-        } else {
-            self.pending.retry(now);
-            self.import_saved(false);
-        }
+        true
     }
     /// The work area a dialog opens on: the monitor under the pointer when ROQA is on it, else the first one ROQA
     /// is on, else the main one.
@@ -90,6 +172,7 @@ impl Desktop {
         )?);
         self.sync_settings_pins(0);
         self.sync_water();
+        self.show_prayer_log();
         self.sync_settings_hotkeys();
         self.push_taskbar_state();
         self.preferences.owner_opened();

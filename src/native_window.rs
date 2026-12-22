@@ -587,7 +587,7 @@ impl Drop for NativeWindow {
     }
 }
 
-fn bounds(rect: RECT) -> Bounds {
+pub(crate) fn bounds(rect: RECT) -> Bounds {
     Bounds {
         x: rect.left,
         y: rect.top,

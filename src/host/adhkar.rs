@@ -118,8 +118,8 @@ impl Desktop {
             .and_then(|params| crate::prayer::timeline(&params, local.ymd))
             .map_or_else(Vec::new, |line| {
                 line.into_iter()
-                    .filter(|&(_, prayer)| prayer != crate::prayer::Prayer::Sunrise)
-                    .map(|(at, _)| at)
+                    .filter(|e| e.prayer != crate::prayer::Prayer::Sunrise)
+                    .map(|e| e.at)
                     .collect()
             })
     }

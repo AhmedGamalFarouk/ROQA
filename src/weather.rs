@@ -459,10 +459,12 @@ impl Place {
     }
 }
 
-/// `-12.3456` for -123456 (tenths of thousandths): the request's number format.
+/// `-12.35` for -123456 (tenths of thousandths): the request's number format. About a kilometre is all a forecast needs,
+/// so no more of the place leaves the PC.
 fn fixed(micro: i32) -> String {
-    let sign = if micro < 0 { "-" } else { "" };
-    format!("{sign}{}.{:04}", micro.abs() / 10_000, micro.abs() % 10_000)
+    let sign = if micro <= -50 { "-" } else { "" };
+    let hundredths = (micro.abs() + 50) / 100;
+    format!("{sign}{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
 pub fn forecast_path(place: &Place) -> String {
@@ -639,17 +641,22 @@ pub struct Job {
     pub detect: bool,
     pub known: Option<Place>,
     pub city: String,
+    /// Weather shows the forecast; without it the job ends at the place (Prayer needs no more).
+    pub forecast: bool,
 }
 pub struct Outcome {
     /// A place resolved by this job (kept even if the forecast then failed).
     pub place: Option<Place>,
-    pub result: Result<Report, Fail>,
+    /// The device was asked where it is and could not say; `place` is then the held one or the city.
+    pub missed: bool,
+    /// No report when the job wanted none.
+    pub result: Result<Option<Report>, Fail>,
 }
 
 /// Does the feed run? The Weather tab alone decides it; the Prayer tab only needs the place, so with Weather
-/// off it takes one lookup (none once a place is held) and never refreshes the report.
-pub fn feed_wanted(weather_on: bool, prayer_on: bool, has_place: bool) -> bool {
-    weather_on || (prayer_on && !has_place)
+/// off it takes one lookup (none once a place is held and not to be found again) and never refreshes the report.
+pub fn feed_wanted(weather_on: bool, prayer_on: bool, placed: bool) -> bool {
+    weather_on || (prayer_on && !placed)
 }
 
 /// Facts the host reads for one decision.
@@ -673,8 +680,13 @@ pub struct Feed {
     /// Bumped on every change a page would show.
     pub rev: u32,
     pub last_fail: Option<Fail>,
-    /// Look the device up again at the next job (a new session, or the city was the fallback).
+    /// Look the device up again now, whatever the report's age (a new session, a resume or another time zone).
     redetect: bool,
+    /// Lookups in a row that could not say, since `redetect` was set.
+    misses: u32,
+    /// The time zone changed and no lookup answered yet; then: it could not, which is said once (`take_lost`).
+    zone_moved: bool,
+    lost: bool,
     inflight: Option<(u64, Instant)>,
     next_id: u64,
     fails: u32,
@@ -689,6 +701,9 @@ fn same_place(a: &Place, b: &Place) -> bool {
     (a.lat - b.lat).abs() <= 1000 && (a.lon - b.lon).abs() <= 1000
 }
 
+/// Moves this close to a lookup's start are the resume it was started for.
+const SAME_RESUME: Duration = Duration::from_secs(10);
+
 /// 15 minutes after the first failure, then an hour: no retry loop.
 fn backoff(fails: u32) -> Duration {
     Duration::from_secs(if fails <= 1 { 15 * 60 } else { 3600 })
@@ -702,6 +717,9 @@ impl Feed {
             rev: 0,
             last_fail: None,
             redetect: detect,
+            misses: 0,
+            zone_moved: false,
+            lost: false,
             inflight: None,
             next_id: 0,
             fails: 0,
@@ -718,6 +736,26 @@ impl Feed {
             next_id: self.next_id,
             ..Self::new(None, None, detect)
         };
+    }
+    /// The PC may be elsewhere (a resume, or `zone`: its time zone changed): detect again. Only with detection on.
+    pub fn moved(&mut self, now: Instant, zone: bool) {
+        // Every window passes on the same resume: the lookup it started answers them all.
+        let asked = |(_, since)| now < since + SAME_RESUME;
+        if !zone && self.redetect && self.inflight.is_some_and(asked) {
+            return;
+        }
+        self.zone_moved |= zone;
+        // A lookup from before the move is dropped with its answer.
+        (self.redetect, self.misses) = (true, 0);
+        (self.inflight, self.blocked_until) = (None, None);
+    }
+    /// A place is held and nothing says it may be an old one.
+    pub fn placed(&self) -> bool {
+        self.place.is_some() && !self.redetect
+    }
+    /// True once after the time zone changed and the place could not be found.
+    pub fn take_lost(&mut self) -> bool {
+        std::mem::take(&mut self.lost)
     }
     /// Seconds since the report; a report stamped in the future counts as ancient.
     fn age(&self, wall: u64) -> Option<u64> {
@@ -741,7 +779,7 @@ impl Feed {
         } else {
             BACKGROUND
         };
-        if self.age(c.wall).is_some_and(|age| age < limit) {
+        if !self.redetect && self.age(c.wall).is_some_and(|age| age < limit) {
             return false;
         }
         c.open || !idle()
@@ -759,6 +797,7 @@ impl Feed {
             id,
             Outcome {
                 place: None,
+                missed: self.redetect,
                 result: Err(Fail::Network),
             },
             now,
@@ -771,7 +810,13 @@ impl Feed {
 
     /// The card's Refresh: a job now, clearing the passive back-off; `None` while one runs or inside
     /// `MANUAL_COOLDOWN` of the last click. A failed manual read sets the normal back-off again.
-    pub fn refresh_now(&mut self, now: Instant, detect: bool, city: &str) -> Option<Job> {
+    pub fn refresh_now(
+        &mut self,
+        now: Instant,
+        detect: bool,
+        city: &str,
+        forecast: bool,
+    ) -> Option<Job> {
         if self.inflight.is_some_and(|(_, since)| now < since + DEAD)
             || self.manual_at.is_some_and(|at| now < at + MANUAL_COOLDOWN)
         {
@@ -779,7 +824,7 @@ impl Feed {
         }
         self.manual_at = Some(now);
         self.blocked_until = None;
-        Some(self.start(now, detect, city))
+        Some(self.start(now, detect, city, forecast))
     }
 
     /// The card's Refresh shows when there is no report, it is an hour old, or the last read failed.
@@ -806,7 +851,7 @@ impl Feed {
         }
     }
 
-    pub fn start(&mut self, now: Instant, detect: bool, city: &str) -> Job {
+    pub fn start(&mut self, now: Instant, detect: bool, city: &str, forecast: bool) -> Job {
         self.next_id += 1;
         self.rev = self.rev.wrapping_add(1); // the card says `Updating...`
         self.inflight = Some((self.next_id, now));
@@ -815,9 +860,10 @@ impl Feed {
         Job {
             id: self.next_id,
             detect: locate,
-            // A detected place is not a fallback for a lookup that just failed to detect.
-            known: held.filter(|place| !(locate && place.detected)).cloned(),
+            // Also the fallback for a lookup that fails: last known beats the typed city.
+            known: held.cloned(),
             city: city.trim().to_owned(),
+            forecast,
         }
     }
     /// Takes a worker's answer; false for a stale one (a job given up on, or before a reset).
@@ -827,6 +873,14 @@ impl Feed {
         }
         self.inflight = None;
         self.rev = self.rev.wrapping_add(1);
+        if outcome.missed {
+            self.misses += 1;
+            // Right after a resume the network may not be up yet: one more try, then the next move asks again.
+            self.redetect &= self.misses < 2;
+            self.lost |= std::mem::take(&mut self.zone_moved);
+        } else if outcome.place.is_some() {
+            (self.redetect, self.misses, self.zone_moved) = (false, 0, false);
+        }
         if let Some(place) = outcome.place {
             // A report fetched for another place must not read under the new one if this forecast failed; Prayer
             // keeps the new coordinates on their own.
@@ -841,8 +895,9 @@ impl Feed {
         }
         match outcome.result {
             Ok(report) => {
-                (self.report, self.last_fail, self.fails) = (Some(report), None, 0);
-                (self.blocked_until, self.redetect, self.failed_at) = (None, false, None);
+                self.report = report.or(self.report.take());
+                (self.last_fail, self.fails, self.failed_at) = (None, 0, None);
+                self.blocked_until = self.redetect.then(|| now + backoff(self.misses));
             }
             Err(fail) => {
                 self.fails += 1;
@@ -1359,11 +1414,11 @@ mod tests {
                 && path.contains("&forecast_days=5&forecast_hours=7&"),
             "{path}"
         );
-        assert!(
-            path.contains("latitude=30.0444&longitude=-1.2005&"),
-            "{path}"
+        assert!(path.contains("latitude=30.04&longitude=-1.20&"), "{path}");
+        assert_eq!(
+            [-49, -50, 9_950, 99_999].map(fixed),
+            ["0.00", "-0.01", "1.00", "10.00"]
         );
-        assert_eq!(fixed(-5), "-0.0005");
         assert!(!configured(false, " ") && configured(false, "Cairo") && configured(true, ""));
     }
 
@@ -1564,10 +1619,14 @@ mod tests {
     fn a_manual_refresh_waits_for_the_running_read_and_the_cooldown_and_clears_the_back_off() {
         let t0 = Instant::now();
         let mut feed = Feed::new(Some(place()), Some(report(1)), false);
-        let first = feed.refresh_now(t0, false, "Cairo").expect("a job");
-        assert!(feed.refresh_now(t0, false, "Cairo").is_none(), "one runs");
+        let first = feed.refresh_now(t0, false, "Cairo", true).expect("a job");
+        assert!(
+            feed.refresh_now(t0, false, "Cairo", true).is_none(),
+            "one runs"
+        );
         let fail = Outcome {
             place: None,
+            missed: false,
             result: Err(Fail::Network),
         };
         assert!(feed.finish(first.id, fail, t0 + Duration::from_secs(5)));
@@ -1577,18 +1636,19 @@ mod tests {
             "passive back-off"
         );
         assert!(
-            feed.refresh_now(now, false, "Cairo").is_none(),
+            feed.refresh_now(now, false, "Cairo", true).is_none(),
             "inside 30 s"
         );
         let later = t0 + Duration::from_secs(31);
         let job = feed
-            .refresh_now(later, false, "Cairo")
+            .refresh_now(later, false, "Cairo", true)
             .expect("after the cooldown");
         assert!(feed.fetching() && job.id > first.id);
         // An answer of the older job is ignored; the new one lands.
         let old = Outcome {
             place: None,
-            result: Ok(report(2)),
+            missed: false,
+            result: Ok(Some(report(2))),
         };
         assert!(!feed.finish(first.id, old, later));
         assert_eq!(feed.report.as_ref().map(|r| r.at), Some(1));
@@ -1597,15 +1657,19 @@ mod tests {
             job.id,
             Outcome {
                 place: None,
-                result: Ok(report(3))
+                missed: false,
+                result: Ok(Some(report(3)))
             },
             late
         ));
         assert_eq!(feed.report.as_ref().map(|r| r.at), Some(3));
         // A read given up on (past `DEAD`) does not block a Refresh once the cooldown passed.
         let stuck = t0 + Duration::from_secs(100);
-        assert!(feed.refresh_now(stuck, false, "Cairo").is_some());
-        assert!(feed.refresh_now(stuck + DEAD, false, "Cairo").is_some());
+        assert!(feed.refresh_now(stuck, false, "Cairo", true).is_some());
+        assert!(
+            feed.refresh_now(stuck + DEAD, false, "Cairo", true)
+                .is_some()
+        );
     }
 
     #[test]
@@ -1631,13 +1695,14 @@ mod tests {
         }
         // W3: a read runs, the report is kept.
         let mut updating = at(2 * 3600);
-        updating.start(t0, false, "Cairo");
+        updating.start(t0, false, "Cairo", true);
         assert_eq!(updating.status(wall, t0).as_deref(), Some("Updating..."));
         // W4: failed with a kept report, in minutes then hours.
         let mut failed = at(10 * 60);
-        let job = failed.start(t0, false, "Cairo");
+        let job = failed.start(t0, false, "Cairo", true);
         let fail = Outcome {
             place: None,
+            missed: false,
             result: Err(Fail::Network),
         };
         failed.finish(job.id, fail, t0);
@@ -1658,22 +1723,24 @@ mod tests {
         assert!(none.status(wall, t0).is_none() && none.refresh_shown(wall));
         assert_eq!(page(&none, true), Action::Refresh(false));
         assert_eq!(page(&none, false), Action::SetCity);
-        let job = none.start(t0, false, "Cairo");
+        let job = none.start(t0, false, "Cairo", true);
         assert_eq!(page(&none, true), Action::Refresh(true));
         none.finish(
             job.id,
             Outcome {
                 place: None,
+                missed: false,
                 result: Err(Fail::Data),
             },
             t0,
         );
         assert_eq!(page(&none, true), Action::Refresh(false));
-        let job = none.start(t0, false, "Cairo");
+        let job = none.start(t0, false, "Cairo", true);
         none.finish(
             job.id,
             Outcome {
                 place: None,
+                missed: false,
                 result: Err(Fail::Unlocated),
             },
             t0,
@@ -1805,9 +1872,10 @@ mod tests {
         let label = |h: u8| h.to_string();
         let footer = |fail: Fail| {
             let mut feed = Feed::new(Some(place()), Some(report(wall - 9 * 3600)), false);
-            let job = feed.start(t0, false, "Cairo");
+            let job = feed.start(t0, false, "Cairo", true);
             let outcome = Outcome {
                 place: None,
+                missed: false,
                 result: Err(fail),
             };
             feed.finish(job.id, outcome, t0);
@@ -1921,9 +1989,10 @@ mod tests {
             name: "Alexandria".into(),
             ..place()
         };
-        let job = feed.start(t0, true, "");
+        let job = feed.start(t0, true, "", true);
         let fail = Outcome {
             place: Some(moved.clone()),
+            missed: false,
             result: Err(Fail::Network),
         };
         assert!(feed.finish(job.id, fail, t0));
@@ -1935,9 +2004,10 @@ mod tests {
             lat: place().lat + 12,
             ..place()
         };
-        let job = feed.start(t0, true, "");
+        let job = feed.start(t0, true, "", true);
         let fail = Outcome {
             place: Some(near),
+            missed: false,
             result: Err(Fail::Network),
         };
         assert!(feed.finish(job.id, fail, t0));
@@ -1949,11 +2019,12 @@ mod tests {
         let t0 = Instant::now();
         let mut feed = Feed::new(Some(place()), None, false);
         let fail = |feed: &mut Feed, now| {
-            let job = feed.start(now, false, "Cairo");
+            let job = feed.start(now, false, "Cairo", true);
             feed.finish(
                 job.id,
                 Outcome {
                     place: None,
+                    missed: false,
                     result: Err(Fail::Network),
                 },
                 now,
@@ -1968,10 +2039,11 @@ mod tests {
         assert!(fail(&mut feed, t0 + Duration::from_secs(5000)));
         assert!(!wants(&feed, 5000 + 3599), "it stays at an hour");
         assert_eq!(feed.last_fail, Some(Fail::Network));
-        let job = feed.start(t0 + Duration::from_secs(9000), false, "Cairo");
+        let job = feed.start(t0 + Duration::from_secs(9000), false, "Cairo", true);
         let ok = Outcome {
             place: Some(place()),
-            result: Ok(report(1)),
+            missed: false,
+            result: Ok(Some(report(1))),
         };
         assert!(feed.finish(job.id, ok, t0 + Duration::from_secs(9001)));
         assert!(feed.last_fail.is_none() && feed.report.is_some());
@@ -1982,7 +2054,7 @@ mod tests {
     fn expired_request_surfaces_failure_and_rejects_a_late_answer() {
         let now = Instant::now();
         let mut feed = Feed::new(None, None, false);
-        let first = feed.start(now, false, "Cairo");
+        let first = feed.start(now, false, "Cairo", true);
         feed.expire(now + DEAD - Duration::from_secs(1));
         assert!(feed.fetching());
         feed.expire(now + DEAD);
@@ -1992,44 +2064,47 @@ mod tests {
         assert!(feed.wants(&ctx(0), now + DEAD + backoff(1), || false));
         let late = Outcome {
             place: None,
-            result: Ok(report(1)),
+            missed: false,
+            result: Ok(Some(report(1))),
         };
         assert!(!feed.finish(first.id, late, now + DEAD));
     }
 
     #[test]
-    fn detection_runs_first_and_never_falls_back_to_a_detected_place() {
+    fn detection_runs_first_and_falls_back_to_the_held_place() {
         let t0 = Instant::now();
         let detected = Place {
             detected: true,
             ..place()
         };
-        // A fresh session re-detects once; the held detected place is not a fallback for that.
+        // A fresh session re-detects once; the held place is the fallback, before the typed city.
         let mut feed = Feed::new(Some(detected.clone()), None, true);
-        let job = feed.start(t0, true, "");
-        assert!(job.detect && job.known.is_none());
+        let job = feed.start(t0, true, "", true);
+        assert!(job.detect && job.known == Some(detected.clone()));
         let ok = Outcome {
             place: Some(detected.clone()),
-            result: Ok(report(1)),
+            missed: false,
+            result: Ok(Some(report(1))),
         };
         feed.finish(job.id, ok, t0);
-        let again = feed.start(t0, true, "");
+        let again = feed.start(t0, true, "", true);
         assert!(!again.detect, "once located it is not asked again");
         assert_eq!(again.known, Some(detected));
         // A geocoded place is retried for detection and kept as the fallback.
         let mut feed = Feed::new(Some(place()), None, true);
-        let job = feed.start(t0, true, "Cairo");
+        let job = feed.start(t0, true, "Cairo", true);
         assert!(job.detect && job.known == Some(place()));
         // Detection off: the held place is just reused.
-        let job = Feed::new(Some(place()), None, false).start(t0, false, "Cairo");
+        let job = Feed::new(Some(place()), None, false).start(t0, false, "Cairo", true);
         assert!(!job.detect && job.known.is_some());
         // Not located at all: the place and report go, and the page says so.
         let mut feed = Feed::new(Some(place()), Some(report(1)), false);
-        let job = feed.start(t0, false, "Cairo");
+        let job = feed.start(t0, false, "Cairo", true);
         feed.finish(
             job.id,
             Outcome {
                 place: None,
+                missed: false,
                 result: Err(Fail::Unlocated),
             },
             t0,
@@ -2039,6 +2114,90 @@ mod tests {
         let page = view(&feed, true, false, (0, 0, 0, Instant::now()), &label);
         assert_eq!(page.action, Action::SetCity);
         assert_eq!(page.message, Some("Location not found"));
+    }
+
+    /// A feed that found `place` this session, with a fresh report, and what `run` answers when a lookup fails.
+    fn found(t0: Instant) -> (Feed, Outcome) {
+        let here = Place {
+            detected: true,
+            ..place()
+        };
+        let mut feed = Feed::new(None, None, true);
+        let job = feed.start(t0, true, "", true);
+        let ok = Outcome {
+            place: Some(here.clone()),
+            missed: false,
+            result: Ok(Some(report(1000))),
+        };
+        assert!(feed.finish(job.id, ok, t0) && feed.placed());
+        let miss = Outcome {
+            place: Some(here),
+            missed: true,
+            result: Ok(None),
+        };
+        (feed, miss)
+    }
+
+    #[test]
+    fn a_resume_or_another_zone_finds_the_place_again_with_weather_off_too() {
+        let t0 = Instant::now();
+        for zone in [false, true] {
+            let (mut feed, _) = found(t0);
+            assert!(!feed_wanted(false, true, feed.placed()));
+            assert!(!feed.wants(&ctx(1000), t0, || false));
+            feed.moved(t0, zone);
+            // Due at once, however fresh the report; the held place serves until the answer.
+            assert!(feed_wanted(false, true, feed.placed()) && feed.place.is_some());
+            assert!(feed.wants(&ctx(1000), t0, || false));
+            let job = feed.start(t0, true, "", false);
+            assert!(job.detect && !job.forecast);
+            // The other windows' word of the same resume leaves the lookup alone.
+            feed.moved(t0 + Duration::from_secs(1), false);
+            let there = Outcome {
+                place: Place::located(48.86, 2.35),
+                missed: false,
+                result: Ok(None),
+            };
+            assert!(feed.finish(job.id, there, t0));
+            assert!(feed.placed() && !feed.take_lost());
+            assert!(feed.place.as_ref().is_some_and(|p| p.lat == 488_600));
+            assert!(feed.report.is_none(), "the old place's weather goes");
+        }
+    }
+
+    #[test]
+    fn a_zone_change_during_a_lookup_drops_its_answer() {
+        let t0 = Instant::now();
+        let (mut feed, miss) = found(t0);
+        feed.moved(t0, false);
+        let job = feed.start(t0, true, "", false);
+        feed.moved(t0, true);
+        assert!(!feed.finish(job.id, miss, t0) && !feed.placed());
+    }
+
+    #[test]
+    fn a_failed_lookup_keeps_the_place_says_so_once_after_a_zone_change_and_gives_up() {
+        let t0 = Instant::now();
+        for zone in [false, true] {
+            let (mut feed, miss) = found(t0);
+            let held = feed.place.clone();
+            feed.moved(t0, zone);
+            let job = feed.start(t0, true, "Paris", false);
+            assert!(feed.finish(job.id, miss, t0));
+            assert!(feed.place == held && feed.report.is_some());
+            assert_eq!(
+                feed.take_lost(),
+                zone,
+                "only another zone makes it doubtful"
+            );
+            // One more try after the back-off, silent; then the next resume asks.
+            assert!(!feed.wants(&ctx(1000), t0, || false));
+            let later = t0 + backoff(1);
+            assert!(feed.wants(&ctx(1000), later, || false));
+            let job = feed.start(later, true, "Paris", false);
+            feed.request_failed(job.id, later);
+            assert!(feed.placed() && feed.place == held && !feed.take_lost());
+        }
     }
 
     #[test]
@@ -2062,11 +2221,12 @@ mod tests {
             Action::Refresh(false)
         );
         let mut failed = Feed::new(None, None, false);
-        let job = failed.start(Instant::now(), false, "x");
+        let job = failed.start(Instant::now(), false, "x", true);
         failed.finish(
             job.id,
             Outcome {
                 place: None,
+                missed: false,
                 result: Err(Fail::Data),
             },
             Instant::now(),
@@ -2081,7 +2241,7 @@ mod tests {
             Action::Refresh(false)
         );
         let revision = failed.rev;
-        failed.start(Instant::now() + Duration::from_secs(900), false, "x");
+        failed.start(Instant::now() + Duration::from_secs(900), false, "x", true);
         assert_ne!(failed.rev, revision);
         let retrying = view(&failed, true, false, (0, 0, 0, Instant::now()), &label);
         assert_eq!(retrying.message, Some("Trying again now."));

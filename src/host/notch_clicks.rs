@@ -17,6 +17,20 @@ type Shown = (Instant, power::Extra);
 /// A Deny or Allow button: the notice it was on, and its slot from the right (`layout::notice_button_at`).
 type ButtonPress = (Instant, power::Extra, usize);
 
+/// What a press on a notch page landed on, by what it is and not by its place: a copy or a due reminder moves the rows
+/// under a pointer that is down. Memory only.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Pressed {
+    /// The Weather or Prayer recovery chip (Refresh, Set city).
+    Chip(Tab, Action),
+    /// A clip of the Copied list by its text, on its remove cross or on the rest of it.
+    Clip { text: String, remove: bool },
+    /// The Copied list's pager.
+    More,
+    /// A waiting reminder's cancel.
+    Reminder((u64, String)),
+}
+
 /// A release acts only on the button it was pressed on, on the same shown notice, with the capture kept.
 fn same_button(pressed: ButtonPress, captured: bool, over: Option<ButtonPress>) -> bool {
     captured && over == Some(pressed)
@@ -151,9 +165,9 @@ impl Desktop {
         if self.notch_key(message) {
             return true;
         }
-        // Every button-up ends the chip press, whichever early return follows; only `click_control` may act on it.
+        // Every button-up ends the press, whichever early return follows; only `click_control` may act on it.
         let armed = if message.message == WM_LBUTTONUP {
-            self.surfaces[notch].recovery_press.take()
+            self.surfaces[notch].pressed.take()
         } else {
             None
         };
@@ -186,19 +200,46 @@ impl Desktop {
             return true;
         }
         if message.message == WM_LBUTTONDOWN {
-            self.surfaces[notch].recovery_press = self.recovery_chip_at(notch, message.lParam);
+            self.surfaces[notch].pressed = self.pressed_at(notch, message.lParam);
         }
         if message.message != WM_LBUTTONUP {
             return false;
         }
-        self.surfaces[notch].recovery_press = armed;
+        self.surfaces[notch].pressed = armed;
         let clicked = self.click_control(notch, message.lParam);
-        self.surfaces[notch].recovery_press = None;
+        self.surfaces[notch].pressed = None;
         clicked
     }
-    /// The enabled Refresh or Set city chip of the Weather or Prayer page under `lparam`, with its page and action.
-    /// A click is a press and a release on this same one (`Surface::recovery_press`); a busy chip is not one.
-    fn recovery_chip_at(&self, notch: usize, lparam: LPARAM) -> Option<(Tab, Action)> {
+    /// What a press at `lparam` lands on: a click is a press and a release on this same one (`Surface::pressed`).
+    fn pressed_at(&self, notch: usize, lparam: LPARAM) -> Option<Pressed> {
+        match self.page() {
+            Tab::Shelf => self.clip_at(notch, point(lparam)),
+            Tab::Timer => self.reminder_at(notch, point(lparam)),
+            _ => self.recovery_chip_at(notch, lparam),
+        }
+    }
+    /// The waiting reminder whose cancel is at a window point; the rows show while no countdown does.
+    fn reminder_at(&self, notch: usize, at: (i32, i32)) -> Option<Pressed> {
+        let now = Instant::now();
+        let view = self.pages.timer_view(&self.timers, now);
+        if view.is_some_and(|view| !view.done) {
+            return None;
+        }
+        let surface = &self.surfaces[notch];
+        let waiting = self.pages.reminders.waiting();
+        let index = layout::remind_cancel_at(
+            surface.bounds.width,
+            surface.dpi,
+            surface.motion.value(now),
+            self.pages.track(&self.media).is_some(),
+            waiting.len(),
+            at,
+        )?;
+        waiting.get(index).cloned().map(Pressed::Reminder)
+    }
+    /// The enabled Refresh or Set city chip of the Weather or Prayer page under `lparam`, with its page and action;
+    /// a busy chip is not one.
+    fn recovery_chip_at(&self, notch: usize, lparam: LPARAM) -> Option<Pressed> {
         let page = self.page();
         let action = match page {
             Tab::Weather => self.pages.weather.action,
@@ -218,7 +259,7 @@ impl Desktop {
             point(lparam),
         )
         .is_some())
-        .then_some((page, action))
+        .then_some(Pressed::Chip(page, action))
     }
     fn footer_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
@@ -691,7 +732,6 @@ impl Desktop {
             _ => (0, false),
         };
         let idle = view.as_ref().is_none_or(|view| view.done);
-        let waiting = self.pages.reminders.waiting().len();
         // The plain Media page's glance line opens the tab it speaks for (hidden under a notice or a media status).
         if page == Tab::Media
             && self.pages.tabs.on(Tab::Media)
@@ -706,11 +746,15 @@ impl Desktop {
             return true;
         }
         if page == Tab::Timer
-            && idle
-            && let Some(index) =
-                layout::remind_cancel_at(width, dpi, progress, live, waiting, (x, y))
+            && let Some(over) = self.reminder_at(notch, (x, y))
         {
-            self.pages.reminders.cancel(index);
+            // One that came due since the press moved the others up: only the pressed one is cancelled.
+            if self.surfaces[notch].pressed.take().as_ref() != Some(&over) {
+                return true;
+            }
+            if let Pressed::Reminder(reminder) = &over {
+                self.pages.reminders.cancel(reminder);
+            }
             self.pages
                 .reminders
                 .write_to(&mut self.store, &mut self.pending, now);
@@ -740,7 +784,7 @@ impl Desktop {
         if let Some(button) = layout::page_button_at(width, dpi, progress, live, buttons, (x, y)) {
             if page == Tab::Timer {
                 self.timer_press(controls[button], now);
-            } else if self.surfaces[notch].recovery_press.take() == Some((page, action)) {
+            } else if self.surfaces[notch].pressed.take() == Some(Pressed::Chip(page, action)) {
                 // Weather and Prayer: only a press and a release on this same enabled chip.
                 if action == Action::Refresh(false) {
                     self.weather_refresh();
@@ -792,7 +836,7 @@ impl Desktop {
             {
                 if let Err(error) = shelf_os::share(self.surfaces[notch].window.0, &entry.path) {
                     eprintln!("Share: {error}");
-                    self.show_open_failed();
+                    self.show_notice(launch::COULD_NOT.into(), Instant::now());
                 }
                 return true;
             }
@@ -959,10 +1003,10 @@ impl Desktop {
         let x = body.left + control.x + control.width / 2;
         let y = control.y + control.height / 2;
         let lparam = LPARAM(((y as u16 as isize) << 16) | x as u16 as isize);
-        // A chip acts on a press and a release on it; a key is both.
-        self.surfaces[notch].recovery_press = self.recovery_chip_at(notch, lparam);
+        // A chip or a row acts on a press and a release on it; a key is both.
+        self.surfaces[notch].pressed = self.pressed_at(notch, lparam);
         self.click_control(notch, lparam);
-        self.surfaces[notch].recovery_press = None;
+        self.surfaces[notch].pressed = None;
     }
     /// Presses a shown media control or the mute toggle.
     pub(super) fn press(&mut self, control: usize) {

@@ -4,6 +4,7 @@
 //! its name and one caption; the Refresh row is a full-width capsule.
 
 use super::*;
+use crate::theme::Stand;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
 /// Paints one limit row in `cell` (a 34 DIP list row): `label` leading, `percent` trailing, the bar under them.
@@ -144,15 +145,12 @@ pub(super) fn refresh(
     scale: f32,
 ) -> Result<()> {
     let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-    let ink = |alpha: f32| tint(p.ink_dim(false, if busy { alpha * 0.45 } else { alpha }));
-    // SAFETY: live draw context between BeginDraw/EndDraw; the brushes are scoped to this draw.
-    unsafe {
-        let rest = context.CreateSolidColorBrush(&ink(RAISED), None)?;
-        context.FillRoundedRectangle(&shape, &rest);
-        if hover && !busy {
-            let wash = context.CreateSolidColorBrush(&tint(p.ink_dim(false, HOVER)), None)?;
-            context.FillRoundedRectangle(&shape, &wash);
-        }
+    let dim = if busy { 0.45 } else { 1.0 };
+    let stand = if busy { Stand::Disabled } else { Stand::Rest };
+    let shown = (1.0, scale);
+    face::surface(context, p, &shape, (RAISED * dim, stand), shown)?;
+    if hover && !busy {
+        face::surface(context, p, &shape, (HOVER, Stand::Hover), shown)?;
     }
     let middle = (cell.top + cell.bottom) / 2.0;
     let side = 16.0 * scale;
@@ -160,7 +158,7 @@ pub(super) fn refresh(
         context,
         pixel_square(cell.left + 12.0 * scale, middle - side / 2.0, side),
         Glyph::Refresh,
-        ink(1.0),
+        tint(p.ink_dim(busy, dim)),
     )?;
     draw_text(
         context,

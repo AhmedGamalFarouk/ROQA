@@ -11,8 +11,15 @@ Everything here is offline. Nothing is fetched at run time.
   - `seen-arabic/en.json`: `eec053c4138bed6f3ec7dc3c0e06e926a935dca24663788e5b97a0bfb5f71896`
   - `seen-arabic/LICENSE`: `a72f0268608c31d32da8e5a9c934fef80cc8f377eb018b83f0d660a2894b0825`
 - `scripts/adhkar-import.ps1` generates `src/dhikr/seen.rs` from these files.
-  The test `the_generated_notes_are_the_vendored_db_text_unchanged` checks that
-  the generated notes match the vendored JSON.
+  The test
+  `the_generated_notes_are_the_vendored_db_text_but_for_the_listed_corrections`
+  checks that the generated notes match the vendored JSON.
+- Corrections, made by the script and not in the vendored files. The words of
+  the dhikr are never changed.
+  - Record 20, translation: "The All-Seeing" is now "The All-Hearing", as the
+    Arabic says السميع.
+  - Records 20, 21, 28 and 32, source: a stray `‘` after "ابن باز" is removed.
+    It stands for a glyph the DB lost. Which one is not known, so none is added.
 - Type field: 0 = both, 1 = morning, 2 = evening.
 
 ## Cross-reference: Hisn al-Muslim, chapter 27

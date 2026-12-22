@@ -2,124 +2,129 @@
 use crate::{pins::Pins, settings::Settings, store::Store};
 use std::{collections::BTreeMap, path::Path};
 
+// Each key with the name the import review shows: the exact words of its Settings row, where it has one.
 // Explicit allowlist: new local settings do not become transferable by accident.
-const KEYS: &[&str] = &[
-    "dock",
-    "notch",
-    "sound",
-    "shelfcap",
-    "theme",
-    "darktheme",
-    "dockstyle",
-    "dockreserve",
-    "dockbadge",
-    "desktop",
-    "edgevol",
-    "edgebri",
-    "eyes",
-    "mascotdock",
-    "agents",
-    "privacy",
-    "clipcopy",
-    "notifs",
-    "city",
-    "detect",
-    "units",
-    "premind",
-    "pmethod",
-    "plead",
-    "hijriadj",
-    "psound",
-    "limgroup",
-    "fshide",
-    "fsstrip",
-    "dockauto",
-    "notchauto",
-    "revealdelay",
-    "hidedelay",
-    "openwait",
-    "dockleft",
-    "dockmag",
-    "notchopen",
-    "notchsize",
-    "animspeed",
-    "rsounds",
-    "ppause",
-    "dockmoon",
-    "pshift",
-    "water",
-    "wcfg",
-    "pcfg",
-    "matchaccent",
-    "hidecapture",
-    "capspill",
-    "hidetaskbar",
-    "clickthru",
-    "clickkey",
-    "dlpill",
-    "dockwidgets",
-    "dockwidgetlimit",
-    "netbits",
-    "weeksun",
-    "weeknum",
-    "caldate",
-    "pilllow",
-    "lowat",
-    "diskdrive",
-    "pageorder",
-    "tabmedia",
-    "tabweather",
-    "tabprayer",
-    "tabtimer",
-    "tabshelf",
-    "tablimits",
-    "tabwidgets",
-    "dbstart",
-    "dbsearch",
-    "dbtask",
-    "dbdesk",
-    "dbquick",
-    "dbplaces",
-    "dbtray",
-    "hknotch",
-    "hkapps",
-    "hkdock",
-    "hktray",
-    "hkmic",
-    "hkocr",
-    "noticegrace",
-    "textcontrast",
-    "ramadan",
-    "imsak",
-    "suhoor",
-    "fasttick",
-    "isound",
-    "jumuah",
-    "kahf",
-    "tahajjud",
-    "duha",
-    "sfast",
-    "eid",
-    "dhikrnudge",
-    "adhkarm",
-    "adhkare",
-    "dhikrrand",
-    "adhkarat",
-    "ptrack",
-    "ptlead",
-    "ptremind",
-    "ptstreak",
-    "psound1",
-    "psound2",
-    "psound3",
-    "psound4",
-    "psound5",
-    "tabdhikr",
-    "hanafi",
-    "dockgroup",
-    "dockgroupstyle",
-    "dockgroupopen",
+const KEYS: &[(&str, &str)] = &[
+    ("dock", "Show the dock"),
+    ("notch", "Show the notch"),
+    ("sound", "Finish sound"),
+    ("shelfcap", "Shelf size"),
+    ("theme", "Theme"),
+    ("darktheme", "Dark theme"),
+    ("dockstyle", "Dock style"),
+    ("dockreserve", "Reserve space for the dock"),
+    ("dockbadge", "Show estimated notification badges"),
+    ("desktop", "Show only windows on this desktop"),
+    ("edgevol", "Volume button on the dock"),
+    ("edgebri", "Brightness button on the dock"),
+    ("eyes", "Mascot"),
+    ("mascotdock", "Mascot lives"),
+    ("agents", "Show agent status"),
+    ("privacy", "Privacy indicator"),
+    ("clipcopy", "Keep copied text on the Shelf"),
+    ("notifs", "Show Windows notifications"),
+    ("city", "Weather city"),
+    ("detect", "Detect location automatically"),
+    ("units", "Temperature units"),
+    ("premind", "Prayer reminders"),
+    ("pmethod", "Prayer method"),
+    ("plead", "Heads-up before the prayer"),
+    ("hijriadj", "Hijri date"),
+    ("psound", "Prayer sound"),
+    ("limgroup", "Antigravity models"),
+    ("fshide", "In full screen"),
+    ("fsstrip", "Slim strip in full screen"),
+    ("dockauto", "Hide behind windows"),
+    ("notchauto", "Hide behind windows"),
+    ("revealdelay", "Reveal delay"),
+    ("hidedelay", "Hide delay"),
+    ("openwait", "Hover wait"),
+    ("dockleft", "Icons at the start"),
+    ("dockmag", "Magnify icons under the pointer"),
+    ("notchopen", "Open the notch"),
+    ("notchsize", "Notch size"),
+    ("animspeed", "Animation speed"),
+    ("rsounds", "Reminder sounds"),
+    ("ppause", "Pause media at prayer time"),
+    ("dockmoon", "Moon on the dock"),
+    ("pshift", "Time adjustments"),
+    ("water", "Water reminders"),
+    ("wcfg", "Water schedule"),
+    ("pcfg", "Pomodoro timing"),
+    ("matchaccent", "Match Windows accent colour"),
+    ("hidecapture", "Hide from screen sharing"),
+    ("capspill", "Caps Lock pill"),
+    ("hidetaskbar", "Hide Windows taskbar"),
+    ("clickthru", "Click through while holding a key"),
+    ("clickkey", "Click-through key"),
+    ("dlpill", "Say when downloads finish"),
+    ("dockwidgets", "Dock widgets"),
+    ("dockwidgetlimit", "Maximum visible widgets"),
+    ("netbits", "Network speed"),
+    ("weeksun", "Week starts on"),
+    ("weeknum", "Week numbers"),
+    ("caldate", "Calendar dates"),
+    ("pilllow", "Low battery bolt in the pill"),
+    ("lowat", "Low battery at"),
+    ("diskdrive", "Disk tile"),
+    ("pageorder", "Tab order"),
+    ("tabmedia", "Media tab"),
+    ("tabweather", "Weather tab"),
+    ("tabprayer", "Prayer tab"),
+    ("tabtimer", "Timer tab"),
+    ("tabshelf", "Shelf tab"),
+    ("tablimits", "Show AI limits in the dock"),
+    ("tabwidgets", "Today tab"),
+    ("dbstart", "Start button"),
+    ("dbsearch", "Search button"),
+    ("dbtask", "Task View button"),
+    ("dbdesk", "Show desktop pill"),
+    ("dbquick", "Command center button"),
+    ("dbplaces", "Drives and Recycle Bin button"),
+    ("dbtray", "Hidden icons button"),
+    ("hknotch", "Open or close the notch"),
+    ("hkapps", "Open dock apps by number"),
+    ("hkdock", "Hide or show the dock"),
+    ("hktray", "Open hidden icons"),
+    ("hkmic", "Mute the microphone"),
+    ("hkocr", "Copy text from screen"),
+    ("noticegrace", "Protect notice dismissal"),
+    ("textcontrast", "Improve text contrast"),
+    ("ramadan", "Ramadan mode"),
+    ("imsak", "Imsak"),
+    ("suhoor", "Suhoor reminder"),
+    ("fasttick", "Fasting tick"),
+    ("isound", "Iftar sound"),
+    ("jumuah", "Jumu'ah reminder"),
+    ("kahf", "Surah al-Kahf nudge"),
+    ("tahajjud", "Tahajjud reminder"),
+    ("duha", "Duha reminder"),
+    ("sfast", "Sunnah fasting"),
+    ("eid", "Eid and Arafah notices"),
+    ("dhikrnudge", "Dhikr after prayer"),
+    ("adhkarm", "Morning adhkar"),
+    ("adhkare", "Evening adhkar"),
+    ("dhikrrand", "Random dhikr"),
+    ("adhkarat", "Reminder time"),
+    ("ptrack", "Prayer tracking"),
+    ("ptlead", "Reminder to record"),
+    ("ptremind", "Tracking reminder prayers"),
+    ("ptstreak", "Show streaks"),
+    ("psound1", "Fajr sound"),
+    ("psound2", "Dhuhr sound"),
+    ("psound3", "Asr sound"),
+    ("psound4", "Maghrib sound"),
+    ("psound5", "Isha sound"),
+    ("tabdhikr", "Dhikr tab"),
+    ("hanafi", "Asr time"),
+    ("dockgroup", "Group widgets"),
+    ("dockgroupstyle", "Group style"),
+    ("dockgroupopen", "Group opens on"),
 ];
+
+fn transfers(key: &str) -> bool {
+    KEYS.iter().any(|(known, _)| *known == key)
+}
 /// Kept on this PC: never exported. Every `Settings::write_lines` key is in exactly one list.
 #[cfg(test)]
 const LOCAL: &[&str] = &[
@@ -144,7 +149,7 @@ pub fn values(settings: &Settings) -> Values {
     let mut result: Values = lines
         .lines()
         .filter_map(|line| line.split_once('='))
-        .filter(|(key, _)| KEYS.contains(key))
+        .filter(|(key, _)| transfers(key))
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
     // Empty values are real preferences, not omitted keys.
@@ -213,23 +218,42 @@ impl PinConfig {
             ..Default::default()
         })
     }
+    /// A pin or hidden app a backup may name.
+    fn target(key: &str) -> bool {
+        if key.len() > 2048 || key.chars().any(hidden_char) {
+            return false;
+        }
+        match key.split_once(':') {
+            Some(("exe", path)) => local_path(path) && path.to_ascii_lowercase().ends_with(".exe"),
+            Some(("app", id)) => !id.is_empty() && !id.contains([':', '/', '\\', '"', ' ']),
+            _ => false,
+        }
+    }
     fn validate(&self) -> bool {
-        let target = |key: &str| {
-            if key.len() > 2048 || key.chars().any(hidden_char) {
-                return false;
-            }
-            match key.split_once(':') {
-                Some(("exe", path)) => {
-                    local_path(path) && path.to_ascii_lowercase().ends_with(".exe")
-                }
-                Some(("app", id)) => !id.is_empty() && !id.contains([':', '/', '\\', '"', ' ']),
-                _ => false,
-            }
-        };
-        self.pins.iter().chain(&self.hidden).all(|p| target(p))
+        self.pins.iter().chain(&self.hidden).all(|p| Self::target(p))
             // Roundtrip equality detects dropped duplicates, bad folders/members, bounds and normalization.
             && Self::from_pins(&self.to_pins()) == *self
     }
+}
+
+/// What a backup left out, by name: an app's own or the setting's row; none when it holds everything.
+pub fn left_out(left: &[String]) -> Option<String> {
+    let first = left.first()?;
+    let name = crate::pins::decode(first).map_or_else(
+        || setting_name(first),
+        |identity| crate::pins::display_name(&identity),
+    );
+    Some(match left.len() - 1 {
+        0 => format!("Left out {name}."),
+        more => format!("Left out {name} and {more} more."),
+    })
+}
+
+/// A sound setting a backup may not carry: only a local audio file, a preset or nothing travels.
+fn sound_refused(key: &str, value: &str) -> bool {
+    SOUND_KEYS.contains(&key)
+        && !matches!(value, "" | crate::prayer_tab::SILENT)
+        && (!local_path(value) || !crate::prayer_tab::is_audio(Path::new(value)))
 }
 
 /// A local drive path only: no UNC, device namespace, alternate stream, command or relative target.
@@ -302,12 +326,36 @@ pub struct Document {
     pub source: Option<std::sync::Arc<[u8]>>,
 }
 impl Document {
-    pub fn export(settings: &Settings, pins: &Pins) -> Self {
-        Self {
-            settings: values(settings),
-            pins: Some(PinConfig::from_pins(pins)),
-            source: None,
+    /// What a backup may carry, and the pins, hidden apps and settings left out because an import would refuse them:
+    /// one network path never blocks the rest.
+    pub fn export(settings: &Settings, pins: &Pins) -> (Self, Vec<String>) {
+        let mut left = Vec::new();
+        let mut pins = PinConfig::from_pins(pins);
+        for list in [&mut pins.pins, &mut pins.hidden] {
+            list.retain(|key| {
+                let kept = PinConfig::target(key);
+                if !kept {
+                    left.push(key.clone());
+                }
+                kept
+            });
         }
+        // A folder loses the members whose pins stayed behind, and goes with its last pair.
+        let pins = PinConfig::from_pins(&pins.to_pins());
+        let mut settings = values(settings);
+        settings.retain(|key, value| {
+            let kept = !value.chars().any(hidden_char) && !sound_refused(key, value);
+            if !kept {
+                left.push(key.clone());
+            }
+            kept
+        });
+        let doc = Self {
+            settings,
+            pins: Some(pins),
+            source: None,
+        };
+        (doc, left)
     }
     pub fn sound(path: String) -> Self {
         Self {
@@ -409,7 +457,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
             _ => {
                 let (key, value) = line.split_once('=').ok_or(Error::Invalid)?;
                 if section == 1 {
-                    if !KEYS.contains(&key)
+                    if !transfers(key)
                         || doc.settings.contains_key(key)
                         || value.chars().any(hidden_char)
                         || !set(&mut probe, key, value)
@@ -437,12 +485,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
     }
     let raw = values(&probe);
     let canonical = values(&probe.clamped());
-    if SOUND_KEYS.iter().any(|key| {
-        doc.settings.get(*key).is_some_and(|s| {
-            !matches!(s.as_str(), "" | crate::prayer_tab::SILENT)
-                && (!local_path(s) || !crate::prayer_tab::is_audio(Path::new(s)))
-        })
-    }) {
+    if doc.settings.iter().any(|(k, v)| sound_refused(k, v)) {
         return Err(Error::Invalid);
     }
     if doc.settings.iter().any(|(k, v)| {
@@ -802,125 +845,10 @@ fn display(key: &str, value: &str) -> String {
     }
 }
 pub fn setting_name(key: &str) -> String {
-    match key {
-        "noticegrace" => return "Protect notice dismissal".into(),
-        "textcontrast" => return "Improve text contrast".into(),
-        _ => {}
-    }
-    let names = [
-        "Show the dock",
-        "Show the notch",
-        "Finish sound",
-        "Shelf size",
-        "Theme",
-        "Dark theme",
-        "Dock style",
-        "Reserve space for the dock",
-        "Notification badges",
-        "Current desktop only",
-        "Volume",
-        "Brightness",
-        "Mascot",
-        "Mascot lives",
-        "Agent status",
-        "Privacy indicator",
-        "Keep copied text",
-        "Windows notifications",
-        "Weather city",
-        "Detect location",
-        "Temperature units",
-        "Prayer reminders",
-        "Prayer method",
-        "Prayer heads-up",
-        "Prayer sound",
-        "Antigravity group",
-        "Hide in full screen",
-        "Hide dock",
-        "Hide notch",
-        "Reveal delay",
-        "Hide delay",
-        "Icons at the start",
-        "Open the notch",
-        "Notch size",
-        "Animation speed",
-        "Reminder sounds",
-        "Pause for prayer",
-        "Moon phase",
-        "Prayer fine-tune",
-        "Water reminders",
-        "Water schedule",
-        "Pomodoro timing",
-        "Windows accent",
-        "Hide from screen sharing",
-        "Caps Lock pill",
-        "Hide Windows taskbar",
-        "Dock widgets",
-        "Maximum widgets",
-        "Network units",
-        "Week starts on",
-        "Low battery bolt",
-        "Low battery at",
-        "Disk drive",
-        "Page order",
-        "Media tab",
-        "Weather tab",
-        "Prayer tab",
-        "Timer tab",
-        "Shelf tab",
-        "Limits button",
-        "Widgets",
-        "Start button",
-        "Search button",
-        "Task View button",
-        "Show desktop pill",
-        "Command center",
-        "Places button",
-        "Hidden icons button",
-        "Notch shortcut",
-        "App shortcuts",
-        "Dock shortcut",
-        "Tray shortcut",
-        "Mic shortcut",
-    ];
-    match key {
-        "ramadan" => return "Ramadan mode".into(),
-        "imsak" => return "Imsak lead".into(),
-        "suhoor" => return "Suhoor reminder".into(),
-        "fasttick" => return "Fasting tick".into(),
-        "isound" => return "Iftar sound".into(),
-        "jumuah" => return "Jumu'ah reminder".into(),
-        "kahf" => return "Surah al-Kahf nudge".into(),
-        "tahajjud" => return "Tahajjud reminder".into(),
-        "duha" => return "Duha reminder".into(),
-        "sfast" => return "Sunnah fasting".into(),
-        "eid" => return "Eid and Arafah notices".into(),
-        "dhikrnudge" => return "Dhikr after prayer".into(),
-        "adhkarm" => return "Morning adhkar".into(),
-        "adhkare" => return "Evening adhkar".into(),
-        "dhikrrand" => return "Random dhikr".into(),
-        "adhkarat" => return "Adhkar reminder time".into(),
-        "ptrack" => return "Prayer tracking".into(),
-        "ptlead" => return "Tracking reminder".into(),
-        "ptremind" => return "Tracking reminder prayers".into(),
-        "ptstreak" => return "Tracking streaks".into(),
-        "tabdhikr" => return "Dhikr tab".into(),
-        "hanafi" => return "Asr time".into(),
-        "dockgroup" => return "Dock group".into(),
-        "dockgroupstyle" => return "Dock group style".into(),
-        "dockgroupopen" => return "Open the dock group".into(),
-        "psound1" | "psound2" | "psound3" | "psound4" | "psound5" => {
-            return format!(
-                "{} sound",
-                ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"][usize::from(key.as_bytes()[6] - b'1')]
-            );
-        }
-        _ => {}
-    }
     KEYS.iter()
-        .position(|k| *k == key)
-        .and_then(|i| names.get(i))
-        .unwrap_or(&key)
-        .to_string()
+        .find(|(known, _)| *known == key)
+        .map_or(key, |(_, name)| name)
+        .to_owned()
 }
 
 pub struct Undo {
@@ -1021,7 +949,7 @@ mod tests {
             .lines()
             .filter_map(|l| l.split_once('='))
             .map(|(k, _)| k)
-            .filter(|k| KEYS.contains(k) == LOCAL.contains(k))
+            .filter(|k| transfers(k) == LOCAL.contains(k))
             .collect();
         // Each needs exactly one home: KEYS (backed up) or LOCAL (kept on this PC).
         assert!(unmarked.is_empty(), "{unmarked:?}");
@@ -1042,7 +970,10 @@ mod tests {
             set(&mut restored, key, value);
         }
         assert!(restored.dock_group && restored.dock_group_card);
-        assert_eq!(setting_name("dockgroupstyle"), "Dock group style");
+        for (key, name) in KEYS {
+            assert!(!name.is_empty() && name != key, "{key} shows itself");
+        }
+        assert_eq!(setting_name("hidetaskbar"), "Hide Windows taskbar");
         assert_eq!(display("dockgroupstyle", "card"), "Card");
     }
 
@@ -1122,6 +1053,7 @@ mod tests {
             ..Default::default()
         };
         let text = Document::export(&settings, &Pins::default())
+            .0
             .serialize()
             .unwrap();
         for forbidden in [
@@ -1151,6 +1083,44 @@ mod tests {
         assert_eq!(doc.settings.len(), KEYS.len());
     }
     #[test]
+    fn a_backup_leaves_out_what_an_import_refuses_and_says_what() {
+        let share = r"\\server\tools\notes.exe";
+        let mut all = Pins::default();
+        for key in [
+            r"exe:c:\apps\one.exe",
+            r"exe:\\server\tools\notes.exe",
+            "app:Vendor.My App",
+            "app:Vendor.Two",
+        ] {
+            all.add(crate::pins::decode(key).unwrap()).unwrap();
+        }
+        all.hide(crate::pins::decode(r"exe:\\server\b.exe").unwrap());
+        let mut config = PinConfig::from_pins(&all);
+        config.folders = vec![format!(
+            "Work\texe:{share}\tapp:Vendor.Two\texe:c:\\apps\\one.exe"
+        )];
+        let settings = Settings {
+            prayer_sound: r"\\server\adhan.mp3".into(),
+            ..Settings::default()
+        };
+        let (doc, left) = Document::export(&settings, &config.to_pins());
+        let back = parse(doc.serialize().unwrap().as_bytes()).unwrap();
+        let pins = back.pins.unwrap();
+        assert_eq!(pins.pins, [r"exe:c:\apps\one.exe", "app:Vendor.Two"]);
+        assert_eq!(
+            pins.folders,
+            ["Work\tapp:Vendor.Two\texe:c:\\apps\\one.exe"]
+        );
+        assert!(pins.hidden.is_empty() && !back.settings.contains_key("psound"));
+        assert_eq!(left.len(), 4);
+        assert_eq!(left_out(&left).unwrap(), "Left out notes and 3 more.");
+        assert_eq!(
+            left_out(&["psound".into()]).unwrap(),
+            "Left out Prayer sound."
+        );
+        assert_eq!(left_out(&[]), None);
+    }
+    #[test]
     fn ramadan_settings_round_trip_through_export_and_restore() {
         let set = Settings {
             ramadan: 1,
@@ -1161,6 +1131,7 @@ mod tests {
             ..Default::default()
         };
         let text = Document::export(&set, &Pins::default())
+            .0
             .serialize()
             .unwrap();
         for line in [
@@ -1190,6 +1161,7 @@ mod tests {
         };
         let doc = parse(
             Document::export(&Settings::default(), &Pins::default())
+                .0
                 .serialize()
                 .unwrap()
                 .as_bytes(),
@@ -1201,8 +1173,8 @@ mod tests {
     }
     #[test]
     fn the_calendar_week_numbers_switch_travels() {
-        assert!(KEYS.contains(&"weeknum"));
-        assert!(KEYS.contains(&"caldate") && KEYS.contains(&"hijriadj"));
+        assert!(transfers("weeknum"));
+        assert!(transfers("caldate") && transfers("hijriadj"));
     }
     #[test]
     fn the_friday_and_sunnah_settings_round_trip_through_export_and_restore() {
@@ -1216,6 +1188,7 @@ mod tests {
             ..Default::default()
         };
         let text = Document::export(&set, &Pins::default())
+            .0
             .serialize()
             .unwrap();
         for line in [
@@ -1229,7 +1202,7 @@ mod tests {
             assert!(text.lines().any(|l| l == line), "{line}");
         }
         for key in ["jumuah", "kahf", "tahajjud", "duha", "sfast", "eid"] {
-            assert!(KEYS.contains(&key), "{key}");
+            assert!(transfers(key), "{key}");
         }
         let doc = parse(text.as_bytes()).unwrap();
         let facts = Facts {
@@ -1266,13 +1239,14 @@ mod tests {
             ..Default::default()
         };
         let text = Document::export(&set, &Pins::default())
+            .0
             .serialize()
             .unwrap();
         for line in ["dhikrnudge=1", "ptrack=1", "psound1=", "psound2=-"] {
             assert!(text.lines().any(|l| l == line), "{line}");
         }
         for key in ["dhikrnudge", "ptrack", "psound1", "psound5", "tabdhikr"] {
-            assert!(KEYS.contains(&key), "{key}");
+            assert!(transfers(key), "{key}");
         }
         let doc = parse(text.as_bytes()).unwrap();
         let facts = Facts {
@@ -1294,6 +1268,7 @@ mod tests {
             ..Default::default()
         };
         let text = Document::export(&set, &Pins::default())
+            .0
             .serialize()
             .unwrap();
         for line in ["adhkarm=1", "adhkare=0", "dhikrrand=6"] {
@@ -1519,7 +1494,7 @@ mod tests {
         let p = Pins::default();
         let preview = Preview {
             path: "backup".into(),
-            doc: Document::export(&s, &p),
+            doc: Document::export(&s, &p).0,
             facts: facts(),
             settings: s,
             pins: PinConfig::from_pins(&p),
@@ -1570,7 +1545,7 @@ mod tests {
         assert!(
             write(
                 &blocked,
-                &Document::export(&Settings::default(), &Pins::default())
+                &Document::export(&Settings::default(), &Pins::default()).0
             )
             .is_err()
         );

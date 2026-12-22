@@ -128,6 +128,10 @@ impl ScanSchedule {
         self.dirty = false;
         Some(generation)
     }
+    /// A scan's result is out.
+    pub fn running(&self) -> bool {
+        self.in_flight.is_some()
+    }
     pub fn has_pending(&self) -> bool {
         self.dirty && self.in_flight.is_none()
     }

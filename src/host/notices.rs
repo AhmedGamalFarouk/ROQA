@@ -80,8 +80,12 @@ impl Desktop {
             }
         }
     }
-    /// Said once at start when the settings could not be read: this run keeps no change.
+    /// Said once at start when the settings could not be read (this run keeps no change), or a damaged file was set
+    /// aside and started fresh.
     pub(super) fn startup_notice(&mut self) {
+        if let Some(words) = self.preferences.damaged.take() {
+            self.show_notice(words.into(), Instant::now());
+        }
         if self.store_path.is_none() {
             self.show_notice(
                 "Couldn't read settings. Changes won't save.".into(),
@@ -114,8 +118,19 @@ impl Desktop {
                 power::Extra::Peek(power::Mark::Battery),
             );
         }
-        if let Some((first, count)) = crate::downloads::saved() {
-            self.show_saved(&first, count);
+        if let Some((folder, first, count)) = crate::downloads::saved() {
+            self.show_saved(folder, &first, count);
+            self.follow_downloads();
+        }
+        // A folder that is gone was moved, or is watched again after the next settings change or resume.
+        if self
+            .downloads
+            .take_if(|watch| watch.dead())
+            .is_some_and(|watch| {
+                crate::places::downloads().is_some_and(|folder| watch.moved(&folder))
+            })
+        {
+            self.downloads = Self::watch_downloads();
         }
         // A removed drive's Eject is stale: its letter may soon name another drive.
         let gone = native_window::removed_read();
@@ -190,20 +205,28 @@ impl Desktop {
     pub(super) fn watch_downloads() -> Option<crate::downloads::Watch> {
         // SAFETY: a scalar thread id query.
         let host = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        crate::downloads::Watch::start(&crate::places::downloads()?, host)
+        Some(crate::downloads::Watch::start(
+            crate::places::downloads()?,
+            host,
+        ))
+    }
+    /// Watches the Downloads folder where it is now, when it moved or its watch ended.
+    pub(super) fn follow_downloads(&mut self) {
+        if self.settings.download_pill
+            && crate::places::downloads().is_some_and(|folder| {
+                self.downloads
+                    .as_ref()
+                    .is_none_or(|watch| watch.moved(&folder))
+            })
+        {
+            self.downloads = Self::watch_downloads();
+        }
     }
     /// Files finished downloading: a short pill with a bell, which opens the folder (the file selected, for one) when
     /// clicked (`open_saved`).
-    fn show_saved(&mut self, first: &str, count: usize) {
-        let Some(folder) = crate::places::downloads() else {
-            return;
-        };
+    fn show_saved(&mut self, folder: String, first: &str, count: usize) {
         let text = crate::downloads::line(first, count);
-        let (path, select) = if count == 1 {
-            (format!("{folder}\\{first}"), true)
-        } else {
-            (folder, false)
-        };
+        let (path, select) = crate::downloads::opens(folder, first, count);
         crate::downloads::remember(&text, path, select);
         self.pill_with(Some(text), DEVICE_NOTICE, power::Extra::Bell);
     }
@@ -212,14 +235,11 @@ impl Desktop {
         let Some((path, select)) = self.power.text().and_then(crate::downloads::target) else {
             return;
         };
-        let opened = if select {
-            crate::shelf_os::reveal_local(&path)
+        Self::open_target(if select {
+            launch::Target::reveal_local(&path)
         } else {
-            dock::launch(&path)
-        };
-        if !opened {
-            self.show_open_failed();
-        }
+            launch::Target::new(path)
+        });
     }
     /// An arrived drive's identity came back (`system_os::identify_in_background`): it carries Eject only when it
     /// is one USB volume alone on its device, as in Places, and the click ejects by that identity, never the letter.
@@ -266,9 +286,9 @@ impl Desktop {
             }
         }
     }
-    /// A launch failed or was refused (a busy network worker): said the same way wherever something is opened.
-    pub(super) fn show_open_failed(&mut self) {
-        self.show_notice("Windows couldn't open that.".into(), Instant::now());
+    /// Opens something that is not an app on a worker; a failure is said the same way wherever that is.
+    pub(super) fn open_target(target: launch::Target) {
+        launch::open(target, launch::Failure::Say(launch::COULD_NOT));
     }
     /// A permission question from a hook shows on the notice row with Allow and Deny, a short peek that stays under
     /// a full-screen app (the agent's own prompt is still there). It waits as long as the hook does. When the row is
@@ -389,8 +409,9 @@ Reminder",
                 _ if delay > 86_400 => format!(
                     "I'll remind you on {}.",
                     crate::widgets::date_label(
-                        (wall.saturating_add(delay) as i64 + 60 * i64::from(local.offset_min))
-                            .div_euclid(86_400),
+                        (prayer_os::read_at(wall.saturating_add(delay), local.offset_min) as i64
+                            + 60 * i64::from(local.offset_min))
+                        .div_euclid(86_400),
                         true,
                         local.ymd.0,
                     )
@@ -554,6 +575,7 @@ Reminder",
                 lat: f64::from(place.lat) / 1e4,
                 lon: f64::from(place.lon) / 1e4,
                 utc_offset_min: local.offset_min,
+                zone: prayer_os::offset_at,
                 method: self.settings.prayer_method,
                 hanafi: self.settings.asr_hanafi,
                 ramadan,
@@ -658,11 +680,7 @@ Reminder",
                 .map(|line| prayer_tab::schedule(&line, lead, ramadan, &extras))
                 .unwrap_or_default();
         }
-        let (due, wait) = prayer_tab::step(
-            &self.prayer.events,
-            (local.ymd, local.secs),
-            &mut self.prayer.last,
-        );
+        let (due, wait) = prayer_tab::step(&self.prayer.events, local, &mut self.prayer.last);
         // Every due event shows in order (a late wake, or a prayer and an extra at one second): each queues.
         for event in due {
             self.fire_prayer(event, now);

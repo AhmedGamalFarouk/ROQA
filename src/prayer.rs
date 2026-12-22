@@ -4,6 +4,7 @@
 //! time, good to about 1 arc-minute). Events: the hour-angle equation
 //! cos H = (sin alt - sin lat sin dec) / (cos lat cos dec); Asr altitude = acot(n + tan|lat - dec|),
 //! n = 1 (Shafi'i) or 2 (Hanafi). High latitudes: the angle-based rule (angle/60 of the night).
+//! Each time is a whole minute, rounded once here to the safe side, so the label and the reminder agree.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Method {
@@ -82,6 +83,13 @@ impl Method {
             Method::Tehran => (17.7, Isha::Angle(14.0)),
         }
     }
+    /// Minutes the authority adds to its computed times, in `Prayer` order: Diyanet's published table (temkin).
+    fn minutes(self) -> [f64; 6] {
+        match self {
+            Method::Diyanet => [0.0, -7.0, 5.0, 4.0, 7.0, 0.0],
+            _ => [0.0; 6],
+        }
+    }
     /// Sun depression at Maghrib for the one method that does not use sunset.
     fn maghrib_angle(self) -> Option<f64> {
         (self == Method::Tehran).then_some(4.5)
@@ -117,8 +125,9 @@ pub struct Params {
     pub lat: f64,
     /// East positive.
     pub lon: f64,
-    /// Offset of local time from UTC on the date asked for (DST included), in minutes.
+    /// Offset of local time from UTC now (DST included), in minutes.
     pub utc_offset_min: i32,
+    pub zone: Zone,
     pub method: Method,
     /// Asr shadow factor 2 instead of 1.
     pub hanafi: bool,
@@ -129,6 +138,9 @@ pub struct Params {
 }
 
 pub type Ymd = (i32, u32, u32);
+
+/// The offset from UTC in minutes at a Unix second; the second argument is the offset now, for a zone that cannot say.
+pub type Zone = fn(i64, i32) -> i32;
 
 /// Seconds since local midnight, indexed by `Prayer as usize`. Isha may pass 86 400 at high latitudes.
 pub type Times = [i32; 6];
@@ -165,7 +177,8 @@ fn day(p: &Params, jd0: f64) -> Option<Times> {
     let tz = f64::from(p.utc_offset_min) / 60.0;
     let lat = p.lat.to_radians();
     let at = |local_h: f64| sun(jd0 + (local_h - tz) / 24.0);
-    let mid = 12.0 + tz - p.lon / 15.0;
+    // Wrapped into the day: just west of the date line the clock may run 24 hours ahead of the sun.
+    let mid = (12.0 + tz - p.lon / 15.0).rem_euclid(24.0);
     let dhuhr = mid - at(mid).1;
     // Local hour at which the sun is `alt` degrees up, before (-1) or after (+1) noon; NaN if it never is.
     // The declination is re-read at the first estimate, which moves a result by under a minute.
@@ -215,16 +228,29 @@ fn day(p: &Params, jd0: f64) -> Option<Times> {
         .maghrib_angle()
         .map(|angle| event(-angle, 1.0))
         .filter(|h| !h.is_nan())
-        .unwrap_or(sunset)
-        .min(isha); // at high latitudes the angle can land past the capped Isha
-    let mut times = [fajr, sunrise, dhuhr, event(asr_alt, 1.0), maghrib, isha]
-        .map(|h| (h * 3600.0).round() as i32);
-    for (time, minutes) in times.iter_mut().zip(p.shift) {
-        *time += i32::from(minutes) * 60;
-    }
-    Some(times)
+        .unwrap_or(sunset);
+    let add = p.method.minutes().map(|minutes| minutes / 60.0);
+    let hours = [
+        fajr,
+        (sunrise + add[1]).max(fajr),
+        dhuhr + add[2],
+        event(asr_alt, 1.0) + add[3],
+        (maghrib + add[4]).min(isha), // at high latitudes it can land past the capped Isha
+        isha,
+    ];
+    Some(std::array::from_fn(|i| {
+        let secs = (hours[i] * 3600.0).round() as i32;
+        // Fajr and sunrise end something, so they round down; the others begin, so they round up.
+        let minute = if i <= Prayer::Sunrise as usize {
+            secs.div_euclid(60)
+        } else {
+            (secs + 59).div_euclid(60)
+        };
+        (minute + i32::from(p.shift[i])) * 60
+    }))
 }
 
+#[cfg(test)] // one day on one offset; the page and the reminders read `timeline`
 pub fn times(p: &Params, ymd: Ymd) -> Option<Times> {
     day(p, julian(ymd))
 }
@@ -246,14 +272,26 @@ impl Next {
     }
 }
 
-/// Every prayer of yesterday, today and tomorrow, in seconds since TODAY's local midnight and in time order: a
-/// time shifted past midnight lands on the next day (Isha 23:50 + 30 min is 87 600) and one shifted before it
-/// on the previous day (Fajr 00:10 - 30 min is on yesterday's list at 85 200 and negative on its own day), so
-/// the neighbour days are needed to see a prayer that crossed the date line. None when today has no times.
-// shortcut: the neighbour days use today's UTC offset, so across a DST change night their times are an hour off
-// until the pass after midnight reads the new offset; upgrade by passing each day's own offset.
-pub fn timeline(p: &Params, ymd: Ymd) -> Option<Vec<(i32, Prayer)>> {
+/// One prayer on the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Real seconds since today's midnight, counted back on the clock's offset now: UTC moved by a constant, so a wait
+    /// or a countdown stays right across a daylight-saving change.
+    pub at: i32,
+    pub prayer: Prayer,
+    /// The day it is the prayer of, from today: -1 for last night's Isha, also when that begins after midnight.
+    pub day: i64,
+    /// What the clock on the wall will show then, in seconds since today's midnight: for labels only.
+    pub clock: i32,
+}
+
+/// Every prayer of yesterday, today and tomorrow in time order: a time shifted past midnight lands on the next day
+/// (Isha 23:50 + 30 min is 87 600) and one shifted before it on the previous day (Fajr 00:10 - 30 min is negative on its
+/// own day), so the neighbour days are needed to see a prayer that crossed the date line. None when today has no times.
+pub fn timeline(p: &Params, ymd: Ymd) -> Option<Vec<Entry>> {
     let jd = julian(ymd);
+    let now = p.utc_offset_min;
+    let midnight = crate::prayer_tab::day_number(ymd) * 86_400 - i64::from(now) * 60;
     let mut all = Vec::with_capacity(18);
     // One call site for `day` (it is large): yesterday, today, tomorrow.
     for days in -1..=1 {
@@ -264,23 +302,43 @@ pub fn timeline(p: &Params, ymd: Ymd) -> Option<Vec<(i32, Prayer)>> {
             continue;
         };
         for (i, t) in times.into_iter().enumerate() {
-            all.push((t + days * 86_400, Prayer::ALL[i]));
+            let at = t + days * 86_400;
+            all.push(Entry {
+                at,
+                prayer: Prayer::ALL[i],
+                day: i64::from(days),
+                clock: at + ((p.zone)(midnight + i64::from(at), now) - now) * 60,
+            });
         }
     }
-    crate::sort::by(&mut all, |a, b| a.0.cmp(&b.0));
+    crate::sort::by(&mut all, |a, b| a.at.cmp(&b.at));
     Some(all)
 }
 
 /// The next event after `now_secs` (seconds since local midnight of `ymd`); after Isha it is tomorrow's Fajr.
-// shortcut: tomorrow's Fajr uses today's UTC offset, so the countdown is an hour off on a DST-change night until
-// the caller asks again after midnight; upgrade by passing tomorrow's offset when the reminder needs it.
 #[cfg(test)] // the page and the reminders read `timeline` directly
 fn next_prayer(p: &Params, ymd: Ymd, now_secs: i32) -> Option<Next> {
-    let &(at, prayer) = timeline(p, ymd)?.iter().find(|e| e.0 > now_secs)?;
+    let Entry { at, prayer, .. } = *timeline(p, ymd)?.iter().find(|e| e.at > now_secs)?;
     Some(Next {
         prayer,
         secs_left: (at - now_secs) as u32,
     })
+}
+
+/// Tests: a zone that never changes its offset, and a timeline from (seconds, prayer) with the day each second is on.
+#[cfg(test)]
+pub fn fixed(_: i64, now: i32) -> i32 {
+    now
+}
+#[cfg(test)]
+pub fn line(entries: &[(i32, Prayer)]) -> Vec<Entry> {
+    let entry = |&(at, prayer): &(i32, Prayer)| Entry {
+        at,
+        prayer,
+        day: i64::from(at.div_euclid(86_400)),
+        clock: at,
+    };
+    entries.iter().map(entry).collect()
 }
 
 #[cfg(test)]
@@ -292,6 +350,7 @@ mod tests {
         lat: 30.0444,
         lon: 31.2357,
         utc_offset_min: 120,
+        zone: fixed,
         method: Method::Egyptian,
         hanafi: false,
         ramadan: false,
@@ -373,8 +432,11 @@ mod tests {
         assert_eq!((next.prayer, next.secs_left), (Prayer::Isha, 60));
         // The list lists it once, in order, at today's seconds plus a day.
         let line = timeline(&late, NOV12).unwrap();
-        assert!(line.contains(&(shifted, Prayer::Isha)));
-        assert!(line.windows(2).all(|w| w[0].0 <= w[1].0));
+        assert!(
+            line.iter()
+                .any(|e| (e.at, e.prayer, e.day) == (shifted, Prayer::Isha, 0))
+        );
+        assert!(line.windows(2).all(|w| w[0].at <= w[1].at));
     }
 
     #[test]
@@ -456,6 +518,7 @@ mod tests {
             lat: 21.4225,
             lon: 39.8262,
             utc_offset_min: 180,
+            zone: fixed,
             method: Method::UmmAlQura,
             hanafi: false,
             ramadan: false,
@@ -484,6 +547,7 @@ mod tests {
             lat: 51.5074,
             lon: -0.1278,
             utc_offset_min: 0,
+            zone: fixed,
             method: Method::Mwl,
             hanafi: false,
             ramadan: false,
@@ -507,6 +571,7 @@ mod tests {
             lat: 40.7128,
             lon: -74.0060,
             utc_offset_min: -300,
+            zone: fixed,
             method: Method::Isna,
             hanafi: false,
             ramadan: false,
@@ -526,6 +591,7 @@ mod tests {
             lat: 51.5074,
             lon: -0.1278,
             utc_offset_min: 60,
+            zone: fixed,
             method: Method::Mwl,
             hanafi: false,
             ramadan: false,
@@ -534,8 +600,8 @@ mod tests {
         let t = times(&london, (2026, 6, 21)).unwrap();
         matches(t, [(2, 31), (4, 43), (13, 2), (17, 25), (21, 22), (23, 27)]);
         let night = 86_400 - (t[4] - t[1]);
-        assert!((t[1] - t[0] - night * 18 / 60).abs() <= 1);
-        assert!((t[5] - t[4] - night * 17 / 60).abs() <= 1);
+        assert!((t[1] - t[0] - night * 18 / 60).abs() <= 60);
+        assert!((t[5] - t[4] - night * 17 / 60).abs() <= 60);
     }
 
     #[test]
@@ -614,7 +680,11 @@ mod tests {
         );
         let isha = Prayer::Isha as usize;
         assert_eq!(karachi[0], mwl[0], "Fajr 18 like the League");
-        assert_eq!(diyanet, mwl, "18 / 17 is the League's rule");
+        assert_eq!(
+            (diyanet[0], diyanet[5]),
+            (mwl[0], mwl[5]),
+            "18 / 17 is the League's rule"
+        );
         assert!(
             karachi[isha] > kuwait[isha] && kuwait[isha] > mwl[isha],
             "Isha 18 > 17.5 > 17"
@@ -668,6 +738,102 @@ mod tests {
         };
         let t = times(&north, (2026, 6, 21)).unwrap();
         assert!(t[Prayer::Maghrib as usize] <= t[Prayer::Isha as usize]);
+    }
+
+    /// Diyanet's own page for Istanbul, 22 Dec 2026.
+    #[test]
+    fn diyanet_keeps_its_fixed_minutes() {
+        let istanbul = Params {
+            lat: 41.0082,
+            lon: 28.9784,
+            utc_offset_min: 180,
+            method: Method::Diyanet,
+            ..CAIRO
+        };
+        let t = times(&istanbul, (2026, 12, 22)).unwrap();
+        let want = [(6, 47), (8, 19), (13, 7), (15, 26), (17, 46), (19, 13)];
+        for (i, (h, m)) in want.into_iter().enumerate() {
+            let off = (t[i] - hm(h, m)).abs();
+            assert!(off <= 60, "{:?}: {} s off", Prayer::ALL[i], off);
+        }
+    }
+
+    #[test]
+    fn each_time_is_a_whole_minute_on_the_safe_side() {
+        // Cairo, 22 Dec 2026: the sun sets at 16:59:49, so a fast broken at 16:59 is broken early.
+        let t = times(&CAIRO, (2026, 12, 22)).unwrap();
+        assert_eq!(t[Prayer::Maghrib as usize], hm(17, 0));
+        assert!(t.iter().all(|s| s % 60 == 0), "{t:?}");
+    }
+
+    /// West of the date line on an eastern clock.
+    #[test]
+    fn samoa_and_tonga_keep_their_own_day() {
+        for (lat, lon, want) in [
+            (-13.8333, -171.7667, hm(12, 38)),
+            (-21.1394, -175.2018, hm(12, 52)),
+        ] {
+            let p = Params {
+                lat,
+                lon,
+                utc_offset_min: 780,
+                method: Method::Mwl,
+                ..CAIRO
+            };
+            let t = times(&p, (2026, 3, 8)).unwrap();
+            assert!((t[2] - want).abs() <= 120, "Dhuhr {}", t[2]);
+            assert!(t[0] > 0 && t[5] < 86_400, "{t:?}");
+        }
+    }
+
+    /// Paris: summer time from 29 March to 25 October 2026, 01:00 UTC. Cairo: from 24 April 00:00 to 29 October 24:00
+    /// on its own clock.
+    fn paris(utc: i64, _: i32) -> i32 {
+        60 + 60 * i32::from((1_774_746_000..1_792_890_000).contains(&utc))
+    }
+    fn cairo(utc: i64, _: i32) -> i32 {
+        120 + 60 * i32::from((1_776_981_600..1_793_307_600).contains(&utc))
+    }
+
+    #[test]
+    fn a_clock_change_moves_the_label_and_never_the_wait() {
+        let at_paris = Params {
+            lat: 48.8566,
+            lon: 2.3522,
+            method: Method::Mwl,
+            zone: paris,
+            ..CAIRO
+        };
+        let at_cairo = Params {
+            zone: cairo,
+            ..CAIRO
+        };
+        // (place, today, the clock now, the day looked at and its own offset): the evening before each change, the day
+        // of it, and Cairo's Thursday whose last hour comes twice.
+        for (place, today, now, days, own) in [
+            (at_paris, (2026, 3, 28), 60, 1, 120),
+            (at_paris, (2026, 3, 29), 120, -1, 60),
+            (at_paris, (2026, 10, 24), 120, 1, 60),
+            (at_paris, (2026, 10, 25), 60, -1, 120),
+            (at_cairo, (2026, 4, 23), 120, 1, 180),
+            (at_cairo, (2026, 4, 24), 180, -1, 120),
+            (at_cairo, (2026, 10, 29), 180, 1, 120),
+            (at_cairo, (2026, 10, 29), 120, 0, 180),
+        ] {
+            let p = |offset| Params {
+                utc_offset_min: offset,
+                ..place
+            };
+            let day = crate::widgets::civil(crate::prayer_tab::day_number(today) + days);
+            let want = times(&p(own), day).unwrap();
+            for e in timeline(&p(now), today).unwrap() {
+                if e.day == days {
+                    let clock = want[e.prayer as usize] + days as i32 * 86_400;
+                    assert_eq!(e.clock, clock, "{today:?} {e:?}");
+                    assert_eq!(e.at, clock + (now - own) * 60, "{today:?} {e:?}");
+                }
+            }
+        }
     }
 
     #[test]

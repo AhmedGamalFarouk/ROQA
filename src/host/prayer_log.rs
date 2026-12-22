@@ -36,7 +36,48 @@ pub(super) struct TrackRun {
     /// A file read for Restore, waiting for its answer, and the export or restore worker while it runs.
     restore: Option<(String, History)>,
     job: Option<crate::backup_io::Job>,
+    /// The confirmed Clear or Restore that `job` keeps a copy for.
+    change: Option<Change>,
     serial: u64,
+}
+
+/// A confirmed Clear or Restore waits for its copy: what it does, and the record's revision the copy holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Change {
+    restore: bool,
+    rev: u64,
+}
+
+/// The copy is made (`kept`: `Some`, true when there was a day to keep) or failed: `change` is done, or `history` stays
+/// as it is and a restore's question waits again. The words to say.
+fn settle(
+    history: &mut History,
+    restore: &mut Option<(String, History)>,
+    change: Change,
+    kept: Option<bool>,
+    today: i64,
+) -> String {
+    let Some(kept) = kept else {
+        return "Couldn't save a copy.\nNothing was changed.".into();
+    };
+    if history.rev() != change.rev {
+        return "Your history just changed. Try again.".into();
+    }
+    let done = if change.restore {
+        let Some((_, record)) = restore.take() else {
+            return "Couldn't use that file. Choose another.".into();
+        };
+        history.replace(record);
+        "Prayer history restored."
+    } else {
+        history.clear(today);
+        "Prayer history cleared."
+    };
+    if kept {
+        format!("{done}\nA copy was kept.")
+    } else {
+        done.into()
+    }
 }
 
 /// When a reminder about `slot` comes: `lead` minutes before its end, never before it begins.
@@ -164,7 +205,8 @@ impl Desktop {
     /// page, the card and the calendar follow, and a reminder about it retires.
     pub(super) fn record_prayer(&mut self, day: i64, prayer: usize, state: State) -> bool {
         let clock = self.track_clock();
-        if !clock.begun(day, prayer) || !self.store.history.set(day, prayer, state) {
+        let history = &mut self.store.history;
+        if !history.editable(&clock, day, prayer) || !history.set(day, prayer, state) {
             return false;
         }
         self.pending.mark(Instant::now());
@@ -243,7 +285,8 @@ impl Desktop {
         day: i64,
         prayer: usize,
     ) -> bool {
-        if !self.track_clock().begun(day, prayer) {
+        let clock = self.track_clock();
+        if !self.store.history.editable(&clock, day, prayer) {
             return false;
         }
         let current = self.store.history.get(day, prayer);
@@ -532,6 +575,19 @@ impl Desktop {
         }
     }
 
+    /// Settings opened: the rows show the record, and a restore's question the last window left open is gone.
+    pub(super) fn show_prayer_log(&mut self) {
+        if self.pages.practice.track.change.is_none() {
+            self.pages.practice.track.restore = None;
+        }
+        self.sync_prayer_log();
+    }
+
+    /// This run read the record's file and saves over it.
+    pub(super) fn record_trusted(&self) -> bool {
+        self.store_path.is_some() && !self.store.history_hold
+    }
+
     /// The Settings record rows follow the record.
     pub(super) fn sync_prayer_log(&mut self) {
         let today = prayer_tab::day_number(prayer_os::local_now().ymd);
@@ -540,7 +596,15 @@ impl Desktop {
         if self.store.history_hold {
             text = "The record file couldn't be read. Changes won't be saved this run.".into();
         }
+        if self.settings_window.is_none() {
+            return;
+        }
+        let folder = crate::store::default_path().and_then(|path| Some(path.parent()?.to_owned()));
+        let trusted = self.record_trusted();
         let view = crate::settings_window::LogView {
+            history: folder.is_some_and(|folder| {
+                crate::store::kept::any(&folder, &self.store.history, trusted)
+            }),
             text,
             question: run.restore.as_ref().map(|(name, history)| {
                 format!(
@@ -557,80 +621,85 @@ impl Desktop {
         }
     }
 
-    /// The Settings record buttons. Export and Restore run the file dialog on a worker; Restore asks first, keeps a
-    /// copy of the record it replaces (`prayers.prev.roqa` beside it), then replaces it; Clear (asked in place) keeps
-    /// such a copy too.
+    /// The Settings record buttons. Export and Restore run the file dialog on a worker; Restore asks first; Clear (asked
+    /// in place) and the confirmed Restore keep a copy of the record on that worker before they change it.
     pub(super) fn prayer_log_action(&mut self, action: crate::settings_window::ExtraAction) {
         use crate::settings_window::ExtraAction;
-        let owner = self
-            .settings_window
-            .as_ref()
-            .map(|w| (w.owner_id(), w.owner_hwnd()));
-        match action {
-            ExtraAction::PrayerExport | ExtraAction::PrayerImport
-                if self.pages.practice.track.job.is_none() =>
-            {
-                let Some((owner, hwnd)) = owner else {
-                    return;
-                };
-                let task = if action == ExtraAction::PrayerExport {
-                    crate::backup_io::Task::PrayerExport(self.store.history.text())
-                } else {
-                    crate::backup_io::Task::PrayerImport
-                };
-                let run = &mut self.pages.practice.track;
-                run.serial += 1;
-                match crate::backup_io::Job::start(run.serial, owner, hwnd, task) {
-                    Ok(job) => run.job = Some(job),
-                    Err(error) => eprintln!("Prayer history: {error}"),
-                }
-            }
-            ExtraAction::PrayerKeep => self.pages.practice.track.restore = None,
-            ExtraAction::PrayerRestore => {
-                if let Some((_, history)) = self.pages.practice.track.restore.take() {
-                    if let Some(why) = self.record_unchangeable() {
-                        self.say_in_settings(why);
+        if self.pages.practice.track.job.is_none() {
+            match action {
+                ExtraAction::PrayerExport | ExtraAction::PrayerImport => {
+                    let Some(window) = &self.settings_window else {
+                        return;
+                    };
+                    let (owner, hwnd) = (window.owner_id(), window.owner_hwnd());
+                    let task = if action == ExtraAction::PrayerExport {
+                        crate::backup_io::Task::PrayerExport(self.store.history.text())
                     } else {
-                        self.store.history.replace(history);
-                        self.track_align();
-                        self.pending.mark(Instant::now());
-                        self.track_changed();
-                        self.say_in_settings("Prayer history restored.");
-                    }
+                        crate::backup_io::Task::PrayerImport
+                    };
+                    self.prayer_log_job(owner, hwnd, task);
                 }
-            }
-            ExtraAction::PrayerClear => {
-                if let Some(why) = self.record_unchangeable() {
-                    self.say_in_settings(why);
-                } else {
-                    let today = prayer_tab::day_number(prayer_os::local_now().ymd);
-                    self.store.history.clear(today);
-                    self.pending.mark(Instant::now());
-                    self.track_changed();
-                    self.say_in_settings("Prayer history cleared.");
+                ExtraAction::PrayerKeep => self.pages.practice.track.restore = None,
+                ExtraAction::PrayerRestore if self.pages.practice.track.restore.is_some() => {
+                    self.change_record(true)
                 }
+                ExtraAction::PrayerClear => self.change_record(false),
+                _ => {}
             }
-            _ => {}
         }
         self.sync_prayer_log();
     }
 
-    /// Why the record may not be replaced or cleared now, if it may not: its file is held (never written this run),
-    /// nothing is saved this run, or the copy of it (`prayers.prev.roqa`, so one slip is undone by restoring that
-    /// file) could not be written. Otherwise that copy is kept.
-    fn record_unchangeable(&self) -> Option<&'static str> {
-        let (Some(path), false) = (&self.store_path, self.store.history_hold) else {
-            return Some("The prayer history can't be changed this run, so nothing was changed.");
-        };
-        if self.store.history.is_empty() {
-            return None;
+    fn prayer_log_job(&mut self, owner: u64, hwnd: HWND, task: crate::backup_io::Task) -> bool {
+        let run = &mut self.pages.practice.track;
+        run.serial += 1;
+        match crate::backup_io::Job::start(run.serial, owner, hwnd, task) {
+            Ok(job) => run.job = Some(job),
+            Err(error) => eprintln!("Prayer history: {error}"),
         }
-        let copy = store::history_path(path).with_file_name("prayers.prev.roqa");
-        let written = store::write_capped(&copy, &self.store.history.text(), store::HISTORY_MAX);
-        written.err().map(|error| {
-            eprintln!("Prayer history copy: {error}");
-            "Couldn't keep a copy of the current history, so nothing was changed."
-        })
+        run.job.is_some()
+    }
+
+    /// A confirmed Restore or Clear: a copy of the record first, on the worker, then the change (`finish_change`). It
+    /// is refused when the record's file is held or nothing is saved this run.
+    fn change_record(&mut self, restore: bool) {
+        let (Some(path), false) = (self.store_path.clone(), self.store.history_hold) else {
+            self.say_in_settings(
+                "The prayer history can't be changed this run, so nothing was changed.",
+            );
+            return;
+        };
+        let history = &self.store.history;
+        self.pages.practice.track.change = Some(Change {
+            restore,
+            rev: history.rev(),
+        });
+        if history.recorded_days() == 0 {
+            self.finish_change(Some(false));
+            return;
+        }
+        let task = crate::backup_io::Task::PrayerKeep(path, history.clone(), prayer_os::stamp());
+        if self.prayer_log_job(0, HWND::default(), task) {
+            self.say_in_settings("Saving a copy first...");
+        } else {
+            self.finish_change(None);
+        }
+    }
+
+    fn finish_change(&mut self, kept: Option<bool>) {
+        let Some(change) = self.pages.practice.track.change.take() else {
+            return;
+        };
+        let today = prayer_tab::day_number(prayer_os::local_now().ymd);
+        let before = self.store.history.rev();
+        let restore = &mut self.pages.practice.track.restore;
+        let words = settle(&mut self.store.history, restore, change, kept, today);
+        if self.store.history.rev() != before {
+            self.track_align();
+            self.pending.mark(Instant::now());
+            self.track_changed();
+        }
+        self.say_in_settings(&words);
     }
 
     fn say_in_settings(&self, words: &str) {
@@ -639,7 +708,7 @@ impl Desktop {
         }
     }
 
-    /// The export or restore worker finished: a saved copy is said, a read record waits for its question.
+    /// The worker finished: a saved copy is said, a read record waits for its question, a kept copy lets its change go on.
     pub(super) fn poll_prayer_log(&mut self) {
         let Some(done) = self
             .pages
@@ -652,8 +721,16 @@ impl Desktop {
             return;
         };
         self.pages.practice.track.job = None;
+        if self.pages.practice.track.change.is_some() {
+            self.finish_change(match done {
+                Ok(Some(crate::backup_io::Done::Kept(kept))) => Some(kept),
+                _ => None,
+            });
+            self.sync_prayer_log();
+            return;
+        }
         let words = match done {
-            Ok(Some(crate::backup_io::Done::Saved)) => Some("Prayer history saved.".to_owned()),
+            Ok(Some(crate::backup_io::Done::Saved(_))) => Some("Prayer history saved.".to_owned()),
             Ok(Some(crate::backup_io::Done::Prayers(name, history))) => {
                 self.pages.practice.track.restore = Some((name, history));
                 None
@@ -758,7 +835,7 @@ mod tests {
             today,
             begun: [true, true, false, false, false],
             ended: [true, false, false, false, false],
-            night_isha: false,
+            ..Clock::default()
         };
         assert_eq!(catch_up(&h, &clock), (6, Some(today - 1)));
         for prayer in 0..5 {
@@ -780,6 +857,64 @@ mod tests {
             "Welcome back\n1 prayer isn't recorded yet."
         );
         assert!(!catch_up_words(3).contains("Right-click"));
+    }
+
+    #[test]
+    fn a_record_changes_only_after_its_copy_landed_and_while_nothing_else_changed() {
+        let today = 100;
+        let recorded = |days: i64| {
+            let mut h = History::default();
+            h.start(today - 50);
+            for day in 0..days {
+                h.set(today - 50 + day, 0, State::OnTime);
+            }
+            h
+        };
+        let mut history = recorded(9);
+        let file = || Some(("old.roqa-prayers".to_owned(), recorded(3)));
+        for restore in [false, true] {
+            let mut waiting = file().filter(|_| restore);
+            let change = Change {
+                restore,
+                rev: history.rev(),
+            };
+            let words = settle(&mut history, &mut waiting, change, None, today);
+            assert_eq!(words, "Couldn't save a copy.\nNothing was changed.");
+            assert_eq!(history, recorded(9), "a failed copy changes nothing");
+            assert_eq!(waiting.is_some(), restore, "the question waits again");
+            // A mark made while the copy was written is in neither the copy nor the new record.
+            let stale = Change {
+                rev: change.rev - 1,
+                ..change
+            };
+            let words = settle(&mut history, &mut waiting, stale, Some(true), today);
+            assert_eq!(words, "Your history just changed. Try again.");
+            assert_eq!(history, recorded(9));
+            assert_eq!(waiting.is_some(), restore);
+        }
+        let change = Change {
+            restore: true,
+            rev: history.rev(),
+        };
+        let words = settle(&mut history, &mut file(), change, Some(true), today);
+        assert_eq!(words, "Prayer history restored.\nA copy was kept.");
+        assert_eq!(history, recorded(3));
+        let change = Change {
+            restore: false,
+            rev: history.rev(),
+        };
+        let words = settle(&mut history, &mut None, change, Some(true), today);
+        assert_eq!(words, "Prayer history cleared.\nA copy was kept.");
+        assert_eq!(history.recorded_days(), 0);
+        let change = Change {
+            restore: false,
+            rev: history.rev(),
+        };
+        let words = settle(&mut history, &mut None, change, Some(false), today);
+        assert_eq!(
+            words, "Prayer history cleared.",
+            "there was nothing to copy"
+        );
     }
 
     #[test]

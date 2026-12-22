@@ -41,6 +41,7 @@ mod hotkeys;
 mod icons;
 mod ipc;
 mod keys;
+mod launch;
 mod layout;
 mod limits;
 mod limits_os;

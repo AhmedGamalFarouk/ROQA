@@ -16,7 +16,7 @@ pub const SNOOZE: u64 = 10 * 60;
 
 /// "in 20 min stretch", "20m tea", "2 h call", "at 17:30 call mum": the seconds from now and the label.
 /// `day_secs` is the local time of day in seconds; a clock time already past means tomorrow's.
-pub fn parse(text: &str, day_secs: u32) -> Option<(u64, String)> {
+fn parse(text: &str, day_secs: u32) -> Option<(u64, String)> {
     let mut words = text.split_whitespace().peekable();
     let delay = if words
         .next_if(|word| word.eq_ignore_ascii_case("at"))
@@ -85,7 +85,7 @@ pub fn parse(text: &str, day_secs: u32) -> Option<(u64, String)> {
 
 /// "9:00 call mum" (or "at 9pm tea") for the day `days` (at least 1) after today: the seconds from now and the
 /// label. `day_secs` is the local time of day in seconds. Only a clock time; "in 20 min" is not on that day.
-pub fn on_day(text: &str, day_secs: u32, days: u64) -> Option<(u64, String)> {
+fn on_day(text: &str, day_secs: u32, days: u64) -> Option<(u64, String)> {
     let first = text.split_whitespace().next()?;
     let (ahead, label) = if first.eq_ignore_ascii_case("at") {
         parse(text, day_secs)?
@@ -97,6 +97,54 @@ pub fn on_day(text: &str, day_secs: u32, days: u64) -> Option<(u64, String)> {
     (ahead + 86_400 * days)
         .checked_sub(if tomorrow { 86_400 } else { 0 })
         .map(|delay| (delay, label))
+}
+
+/// What the box's `text` asks for at the Unix second `wall`: the seconds from now and the label. `day` is the Unix day
+/// it is for (none: the next such time) and `offset` the zone's offset from UTC in minutes at a Unix second.
+pub fn wait(
+    text: &str,
+    day: Option<i64>,
+    wall: u64,
+    offset: impl Fn(i64) -> i32,
+) -> Option<(u64, String)> {
+    let local = wall as i64 + 60 * i64::from(offset(wall as i64));
+    let secs = local.rem_euclid(86_400) as u32;
+    let (ahead, label) = match day {
+        None => parse(text, secs)?,
+        Some(day) => on_day(
+            text,
+            secs,
+            u64::try_from(day - local.div_euclid(86_400)).ok()?,
+        )?,
+    };
+    let clock = day.is_some()
+        || text
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("at"));
+    if !clock {
+        return Some((ahead, label));
+    }
+    let due = instant(local + ahead as i64, wall as i64, offset)?;
+    Some((due.checked_sub(wall as i64)?.try_into().ok()?, label))
+}
+
+/// The Unix second after `wall` when the clock shows `local` (seconds since 1970 as the clock counts them): the first
+/// of two over an autumn change, the next minute there is for one a spring change skips.
+fn instant(local: i64, wall: i64, offset: impl Fn(i64) -> i32) -> Option<i64> {
+    // No zone is a day from UTC, so these are the offsets on either side of a change near `local`.
+    let [before, after] = [local - 86_400, local + 86_400].map(&offset);
+    let at = |offset: i32| local - 60 * i64::from(offset);
+    let real = |&due: &i64| due > wall && due + 60 * i64::from(offset(due)) == local;
+    [at(before), at(after)]
+        .into_iter()
+        .filter(real)
+        .min()
+        .or_else(|| {
+            (at(after)..=at(before))
+                .step_by(60)
+                .find(|&due| due > wall && offset(due) == after)
+        })
 }
 
 /// The words a due reminder shows: the label with a capital, or "Reminder" when none was given.
@@ -154,10 +202,12 @@ impl Reminders {
         &self.list
     }
 
-    /// Drops the waiting reminder at `index` of `waiting`; false when there is none.
-    pub fn cancel(&mut self, index: usize) -> bool {
-        (index < self.list.len())
-            .then(|| self.list.remove(index))
+    /// Drops this waiting reminder; false when it no longer waits.
+    pub fn cancel(&mut self, reminder: &(u64, String)) -> bool {
+        self.list
+            .iter()
+            .position(|waiting| waiting == reminder)
+            .map(|index| self.list.remove(index))
             .is_some()
     }
 
@@ -271,6 +321,64 @@ mod tests {
         assert_eq!(on_day("", NOON, 1), None);
     }
 
+    /// The Unix second of a UTC date and time.
+    fn utc(ymd: crate::prayer::Ymd, hour: i64, minute: i64) -> u64 {
+        (crate::prayer_tab::day_number(ymd) * 86_400 + hour * 3600 + minute * 60) as u64
+    }
+
+    #[test]
+    fn a_clock_time_keeps_its_hour_over_a_clock_change() {
+        let day = crate::prayer_tab::day_number;
+        let hour = 3600;
+        // Cairo, 2027: +3 from 30 April 00:00 (29 April 22:00 UTC) to 28 October 24:00 (21:00 UTC).
+        let cairo = |at: i64| {
+            let summer = utc((2027, 4, 29), 22, 0)..utc((2027, 10, 28), 21, 0);
+            if summer.contains(&(at as u64)) {
+                180
+            } else {
+                120
+            }
+        };
+        let autumn = utc((2027, 10, 28), 17, 0); // 28 October 20:00
+        assert_eq!(
+            wait("9:00 call mum", Some(day((2027, 10, 30))), autumn, cairo),
+            Some((38 * hour, "call mum".into()))
+        );
+        let spring = utc((2027, 4, 29), 18, 0); // 29 April 20:00
+        assert_eq!(
+            wait("9:00 call mum", Some(day((2027, 4, 30))), spring, cairo),
+            Some((12 * hour, "call mum".into()))
+        );
+        // The plain box's clock time too; a delay stays a delay.
+        assert_eq!(
+            wait("At 9:00 tea", None, spring, cairo).unwrap().0,
+            12 * hour
+        );
+        assert_eq!(
+            wait("in 13 h tea", None, spring, cairo).unwrap().0,
+            13 * hour
+        );
+        // 28 October 23:30 comes twice: the first, or the second once the first has passed.
+        let secs = |text, from| wait(text, None, from, cairo).unwrap().0;
+        assert_eq!(secs("at 23:30 x", autumn), 3 * hour + hour / 2);
+        assert_eq!(secs("at 23:30 x", utc((2027, 10, 28), 21, 10)), 20 * 60);
+        // 30 April 00:30 never comes: 01:00 does, at the change.
+        assert_eq!(secs("at 0:30 x", spring), 4 * hour);
+        // A day already past, or a time already past today.
+        let past = |text, ymd| wait(text, Some(day(ymd)), spring, cairo);
+        assert_eq!(past("21:00 x", (2027, 4, 28)), None);
+        assert_eq!(past("19:00 x", (2027, 4, 29)), None);
+        assert_eq!(past("21:00 x", (2027, 4, 29)).unwrap().0, hour);
+        // A place that skipped a whole day (Samoa, 30 December 2011): the day after begins.
+        let samoa = |at: i64| {
+            let west = (at as u64) < utc((2011, 12, 30), 10, 0);
+            if west { -600 } else { 840 }
+        };
+        let from = utc((2011, 12, 30), 9, 0); // 29 December 23:00
+        let skipped = wait("9:00 x", Some(day((2011, 12, 30))), from, samoa);
+        assert_eq!(skipped.unwrap().0, hour);
+    }
+
     #[test]
     fn the_labels_read_with_a_capital() {
         assert_eq!(shown("call mum"), "Call mum");
@@ -298,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_reminder_can_be_cancelled_by_its_place() {
+    fn a_cancel_takes_the_reminder_that_was_pressed_even_after_another_came_due() {
         let mut list = Reminders::default();
         for (delay, label) in [(300, "c"), (100, "a"), (200, "b")] {
             list.add(0, delay, label.into());
@@ -310,10 +418,12 @@ mod tests {
                 .collect()
         };
         assert_eq!(labels(&list), ["a", "b", "c"], "soonest first");
-        assert!(list.cancel(1));
-        assert_eq!(labels(&list), ["a", "c"]);
-        assert!(!list.cancel(2), "nothing there");
-        assert_eq!(list.wait_secs(0), Some(100));
+        let pressed = list.waiting()[1].clone();
+        assert_eq!(list.take_due(100).as_deref(), Some("a"), "the rows move up");
+        assert!(list.cancel(&pressed));
+        assert_eq!(labels(&list), ["c"]);
+        assert!(!list.cancel(&pressed), "it no longer waits");
+        assert_eq!(list.wait_secs(0), Some(300));
     }
 
     #[test]

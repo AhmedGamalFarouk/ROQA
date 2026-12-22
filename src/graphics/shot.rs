@@ -3,10 +3,13 @@
 
 use super::{
     BODY, CAPTION, DWRITE_TEXT_ALIGNMENT_LEADING, Font, ID2D1Bitmap1, ID2D1DeviceContext,
-    IconPixels, NotchScene, Palette, Result, TEXT_FONT, cached, draw_text, layout, motion, rgba,
-    rounded, text_ink, text_width, upload, with_alpha,
+    IconPixels, NotchScene, Palette, Result, TEXT_FONT, cached, draw_text, face, layout, motion,
+    rgba, rounded, text_ink, text_width, upload,
 };
-use crate::{shots, theme::Rgba};
+use crate::{
+    shots,
+    theme::{HOVER, Rgba, Stand},
+};
 use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
@@ -166,10 +169,19 @@ pub fn chip(
     let height = chip.bottom - chip.top;
     let Rgba(r, g, b, a) = p.tile;
     fill(context, chip, height / 2.0, rgba(r, g, b, a * alpha))?;
-    if shot.hover > 0.0 {
-        let ink = with_alpha(p.ink, p.ink_alpha(0.07 * shot.hover * alpha));
-        fill(context, chip, height / 2.0, ink)?;
-    }
+    let stand = if shot.hover >= 0.5 {
+        Stand::Hover
+    } else {
+        Stand::Rest
+    };
+    let tone = (0.07 * shot.hover, stand);
+    face::surface(
+        context,
+        p,
+        &rounded(chip, height / 2.0),
+        tone,
+        (alpha, scale),
+    )?;
     let inset = 4.0 * scale;
     let slot_rect = D2D_RECT_F {
         left: chip.left + inset,
@@ -181,11 +193,13 @@ pub fn chip(
     let mut bitmaps = thumbs.borrow_mut();
     let [top_slot, under_slot] = &mut *bitmaps;
     if shot.dragging {
-        fill(
+        let empty = (HOVER, Stand::Rest);
+        face::surface(
             context,
-            slot_rect,
-            radius,
-            with_alpha(p.ink, p.ink_alpha(0.12 * alpha)),
+            p,
+            &rounded(slot_rect, radius),
+            empty,
+            (alpha, scale),
         )?;
     } else {
         let land = shot.land.clamp(0.0, 1.2);

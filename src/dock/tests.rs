@@ -1395,3 +1395,48 @@ fn a_wide_bar_centres_its_slots_only_when_asked() {
         span(b, snug, 96, Hit::Slot(0)).0
     );
 }
+
+#[test]
+fn keep_on_top_never_waits_for_a_window_that_hangs() {
+    use std::{sync::mpsc::channel, time::Duration};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+    };
+    let (made, window) = channel();
+    let (release, held) = channel::<()>();
+    let app = std::thread::spawn(move || {
+        // SAFETY: a hidden window of a system class, destroyed on the thread that made it.
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        made.send(window.0 as usize).unwrap();
+        let _ = held.recv(); // no message is handled: the app hangs
+        // SAFETY: see above.
+        let _ = unsafe { DestroyWindow(window) };
+    });
+    let window = window.recv().unwrap();
+    let (done, returned) = channel();
+    let host = std::thread::spawn(move || {
+        order(HWND(window as *mut _), true);
+        done.send(()).unwrap();
+    });
+    let answered = returned.recv_timeout(Duration::from_secs(1));
+    drop(release);
+    app.join().unwrap();
+    host.join().unwrap();
+    assert!(answered.is_ok(), "the host waited for the hung window");
+}

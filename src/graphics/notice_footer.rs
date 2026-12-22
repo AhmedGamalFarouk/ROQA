@@ -1,5 +1,6 @@
 use super::*;
 use crate::power::Step;
+use crate::theme::Stand;
 use windows::Win32::Graphics::{
     Direct2D::{D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, ID2D1Geometry},
     DirectWrite::{DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_WORD_WRAPPING_WRAP},
@@ -80,8 +81,10 @@ pub(super) fn draw(
             crate::theme::TextSurface::Raised
         };
         let copy_ink = |alpha| text_ink(p, alpha, 1.0, text_surface, false);
+        let fading_ink = |fade| text_ink(p, 1.0, fade, text_surface, false);
         if !footer.compact {
-            fill(plate, footer.plate_radius(), with_alpha(p.ink, RAISED))?;
+            let shape = rounded(plate, footer.plate_radius());
+            face::surface(context, p, &shape, (RAISED, Stand::Rest), (1.0, scale))?;
         }
         if scene.extra.mark() == Mark::Beads
             && let Some(lines) = text.split_once('\n')
@@ -193,8 +196,8 @@ pub(super) fn draw(
                 match scene.water.filter(|_| scene.extra != Extra::Water) {
                     Some(read) if read.answering(Instant::now()).is_some() => {
                         let fade = read.answering(Instant::now()).map_or(1.0, |fade| fade.1);
-                        draw_text(context, &read.was, &font, line(top), copy_ink(1.0 - fade))?;
-                        draw_text(context, title, &font, line(top), copy_ink(fade))?;
+                        draw_text(context, &read.was, &font, line(top), fading_ink(1.0 - fade))?;
+                        draw_text(context, title, &font, line(top), fading_ink(fade))?;
                     }
                     _ => draw_text(context, title, &font, line(top), copy_ink(1.0))?,
                 }
@@ -208,7 +211,11 @@ pub(super) fn draw(
                     };
                     let fraction = f32::from(percent.min(100)) / 100.0;
                     let radius = 2.0 * scale;
-                    fill(track, radius, ink(SELECTED))?;
+                    if p.high_contrast.is_some() {
+                        draw_track(context, p, &rounded(track, radius), 1.0)?;
+                    } else {
+                        fill(track, radius, ink(SELECTED))?;
+                    }
                     fill(
                         D2D_RECT_F {
                             right: track.left + (track.right - track.left) * fraction,
@@ -247,7 +254,7 @@ pub(super) fn draw(
             ..font
         };
         let quiet = (
-            with_alpha(p.ink, SELECTED),
+            Stand::Rest,
             text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Stacked, false),
             p.ink,
         );
@@ -281,42 +288,48 @@ pub(super) fn draw(
             quiet
         } else {
             (
-                with_alpha(p.accent, 1.0),
+                Stand::Selected,
                 text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Primary, false),
                 p.ink_on_accent(),
             )
         };
-        let button =
-            |slot: Option<Bounds>,
-             label,
-             (back, front, wash): (D2D1_COLOR_F, super::text_ink::TextPaint, (u8, u8, u8)),
-             hovered|
-             -> Result<()> {
-                let Some(slot) = slot.map(rect) else {
-                    return Ok(());
-                };
-                let radius = (slot.bottom - slot.top) / 2.0;
-                let fade = |mut color: D2D1_COLOR_F| {
-                    if scene.extra != Extra::Water && buttons_fade > 0.0 {
-                        color.a *= buttons_fade;
-                    }
-                    color
-                };
-                fill(slot, radius, fade(back))?;
-                if hovered {
-                    fill(slot, radius, with_alpha(wash, HOVER))?;
-                }
-                draw_text(
-                    context,
-                    label,
-                    &action,
-                    slot,
-                    super::text_ink::TextPaint {
-                        color: fade(front.color),
-                        backing: front.backing.map(fade),
-                    },
-                )
+        let button = |slot: Option<Bounds>,
+                      label,
+                      (stand, front, wash): (Stand, super::text_ink::TextPaint, (u8, u8, u8)),
+                      hovered|
+         -> Result<()> {
+            let Some(slot) = slot.map(rect) else {
+                return Ok(());
             };
+            let radius = (slot.bottom - slot.top) / 2.0;
+            let fade = |mut color: D2D1_COLOR_F| {
+                if scene.extra != Extra::Water && buttons_fade > 0.0 {
+                    color.a *= buttons_fade;
+                }
+                color
+            };
+            let shape = rounded(slot, radius);
+            if stand == Stand::Selected {
+                fill(slot, radius, fade(with_alpha(p.accent, 1.0)))?;
+            } else {
+                let shown = (fade(with_alpha(p.ink, 1.0)).a, scale);
+                face::surface(context, p, &shape, (SELECTED, stand), shown)?;
+            }
+            if hovered {
+                let p = &p.on(stand);
+                face::wash(context, p, &shape, (wash, HOVER), (1.0, scale))?;
+            }
+            draw_text(
+                context,
+                label,
+                &action,
+                slot,
+                super::text_ink::TextPaint {
+                    color: fade(front.color),
+                    backing: front.backing.map(fade),
+                },
+            )
+        };
         button(
             footer.dismiss,
             "Dismiss",
@@ -356,11 +369,9 @@ fn adhkar_row(
     let scale = scene.dpi as f32 / 96.0;
     let ink = |alpha| with_alpha(p.ink, p.ink_alpha(alpha * scene.fx.notice));
     if wash {
-        // SAFETY: the brush and the fill are local to the frame's live context.
-        unsafe {
-            let brush = context.CreateSolidColorBrush(&ink(HOVER), None)?;
-            context.FillRoundedRectangle(&rounded(plate, (plate.bottom - plate.top) / 2.0), &brush);
-        }
+        let shape = rounded(plate, (plate.bottom - plate.top) / 2.0);
+        let over = (HOVER, Stand::Hover);
+        face::surface(context, p, &shape, over, (scene.fx.notice, scale))?;
     }
     let middle = (plate.top + plate.bottom) / 2.0;
     let ring = pixel_square(

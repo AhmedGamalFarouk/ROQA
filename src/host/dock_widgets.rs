@@ -607,10 +607,14 @@ impl Desktop {
                 }
                 if let Some(selection) = selection {
                     let start = rows.len();
+                    let mut waiting = self.pages.reminders.waiting().to_vec();
+                    for (expiry, _) in &mut waiting {
+                        *expiry = prayer_os::read_at(*expiry, local.offset_min);
+                    }
                     rows.extend(day_rows(
                         selection,
                         (today_number, today.0),
-                        self.pages.reminders.waiting(),
+                        &waiting,
                         local.offset_min,
                         &|secs| prayer_os::time_label(secs),
                     ));
@@ -903,7 +907,7 @@ fn week_masks(selection: Option<(i64, Option<i64>)>, start: i64, week: &[(u16, b
 
 /// The Calendar's lines under the grid for `selection`: how far the day is, or the days a range spans, and for a
 /// day from today on its waiting reminders and the Remind me button. `today` is its day number and year;
-/// `offset_min` the UTC offset that puts a reminder on its local day; `clock` writes a time of day.
+/// `offset_min` the UTC offset that puts a reminder (`prayer_os::read_at`) on its local day; `clock` writes a time of day.
 fn day_rows(
     selection: (i64, Option<i64>),
     (today, year): (i64, i32),
@@ -939,8 +943,6 @@ fn day_rows(
     if ahead < 0 {
         return rows;
     }
-    // shortcut: uses today's UTC offset, so a DST change before that day can move a reminder near midnight
-    // by an hour; upgrade only if it is seen.
     let local = |expiry: u64| expiry as i64 + 60 * i64::from(offset_min);
     let on_day: Vec<_> = waiting
         .iter()

@@ -4,7 +4,75 @@
 
 use super::*;
 
+/// An off switch's track on Light, under its white thumb: the plain tile there is too pale.
+const LIGHT_OFF: u32 = 0x868d98;
+
 impl Pal {
+    /// High contrast: only the system's own colours, `colour` being the reader of one.
+    pub(super) fn system(colour: impl Fn(SYS_COLOR_INDEX) -> u32) -> Self {
+        let (window, text) = (colour(COLOR_WINDOW), colour(COLOR_WINDOWTEXT));
+        let (select, gray) = (colour(COLOR_HIGHLIGHT), colour(COLOR_GRAYTEXT));
+        Self {
+            side: window,
+            content: window,
+            card: window,
+            line: text,
+            field: text,
+            well: window,
+            sel: select,
+            text,
+            dim: gray,
+            disabled: gray,
+            accent: select,
+            off: gray,
+            thumb: window,
+            on_accent: colour(COLOR_HIGHLIGHTTEXT),
+            seltext: colour(COLOR_HIGHLIGHTTEXT),
+            button: (colour(COLOR_BTNFACE), colour(COLOR_BTNTEXT)),
+            dark: false,
+            contrast: true,
+        }
+    }
+
+    /// A button's fill, text and outline: in high contrast the system's own pairs, where `lit` is a hovered, pressed,
+    /// primary or chosen one; else `theme` (its fill and text), with no outline.
+    pub(super) fn face(&self, live: bool, lit: bool, theme: (u32, u32)) -> (u32, u32, u32) {
+        match (self.contrast, live, lit) {
+            (false, ..) => (theme.0, theme.1, theme.0),
+            (_, false, _) => (self.card, self.disabled, self.disabled),
+            (_, _, true) => (self.sel, self.seltext, self.sel),
+            _ => (self.button.0, self.button.1, self.button.1),
+        }
+    }
+
+    /// The selected rail row's icon: the accent, or the text colour when a Windows accent would sink into the row.
+    pub(super) fn rail_icon(&self) -> u32 {
+        let unpack = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        if crate::theme::contrast(unpack(self.accent), unpack(self.sel)) >= 3.0 {
+            self.accent
+        } else {
+            self.text
+        }
+    }
+
+    /// A switch's track and thumb.
+    pub(super) fn switch(&self, general: bool, on: bool, live: bool) -> (u32, u32) {
+        let light = !self.dark && !self.contrast;
+        let track = match (live, on) {
+            (true, true) => self.accent,
+            (true, false) if light => LIGHT_OFF,
+            _ => self.off,
+        };
+        let thumb = if !live && !self.contrast {
+            self.disabled
+        } else if (general || light) && on && !self.contrast {
+            self.on_accent
+        } else {
+            self.thumb
+        };
+        (track, thumb)
+    }
+
     /// The Glance fills are local to General. Keep the live accent and
     /// Windows high contrast, and leave other themes' materials alone.
     pub(super) fn general(mut self, settings: &Settings) -> Self {
@@ -16,7 +84,7 @@ impl Pal {
                 0x000000, 0x111113, 0x171719, 0x29292d, 0xffffff, 0xb5b5bd, 0x484850,
             ),
             Theme::Light => (
-                0xeceef2, 0xe1e5eb, 0xdde1e7, 0xcfd4dc, 0x14161a, 0x50545c, 0x868d98,
+                0xeceef2, 0xe1e5eb, 0xdde1e7, 0xcfd4dc, 0x14161a, 0x50545c, LIGHT_OFF,
             ),
             _ => return self,
         };
@@ -135,7 +203,7 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
         if touches(f.search, dirty) {
             let focused = GetDlgItem(Some(window), search::EDIT as i32).is_ok_and(focus_ring);
             batch_gdi(dc, dirty, |batch| {
-                ringed_in(batch, f.search, px(17), p.pal.well, focused, p);
+                boxed_in(batch, f.search, px(17), focused, p);
                 let left = f.search.left + px(12);
                 let top = f.search.top + px(7);
                 batch.glyph(

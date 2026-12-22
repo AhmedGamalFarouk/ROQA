@@ -27,7 +27,7 @@ mod weather_feed;
 use crate::{
     agent,
     audio::{self, Audio},
-    catalog_timing::milliseconds_until,
+    catalog_timing::{RESULT_WAIT, milliseconds_until},
     clipboard::{self, Clips},
     clipboard_os, clock,
     dock::{self, Button, Buttons, DockItem, Hit},
@@ -41,7 +41,7 @@ use crate::{
     hotkeys,
     icons::{self, IconPixels, IconService},
     ipc::{Command, Controls},
-    keys,
+    keys, launch,
     layout::{self, Bounds, DockStyle, SurfaceKind, placement_styled},
     limits::{self, Limits},
     limits_os,
@@ -277,7 +277,12 @@ impl Pages {
             prayer_key: None,
             limits: limits::View::default(),
             limits_key: None,
-            moon: prayer_tab::moon_day(prayer_os::local_now().ymd, false, &prayer_os::hijri),
+            moon: prayer_tab::moon_day(
+                prayer_os::local_now().ymd,
+                false,
+                &prayer_os::hijri,
+                &|utc| prayer_os::offset_at(utc, 0),
+            ),
             pill_low: settings.widgets.pill_low,
             clips_paused: !settings.clipboard,
             month: None,
@@ -310,8 +315,9 @@ impl Pages {
             .iter()
             .take(layout::REMIND_ROWS)
             .map(|(expiry, label)| {
-                let secs = day + *expiry as i64 - wall as i64;
-                let words = remind::row(label, *expiry, wall, local.offset_min, local.ymd.0);
+                let expiry = prayer_os::read_at(*expiry, local.offset_min);
+                let secs = day + expiry as i64 - wall as i64;
+                let words = remind::row(label, expiry, wall, local.offset_min, local.ymd.0);
                 (prayer_os::time_label(secs as i32), words)
             })
             .collect()
@@ -434,9 +440,9 @@ struct Surface {
     last_notice: String,
     last_notice_extra: power::Extra,
     notice_input: notch_clicks::NoticeInput,
-    /// Notch: the Weather or Prayer recovery chip (Refresh, Set city) a press landed on, with its page; its release
-    /// counts only on the same enabled one (`notch_clicks::recovery_chip_at`).
-    recovery_press: Option<(Tab, weather::Action)>,
+    /// Notch: the chip or list row a press landed on; its release counts only on the same one
+    /// (`notch_clicks::pressed_at`).
+    pressed: Option<notch_clicks::Pressed>,
     page_dir: f32,
     page_fx: Tween,
     notice_fx: Tween,
@@ -571,7 +577,7 @@ impl Surface {
             last_notice: String::new(),
             last_notice_extra: power::Extra::None,
             notice_input: notch_clicks::NoticeInput::default(),
-            recovery_press: None,
+            pressed: None,
             page_dir: 1.0,
             page_fx: Tween::rest(1.0),
             notice_fx: Tween::rest(0.0),
@@ -702,7 +708,7 @@ impl Surface {
     }
     fn leave(&mut self) {
         self.notice_input.grace.consumed = false;
-        self.recovery_press = None;
+        self.pressed = None;
         self.rail_fx.down = None;
         if self.hovered {
             self.hovered = false;
@@ -1692,6 +1698,8 @@ struct Desktop {
     /// The weather place, report and back-off, the worker channel and the locale's region (features W1).
     weather: Feed,
     weather_io: weather_os::Io,
+    /// The PC's time zone when last looked at (`follow_place`).
+    zone: prayer_os::ZoneKey,
     region: String,
     /// The plan limits, their worker channel and whether the page was open at the last pass (features U1).
     limits: Limits,
@@ -1728,7 +1736,8 @@ struct PrayerRun {
         Option<prayer_tab::Hijri>,
     )>,
     events: Vec<prayer_tab::Event>,
-    last: Option<((i32, u32, u32), i32)>,
+    /// The UTC second of the last pass (`prayer_tab::step`).
+    last: Option<i64>,
     player: prayer_os::Player,
     sound_end: Option<Instant>,
     /// The reminder's notice ends here: the mascot's adhan mood lasts as long.
@@ -1764,7 +1773,9 @@ impl Desktop {
             .ok_or_else(|| Error::new(E_FAIL, "No usable display monitor."))?;
         let text = TextSettings::create()?;
         let text_factor = text.factor()?;
-        let (mut store, store_path, first_run) = store::open_with_provenance(store::default_path());
+        let (mut store, store_path, load) = store::open_with_provenance(store::default_path());
+        let first_run = load == store::Load::Missing;
+        let damaged = store::damaged(&load, &store);
         let now = Instant::now();
         let settings = store.settings.clone();
         settings.apply_globals();
@@ -1835,7 +1846,7 @@ impl Desktop {
             palette: settings.palette(effective_accent),
             palette_dirty: false,
             settings_window: None,
-            preferences: preferences::Preferences::new(first_run),
+            preferences: preferences::Preferences::new(first_run, damaged),
             file_picker: Default::default(),
             settings,
             icons: IconService::create()?,
@@ -1903,6 +1914,7 @@ impl Desktop {
             mascot: mascot::Mascot::new(now),
             weather,
             weather_io: weather_os::Io::new(),
+            zone: prayer_os::zone_key(),
             region: weather_os::region(),
             limits: Limits::default(),
             limits_io: limits_os::Io::new(),
@@ -3509,8 +3521,8 @@ impl Desktop {
         })
     }
     /// A user activation of shelf entry `index`: open it, or with `reveal` select it in Explorer. The only
-    /// existence check in the shelf's life happens here, never for a UNC path (`shelf_os::open` runs that
-    /// call off the host thread); a target that is gone is marked, not opened, and not removed.
+    /// existence check in the shelf's life happens here, never for a UNC path (`launch` opens it
+    /// off the host thread); a target that is gone is marked, not opened, and not removed.
     fn open_shelf(&mut self, index: usize, reveal: bool) {
         if index >= self.shelf.shelf.slot_count() {
             return;
@@ -3539,9 +3551,13 @@ impl Desktop {
         if self.shelf.shelf.set_missing(index, !found) {
             self.request_notches(Repaint::Full, |_| true);
         }
-        if found && !shelf_os::open(&path, reveal, network) {
-            self.show_open_failed();
-        } else if !found {
+        if found {
+            Self::open_target(if reveal {
+                launch::Target::reveal(&path)
+            } else {
+                launch::Target::new(path)
+            });
+        } else {
             self.show_notice(
                 "File missing. Add it from its new location.".into(),
                 Instant::now(),
@@ -3674,6 +3690,7 @@ impl Desktop {
             // Every surface forwards display/DPI/settings/time changes, resume and taskbar recreation;
             // one coalesced read serves them all.
             self.request_topology();
+            self.follow_downloads();
             crate::taskbar::hide_again(); // a restarted Explorer or a new monitor shows a new taskbar
             if message.wParam.0 != 0
                 && let Some(tray) = &self.tray
@@ -3688,6 +3705,7 @@ impl Desktop {
             self.pages.prayer_key = None;
             // Countdowns keep their remaining time; only their stored wall-clock expiry moves.
             let now = Instant::now();
+            self.follow_place(message.lParam.0 as u32 == WM_POWERBROADCAST, now);
             if self.timers.resync(timer::wall_now(), now) {
                 self.write_timers(now);
             }
@@ -3905,7 +3923,7 @@ impl Desktop {
                     surface.window.0,
                     false,
                 );
-                surface.recovery_press = None;
+                surface.pressed = None;
                 self.pages.widget_readings.release();
                 surface.live |= surface.kind() == SurfaceKind::Dock;
             }
@@ -4105,9 +4123,9 @@ impl Desktop {
     /// posts while a message box or a drag loop runs, and a flag left set would silence its feature for good.
     fn read_wakes(&mut self) {
         if native_window::clip_read() {
-            crate::shot_os::check();
-            self.capture_clip();
+            clipboard_os::check(self.settings.clipboard);
         }
+        self.take_clips();
         self.take_shots();
         if native_window::power_read() && self.power.update(power::Raw::read(), Instant::now()) {
             self.present_notice();
@@ -4416,11 +4434,12 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
     }
     crate::error_log::started();
     let result = event_loop(&controls, &mut desktop, &mut catalog);
-    desktop.flush_store(true);
+    desktop.save_at_quit(matches!(result, Ok(true)));
     result.and(catalog.shutdown())
 }
 
-fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog) -> Result<()> {
+/// Runs until ROQA ends: true when the person quit from ROQA itself (its menu, tray or Settings), not by `--quit`.
+fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> {
     desktop.shell_hook = watch_flashes(desktop.wake.0);
     let mut events = controls.handles();
     let base = events.len();
@@ -4431,7 +4450,7 @@ fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog)
         catalog.service()?;
         let preferences = desktop.poll_preferences(catalog);
         desktop.survive(preferences, ())?;
-        desktop.flush_store(false);
+        desktop.flush_store();
         desktop.refresh_graphics()?;
         let pass = desktop.update(catalog.model());
         let (clock_wait, animating) = desktop.survive(pass, (INFINITE, false))?;
@@ -4481,13 +4500,16 @@ fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog)
                 command => {
                     let shown = desktop.command(command);
                     if !desktop.survive(shown, true)? {
-                        return Ok(());
+                        return Ok(false);
                     }
                 }
             }
         }
-        if !drain_messages(desktop, catalog)? || desktop.shown.is_empty() {
-            return Ok(());
+        if !drain_messages(desktop, catalog)? {
+            return Ok(true);
+        }
+        if desktop.shown.is_empty() {
+            return Ok(false);
         }
     }
 }

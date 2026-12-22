@@ -2,31 +2,35 @@ use std::time::{Duration, Instant};
 
 const SETTLE: Duration = Duration::from_millis(50);
 const REPAIR: Duration = Duration::from_secs(30);
+/// The longest wait while a worker's result is out: its wake can be lost, and the next pass reads the result.
+pub const RESULT_WAIT: u32 = 30_000;
 
 pub struct CatalogTiming {
     settle: Option<Instant>,
-    repair: Instant,
+    /// A full scan, due once after window events: they can miss a change.
+    repair: Option<Instant>,
     retry: Option<Instant>,
     failures: u32,
 }
 impl CatalogTiming {
-    pub fn new(now: Instant) -> Self {
+    pub fn new() -> Self {
         Self {
             settle: None,
-            repair: now + REPAIR,
+            repair: None,
             retry: None,
             failures: 0,
         }
+    }
+    /// Window events arrived.
+    pub fn event(&mut self, now: Instant) {
+        self.repair.get_or_insert(now + REPAIR);
+        self.arm(now);
     }
     pub fn arm(&mut self, now: Instant) {
         self.settle.get_or_insert(now + SETTLE);
     }
     pub fn repair_due(&mut self, now: Instant) -> bool {
-        if now < self.repair {
-            return false;
-        }
-        self.repair = now + REPAIR;
-        true
+        self.repair.take_if(|due| now >= *due).is_some()
     }
     pub fn completed(&mut self, complete: bool, now: Instant) {
         if complete {
@@ -54,10 +58,11 @@ impl CatalogTiming {
         }
     }
     pub fn wait_milliseconds(&self, now: Instant) -> u32 {
-        let next = self
-            .refresh_deadline()
-            .map_or(self.repair, |deadline| deadline.min(self.repair));
-        milliseconds_until(next, now)
+        self.refresh_deadline()
+            .into_iter()
+            .chain(self.repair)
+            .min()
+            .map_or(u32::MAX, |next| milliseconds_until(next, now))
     }
 }
 
@@ -77,22 +82,29 @@ mod tests {
     #[test]
     fn queued_traffic_cannot_postpone_refresh_or_repair() {
         let start = Instant::now();
-        let mut timing = CatalogTiming::new(start);
-        timing.arm(start);
+        let mut timing = CatalogTiming::new();
+        timing.event(start);
         for milliseconds in 1..50 {
-            timing.arm(start + Duration::from_millis(milliseconds));
+            timing.event(start + Duration::from_millis(milliseconds));
             assert!(!timing.refresh_due(start + Duration::from_millis(milliseconds)));
         }
         assert!(timing.refresh_due(start + SETTLE));
         assert!(!timing.refresh_due(start + SETTLE));
         assert!(timing.repair_due(start + REPAIR));
         assert!(!timing.repair_due(start + REPAIR));
+        assert_eq!(
+            timing.wait_milliseconds(start + REPAIR),
+            u32::MAX,
+            "with no event since, nothing wakes the host"
+        );
+        timing.event(start + REPAIR);
+        assert!(timing.refresh_due(start + REPAIR + SETTLE));
         assert_eq!(timing.wait_milliseconds(start + REPAIR), 30_000);
     }
     #[test]
     fn incomplete_retries_back_off_despite_new_events_and_reset_on_success() {
         let start = Instant::now();
-        let mut timing = CatalogTiming::new(start);
+        let mut timing = CatalogTiming::new();
         let mut now = start;
         for seconds in [1, 2, 4, 8, 16, 30, 30] {
             timing.completed(false, now);
@@ -111,7 +123,7 @@ mod tests {
     #[test]
     fn wait_rounds_up_and_followup_keeps_fifty_millisecond_batching() {
         let start = Instant::now();
-        let mut timing = CatalogTiming::new(start);
+        let mut timing = CatalogTiming::new();
         timing.arm(start);
         assert_eq!(
             timing.wait_milliseconds(start + Duration::from_micros(49_999)),

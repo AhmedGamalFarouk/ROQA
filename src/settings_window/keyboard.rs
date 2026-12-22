@@ -49,9 +49,48 @@ pub(super) fn ringed_in(
     b.round(inner, radius - w, swapped, swapped);
 }
 
-/// A capsule (or tile) of `fill`; when `focused` its outer 2 px are the ink ring.
-pub(super) unsafe fn ringed(dc: HDC, r: RECT, radius: i32, fill: u32, focused: bool, p: &Paint) {
-    crate::graphics::batch_gdi(dc, r, |b| ringed_in(b, r, radius, fill, focused, p));
+/// The box an edit sits in. High contrast fills it with the window's own colour, so only there it needs an outline.
+pub(super) fn boxed_in(
+    b: &crate::graphics::GdiBatch<'_>,
+    r: RECT,
+    radius: i32,
+    focused: bool,
+    p: &Paint,
+) {
+    ringed_in(b, r, radius, p.pal.well, focused, p);
+    if p.pal.contrast {
+        b.round(r, radius, u32::MAX, swap(p.pal.field));
+    }
+}
+
+/// A button's capsule (`Pal::face`). In high contrast a gap parts the focus ring from the face, so the ring never
+/// passes for the face's own outline.
+pub(super) fn faced_in(
+    b: &crate::graphics::GdiBatch<'_>,
+    r: RECT,
+    (fill, line): (u32, u32),
+    focused: bool,
+    p: &Paint,
+) {
+    let radius = (r.bottom - r.top) / 2;
+    if !p.pal.contrast {
+        return ringed_in(b, r, radius, fill, focused, p);
+    }
+    let gap = if focused {
+        (4.0 * p.scale).round() as i32
+    } else {
+        0
+    };
+    if focused {
+        ringed_in(b, r, radius, p.pal.card, true, p);
+    }
+    let face = RECT {
+        left: r.left + gap,
+        top: r.top + gap,
+        right: r.right - gap,
+        bottom: r.bottom - gap,
+    };
+    b.round(face, radius - gap, swap(fill), swap(line));
 }
 
 /// How far to scroll so a control spanning `top..bottom` (view coordinates) sits inside `0..view` with `margin`
@@ -114,10 +153,20 @@ impl SettingsWindow {
                 self.confirm_reset(false)?;
                 return Ok(true);
             }
+            if key == Some(VK_ESCAPE.0) && self.extras.clearing && !self.any_combo_dropped() {
+                self.confirm_clear(false)?;
+                return Ok(true);
+            }
+            // A restore's question waits on after its page is left; Esc answers it only where it shows.
             if key == Some(VK_ESCAPE.0)
-                && self.extras.remove.as_ref().is_some_and(|r| !r.working)
+                && self.extras.log.question.is_some()
+                && !self.extras.log.busy
+                && IsChild(self.contents[self.page], self.h(PLOG_KEEP)).as_bool()
                 && !self.any_combo_dropped()
             {
+                return self.extra_click(PLOG_KEEP);
+            }
+            if key == Some(VK_ESCAPE.0) && self.extras.remove_open() && !self.any_combo_dropped() {
                 self.confirm_remove(false)?;
                 return Ok(true);
             }

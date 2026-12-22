@@ -312,15 +312,18 @@ impl SettingsWindow {
             if h.0.is_null() {
                 return 0;
             }
-            // Backup details may exceed the source size because they include before and proposed values.
-            // SAFETY: scalar length query of our live static; all other rows retain their small bound.
-            let limit = if item.id == BACKUP_TEXT {
+            // Backup details may exceed the source size because they include before and proposed values, and the removal
+            // results name whole paths; all other rows retain their small bound.
+            let limit = if matches!(item.id, BACKUP_TEXT | REMOVE_TEXT) {
                 // SAFETY: our live static, length only.
                 unsafe { GetWindowTextLengthW(h) }.max(0) as usize
             } else {
                 512
             };
             let mut words: Vec<u16> = text(h, limit).encode_utf16().collect();
+            if words.is_empty() {
+                return 0; // DrawTextW would read through the empty buffer's dangling pointer.
+            }
             let mut r = RECT {
                 right: w.max(1),
                 ..Default::default()
@@ -441,7 +444,7 @@ impl SettingsWindow {
                 // Remove's pair grows with its words ("Quit anyway"): two equal halves, each text plus 32, never under 84.
                 let width = if item.id == RESET_KEEP {
                     px(176).min(b - a)
-                } else if item.id == REMOVE_KEEP {
+                } else if item.id == REMOVE_KEEP && self.extras.visible(REMOVE_YES) {
                     let mut yes: Vec<u16> = text(self.h(REMOVE_YES), 64).encode_utf16().collect();
                     let mut other = RECT::default();
                     // SAFETY: measures a local buffer on the caller's live DC.
@@ -470,7 +473,9 @@ impl SettingsWindow {
                     },
                     if stacked { b - a } else { width },
                 );
-                if item.id == RESET_KEEP || item.id == REMOVE_KEEP {
+                if item.id == RESET_KEEP
+                    || (item.id == REMOVE_KEEP && self.extras.visible(REMOVE_YES))
+                {
                     let half = (w - px(8)) / 2;
                     put(item.h, x, top, half, px(BOX))?;
                     put(

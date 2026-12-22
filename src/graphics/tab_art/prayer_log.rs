@@ -7,7 +7,7 @@ use crate::tracking::{CalendarView, Mark, NAMES, Zoom};
 pub(super) fn log_page(g: &Page, view: &CalendarView) -> Result<()> {
     let body = crate::theme::TextSurface::Body;
     let rect = |(x, y, w, h): at::Rect| g.at(x, y, w, h);
-    g.fill(rect(at::BACK), None, g.ink(RAISED))?;
+    g.surface(rect(at::BACK), None, RAISED, Stand::Rest)?;
     glyph_in(g, Glyph::Back, rect(at::BACK), 16.0, g.ink(SECONDARY))?;
     g.text(
         &view.title,
@@ -17,7 +17,8 @@ pub(super) fn log_page(g: &Page, view: &CalendarView) -> Result<()> {
     )?;
     for (zoom, &slot) in Zoom::ALL.iter().zip(&at::ZOOMS) {
         let selected = *zoom == view.zoom;
-        choice_chip(g, rect(slot), selected)?;
+        let on = choice_chip(g, rect(slot), selected)?;
+        let g = &Page { p: &on, ..*g };
         g.text(
             zoom.label(),
             &g.font(CAPTION, if selected { SEMI } else { NORMAL }, MIDDLE),
@@ -37,7 +38,7 @@ pub(super) fn log_page(g: &Page, view: &CalendarView) -> Result<()> {
     {
         let (x, _, w, _) = at::cell(columns, col, 0);
         let top = at::HEAD.1 - 2.0;
-        g.fill(
+        g.surface(
             g.at(
                 x + 1.0,
                 top,
@@ -45,7 +46,8 @@ pub(super) fn log_page(g: &Page, view: &CalendarView) -> Result<()> {
                 at::ROW_Y + 4.0 * at::ROW_PITCH + at::ROW_H - top,
             ),
             Some(6.0),
-            g.ink(RAISED),
+            RAISED,
+            Stand::Rest,
         )?;
     }
     for (col, column) in view.columns.iter().enumerate() {
@@ -147,7 +149,8 @@ pub(super) fn log_page(g: &Page, view: &CalendarView) -> Result<()> {
 }
 
 /// A month cell: a soft bar, full ink on time, lighter late, a low dash missed, a faint outline excused, a faint
-/// stub unrecorded; nothing to come.
+/// stub unrecorded; nothing to come. High contrast has no lighter ink: late and unrecorded are grey, the open window
+/// and an excused prayer are outlines.
 fn month_cell(g: &Page, mark: Mark, cell: D2D_RECT_F) -> Result<()> {
     let pad = ((cell.right - cell.left) * 0.18).max(g.scale);
     let bar = D2D_RECT_F {
@@ -161,13 +164,20 @@ fn month_cell(g: &Page, mark: Mark, cell: D2D_RECT_F) -> Result<()> {
         ..bar
     };
     let radius = Some(1.5);
+    if g.p.high_contrast.is_some() {
+        match mark {
+            Mark::Open => return g.surface(bar, radius, RAISED, Stand::Hover),
+            Mark::Excused => return g.surface(bar, radius, RAISED, Stand::Disabled),
+            _ => {}
+        }
+    }
     match mark {
         Mark::Later => Ok(()),
         Mark::Done => g.fill(bar, radius, g.ink(0.85)),
-        Mark::Late => g.fill(bar, radius, g.ink(0.45)),
+        Mark::Late => g.fill(bar, radius, g.quiet(0.45)),
         Mark::Open => g.fill(bar, radius, g.accent(0.5)),
         Mark::Missed => g.fill(low, radius, g.ink(0.6)),
         Mark::Excused => g.fill(bar, radius, g.ink(0.12)),
-        Mark::Unrecorded => g.fill(low, radius, g.ink(0.18)),
+        Mark::Unrecorded => g.fill(low, radius, g.quiet(0.18)),
     }
 }

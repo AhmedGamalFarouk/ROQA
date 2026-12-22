@@ -9,6 +9,9 @@ disallowed-methods = [
     { path = "windows::Win32::System::Threading::WaitForSingleObject", reason = "never block the UI thread; wait on a worker or add the handle to the message loop wait" },
     { path = "windows::Win32::System::Threading::WaitForMultipleObjects", reason = "never block the UI thread; wait on a worker or add the handles to the message loop wait" },
     { path = "windows::Win32::UI::WindowsAndMessaging::SetTimer", reason = "no polling timers; react to an event or use the motion clock (src/motion.rs)" },
+    { path = "windows::Win32::System::IO::GetOverlappedResult", reason = "never block the UI thread; wait on a worker, and only for a read that was started" },
+    { path = "windows::Win32::System::DataExchange::GetClipboardData", reason = "it waits for the app that copied (delayed rendering); read only on the clipboard worker (src/clipboard_os.rs)" },
+    { path = "windows::Win32::UI::Shell::ShellExecuteExW", reason = "the shell may wait for a disk, a check or an elevation prompt; open through src/launch.rs" },
     # 4. Assuming the primary monitor.
     { path = "windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics", reason = "SM_CXSCREEN and SM_CYSCREEN mean the primary monitor; use the monitor of ROQA's window (MonitorFromWindow)" },
     # 5. Disk writes outside the store's atomic save.

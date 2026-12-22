@@ -6,6 +6,7 @@ use super::*;
 
 /// How long the tray's "Hide notch" row keeps the notch away (it covers browser tabs).
 const NOTCH_AWAY: Duration = Duration::from_secs(30);
+const CANNOT_OPEN_FILES: &str = "That app can't open files.";
 
 impl Desktop {
     /// Brings the notch back when its tray-menu break ends; the wait runs only while the break does.
@@ -194,7 +195,8 @@ impl Desktop {
     /// Today's moon (`pages.moon`, for the dock button and its popup), rebuilt once the date or hemisphere
     /// changes; the docks repaint only when it did.
     pub(super) fn refresh_moon(&mut self) -> Result<()> {
-        let today = prayer_os::local_now().ymd;
+        let local = prayer_os::local_now();
+        let today = local.ymd;
         let south = self
             .weather
             .place
@@ -203,7 +205,8 @@ impl Desktop {
         if (today, south) == (self.pages.moon.ymd, self.pages.moon.south) {
             return Ok(());
         }
-        let day = crate::prayer_tab::moon_day(today, south, &prayer_os::hijri);
+        let offset = |utc| prayer_os::offset_at(utc, local.offset_min);
+        let day = crate::prayer_tab::moon_day(today, south, &prayer_os::hijri, &offset);
         if day != self.pages.moon {
             self.pages.moon = day;
             if self.settings.dock_moon {
@@ -475,7 +478,7 @@ impl Desktop {
     }
     /// Files dropped on a dock slot open with that app: its program is started with the paths. A group of apps,
     /// a folder and an app with no program path (a packaged one) are told so instead. A program on a network share is
-    /// not looked at here: `dock::launch_with` starts it on the network worker. Folders dropped anywhere else on the
+    /// not looked at here: `launch` starts it on a worker. Folders dropped anywhere else on the
     /// dock (a gap, a button, a pinned folder) are pinned, each a stack.
     pub(super) fn drop_on_dock(&mut self, hwnd: HWND, x: i32, paths: &[String]) {
         let Some(dock) = self.dock_at(hwnd) else {
@@ -504,7 +507,14 @@ impl Desktop {
                     && (shelf_os::is_network(path) || std::path::Path::new(path).is_file())
             });
         let quoted: Vec<_> = paths.iter().map(|path| quote_path(path)).collect();
-        if program.is_some_and(|program| dock::launch_with(program, Some(&quoted.join(" ")))) {
+        if let Some(program) = program {
+            launch::open(
+                launch::Target {
+                    parameters: Some(quoted.join(" ")),
+                    ..launch::Target::new(program)
+                },
+                launch::Failure::Say(CANNOT_OPEN_FILES),
+            );
             return;
         }
         // A share is not touched here (it may stall the host): its stack's worker reads it on the first click.
@@ -515,7 +525,7 @@ impl Desktop {
                 std::path::Path::new(path).is_dir()
             }
         });
-        if folders && program.is_none() {
+        if folders {
             let mut full = false;
             self.change_pins(|pins| {
                 paths.iter().fold(false, |added, path| {
@@ -524,7 +534,7 @@ impl Desktop {
             });
             self.say_pins_full(full);
         } else if item.is_some() {
-            self.show_notice("That app can't open files.".into(), Instant::now());
+            self.show_notice(CANNOT_OPEN_FILES.into(), Instant::now());
         }
     }
     /// A file drag moved over a dock (`x` is the screen column) or left it: the slot under it starts or restarts
@@ -562,37 +572,35 @@ impl Desktop {
             // A pin that will not start is named, as in a folder (`open_members`).
             Some(dock::Action::Launch(target)) => {
                 let name = crate::pins::display_name(&item.identity);
-                if !dock::launch(&target)
-                    && let Some(line) = dock::launch_failure(&[name])
-                {
-                    self.show_notice(line, Instant::now());
-                }
+                launch::open(
+                    launch::Target::new(target).named(name),
+                    launch::Failure::Name,
+                );
             }
             Some(action) => self.run_dock_action(action),
             None => {}
         }
     }
     /// Opens a folder's `members` (or one chosen member): each running one brings its most recent window, each idle
-    /// one launches. Failed launches merge into one named line, then one switch failure follows it.
+    /// one launches. Launches that fail merge into one named line, told when the worker is done.
     pub(super) fn open_members(&mut self, members: &[DockItem]) {
-        let (mut failed, mut stuck) = (Vec::new(), false);
+        let (mut idle, mut stuck) = (Vec::new(), false);
         for member in members {
             match dock::open_action(member, preview::first_window(&member.windows)) {
                 Some(dock::Action::Launch(target)) => {
-                    if !dock::launch(&target) {
-                        failed.push(crate::pins::display_name(&member.identity));
-                    }
+                    let name = crate::pins::display_name(&member.identity);
+                    idle.push(launch::Target::new(target).named(name));
                 }
                 Some(action) => stuck |= !dock::perform(action),
                 None => {}
             }
         }
-        let now = Instant::now();
-        if let Some(line) = dock::launch_failure(&failed) {
-            self.show_notice(line, now);
-        }
+        launch::open_all(idle, launch::Failure::Name);
         if stuck {
-            self.show_notice("Can't switch. Try the Windows taskbar.".into(), now);
+            self.show_notice(
+                "Can't switch. Try the Windows taskbar.".into(),
+                Instant::now(),
+            );
         }
     }
     /// A dock click on an app in front with several windows shows its window list now, or closes it when this click's
@@ -715,9 +723,7 @@ impl Desktop {
             return;
         };
         if files.is_empty() {
-            if !dock::launch(folder) {
-                self.show_open_failed();
-            }
+            Self::open_target(launch::Target::new(folder));
             return;
         }
         let (left, width) = dock::span(buttons, bounds.width, dpi, Hit::Slot(slot));
@@ -790,7 +796,7 @@ impl Desktop {
     }
     /// Applies one quick setting, then shows the new state in the same popup.
     /// What the short workers left for the host (read on every pass): a folder or the Places rows (`places`), new radio
-    /// states for an open quick settings popup in place (`quick::refresh`), and a failed network launch.
+    /// states for an open quick settings popup in place (`quick::refresh`), and opens that failed.
     pub(super) fn worker_answers(&mut self) {
         if crate::device_battery::changed() {
             self.refresh_battery_menu();
@@ -809,8 +815,8 @@ impl Desktop {
             self.refresh_quick_menu();
             quick::run_waiting();
         }
-        if shelf_os::network_failed() {
-            self.show_open_failed();
+        for line in launch::failures() {
+            self.show_notice(line, Instant::now());
         }
     }
     /// A taskbar button: the shell shortcut it stands for (sent on this click only), or its own popup.
@@ -1273,9 +1279,7 @@ impl Desktop {
                     self.start_screen_text(Some(menu.dock()));
                 }
                 Item::WindowsLink(link) => {
-                    if !dock::launch(link.details().1) {
-                        self.show_open_failed();
-                    }
+                    Self::open_target(launch::Target::new(link.details().1));
                 }
                 Item::Settings => {
                     if let Err(error) = self.open_settings() {
@@ -1285,11 +1289,8 @@ impl Desktop {
                 // SAFETY: a scalar quit request to this thread's own message loop.
                 Item::Quit => unsafe { PostQuitMessage(0) },
                 Item::File(index) => {
-                    if let Some(file) = self.stack.get(index)
-                        && !dock::launch(&file.to_string_lossy())
-                    {
-                        eprintln!("Folder stack: the shell did not open {}", file.display());
-                        self.show_open_failed();
+                    if let Some(file) = self.stack.get(index) {
+                        Self::open_target(launch::Target::new(file.to_string_lossy()));
                     }
                 }
                 Item::PinDownloads => {
@@ -1302,11 +1303,8 @@ impl Desktop {
                     }
                 }
                 Item::Place(index) => {
-                    if let Some(place) = self.places.get(index)
-                        && !dock::launch(&place.target)
-                    {
-                        eprintln!("Places: the shell did not open {}", place.target);
-                        self.show_open_failed();
+                    if let Some(place) = self.places.get(index) {
+                        Self::open_target(launch::Target::new(&place.target));
                     }
                 }
                 Item::Eject(index) => {
@@ -1386,13 +1384,10 @@ impl Desktop {
                     self.run_dock_action(dock::Action::Launch(launch));
                 }
             }
-            Item::OpenFileLocation => {
-                if !dock_menu::file_location(&target.identity)
-                    .is_some_and(|exe| crate::shelf_os::reveal_local(&exe))
-                {
-                    self.show_open_failed();
-                }
-            }
+            Item::OpenFileLocation => match dock_menu::file_location(&target.identity) {
+                Some(exe) => Self::open_target(launch::Target::reveal_local(&exe)),
+                None => self.show_notice(launch::COULD_NOT.into(), Instant::now()),
+            },
             Item::Pin | Item::Unpin => {
                 let identity = dock::pinned_as(&target, &self.pins).unwrap_or(target.identity);
                 let mut full = false;

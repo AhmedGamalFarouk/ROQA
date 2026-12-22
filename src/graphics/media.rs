@@ -2,6 +2,7 @@
 //! volume bar and meter bars) and the Direct2D drawing of it. Moved whole out of `graphics.rs`.
 
 use super::*;
+use crate::theme::Stand;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
 use layout::NOW_STATUS as LINE;
@@ -27,7 +28,8 @@ pub(super) fn media_page(
     if let Some(track) = scene.track {
         let font = media_clock(motion::smooth(scene.progress), scale);
         let clock = text_width(scene.time, &font)?;
-        media_text(context, &media_plan(scene, track, body, clock), art, p)?;
+        let plan = media_plan(scene, track, body, clock);
+        media_text(context, &plan, art, (p, scene.dpi as f32 / 96.0))?;
         return output_button(context, scene, body, p);
     }
     let open = motion::smooth(scene.progress);
@@ -162,12 +164,9 @@ pub(super) fn media_page(
             right: body.left + (right + 8.0) * scale,
             bottom: body.top + (LINE + 12.0) * scale,
         };
-        // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
-        unsafe {
-            let ink = with_alpha(p.ink, p.ink_alpha(RAISED * wash * date));
-            let brush = context.CreateSolidColorBrush(&ink, None)?;
-            context.FillRoundedRectangle(&rounded(wash_rect, 12.0 * scale), &brush);
-        }
+        let shape = rounded(wash_rect, 12.0 * scale);
+        let over = (RAISED, Stand::Hover);
+        face::surface(context, p, &shape, over, (wash * date, scale))?;
     }
     draw_text(
         context,
@@ -208,12 +207,9 @@ fn output_button(
     };
     let wash = scene.line_wash;
     if wash > 0.0 {
-        // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
-        unsafe {
-            let ink = with_alpha(p.ink, p.ink_alpha(HOVER * wash * reveal));
-            let brush = context.CreateSolidColorBrush(&ink, None)?;
-            context.FillRoundedRectangle(&rounded(cell, (cell.bottom - cell.top) / 2.0), &brush);
-        }
+        let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+        let over = (HOVER, Stand::Hover);
+        face::surface(context, p, &shape, over, (wash * reveal, scale))?;
     }
     let strength = SECONDARY + (1.0 - SECONDARY) * wash;
     let size = (14.0 * scale).round();
@@ -933,7 +929,7 @@ fn media_text(
     context: &ID2D1DeviceContext,
     plan: &MediaPlan,
     bitmap: Option<&ID2D1Bitmap1>,
-    p: &Palette,
+    (p, scale): (&Palette, f32),
 ) -> Result<()> {
     let state = if plan.playing {
         Glyph::Play
@@ -1008,6 +1004,13 @@ fn media_text(
         drawn?;
     }
     for chip in &plan.chips {
+        let stand = if chip.disabled {
+            Stand::Disabled
+        } else if chip.lit {
+            Stand::Selected
+        } else {
+            Stand::Rest
+        };
         let color = tint(p.icon_ink(
             if chip.disabled { DISABLED } else { 1.0 },
             chip.alpha / if chip.disabled { DISABLED } else { 1.0 },
@@ -1015,20 +1018,20 @@ fn media_text(
             chip.disabled,
         ));
         if chip.capsule {
-            let radius = (chip.rect.bottom - chip.rect.top) / 2.0;
+            let shape = rounded(chip.rect, (chip.rect.bottom - chip.rect.top) / 2.0);
             // The primary play/pause is a solid accent capsule, the others a faint ink one.
-            let fill = if chip.filled {
-                with_alpha(p.accent, p.ink_alpha(chip.alpha))
-            } else if chip.shape.is_transport() && p.high_contrast.is_some() {
-                let crate::theme::Rgba(red, green, blue, _) = p.tile;
-                with_alpha((red, green, blue), p.ink_alpha(chip.alpha))
+            if chip.filled {
+                let fill = with_alpha(p.accent, p.ink_alpha(chip.alpha));
+                // SAFETY: as above.
+                unsafe {
+                    let circle = context.CreateSolidColorBrush(&fill, None)?;
+                    context.FillRoundedRectangle(&shape, &circle);
+                }
             } else {
-                with_alpha(p.ink, p.ink_alpha(HOVER * chip.alpha))
-            };
-            // SAFETY: as above.
-            unsafe {
-                let circle = context.CreateSolidColorBrush(&fill, None)?;
-                context.FillRoundedRectangle(&rounded(chip.rect, radius), &circle);
+                // A disabled one's dimming belongs to its tone: high contrast has grey for it instead.
+                let dim = if chip.disabled { DISABLED } else { 1.0 };
+                let tone = (HOVER * dim, stand);
+                face::surface(context, p, &shape, tone, (chip.alpha / dim, scale))?;
             }
         }
         if chip.filled {
@@ -1043,23 +1046,26 @@ fn media_text(
                 context,
                 chip.glyph,
                 chip.shape,
-                with_alpha(p.accent, p.ink_alpha(chip.alpha)),
+                with_alpha(p.on(stand).accent, p.ink_alpha(chip.alpha)),
             )?;
         } else {
             glyphs::draw(context, chip.glyph, chip.shape, color)?;
         }
     }
     for chip in &plan.players {
-        let fill = if chip.chosen {
-            tint(p.accent_dim(false, 0.35 * chip.alpha))
+        let shape = rounded(chip.rect, (chip.rect.bottom - chip.rect.top) / 2.0);
+        let mut content = *p;
+        if chip.chosen {
+            content = p.on(Stand::Selected);
+            let fill = tint(p.accent_dim(false, 0.35 * chip.alpha));
+            // SAFETY: as above.
+            unsafe {
+                let brush = context.CreateSolidColorBrush(&fill, None)?;
+                context.FillRoundedRectangle(&shape, &brush);
+            }
         } else {
-            with_alpha(p.ink, p.ink_alpha(HOVER * chip.alpha))
-        };
-        // SAFETY: as above.
-        unsafe {
-            let brush = context.CreateSolidColorBrush(&fill, None)?;
-            let radius = (chip.rect.bottom - chip.rect.top) / 2.0;
-            context.FillRoundedRectangle(&rounded(chip.rect, radius), &brush);
+            let rest = (HOVER, Stand::Rest);
+            face::surface(context, p, &shape, rest, (chip.alpha, scale))?;
         }
         let text = D2D_RECT_F {
             left: chip.rect.left + 6.0,
@@ -1073,7 +1079,7 @@ fn media_text(
             &chip.font,
             text,
             text_ink(
-                p,
+                &content,
                 strength,
                 chip.alpha,
                 crate::theme::TextSurface::Quick,

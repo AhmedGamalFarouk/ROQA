@@ -1,0 +1,165 @@
+//! Settings in high contrast, drawn offscreen by the window's own handlers (the window is never shown).
+use super::window_tests::{rect, sample, visible_style};
+use super::*;
+use crate::graphics::stills::Shot;
+use crate::theme::{Rgb, contrast};
+use windows::Win32::UI::WindowsAndMessaging::WM_PRINT;
+
+/// Windows 11's Night sky and Desert colours.
+fn themes() -> [(&'static str, Pal); 2] {
+    let pal = |[window, text, select, on_select, face, on_face, gray]: [u32; 7]| {
+        Pal::system(|index| match index {
+            COLOR_WINDOW => window,
+            COLOR_WINDOWTEXT => text,
+            COLOR_HIGHLIGHT => select,
+            COLOR_HIGHLIGHTTEXT => on_select,
+            COLOR_BTNFACE => face,
+            COLOR_BTNTEXT => on_face,
+            _ => gray,
+        })
+    };
+    [
+        (
+            "night-sky",
+            pal([
+                0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x000000, 0xffee32, 0xa6a6a6,
+            ]),
+        ),
+        (
+            "desert",
+            pal([
+                0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0xfffaef, 0x202020, 0x676767,
+            ]),
+        ),
+    ]
+}
+
+fn print(window: &SettingsWindow) -> Shot {
+    let bounds = rect(window.window);
+    let side = (bounds.right - bounds.left).max(bounds.bottom - bounds.top);
+    let pixels = crate::graphics::sample(side, |dc, _| {
+        let parts = PRF_ERASEBKGND | PRF_CLIENT | PRF_CHILDREN;
+        // SAFETY: our own live window draws on the sample's DC.
+        unsafe {
+            SendMessageW(
+                window.window,
+                WM_PRINT,
+                Some(WPARAM(dc.0 as usize)),
+                Some(LPARAM(parts as isize)),
+            )
+        };
+    });
+    Shot {
+        pixels: pixels.iter().flat_map(|p| p.to_le_bytes()).collect(),
+        width: side as u32,
+        height: side as u32,
+    }
+}
+
+/// Every page, drawn in `pal` when given, else in the theme's own colours.
+fn pages(
+    window: &mut SettingsWindow,
+    name: &str,
+    pal: Option<Pal>,
+    check: &dyn Fn(&SettingsWindow, &Shot, usize),
+) {
+    for page in 0..PAGES.len() {
+        window.show_page(page).expect("the page opens");
+        if let Some(pal) = pal {
+            PAINT.with(|paint| paint.borrow_mut().as_mut().expect("paint data").pal = pal);
+        }
+        let shot = print(window);
+        shot.still(&format!("{name}-settings-{page}"));
+        check(window, &shot, page);
+    }
+}
+
+/// The label of `h` stands out from what it lies on.
+fn assert_reads(window: &SettingsWindow, shot: &Shot, h: HWND, what: &str) {
+    let (frame, r) = (rect(window.window), rect(h));
+    let (dx, dy) = ((r.bottom - r.top) / 3, (r.bottom - r.top) / 5);
+    let pixels: Vec<Rgb> = (r.top + dy..r.bottom - dy)
+        .flat_map(|y| (r.left + dx..r.right - dx).map(move |x| (x, y)))
+        .map(|(x, y)| shot.at((x - frame.left) as u32, (y - frame.top) as u32))
+        .collect();
+    let mut counts = std::collections::HashMap::new();
+    for &pixel in &pixels {
+        *counts.entry(pixel).or_insert(0) += 1;
+    }
+    let (&ground, _) = counts
+        .iter()
+        .max_by_key(|&(_, &count)| count)
+        .expect("a control has pixels");
+    let inked = pixels
+        .iter()
+        .filter(|&&c| contrast(c, ground) >= 4.5)
+        .count();
+    assert!(inked > 10, "{what}: {inked} readable pixels on {ground:?}");
+}
+
+#[test]
+fn every_button_and_drop_down_reads_in_high_contrast() {
+    let mut window = sample(1100, 900);
+    for (theme, pal) in themes() {
+        pages(&mut window, theme, Some(pal), &|window, shot, page| {
+            let foot = rect(window.close).top;
+            for item in window.items.iter().filter(|i| usize::from(i.page) == page) {
+                if visible_style(item.h)
+                    && !text(item.h, 128).is_empty()
+                    && rect(item.h).bottom < foot
+                    && matches!(item.kind, Kind::Btn | Kind::Combo(_))
+                {
+                    assert_reads(window, shot, item.h, &format!("{theme} {}", item.id));
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn every_button_state_is_a_system_pair_that_reads() {
+    let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    for (theme, pal) in themes() {
+        let any = (0x123456, 0x123456);
+        let [rest, lit, off] = [(true, false), (true, true), (false, true)]
+            .map(|(live, lit)| pal.face(live, lit, any));
+        for (fill, ink, _) in [rest, lit, off] {
+            assert!(
+                contrast(rgb(fill), rgb(ink)) >= 4.5,
+                "{theme} {fill:06x} {ink:06x}"
+            );
+        }
+        assert_eq!(rest, (pal.button.0, pal.button.1, pal.button.1));
+        assert_eq!(lit, (pal.sel, pal.seltext, pal.sel));
+        assert_eq!(off, (pal.card, pal.disabled, pal.disabled));
+        assert!(rest != lit && rest != off && lit != off);
+    }
+}
+
+#[test]
+fn a_switch_thumb_reads_on_its_track_in_both_states_on_light() {
+    let light = Settings {
+        theme: Theme::Light,
+        ..Settings::default()
+    };
+    let base = palette(&light);
+    let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    for (general, pal) in [(true, base.general(&light)), (false, base)] {
+        for on in [false, true] {
+            let (track, thumb) = pal.switch(general, on, true);
+            assert!(
+                contrast(rgb(track), rgb(thumb)) >= 3.0,
+                "general {general} on {on}: {track:06x} {thumb:06x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_selected_rail_icon_reads_with_a_dark_windows_accent() {
+    let mut pal = palette(&Settings::default());
+    let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    assert_eq!(pal.rail_icon(), pal.accent, "the theme's own accent stays");
+    pal.accent = 0x0067c0;
+    assert!(contrast(rgb(pal.rail_icon()), rgb(pal.sel)) >= 3.0);
+}

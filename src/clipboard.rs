@@ -46,14 +46,6 @@ impl Clips {
         let len = PER_PAGE;
         &self.items[start..(start + len).min(self.items.len())]
     }
-    /// The grid cells drawn: the entries plus "More" when there is overflow.
-    pub fn slot_count(&self) -> usize {
-        if self.has_more() {
-            VISIBLE
-        } else {
-            self.visible().len()
-        }
-    }
     /// The list index behind grid cell `slot`; none for the "More" cell or an empty one.
     pub fn absolute(&self, slot: usize) -> Option<usize> {
         (slot < self.visible().len()).then(|| self.start() + slot)
@@ -90,13 +82,14 @@ impl Clips {
         self.page = 0;
         true
     }
-    pub fn remove(&mut self, index: usize) -> bool {
-        let found = index < self.items.len();
-        if found {
-            self.items.remove(index);
-            self.page = self.page.min(self.items.len().saturating_sub(1) / PER_PAGE);
-        }
-        found
+    /// Drops the entry with this text (no two share one).
+    pub fn remove(&mut self, text: &str) -> bool {
+        let Some(index) = self.items.iter().position(|clip| clip.text == text) else {
+            return false;
+        };
+        self.items.remove(index);
+        self.page = self.page.min(self.items.len().saturating_sub(1) / PER_PAGE);
+        true
     }
     pub fn clear(&mut self) -> bool {
         let had = !self.items.is_empty();
@@ -203,7 +196,7 @@ mod tests {
             clips.add(&n.to_string());
         }
         assert_eq!(clips.items().len(), MAX);
-        assert!(clips.has_more() && clips.slot_count() == VISIBLE);
+        assert!(clips.has_more());
         assert_eq!(clips.visible().len(), PER_PAGE);
         clips.next_page();
         assert_eq!(clips.absolute(0), Some(PER_PAGE));

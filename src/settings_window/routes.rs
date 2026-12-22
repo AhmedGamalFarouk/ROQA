@@ -413,7 +413,7 @@ pub(super) const PAGES: &[Page] = &[
                         LYRICS,
                         C,
                         "Synced lyrics",
-                        "Sends song and artist to lrclib.net.",
+                        "Sends song, artist, album and length.",
                     ),
                     r(CAPS_PILL, C, "Caps Lock pill", ""),
                     r(
@@ -581,7 +581,12 @@ pub(super) const PAGES: &[Page] = &[
                         "Weather city",
                         "City is used if detection fails.",
                     ),
-                    r(LABEL, Kind::Note, "Sent to Open-Meteo, hourly at most.", ""),
+                    r(
+                        LABEL,
+                        Kind::Note,
+                        "Location goes to Open-Meteo for forecasts.",
+                        "",
+                    ),
                 ],
             },
             Card {
@@ -970,6 +975,7 @@ pub(super) const PAGES: &[Page] = &[
                     r(UPD_TEXT, Kind::Note, "", ""),
                     r(UPD_BTN, Kind::Btn, "Update", "Checking for updates."),
                     r(GUIDE_SHOW, Kind::Btn, "Replay the hello", ""),
+                    r(LICENCES, Kind::Btn, "Licences", "Open-source notices."),
                 ],
             },
             Card {
@@ -992,7 +998,12 @@ pub(super) const PAGES: &[Page] = &[
                     ),
                     r(BACKUP_UNDO, Kind::Btn, "Undo import", ""),
                     r(BACKUP_KEEP, Kind::Btn, "Keep changes", ""),
-                    r(BACKUP_EXPORT, Kind::Btn, "Export file", "Save a backup."),
+                    r(
+                        BACKUP_EXPORT,
+                        Kind::Btn,
+                        "Export file",
+                        "Includes hidden apps and local paths.",
+                    ),
                     r(
                         BACKUP_IMPORT,
                         Kind::Btn,
@@ -1206,6 +1217,7 @@ mod tests {
                     UPDCHK,
                     UPD_BTN,
                     GUIDE_SHOW,
+                    LICENCES,
                     BACKUP_UNDO,
                     BACKUP_KEEP,
                     BACKUP_EXPORT,
@@ -1244,7 +1256,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 184);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 185);
     }
 
     #[test]
@@ -1266,6 +1278,15 @@ mod tests {
             let named = pages.clone().all(|p| !PAGES[p].name.is_empty());
             assert_eq!(named, pages.len() > 1, "{name}");
         }
+    }
+
+    /// What each online feature really sends (`weather.rs`, `lyrics.rs`).
+    #[test]
+    fn privacy_lines_say_what_leaves_the_computer() {
+        let rows = || PAGES.iter().flat_map(|p| p.cards).flat_map(|c| c.rows);
+        assert!(rows().any(|r| r.title == "Location goes to Open-Meteo for forecasts."));
+        let lyrics = rows().find(|r| r.id == LYRICS).expect("row");
+        assert_eq!(lyrics.caption, "Sends song, artist, album and length.");
     }
 
     #[test]

@@ -76,6 +76,8 @@ windows = { version = "=0.62.2", features = [
     # Private bytes for the diagnostics budget table (slice S9).
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
+    # SystemTimeToTzSpecificLocalTimeEx: the clock's offset on another day (prayer times, reminders).
+    "Win32_System_Time",
     "Win32_UI_HiDpi",
     # GetPhysicalMonitorsFromHMONITOR, GetMonitorBrightness, SetMonitorBrightness: DDC/CI (edge sliders).
     "Win32_Devices_Display",

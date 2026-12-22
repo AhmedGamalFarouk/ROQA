@@ -158,7 +158,8 @@ pub(super) fn frame(width: i32, height: i32, scale: f64, tabs: bool) -> Frame {
 }
 
 impl SettingsWindow {
-    pub(super) fn size_frame(&self, work: Bounds, dpi: u32, scale: f64) -> Result<()> {
+    pub(super) fn size_frame(&self, dpi: u32, scale: f64) -> Result<()> {
+        let (work, middle) = home(self.window, self.placed.replace(true), self.work);
         use windows::Win32::Graphics::Dwm::{
             DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
             DWMWCP_ROUND,
@@ -205,11 +206,12 @@ impl SettingsWindow {
                 (&corners as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
                 size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
             );
+            let (x, y) = corner(work, middle, (width, height));
             SetWindowPos(
                 self.window,
                 None,
-                work.x + (work.width - width) / 2,
-                work.y + (work.height - height) / 2,
+                x,
+                y,
                 width,
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,

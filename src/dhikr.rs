@@ -1829,16 +1829,27 @@ mod tests {
     const EN: &str = include_str!("../assets/adhkar/seen-arabic/en.json");
 
     #[test]
-    fn the_generated_notes_are_the_vendored_db_text_unchanged() {
+    fn the_generated_notes_are_the_vendored_db_text_but_for_the_listed_corrections() {
         // As scripts/adhkar-import.ps1 trims a field: spaces and a stray leading comma only.
         let trim = |text: String| text.trim().trim_start_matches(['،', ' ']).trim().to_owned();
+        // And as it corrects one (assets/adhkar/PROVENANCE.md): each wrong text is there once.
+        let fix = |text: String, wrong: &str, right: &str| {
+            assert_eq!(text.matches(wrong).count(), 1, "{text}");
+            text.replace(wrong, right)
+        };
         for notes in &seen::SEEN {
-            assert_eq!(
-                notes.translation,
-                trim(record(EN, notes.order, "translation"))
-            );
+            let mut translation = trim(record(EN, notes.order, "translation"));
+            let mut source = trim(record(AR, notes.order, "source"));
+            if notes.order == 20 {
+                // Its Arabic says السميع.
+                translation = fix(translation, "The All-Seeing", "The All-Hearing");
+            }
+            if [20, 21, 28, 32].contains(&notes.order) {
+                source = fix(source, " \u{2018}", "");
+            }
+            assert_eq!(notes.translation, translation);
             assert_eq!(notes.fadl, trim(record(AR, notes.order, "fadl")));
-            assert_eq!(notes.source, trim(record(AR, notes.order, "source")));
+            assert_eq!(notes.source, source);
         }
     }
 

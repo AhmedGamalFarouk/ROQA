@@ -3,7 +3,7 @@
 //! Settings look: a filled capsule field and capsule buttons, Cancel then Set at the right.
 
 use crate::{
-    dialog::{ACTION, CLOSE, RELAYOUT, control, dialog_proc, empty_dialog, wide},
+    dialog::{ACTION, CLOSE, RELAYOUT, control, corner, dialog_proc, empty_dialog, home, wide},
     layout::Bounds,
     picker_font::PickerFont,
     prayer_os, remind,
@@ -129,6 +129,7 @@ pub struct RemindBox {
     font: Option<PickerFont>,
     /// The work area of the monitor it centres on.
     work: Bounds,
+    placed: bool,
     closed: bool,
     /// The Unix day number the reminder is for (the Calendar's Remind me); none is the plain box. Kept as a day, not
     /// a count from today, so a box left open past midnight still lands on the day it was opened for.
@@ -139,6 +140,20 @@ pub struct RemindBox {
 
 impl RemindBox {
     pub fn create(work: Bounds, day: Option<i64>, settings: &Settings) -> Result<Self> {
+        let made = Self::build(work, day, settings)?;
+        // SAFETY: an explicit user click; Windows keeps its normal foreground rules, so focus is only
+        // moved when the foreground was granted.
+        unsafe {
+            let _ = ShowWindow(made.window, SW_SHOWNOACTIVATE);
+            if SetForegroundWindow(made.window).as_bool() {
+                let _ = SetFocus(Some(made.line)); // also an error when nothing had the focus
+            }
+        }
+        Ok(made)
+    }
+
+    /// The box, not shown yet.
+    fn build(work: Bounds, day: Option<i64>, settings: &Settings) -> Result<Self> {
         let (prompt, hint) = if day.is_none() {
             (
                 "Say when, then what",
@@ -153,40 +168,46 @@ impl RemindBox {
         let window = empty_dialog(300, 120, Some(remind_proc), WINDOW_EX_STYLE(0))?;
         let text =
             |class, title, id, style, extended| control(window, class, title, id, style, extended);
-        let none = WINDOW_EX_STYLE(0);
+        let (none, stop) = (WINDOW_EX_STYLE(0), WS_TABSTOP.0);
         let mut made = Self {
             window,
             label: text(w!("Static"), prompt, 99, 0, none)?,
-            line: text(w!("Edit"), "", LINE, ES_AUTOHSCROLL as u32, none)?,
+            line: text(w!("Edit"), "", LINE, ES_AUTOHSCROLL as u32 | stop, none)?,
             status: text(w!("Static"), hint, STATUS, 0, none)?,
-            close: text(w!("Button"), "Cancel", CLOSE, 0, none)?,
-            set: text(w!("Button"), "Set", SET, BS_DEFPUSHBUTTON as u32, none)?,
+            close: text(w!("Button"), "Cancel", CLOSE, stop, none)?,
+            set: text(
+                w!("Button"),
+                "Set",
+                SET,
+                BS_DEFPUSHBUTTON as u32 | stop,
+                none,
+            )?,
             font: None,
             work,
+            placed: false,
             closed: false,
             day,
             made: None,
         };
         made.relayout()?;
-        // SAFETY: an explicit user click; Windows keeps its normal foreground rules, so focus is only
-        // moved when the foreground was granted.
-        unsafe {
-            SetWindowTextW(window, w!("ROQA reminder"))?;
-            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-            if SetForegroundWindow(window).as_bool() {
-                SetFocus(Some(made.line))?;
-            }
-        }
+        // SAFETY: the owned dialog is live; the text is copied by the call.
+        unsafe { SetWindowTextW(window, w!("ROQA reminder")) }?;
         Ok(made)
     }
 
     /// Handles this box's messages; true when `message` was its own.
     pub fn message(&mut self, message: &MSG) -> Result<bool> {
-        if message.hwnd == self.line && message.message == WM_KEYDOWN {
-            match VIRTUAL_KEY(message.wParam.0 as u16) {
-                VK_RETURN => self.submit(),
-                VK_ESCAPE => self.closed = true,
-                _ => return Ok(false),
+        // SAFETY: scalar query of our own live dialog.
+        let ours =
+            message.hwnd == self.window || unsafe { IsChild(self.window, message.hwnd) }.as_bool();
+        if ours && (WM_KEYFIRST..=WM_KEYLAST).contains(&message.message) {
+            let key = (message.message == WM_KEYDOWN).then_some(message.wParam.0 as u16);
+            match key.map(VIRTUAL_KEY) {
+                Some(VK_ESCAPE) => self.closed = true,
+                Some(VK_RETURN) if message.hwnd == self.line => self.submit(),
+                // Tab moves the focus, Enter and Space press the focused button, and the rest is typed.
+                // SAFETY: a live dialog and message on their own thread.
+                _ => return Ok(unsafe { IsDialogMessageW(self.window, message) }.as_bool()),
             }
             return Ok(true);
         }
@@ -215,17 +236,9 @@ impl RemindBox {
         // SAFETY: our own edit control; Windows writes at most the slice's length.
         let length = unsafe { GetWindowTextW(self.line, &mut text) }.max(0) as usize;
         let line = String::from_utf16_lossy(&text[..length]);
-        let secs = prayer_os::local_now().secs as u32;
-        let made = match self.day {
-            None => remind::parse(&line, secs),
-            Some(day) => {
-                let today = crate::prayer_tab::day_number(prayer_os::local_now().ymd);
-                u64::try_from(day - today)
-                    .ok()
-                    .and_then(|days| remind::on_day(&line, secs, days))
-            }
-        };
-        match made {
+        let now = prayer_os::local_now().offset_min;
+        let offset = |utc| prayer_os::offset_at(utc, now);
+        match remind::wait(&line, self.day, crate::timer::wall_now(), offset) {
             Some(made) => {
                 self.made = Some(made);
                 self.closed = true;
@@ -254,7 +267,8 @@ impl RemindBox {
     }
 
     fn relayout(&mut self) -> Result<()> {
-        let work = self.work;
+        let (work, middle) = home(self.window, self.placed, self.work);
+        self.placed = true;
         // SAFETY: the owned dialog is live.
         let dpi = unsafe { GetDpiForWindow(self.window) }.max(96);
         let font = PickerFont::create(dpi, 1.0)?;
@@ -271,11 +285,12 @@ impl RemindBox {
                     Some(LPARAM(1)),
                 );
             }
+            let (x, y) = corner(work, middle, (width, height));
             SetWindowPos(
                 self.window,
                 None,
-                work.x + (work.width - width) / 2,
-                work.y + (work.height - height) / 2,
+                x,
+                y,
                 width,
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
@@ -341,6 +356,66 @@ impl Drop for RemindBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+
+    #[test]
+    fn tab_walks_the_box_and_esc_closes_it_from_a_button() {
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        // Built for real but never shown.
+        let mut window = RemindBox::build(work, None, &Settings::default()).unwrap();
+        let key = |window: &mut RemindBox, hwnd, key: VIRTUAL_KEY| {
+            let message = MSG {
+                hwnd,
+                message: WM_KEYDOWN,
+                wParam: WPARAM(usize::from(key.0)),
+                ..Default::default()
+            };
+            assert!(window.message(&message).unwrap());
+        };
+        // SAFETY: focus among our own hidden controls, on their thread.
+        let focus = || unsafe { GetFocus() };
+        // SAFETY: as above.
+        let _ = unsafe { SetFocus(Some(window.line)) }; // nothing had the focus: an error
+        assert_eq!(focus(), window.line);
+        for next in [window.close, window.set, window.line] {
+            key(&mut window, focus(), VK_TAB);
+            assert_eq!(focus(), next);
+        }
+        let set = window.set;
+        assert!(!window.closed());
+        key(&mut window, set, VK_ESCAPE);
+        assert!(window.closed() && window.take().is_none());
+    }
+
+    #[test]
+    fn laying_out_again_keeps_the_box_where_it_was_dragged() {
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        let mut window = RemindBox::build(work, None, &Settings::default()).unwrap();
+        let place = |window: &RemindBox| {
+            let mut at = RECT::default();
+            // SAFETY: a scalar query of our own hidden window.
+            unsafe { GetWindowRect(window.window, &mut at) }.unwrap();
+            at
+        };
+        // SAFETY: only our hidden test window moves, without activation.
+        unsafe {
+            let keep = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(window.window, None, 40, 30, 0, 0, keep).unwrap();
+        }
+        let before = place(&window);
+        window.relayout().unwrap();
+        assert_eq!(place(&window), before);
+    }
 
     #[test]
     fn parts_sit_on_the_spacing_grid() {

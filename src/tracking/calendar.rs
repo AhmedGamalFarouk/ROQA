@@ -152,7 +152,7 @@ impl Calendar {
                     today: day == clock.today,
                     states,
                     marks: std::array::from_fn(|p| cell(history, clock, day, p)),
-                    open: std::array::from_fn(|p| clock.begun(day, p)),
+                    open: std::array::from_fn(|p| history.editable(clock, day, p)),
                 }
             })
             .collect();
@@ -243,7 +243,7 @@ mod tests {
             today,
             begun: [true, true, true, false, false],
             ended: [true, true, false, false, false],
-            night_isha: false,
+            ..Clock::default()
         };
         let mut h = History::default();
         h.start(today - 3);

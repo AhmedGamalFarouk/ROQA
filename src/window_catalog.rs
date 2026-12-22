@@ -1,6 +1,6 @@
 use crate::chan::{Receiver, Sender, TryRecvError, channel};
 use crate::{
-    catalog_timing::CatalogTiming,
+    catalog_timing::{CatalogTiming, RESULT_WAIT},
     diagnostics,
     window_model::{ScanSchedule, Snapshot, SourceStats, WindowModel},
     window_source,
@@ -217,7 +217,7 @@ impl Catalog {
             results: None,
             worker: None,
             cancel: Arc::new(AtomicBool::new(false)),
-            timing: CatalogTiming::new(Instant::now()),
+            timing: CatalogTiming::new(),
             schedule: ScanSchedule::default(),
             model: WindowModel::default(),
             scans: 0,
@@ -369,7 +369,7 @@ impl Catalog {
             }
         }
         self.schedule.invalidate();
-        self.timing.arm(now);
+        self.timing.event(now);
     }
     pub fn service(&mut self) -> Result<()> {
         self.service_at(Instant::now())
@@ -391,7 +391,12 @@ impl Catalog {
         Ok(())
     }
     pub fn wait_milliseconds(&self) -> u32 {
-        self.timing.wait_milliseconds(Instant::now())
+        let wait = self.timing.wait_milliseconds(Instant::now());
+        if self.schedule.running() {
+            wait.min(RESULT_WAIT)
+        } else {
+            wait
+        }
     }
     fn request(&mut self) -> Result<()> {
         if let Some(generation) = self.schedule.request() {
@@ -531,7 +536,7 @@ mod tests {
             results: Some(result_rx),
             worker: None,
             cancel: Arc::new(AtomicBool::new(false)),
-            timing: CatalogTiming::new(now),
+            timing: CatalogTiming::new(),
             schedule: ScanSchedule::default(),
             model: WindowModel::default(),
             scans: 0,
@@ -612,7 +617,29 @@ mod tests {
         catalog
             .service_at(now + std::time::Duration::from_secs(30) + fifty)
             .unwrap();
-        assert!(request_rx.try_recv().unwrap().full);
+        let repair = request_rx.try_recv().unwrap();
+        assert!(repair.full);
+        assert!(
+            catalog.wait_milliseconds() <= RESULT_WAIT,
+            "a lost COMPLETE is read within 30 s"
+        );
+        result_tx
+            .send(Snapshot {
+                generation: repair.generation,
+                stats: SourceStats::default(),
+                windows: Vec::new(),
+                complete: true,
+                reason: None,
+            })
+            .unwrap();
+        catalog
+            .service_at(now + std::time::Duration::from_secs(31))
+            .unwrap();
+        assert_eq!(
+            catalog.wait_milliseconds(),
+            u32::MAX,
+            "a complete scan and no event since: no wake is due"
+        );
         drop(result_tx);
         assert!(
             catalog

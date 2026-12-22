@@ -2,7 +2,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # Writes src/dhikr/seen.rs from the vendored Seen Arabic files (assets/adhkar/seen-arabic, pinned in
 # assets/adhkar/PROVENANCE.md): the English translation, the Arabic virtue and the Arabic source of each record a
-# reading list maps to. Text is copied as published, only trimmed; the test in src/dhikr/seen.rs checks it still is.
+# reading list maps to. Text is copied as published, only trimmed and corrected as listed below; the test in
+# src/dhikr.rs checks it still is.
 # Re-run after updating the vendored files, then review the diff.
 $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path $root 'assets/adhkar/seen-arabic'
@@ -10,7 +11,23 @@ $ar = Get-Content -LiteralPath (Join-Path $dir 'ar.json') -Raw -Encoding UTF8 | 
 $en = Get-Content -LiteralPath (Join-Path $dir 'en.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 # The records the reading lists use (src/dhikr.rs `seen` fields); the rest stay out until reviewed.
 $orders = @(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 18, 19, 20, 21, 22, 25, 26, 27, 28, 30, 31, 32, 33, 34)
-function Format-Text([string]$text) {
+# What the DB has wrong, never the words of a dhikr: order, field, the wrong text and the right one. A glyph after a
+# scholar's name was lost and left a stray quote.
+$quote = ' ' + [char]0x2018
+$corrections = @(
+    @(20, 'translation', 'The All-Seeing', 'The All-Hearing'),
+    @(20, 'source', $quote, ''),
+    @(21, 'source', $quote, ''),
+    @(28, 'source', $quote, ''),
+    @(32, 'source', $quote, '')
+)
+function Format-Text($record, [string]$field) {
+    $text = $record.$field
+    foreach ($fix in $corrections) {
+        if ($fix[0] -ne $record.order -or $fix[1] -ne $field) { continue }
+        if (!$text.Contains($fix[2])) { throw "Record $($record.order): the $field no longer has what is corrected." }
+        $text = $text.Replace($fix[2], $fix[3])
+    }
     $text = $text.Trim().TrimStart([char]0x060C, ' ').Trim()
     '"' + $text.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n') + '"'
 }
@@ -38,9 +55,9 @@ foreach ($order in $orders) {
     $lines += '    Seen {'
     $lines += "        order: $order,"
     $lines += "        count: $($a.count),"
-    $lines += "        translation: $(Format-Text $e.translation),"
-    $lines += "        fadl: $(Format-Text $a.fadl),"
-    $lines += "        source: $(Format-Text $a.source),"
+    $lines += "        translation: $(Format-Text $e 'translation'),"
+    $lines += "        fadl: $(Format-Text $a 'fadl'),"
+    $lines += "        source: $(Format-Text $a 'source'),"
     $lines += '    },'
 }
 $lines += '];'

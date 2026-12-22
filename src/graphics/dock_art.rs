@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::Stand;
 
 /// The dock's inline widget reading sits beside its icon.
 pub(super) fn caption(
@@ -87,7 +88,7 @@ fn disc(
     capsule(
         context,
         pixel_square(left, middle - size * scale / 2.0, size * scale),
-        palette.ink_dim(false, tone),
+        palette.fill(tone),
     )?;
     glyphs::draw(
         context,
@@ -101,13 +102,14 @@ fn disc(
     )
 }
 
-/// One command row: its capsule (`tone`, and the Lamp wash while hovered), the disc, then the text. `state` is the
-/// second line.
+/// One command row: its capsule (`tone` and `stand`, and the Lamp wash while hovered), the disc, then the text.
+/// `state` is the second line.
 struct Row<'a> {
     glyph: Glyph,
     name: &'a str,
     state: &'a str,
     tone: f32,
+    stand: Stand,
     disc_tone: f32,
     ink: f32,
     hover: bool,
@@ -123,14 +125,17 @@ fn tile_row(
     (scale, palette): (f32, &Palette),
 ) -> Result<()> {
     let middle = (cell.top + cell.bottom) / 2.0;
-    capsule(context, cell, palette.ink_dim(false, row.tone))?;
+    let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+    let shown = (1.0, scale);
+    face::surface(context, palette, &shape, (row.tone, row.stand), shown)?;
+    let palette = &palette.on(row.stand);
     if row.hover {
         let wash = if palette.sheen.is_some() {
             0.09
         } else {
             ACCENT_WASH
         };
-        capsule(context, cell, palette.accent_dim(false, wash))?;
+        face::wash(context, palette, &shape, (palette.accent, wash), shown)?;
     }
     disc(
         context,
@@ -227,6 +232,7 @@ pub(super) fn command_row(
         // A note: the quiet capsule of a missing control, a refusal, a caption or a reading placeholder.
         let tall = cell.bottom - cell.top > 32.0 * scale;
         let refused = name == crate::dock_menu::REFUSED;
+        let stand = if tall { Stand::Disabled } else { Stand::Rest };
         if tall || refused || name.is_empty() {
             let tone = if refused {
                 0.18
@@ -235,7 +241,8 @@ pub(super) fn command_row(
             } else {
                 0.08
             };
-            capsule(context, cell, palette.ink_dim(false, tone))?;
+            let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+            face::surface(context, palette, &shape, (tone, stand), (1.0, scale))?;
         }
         let centered = !tall && !refused && !name.is_empty();
         return draw_text(
@@ -260,7 +267,7 @@ pub(super) fn command_row(
                 if tall { TERTIARY } else { SECONDARY },
                 1.0,
                 quick,
-                false,
+                tall && palette.high_contrast.is_some(),
             ),
         );
     };
@@ -278,11 +285,14 @@ pub(super) fn command_row(
         Quick::Power => (Glyph::Battery, 0.08),
         _ => (Glyph::MoonTheme, 0.08),
     };
+    let stand = if on { Stand::Selected } else { Stand::Rest };
+    let content = palette.on(stand);
     let tile = Row {
         glyph,
         name,
         state,
         tone: if on { 0.18 } else { rest },
+        stand,
         disc_tone: if on { 0.20 } else { 0.10 },
         ink: if on { 1.0 } else { STRONG },
         hover,
@@ -297,7 +307,7 @@ pub(super) fn command_row(
                 14.0 * scale,
             ),
             Glyph::Forward,
-            tint(palette.icon_ink(color, 1.0, quick, false)),
+            tint(content.icon_ink(color, 1.0, quick, false)),
         )
     };
     let value = |text: &str, size: f32, right: f32| {
@@ -314,7 +324,7 @@ pub(super) fn command_row(
                 right: cell.right - right * scale,
                 ..cell
             },
-            text_ink(palette, SECONDARY, 1.0, quick, false),
+            text_ink(&content, SECONDARY, 1.0, quick, false),
         )
     };
     match action {
@@ -340,7 +350,7 @@ pub(super) fn command_row(
                 // SAFETY: the live Direct2D context copies the brush and dot geometry.
                 unsafe {
                     let lamp = context
-                        .CreateSolidColorBrush(&tint(palette.accent_dim(false, 1.0)), None)?;
+                        .CreateSolidColorBrush(&tint(content.accent_dim(false, 1.0)), None)?;
                     context.FillRoundedRectangle(&rounded(mark, 3.0 * scale), &lamp);
                 }
             }
@@ -404,27 +414,28 @@ fn slider(
     let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
     // off-ladder: a slider track needs to read against its Lamp fill
     let glass = palette.sheen.is_some();
-    draw_track(context, palette, &shape, if glass { 0.08 } else { 0.30 })?;
+    let (wash, track, surface) = if glass {
+        (0.19, 0.08, crate::theme::TextSurface::Quick)
+    } else {
+        (0.40, 0.30, crate::theme::TextSurface::Hover)
+    };
+    let label = palette.text_ink(1.0, 1.0, surface, false);
+    let (wash, track) = palette.level(wash, track, label);
+    draw_track(context, palette, &shape, track)?;
     let width = ((cell.right - cell.left) * f32::from(percent.min(100)) / 100.0).max(32.0 * scale);
     let fill = D2D_RECT_F {
         right: cell.left + width,
         ..cell
     };
+    let level = if muted {
+        let (gray, faint) = palette.accent_dim(true, 0.16);
+        with_alpha(gray, faint.min(wash))
+    } else {
+        with_alpha(palette.accent, wash)
+    };
     // SAFETY: the live Direct2D context copies the brush and capsule values.
     unsafe {
-        let brush = context.CreateSolidColorBrush(
-            &tint(palette.accent_dim(
-                muted,
-                if muted {
-                    0.16
-                } else if glass {
-                    0.19
-                } else {
-                    0.40
-                },
-            )),
-            None,
-        )?;
+        let brush = context.CreateSolidColorBrush(&level, None)?;
         context.FillRoundedRectangle(
             &rounded(fill, ((cell.bottom - cell.top) / 2.0).min(width / 2.0)),
             &brush,
@@ -435,18 +446,6 @@ fn slider(
     } else {
         Glyph::Sun
     };
-    disc(
-        context,
-        (cell.left + 4.0 * scale, middle),
-        (28.0, 16.0),
-        (glyph, if hover { 0.30 } else { 0.20 }, STRONG),
-        (scale, palette),
-    )?;
-    let surface = if glass {
-        crate::theme::TextSurface::Quick
-    } else {
-        crate::theme::TextSurface::Hover
-    };
     let font = Font {
         family: TEXT_FONT,
         size: LABEL * scale,
@@ -454,36 +453,58 @@ fn slider(
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
-    draw_text(
-        context,
-        name,
-        &font,
-        D2D_RECT_F {
-            left: cell.left + 40.0 * scale,
-            right: cell.right - 70.0 * scale,
-            ..cell
-        },
-        text_ink(palette, 1.0, 1.0, surface, false),
-    )?;
-    draw_text(
-        context,
-        &if muted {
-            "Muted".to_owned()
-        } else {
-            format!("{percent}%")
-        },
-        &Font {
-            size: BODY * scale,
-            align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-            ..font
-        },
-        D2D_RECT_F {
-            left: cell.right - 70.0 * scale,
-            right: cell.right - 14.0 * scale,
-            ..cell
-        },
-        text_ink(palette, 1.0, 1.0, surface, false),
-    )
+    let level = if muted {
+        "Muted".to_owned()
+    } else {
+        format!("{percent}%")
+    };
+    face::over_level(context, palette, cell, fill.right, |palette| {
+        disc(
+            context,
+            (cell.left + 4.0 * scale, middle),
+            (28.0, 16.0),
+            (glyph, if hover { 0.30 } else { 0.20 }, STRONG),
+            (scale, palette),
+        )?;
+        let ink = text_ink(palette, 1.0, 1.0, surface, false);
+        draw_text(
+            context,
+            name,
+            &font,
+            D2D_RECT_F {
+                left: cell.left + 40.0 * scale,
+                right: cell.right - 70.0 * scale,
+                ..cell
+            },
+            ink,
+        )?;
+        draw_text(
+            context,
+            &level,
+            &Font {
+                size: BODY * scale,
+                align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+                ..font
+            },
+            D2D_RECT_F {
+                left: cell.right - 70.0 * scale,
+                right: cell.right - 14.0 * scale,
+                ..cell
+            },
+            ink,
+        )
+    })?;
+    if hover && palette.high_contrast.is_some() {
+        // The other themes lighten the disc; high contrast has only the hover outline.
+        face::wash(
+            context,
+            palette,
+            &shape,
+            (palette.accent, 0.0),
+            (1.0, scale),
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn calendar_week(

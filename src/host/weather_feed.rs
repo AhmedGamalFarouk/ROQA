@@ -17,7 +17,7 @@ impl Desktop {
         &self,
         (day, end): (i64, Option<i64>),
     ) -> Option<(Item, String)> {
-        let on = self.pages.tabs.on(Tab::Weather) || self.fitted_dock_widgets()[0];
+        let on = self.forecast_shown();
         let report = self
             .weather
             .report
@@ -38,6 +38,34 @@ impl Desktop {
                 self.pending.mark(now);
             }
         }
+        if self.weather.take_lost() && self.place_for_prayer() {
+            self.show_notice(
+                "Couldn't find where you are.\nPrayer times may be wrong.".into(),
+                now,
+            );
+        }
+    }
+    /// The Weather tab or a fitted tile shows the forecast.
+    fn forecast_shown(&self) -> bool {
+        self.pages.tabs.on(Tab::Weather) || self.fitted_dock_widgets()[0]
+    }
+    /// The Prayer tab, a fitted tile or the adhkar reminders use times made from the place.
+    fn place_for_prayer(&self) -> bool {
+        self.pages.tabs.on(Tab::Prayer)
+            || self.fitted_dock_widgets()[1]
+            || self.settings.adhkar_morning
+            || self.settings.adhkar_evening
+    }
+    /// After a resume, or when the clock was changed: with detection on, the PC may be elsewhere (`Feed::moved`).
+    pub(super) fn follow_place(&mut self, resumed: bool, now: Instant) {
+        let zone = prayer_os::zone_key();
+        let zoned = std::mem::replace(&mut self.zone, zone) != zone;
+        if zoned {
+            self.pages.moon.ymd = (0, 0, 0); // its dates are local: built again (`refresh_moon`)
+        }
+        if self.settings.detect && (resumed || zoned) {
+            self.weather.moved(now, zoned);
+        }
     }
 
     /// Weather (features W1): takes a finished worker's answer, starts a job when `Feed::wants` says so and
@@ -53,9 +81,9 @@ impl Desktop {
         let (tile, prayer_tile) = (shown[0], shown[1]);
         let (on, prayer) = (
             self.pages.tabs.on(Tab::Weather) || tile,
-            self.pages.tabs.on(Tab::Prayer) || prayer_tile,
+            self.place_for_prayer(),
         );
-        if !weather::feed_wanted(on, prayer, self.weather.place.is_some()) {
+        if !weather::feed_wanted(on, prayer, self.weather.placed()) {
             return; // no fetch, no worker, no page
         }
         let configured = weather::configured(self.settings.detect, &self.settings.city);
@@ -107,12 +135,13 @@ impl Desktop {
 
     /// Starts one read: the passive one `wants` asked for, or the card's Refresh (`manual` carries its guard).
     fn start_weather_read(&mut self, now: Instant, manual: Option<(bool, &str)>) {
+        let forecast = self.forecast_shown();
         let job = match manual {
-            Some((detect, city)) => self.weather.refresh_now(now, detect, city),
-            None => Some(
-                self.weather
-                    .start(now, self.settings.detect, &self.settings.city),
-            ),
+            Some((detect, city)) => self.weather.refresh_now(now, detect, city, forecast),
+            None => {
+                let (detect, city) = (self.settings.detect, &self.settings.city);
+                Some(self.weather.start(now, detect, city, forecast))
+            }
         };
         if let Some(job) = job {
             let id = job.id;
@@ -375,9 +404,10 @@ mod tests {
             .collect()
     }
     fn failed(feed: &mut Feed, now: Instant, fail: Fail) {
-        let job = feed.start(now, false, "Cairo");
+        let job = feed.start(now, false, "Cairo", true);
         let outcome = Outcome {
             place: None,
+            missed: false,
             result: Err(fail),
         };
         feed.finish(job.id, outcome, now);
@@ -443,7 +473,7 @@ mod tests {
     fn updating_and_failed_keep_the_numbers_and_only_the_status_changes() {
         let now = Instant::now();
         let mut feed = Feed::new(Some(place()), Some(report(2 * 3600)), false);
-        feed.start(now, false, "Cairo");
+        feed.start(now, false, "Cairo", true);
         let rows = card(&feed, true, now);
         assert_eq!(kinds(&rows), ["hero", "note", "hours", "busy"]);
         assert_eq!(
@@ -470,7 +500,7 @@ mod tests {
         assert_eq!(kinds(&rows), ["head", "note", "refresh"]);
         assert_eq!(rows[0].1, "Weather\tLoading...");
         assert_eq!(rows[1].1, "Loading the weather.");
-        feed.start(now, false, "Cairo");
+        feed.start(now, false, "Cairo", true);
         assert_eq!(kinds(&card(&feed, true, now))[2], "busy");
         let mut feed = Feed::new(None, None, false);
         failed(&mut feed, now, Fail::Data);

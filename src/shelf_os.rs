@@ -2,10 +2,7 @@
 //! shell open/reveal and the share sheet. Nothing here opens, reads or stats a file; paths only travel from the shell to the pure
 //! `shelf` model, and back to the shell when the user activates an entry.
 
-use crate::{
-    dock,
-    shelf::{MAX_DROP, MAX_PATH_CHARS},
-};
+use crate::shelf::{MAX_DROP, MAX_PATH_CHARS};
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 use windows::{
     ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager},
@@ -371,24 +368,6 @@ fn pick_files(cancel: &std::sync::Arc<std::sync::Mutex<DialogState>>, one: bool)
     }
 }
 
-/// Opens `path` with its default app, or with `reveal` selects it in Explorer. The shell does the work, on
-/// the user's activation only. A UNC target may block on the network, so that call runs on its own short
-/// worker instead of the host. Busy requests are ignored: no waiting queue is retained.
-static NETWORK_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-struct NetworkPermit;
-impl NetworkPermit {
-    fn acquire() -> Option<Self> {
-        NETWORK_BUSY
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            )
-            .ok()
-            .map(|_| Self)
-    }
-}
 pub(crate) struct Sta;
 impl Sta {
     pub(crate) fn enter() -> Result<Self> {
@@ -407,95 +386,13 @@ impl Drop for Sta {
         }
     }
 }
-impl Drop for NetworkPermit {
-    fn drop(&mut self) {
-        NETWORK_BUSY.store(false, std::sync::atomic::Ordering::Release);
-    }
-}
-
-/// Whether it started (a network open is only handed to its worker; its failure comes later, `network_failed`).
-pub fn open(path: &str, reveal: bool, network: bool) -> bool {
-    let (file, parameters) = if reveal {
-        // `"` cannot occur: `shelf::validate` rejects it.
-        (
-            "explorer.exe".to_owned(),
-            Some(format!("/select,\"{path}\"")),
-        )
-    } else {
-        (path.to_owned(), None)
-    };
-    if network {
-        open_network(&file, parameters.as_deref())
-    } else {
-        dock::shell(&file, parameters.as_deref(), false)
-    }
-}
-
-/// Set when a network launch failed on its worker; `network_failed` reads it once.
-static NETWORK_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Posted to the host when that happens; it only wakes the loop.
-const FAILED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 63;
-
-/// Whether a network launch failed since the last call.
-pub fn network_failed() -> bool {
-    NETWORK_FAILED.swap(false, std::sync::atomic::Ordering::AcqRel)
-}
-
-/// Starts `file` through the shell on the one network worker, never on the host thread. False when one is still
-/// running or no worker could start; a failure on the worker is read with `network_failed`.
-pub fn open_network(file: &str, parameters: Option<&str>) -> bool {
-    start_open(file, parameters, None)
-}
-
-/// Selects the app's `.exe` in Explorer on that same worker (the dock's Open file location). The file is checked
-/// there, never on the host: it must still be a plain file on a fixed or removable drive, else it counts as failed.
-pub fn reveal_local(exe: &str) -> bool {
-    start_open(
-        "explorer.exe",
-        Some(&format!("/select,\"{exe}\"")),
-        Some(exe),
-    )
-}
-
 /// A regular file (not a link) on a fixed or removable drive; anything else, including an unknown drive, fails closed.
-fn is_local_file(path: &str) -> bool {
+pub fn is_local_file(path: &str) -> bool {
     matches!(
         drive_type(path),
         2 | 3 /* DRIVE_REMOVABLE, DRIVE_FIXED */
     ) && !path.contains('"')
         && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
-}
-
-fn start_open(file: &str, parameters: Option<&str>, local: Option<&str>) -> bool {
-    let Some(permit) = NetworkPermit::acquire() else {
-        return false;
-    };
-    // SAFETY: a scalar thread id query.
-    let host = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-    let (file, parameters) = (file.to_owned(), parameters.map(str::to_owned));
-    let local = local.map(str::to_owned);
-    let spawned = std::thread::Builder::new()
-        .name("roqa-shelf-open".into())
-        .spawn(move || {
-            let _permit = permit; // released on completion or unwind; failed spawn drops the closure.
-            let opened = local.as_deref().is_none_or(is_local_file)
-                && match Sta::enter() {
-                    Ok(_sta) => dock::shell(&file, parameters.as_deref(), true),
-                    Err(error) => {
-                        eprintln!("Shelf network COM initialization: {error}");
-                        false
-                    }
-                };
-            if !opened {
-                eprintln!("Shelf network shell launch failed");
-                NETWORK_FAILED.store(true, std::sync::atomic::Ordering::Release);
-                let _ = crate::native_window::post_wake(host, FAILED);
-            }
-        });
-    if spawned.is_err() {
-        eprintln!("Shelf network launch worker unavailable");
-    }
-    spawned.is_ok()
 }
 
 /// `GetDriveType` of the path's drive letter, 0 (unknown) for anything else. It asks the mount manager, not
@@ -510,7 +407,7 @@ fn drive_type(path: &str) -> u32 {
     unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) }
 }
 
-/// A UNC path or a mapped drive: nothing may touch it on the host thread (`open` with `network`).
+/// A UNC path or a mapped drive: nothing may touch it on the host thread (`launch`).
 pub fn is_network(path: &str) -> bool {
     path.starts_with("\\\\") || drive_type(path) == crate::shelf::DRIVE_REMOTE
 }
@@ -804,17 +701,5 @@ mod tests {
         assert!(is_network(r"\\server\share\docs"));
         assert!(!is_network("shell:RecycleBinFolder") && !is_network("notepad.exe"));
         assert!(!is_network(r"C:\Windows"), "a fixed drive is local");
-    }
-    #[test]
-    fn network_admission_releases_on_completion_and_unwind() {
-        let permit = NetworkPermit::acquire().unwrap();
-        assert!(NetworkPermit::acquire().is_none());
-        drop(permit);
-        let unwind = std::panic::catch_unwind(|| {
-            let _permit = NetworkPermit::acquire().unwrap();
-            panic!("test unwind");
-        });
-        assert!(unwind.is_err());
-        assert!(NetworkPermit::acquire().is_some());
     }
 }

@@ -139,6 +139,19 @@ mod tests {
     }
 
     #[test]
+    fn answers_to_a_question_are_not_offered_before_it_is_asked() {
+        for word in ["cancel", "restore", "clear", "keep", "delete"] {
+            for id in [PLOG_KEEP, PLOG_RESTORE, PLOG_CLEAR_KEEP, PLOG_CLEAR_YES] {
+                let found = matches(word, &[]);
+                assert!(
+                    found.iter().all(|hit| hit.target != Target::Setting(id)),
+                    "{word} {id:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn hook_rows_are_found_by_their_agent_name() {
         for (word, id) in [("cursor", AGENT_BTN + 4), ("codex hook", AGENT_BTN + 1)] {
             assert!(
@@ -352,6 +365,10 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         | REMOVE_DATA
                         | REMOVE_KEEP
                         | REMOVE_YES
+                        | PLOG_KEEP
+                        | PLOG_RESTORE
+                        | PLOG_CLEAR_KEEP
+                        | PLOG_CLEAR_YES
                 ) {
                     continue;
                 }
@@ -384,6 +401,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         "prayer history tracker backup export restore"
                     }
                     GUIDE_SHOW => "replay hello guide",
+                    LICENCES => "license third party credits",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     _ => "",
                 };
@@ -567,6 +585,20 @@ impl SettingsWindow {
         Ok(())
     }
 
+    /// The control a result leads to: the one that stands in the row while the row's own is hidden.
+    pub(super) fn search_id(&self, id: usize) -> usize {
+        match id {
+            BACKUP_IMPORT | BACKUP_EXPORT if self.extras.backup.preview => BACKUP_CANCEL,
+            BACKUP_IMPORT if self.extras.backup.undo => BACKUP_UNDO,
+            UPD_BTN if self.extras.update.1.is_empty() => UPDCHK,
+            PLOG_IMPORT if self.extras.log.question.is_some() => PLOG_KEEP,
+            PLOG_CLEAR if self.extras.clearing => PLOG_CLEAR_KEEP,
+            RESET if self.extras.reset => RESET_KEEP,
+            REMOVE if self.extras.visible(REMOVE_KEEP) => REMOVE_KEEP,
+            _ => id,
+        }
+    }
+
     pub(super) fn open_search_hit(&mut self, click: Option<(usize, isize)>) -> Result<()> {
         self.search_changed()?;
         let index = match click {
@@ -585,11 +617,7 @@ impl SettingsWindow {
                 .position(|present| present == device)
                 .map(|index| MONITOR + index),
         };
-        let id = id.map(|id| match id {
-            BACKUP_IMPORT | BACKUP_EXPORT if self.extras.backup.preview => BACKUP_CANCEL,
-            BACKUP_IMPORT if self.extras.backup.undo => BACKUP_UNDO,
-            _ => id,
-        });
+        let id = id.map(|id| self.search_id(id));
         let Some((page, focus)) = id
             .and_then(|id| self.items.iter().find(|item| item.id == id))
             .map(|item| (usize::from(item.page), item.h))

@@ -293,7 +293,7 @@ impl Item {
 }
 
 /// The `.exe` that Open file location selects: an absolute drive-letter path only, so a packaged app, a relative
-/// path and a UNC path never qualify. Whether it is still a local file is checked on activation (`shelf_os::reveal_local`).
+/// path and a UNC path never qualify. Whether it is still a local file is checked on activation (`launch`).
 pub fn file_location(identity: &Identity) -> Option<String> {
     let path = pins::launch_target(identity)?;
     let bytes = path.as_bytes();

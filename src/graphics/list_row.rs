@@ -1,0 +1,125 @@
+//! A plain list row: a device, a stack's file, a folder member, or a mixer app with its level.
+use super::*;
+
+pub(super) fn draw(
+    context: &ID2D1DeviceContext,
+    cell: D2D_RECT_F,
+    row: &ListRow,
+    hovered: bool,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let font = Font {
+        family: TEXT_FONT,
+        size: LABEL * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    let dot = 6.0 * scale;
+    let (left, middle) = (
+        cell.left + TEXT_INSET as f32 * scale,
+        (cell.top + cell.bottom) / 2.0,
+    );
+    // A mixer row is a capsule slider: the track, and the level filled in the accent.
+    if let Some((percent, muted)) = row.level {
+        let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+        // off-ladder: a mixer level track needs to read against its Lamp fill
+        let label = p.text_ink(STRONG, 1.0, crate::theme::TextSurface::Hover, false);
+        let (wash, track) = p.level(0.40, 0.30, label);
+        draw_track(context, p, &shape, track)?;
+        let width = (cell.right - cell.left) * f32::from(percent.min(100)) / 100.0;
+        if width >= 1.0 {
+            let fill = D2D_RECT_F {
+                right: cell.left + width,
+                ..cell
+            };
+            // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
+            unsafe {
+                let (color, _) = p.accent_dim(muted, 0.40);
+                let brush = context.CreateSolidColorBrush(&with_alpha(color, wash), None)?;
+                context.FillRoundedRectangle(
+                    &rounded(fill, ((cell.bottom - cell.top) / 2.0).min(width / 2.0)),
+                    &brush,
+                );
+            }
+        }
+    }
+    if hovered {
+        let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+        face::wash(context, p, &shape, (p.accent, ACCENT_WASH), (1.0, scale))?;
+    }
+    if row.current {
+        let shape = D2D_RECT_F {
+            left,
+            top: middle - dot / 2.0,
+            right: left + dot,
+            bottom: middle + dot / 2.0,
+        };
+        // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
+        unsafe {
+            let brush = context.CreateSolidColorBrush(&tint(p.accent_dim(false, 1.0)), None)?;
+            context.FillRoundedRectangle(&rounded(shape, dot / 2.0), &brush);
+        }
+    }
+    if let Some(percent) = row.bar {
+        limit_row::paint(context, p, cell, row.name, Some(percent), scale)?;
+        return Ok(());
+    }
+    // Only a marked row keeps room for its dot; the others start on the inset.
+    let mut text = D2D_RECT_F {
+        left: if row.current {
+            left + dot + 8.0 * scale
+        } else {
+            left
+        },
+        right: cell.right - 8.0 * scale,
+        ..cell
+    };
+    // A mixer or stack row keeps room for its icon while the icon is still on its way.
+    if row.icon.is_some() || row.level.is_some() || row.room {
+        let side = 20.0 * scale;
+        if let Some(pixels) = row.icon {
+            // Whole pixels: a bitmap drawn on a half pixel is resampled, which looks soft.
+            let frame = pixel_square(left, middle - side / 2.0, side.round());
+            let muted = row.level.is_some_and(|(_, muted)| muted);
+            // SAFETY: live draw context between BeginDraw/EndDraw; the bitmap is scoped to this draw.
+            unsafe {
+                context.DrawBitmap(
+                    &upload(context, pixels)?,
+                    Some(&frame),
+                    if muted { 0.40 } else { 1.0 },
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                    None,
+                    None,
+                );
+            }
+        }
+        text.left = left + side + 8.0 * scale;
+    }
+    if let Some((percent, muted)) = row.level {
+        text.right = cell.right - MIX_PERCENT as f32 * scale;
+        let label = if muted {
+            "Muted".to_owned()
+        } else {
+            format!("{percent}%")
+        };
+        let digits = D2D_RECT_F {
+            left: text.right,
+            right: cell.right - 14.0 * scale,
+            ..cell
+        };
+        let trailing = Font {
+            align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+            ..font
+        };
+        let edge = cell.left + (cell.right - cell.left) * f32::from(percent.min(100)) / 100.0;
+        return face::over_level(context, p, cell, edge, |p| {
+            let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Hover, false);
+            draw_text(context, &label, &trailing, digits, ink)?;
+            draw_text(context, row.name, &font, text, ink)
+        });
+    }
+    let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Hover, false);
+    draw_text(context, row.name, &font, text, ink)
+}

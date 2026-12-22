@@ -2,6 +2,7 @@
 use crate::{
     backup::{self, Document, Facts},
     shelf_os::{DialogEvents, DialogState, Sta},
+    store::kept,
 };
 use std::sync::{Arc, Mutex};
 use windows::{
@@ -20,9 +21,12 @@ pub enum Task {
     /// The prayer record: save this text where the person picks, or read the record they pick.
     PrayerExport(String),
     PrayerImport,
+    /// Keep a copy of this prayer record beside the store at this path, under this stamp. No dialog.
+    PrayerKeep(std::path::PathBuf, crate::tracking::History, String),
 }
 pub enum Done {
-    Saved,
+    /// The file is written; what a backup had to leave out (`backup::left_out`).
+    Saved(Vec<String>),
     Read {
         path: String,
         doc: Document,
@@ -31,6 +35,8 @@ pub enum Done {
     Validated(Facts),
     /// A prayer record read and checked whole: the file's name and its record.
     Prayers(String, crate::tracking::History),
+    /// The prayer record may change now; whether a copy was made (none without recorded days).
+    Kept(bool),
 }
 pub struct Job {
     pub id: u64,
@@ -54,6 +60,14 @@ impl Job {
             .spawn(move || {
                 let result = match task {
                     Task::Validate(doc) => Ok(Some(Done::Validated(Facts::check(&doc)))),
+                    Task::PrayerKeep(store, history, stamp) => {
+                        crate::store::keep_copy(&store, &history, &stamp)
+                            .map(|kept| Some(Done::Kept(kept)))
+                            .map_err(|error| {
+                                eprintln!("Prayer history copy: {error}");
+                                backup::Error::Io
+                            })
+                    }
                     Task::PrayerImport => pick(&cancel, hwnd, false, true).and_then(|path| {
                         path.map(|path| {
                             let history = read_prayers(std::path::Path::new(&path))?;
@@ -75,7 +89,7 @@ impl Job {
                             }
                             crate::store::write_capped(path, &text, crate::store::HISTORY_MAX)
                                 .map_err(|_| backup::Error::Io)?;
-                            Ok(Done::Saved)
+                            Ok(Done::Saved(Vec::new()))
                         })
                         .transpose()
                     }),
@@ -95,9 +109,9 @@ impl Job {
                             {
                                 return Err(backup::Error::Io);
                             }
-                            let doc = Document::export(&snapshot.0, &snapshot.1);
+                            let (doc, left) = Document::export(&snapshot.0, &snapshot.1);
                             backup::write(std::path::Path::new(&path), &doc)?;
-                            Ok(Done::Saved)
+                            Ok(Done::Saved(left))
                         })
                         .transpose()
                     }),
@@ -222,6 +236,21 @@ fn pick(
                 pszSpec: spec,
             }])?;
             dialog.SetDefaultExtension(extension)?;
+            // Restore opens where the kept copies are, when there is one.
+            if prayers
+                && !save
+                && let Some(store) = crate::store::default_path()
+                && let Some(folder) = store.parent()
+            {
+                kept::adopt(folder);
+                if !kept::copies(folder).is_empty() {
+                    let folder = windows::core::HSTRING::from(folder);
+                    if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&folder, None)
+                    {
+                        let _ = dialog.SetFolder(&item);
+                    }
+                }
+            }
             if save {
                 let now = windows::Win32::System::SystemInformation::GetLocalTime();
                 let ext = if prayers {
@@ -312,6 +341,10 @@ mod tests {
             backup::Error::Invalid,
             "never from a network share"
         );
+        // What Clear and Restore keep is a file Restore takes back.
+        let kept_in = dir.join("ROQA");
+        assert!(kept::keep(&kept_in, &history, "s").unwrap());
+        assert_eq!(read_prayers(&kept::copies(&kept_in)[0]).unwrap(), history);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

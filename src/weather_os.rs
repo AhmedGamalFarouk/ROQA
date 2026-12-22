@@ -66,7 +66,7 @@ impl Io {
             .name("roqa-weather".into())
             .spawn(move || {
                 let id = job.id;
-                let outcome = run(job);
+                let outcome = run(job, &locate, &|host, path| get(host, path, MAX_BODY));
                 if done.send((id, outcome)).is_ok() {
                     // A window post, so a message box or menu loop does not drop it (`native_window::post_wake`).
                     let _ = crate::native_window::post_wake(host, WAKE);
@@ -79,18 +79,29 @@ impl Io {
     }
 }
 
-fn run(job: Job) -> Outcome {
+/// The job, with the device lookup and the web request it may make (the tests count them).
+fn run(
+    job: Job,
+    locate: &dyn Fn() -> Option<Place>,
+    get: &dyn Fn(&str, &str) -> Result<String, Fail>,
+) -> Outcome {
     let mut place = None;
+    let mut missed = false;
     for source in sources(job.detect, job.known.is_some(), &job.city) {
         place = match source {
-            Source::Detect => locate(),
+            Source::Detect => {
+                let found = locate();
+                missed = found.is_none();
+                found
+            }
             Source::Known => job.known.clone(),
-            Source::City => match geocode(&job.city) {
+            Source::City => match geocode(&job.city, get) {
                 Ok(place) => Some(place),
                 Err(Fail::Unlocated) => None,
                 Err(fail) => {
                     return Outcome {
                         place: None,
+                        missed,
                         result: Err(fail),
                     };
                 }
@@ -103,20 +114,29 @@ fn run(job: Job) -> Outcome {
     let Some(place) = place else {
         return Outcome {
             place: None,
+            missed,
             result: Err(Fail::Unlocated),
         };
     };
-    let result = get(FORECAST_HOST, &forecast_path(&place), MAX_BODY)
-        .and_then(|body| parse_forecast(&body, crate::timer::wall_now()).ok_or(Fail::Data));
+    let result = if job.forecast {
+        get(FORECAST_HOST, &forecast_path(&place)).and_then(|body| {
+            parse_forecast(&body, crate::timer::wall_now())
+                .map(Some)
+                .ok_or(Fail::Data)
+        })
+    } else {
+        Ok(None)
+    };
     Outcome {
         place: Some(place),
+        missed,
         result,
     }
 }
 
-fn geocode(city: &str) -> Result<Place, Fail> {
+fn geocode(city: &str, get: &dyn Fn(&str, &str) -> Result<String, Fail>) -> Result<Place, Fail> {
     let path = geocode_path(city).ok_or(Fail::Unlocated)?;
-    parse_place(&get(GEOCODE_HOST, &path, MAX_BODY)?).ok_or(Fail::Unlocated)
+    parse_place(&get(GEOCODE_HOST, &path)?).ok_or(Fail::Unlocated)
 }
 
 /// A WinHTTP handle, closed on drop.
@@ -380,4 +400,59 @@ pub fn hour_label(hour: u8) -> String {
         )
     };
     String::from_utf16_lossy(&text[..(length.max(1) as usize - 1).min(text.len())])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// The hosts a job asks, and where it ends up.
+    fn asked(job: Job, found: Option<Place>) -> (Vec<String>, Outcome) {
+        let hosts = RefCell::new(Vec::new());
+        let get = |host: &str, _: &str| {
+            hosts.borrow_mut().push(host.to_owned());
+            if host == GEOCODE_HOST {
+                Ok(r#"{"results":[{"name":"Cairo","latitude":30.0,"longitude":31.2}]}"#.into())
+            } else {
+                Err(Fail::Network)
+            }
+        };
+        let outcome = run(job, &|| found.clone(), &get);
+        (hosts.into_inner(), outcome)
+    }
+
+    #[test]
+    fn a_place_for_prayer_alone_never_asks_for_a_forecast() {
+        let job = |detect, city: &str, forecast| Job {
+            id: 1,
+            detect,
+            known: None,
+            city: city.into(),
+            forecast,
+        };
+        let here = Place::located(21.4, 39.8);
+        let (hosts, outcome) = asked(job(true, "", false), here.clone());
+        assert!(hosts.is_empty(), "{hosts:?}");
+        assert!(outcome.place == here && matches!(outcome.result, Ok(None)) && !outcome.missed);
+        let (hosts, outcome) = asked(job(false, "Cairo", false), None);
+        assert_eq!(hosts, [GEOCODE_HOST]);
+        assert!(outcome.place.is_some() && matches!(outcome.result, Ok(None)));
+        let (hosts, _) = asked(job(true, "", true), here);
+        assert_eq!(hosts, [FORECAST_HOST], "Weather still gets it");
+    }
+
+    #[test]
+    fn a_failed_lookup_keeps_the_held_place_before_the_typed_city() {
+        let held = Place::located(30.0, 31.2);
+        let job = Job {
+            id: 1,
+            detect: true,
+            known: held.clone(),
+            city: "Paris".into(),
+            forecast: false,
+        };
+        let (hosts, outcome) = asked(job, None);
+        assert!(hosts.is_empty() && outcome.missed && outcome.place == held);
+    }
 }

@@ -21,7 +21,7 @@ fn hour_font(mut font: Font, text: &str, pitch: f32, scale: f32) -> Result<Font>
 pub(super) fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
     let days = scene.fx.days.clamp(0.0, 1.0);
     let disc = g.slot(layout::days_button(scene.dpi));
-    g.fill(disc, None, g.ink(RAISED * days))?;
+    g.faded(days).surface(disc, None, RAISED, Stand::Selected)?;
     let inset = ((disc.right - disc.left - 16.0 * g.scale) / 2.0).round();
     let square = D2D_RECT_F {
         left: disc.left + inset,
@@ -29,7 +29,8 @@ pub(super) fn days_disc(g: &Page, scene: &NotchScene) -> Result<()> {
         right: disc.right - inset,
         bottom: disc.bottom - inset,
     };
-    let (from, to) = (g.ink(STRONG), g.accent(1.0));
+    let on = g.p.on(Stand::Selected);
+    let (from, to) = (g.ink(STRONG), Page { p: &on, ..*g }.accent(1.0));
     let mix = |a: f32, b: f32| a + (b - a) * days;
     let colour = D2D1_COLOR_F {
         r: mix(from.r, to.r),

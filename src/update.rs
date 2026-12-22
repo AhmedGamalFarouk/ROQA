@@ -2,7 +2,7 @@
 //! latest release's `roqa-update.txt`: a small manifest whose ECDSA P-256 signature is checked with Windows CNG
 //! against the public key built into ROQA. Only a strictly newer stable version is offered. Update downloads the file
 //! next to `roqa.exe` on a short-lived worker, hashing it as it arrives; Restart swaps the verified file in and starts
-//! it. Nothing runs while the switch is off, and nothing is retried.
+//! it. Nothing runs while the switch is off, and nothing is retried unless asked.
 
 use crate::{
     chan::{Receiver, Sender, channel},
@@ -35,7 +35,8 @@ const PUBLIC_KEY: [u8; 64] = [
 pub const CHECK_AFTER: Duration = Duration::from_secs(30);
 const MANIFEST_MAX: usize = 4096;
 const SIZE_MAX: u64 = 16 << 20;
-const DOWNLOAD_TIME: Duration = Duration::from_secs(60);
+/// Room for 10 MB at 0.3 Mbit/s.
+const DOWNLOAD_TIME: Duration = Duration::from_secs(300);
 /// Release assets are served from these hosts after GitHub's redirect.
 const ASSET_HOSTS: [&str; 2] = [
     "objects.githubusercontent.com",
@@ -352,6 +353,8 @@ pub enum Fail {
     Download,
     Verify,
     Cancelled,
+    /// The verified file could not take the running one's place.
+    Swap,
 }
 
 /// Streams `manifest`'s file into `part`, following at most 3 redirects to the asset hosts by hand, hashing as it
@@ -537,8 +540,9 @@ pub enum Stage {
     /// A newer version, and whether ROQA's folder can be written (else Update opens the release page).
     Offer(Manifest, bool),
     Getting(Manifest),
-    Ready(Part),
-    Failed(Fail),
+    Ready(Manifest, Part),
+    /// The offer stays, so it can be tried again.
+    Failed(Fail, Manifest),
 }
 
 /// The host's update state; the generation drops a worker's answer once the switch turned off or a download was
@@ -556,6 +560,8 @@ pub struct Updater {
     cancel: Arc<AtomicBool>,
     percent: Arc<AtomicU8>,
     enabled: bool,
+    /// The new ROQA waits for this one to quit.
+    pub restarting: bool,
 }
 
 impl Updater {
@@ -563,6 +569,7 @@ impl Updater {
         let (done, results) = channel(usize::MAX);
         Self {
             stage: Stage::Idle,
+            restarting: false,
             announced: None,
             generation: 0,
             checked: false,
@@ -577,7 +584,7 @@ impl Updater {
         }
     }
 
-    /// The switch. Off drops everything (a downloaded file is deleted); on checks once if this run has not.
+    /// The switch. Off drops everything (a downloaded file is deleted), so on checks again.
     pub fn switch(&mut self, on: bool, now: Instant) -> bool {
         if self.enabled == on {
             return false;
@@ -588,7 +595,7 @@ impl Updater {
             self.stage = Stage::Idle;
             self.due = None;
             self.announced = None;
-        } else if !self.checked && self.due.is_none() {
+        } else if self.due.is_none() {
             self.due = Some(now);
         }
         true
@@ -659,8 +666,15 @@ impl Updater {
                     Err(()) => Stage::CheckFailed,
                 }
             }
-            Event::Downloaded(Ok(part)) => self.stage = Stage::Ready(part),
-            Event::Downloaded(Err(fail)) => self.stage = Stage::Failed(fail),
+            Event::Downloaded(result) => {
+                let Stage::Getting(manifest) = std::mem::take(&mut self.stage) else {
+                    return true;
+                };
+                self.stage = match result {
+                    Ok(part) => Stage::Ready(manifest, part),
+                    Err(fail) => Stage::Failed(fail, manifest),
+                };
+            }
         }
         true
     }
@@ -670,13 +684,22 @@ impl Updater {
         self.percent.load(Ordering::Relaxed)
     }
 
-    /// Update: downloads the offered version, or, in a folder ROQA cannot write to, opens the release page.
+    /// Update or Try again: downloads the offered version, or, in a folder ROQA cannot write to, opens the release
+    /// page.
     pub fn start(&mut self) -> bool {
-        let Stage::Offer(manifest, writable) = std::mem::take(&mut self.stage) else {
-            return false;
+        let (manifest, writable) = match std::mem::take(&mut self.stage) {
+            Stage::Offer(manifest, writable) => (manifest, writable),
+            Stage::Failed(_, manifest) => (manifest, true),
+            other => {
+                self.stage = other;
+                return false;
+            }
         };
         if !writable {
-            crate::dock::launch(&format!("https://github.com/{REPO}/releases/latest"));
+            crate::launch::open(
+                crate::launch::Target::new(format!("https://github.com/{REPO}/releases/latest")),
+                crate::launch::Failure::Say(crate::launch::COULD_NOT),
+            );
             self.stage = Stage::Offer(manifest, writable);
             return false;
         }
@@ -684,6 +707,7 @@ impl Updater {
         let (cancel, percent, job) = (self.cancel.clone(), self.percent.clone(), manifest.clone());
         self.stage = Stage::Getting(manifest);
         self.spawn(move |wake| {
+            remove_old(); // a leftover one makes the swap fail
             let result = folder()
                 .and_then(|folder| Part::create(&folder).ok())
                 .ok_or(Fail::Download)
@@ -708,7 +732,7 @@ impl Updater {
     /// Restart: swaps the verified file in and asks for the new ROQA once this one quits; false (and Failed) when a
     /// rename failed, with the running ROQA left as it was.
     pub fn restart(&mut self) -> bool {
-        let Stage::Ready(mut part) = std::mem::take(&mut self.stage) else {
+        let Stage::Ready(manifest, mut part) = std::mem::take(&mut self.stage) else {
             return false;
         };
         let result = std::env::current_exe().and_then(|exe| {
@@ -720,10 +744,11 @@ impl Updater {
                     .map(|_| ())
             })
         });
-        if result.is_err() {
-            self.stage = Stage::Failed(Fail::Verify);
+        self.restarting = result.is_ok();
+        if !self.restarting {
+            self.stage = Stage::Failed(Fail::Swap, manifest);
         }
-        result.is_ok()
+        self.restarting
     }
 
     /// The notice for this stage: its step and copy (7 words or fewer a line).
@@ -743,12 +768,18 @@ impl Updater {
                 "Checking the update\nMaking sure it is genuine.".into(),
             ),
             Stage::Getting(_) => (Step::Getting(self.percent()), "Getting the update".into()),
-            Stage::Ready(_) => (Step::Ready, "Update checked\nRestart to finish.".into()),
-            Stage::Failed(Fail::Verify) => (
-                Step::Failed,
-                "Couldn't verify the update\nNothing was installed.".into(),
-            ),
-            Stage::Failed(_) => (Step::Failed, "Couldn't download\nTry again.".into()),
+            Stage::Ready(..) => (Step::Ready, "Update checked\nRestart to finish.".into()),
+            Stage::Failed(fail, _) => {
+                let what = match fail {
+                    Fail::Verify => "Couldn't verify the update",
+                    Fail::Swap => "Couldn't replace the old version",
+                    Fail::Download | Fail::Cancelled => "Couldn't download the update",
+                };
+                (
+                    Step::Failed,
+                    format!("{what}\nTry again in Settings, About."),
+                )
+            }
             _ => return None,
         })
     }
@@ -772,9 +803,11 @@ impl Updater {
             ),
             Stage::Getting(_) if self.percent() > 100 => ("Checking the update.".into(), ""),
             Stage::Getting(_) => ("Getting the update.".into(), "Cancel"),
-            Stage::Ready(_) => ("Update checked.\nRestart to finish.".into(), "Restart"),
-            Stage::Failed(Fail::Verify) => ("Couldn't verify the update.".into(), ""),
-            Stage::Failed(_) => ("Couldn't download. Try again.".into(), ""),
+            Stage::Ready(..) => ("Update checked.\nRestart to finish.".into(), "Restart"),
+            Stage::Failed(Fail::Swap, _) => {
+                ("Couldn't replace the old version.".into(), "Try again")
+            }
+            Stage::Failed(..) => ("Couldn't download the update.".into(), "Try again"),
         }
     }
 }
@@ -1049,7 +1082,7 @@ mod tests {
         updater.checked = true;
         let ready = Part::create(&dir).unwrap();
         let ready_path = ready.path.clone();
-        updater.stage = Stage::Ready(ready);
+        updater.stage = Stage::Ready(parse(&signed()).unwrap().0, ready);
         let generation = updater.generation;
         let late = Part::create(&dir).unwrap();
         let late_path = late.path.clone();
@@ -1062,8 +1095,54 @@ mod tests {
         assert!(!updater.tick(now));
         assert!(!late_path.exists());
         updater.switch(true, now);
-        assert!(updater.due().is_none(), "a checked run never checks twice");
+        assert_eq!(
+            updater.due(),
+            Some(now),
+            "the dropped offer is asked for again"
+        );
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_update_keeps_its_offer_and_can_be_tried_again() {
+        let now = Instant::now();
+        // An address that is refused before any connection.
+        let manifest = Manifest {
+            url: String::new(),
+            ..parse(&signed()).unwrap().0
+        };
+        for (fail, title, line) in [
+            (
+                Fail::Download,
+                "Couldn't download the update",
+                "Couldn't download the update.",
+            ),
+            (
+                Fail::Verify,
+                "Couldn't verify the update",
+                "Couldn't download the update.",
+            ),
+            (
+                Fail::Swap,
+                "Couldn't replace the old version",
+                "Couldn't replace the old version.",
+            ),
+        ] {
+            let mut updater = Updater::new(true, now);
+            updater.checked = true;
+            updater.stage = Stage::Getting(manifest.clone());
+            updater
+                .done
+                .send((updater.generation, Event::Downloaded(Err(fail))))
+                .unwrap();
+            assert!(updater.tick(now));
+            assert_eq!(updater.about(), (line.to_owned(), "Try again"));
+            let (step, text) = updater.notice().unwrap();
+            assert_eq!(step, crate::power::Step::Failed);
+            assert_eq!(text, format!("{title}\nTry again in Settings, About."));
+            assert!(updater.start(), "Try again downloads again");
+            assert!(matches!(&updater.stage, Stage::Getting(again) if *again == manifest));
+        }
     }
 
     #[test]

@@ -6,8 +6,8 @@
 use crate::{
     agent_hooks,
     dialog::{
-        ACTION, CLOSE, DIALOG_STYLE, RELAYOUT, SCROLL, WHEEL, control, dialog_proc, empty_dialog,
-        wide,
+        ACTION, CLOSE, DIALOG_STYLE, RELAYOUT, SCROLL, WHEEL, control, corner, dialog_proc,
+        empty_dialog, home, wide,
     },
     dock::{foreground_key, restore_foreground},
     graphics::{GdiBatch, Glyph, batch_gdi},
@@ -26,7 +26,7 @@ use crate::{
     weather::{MAX_CITY, Units},
     window_model::WindowKey,
 };
-use keyboard::{focus_ring, ringed, ringed_in};
+use keyboard::{boxed_in, faced_in, focus_ring, ringed_in};
 use std::cell::{Cell, RefCell};
 use windows::{
     Win32::{
@@ -241,6 +241,7 @@ pub struct SettingsWindow {
     show_hidden: Option<usize>,
     /// The work area it opens in: the monitor ROQA is used on.
     work: Bounds,
+    placed: Cell<bool>,
     /// The connected monitors' GDI devices (at most `MAX_OFF`); monitor `n` is the checkbox `MONITOR + n`.
     devices: Vec<String>,
     /// The same monitors with their size and place.
@@ -291,6 +292,8 @@ struct Pal {
     /// Ink on an accent capsule (a toggle's thumb when on, a primary button's text).
     on_accent: u32,
     seltext: u32,
+    /// A resting button's face and text in high contrast.
+    button: (u32, u32),
     dark: bool,
     contrast: bool,
 }
@@ -350,30 +353,7 @@ fn high_contrast() -> bool {
 /// Settings consumes the active ROQA surface, ink and accent tokens.
 fn palette(settings: &Settings) -> Pal {
     if high_contrast() {
-        let (window, text, select) = (
-            system(COLOR_WINDOW),
-            system(COLOR_WINDOWTEXT),
-            system(COLOR_HIGHLIGHT),
-        );
-        return Pal {
-            side: window,
-            content: window,
-            card: window,
-            line: text,
-            field: text,
-            well: window,
-            sel: select,
-            text,
-            dim: system(COLOR_GRAYTEXT),
-            disabled: system(COLOR_GRAYTEXT),
-            accent: select,
-            off: system(COLOR_GRAYTEXT),
-            thumb: window,
-            on_accent: system(COLOR_HIGHLIGHTTEXT),
-            seltext: system(COLOR_HIGHLIGHTTEXT),
-            dark: false,
-            contrast: true,
-        };
+        return Pal::system(system);
     }
     let tokens = crate::theme::system_palette(
         settings.theme,
@@ -425,6 +405,7 @@ fn palette(settings: &Settings) -> Pal {
         thumb: 0xffffff,
         on_accent: pack(tokens.ink_on_accent()),
         seltext: pack(tokens.ink),
+        button: (tile, pack(tokens.ink)),
         dark,
         contrast: false,
     };
@@ -734,6 +715,7 @@ impl SettingsWindow {
             return_to: foreground_key(),
             closed: false,
             work,
+            placed: Cell::new(false),
         };
         this.set_monitors(monitors);
         this.build()?;
@@ -1728,15 +1710,23 @@ Other hooks stay. A copy of the file is kept.",
         self.layout()
     }
 
-    /// Every setting back to its default, applied like any change. The notch page order is not a control, so it
-    /// is set here too; pins, display choices, the hidden taskbar and Start with Windows stay.
+    /// Every setting back to its default, applied like any change. The controls hold neither the notch page order nor
+    /// the sound of a prayer that is not picked, so those are set here; pins, display choices, the hidden taskbar and
+    /// Start with Windows stay.
     fn reset(&mut self) -> Result<()> {
         self.show(&self.current.reset());
         self.commit()?;
-        let order = Settings::default().page_order;
-        if self.current.page_order != order {
-            self.current.page_order = order;
-            self.change = Some(self.current.clone());
+        let start = Settings::default();
+        let next = Settings {
+            page_order: start.page_order,
+            prayer_sound: start.prayer_sound,
+            prayer_sounds: start.prayer_sounds,
+            ..self.current.clone()
+        };
+        if next != self.current {
+            self.show(&next);
+            self.current = next.clone();
+            self.change = Some(next);
             self.refresh_page_order()?;
         }
         Ok(())
@@ -1744,14 +1734,11 @@ Other hooks stay. A copy of the file is kept.",
 
     /// The footer's line; empty gives its resting words.
     pub fn say(&self, status: &str) -> Result<()> {
-        let words = if status.is_empty() {
-            DEFAULT_STATUS
-        } else {
-            status
-        };
-        let was_default = text(self.status, 128) == DEFAULT_STATUS;
+        let idle = self.footer.idle();
+        let words = if status.is_empty() { idle } else { status };
+        let was_idle = text(self.status, 128) == idle;
         set_text(self.status, words)?;
-        if was_default != (words == DEFAULT_STATUS) {
+        if was_idle != (words == idle) {
             self.place_foot()?;
         }
         Ok(())
@@ -1948,7 +1935,6 @@ Other hooks stay. A copy of the file is kept.",
 
     /// New font (DPI or text size changed): applies it to every control, sizes the window, then lays out.
     fn relayout(&mut self) -> Result<()> {
-        let work = self.work;
         scroll::release();
         // SAFETY: owned dialog is live.
         let dpi = unsafe { GetDpiForWindow(self.window) }.max(96);
@@ -2028,7 +2014,7 @@ Other hooks stay. A copy of the file is kept.",
         }
         let scale = font.scale;
         self.font = Some(font);
-        self.size_frame(work, dpi, scale)?;
+        self.size_frame(dpi, scale)?;
         // Its repaint comes after PAINT has the new tokens, not during WM_SETFONT with the old ones.
         self.layout()
     }
@@ -2368,6 +2354,8 @@ pub use sohrus::{BackupView, ExtraAction, LogView};
 mod draw;
 mod foot;
 pub use foot::{Bar, Foot, FootAction};
+#[cfg(test)]
+mod contrast_tests;
 mod keyboard;
 mod paint;
 mod place;

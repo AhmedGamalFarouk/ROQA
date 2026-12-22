@@ -1,23 +1,15 @@
 //! The Shelf's Copied list on the host: capture from the clipboard, Pause/Resume, Clear and clicks. Memory only:
 //! clip text is never written to disk or logged.
 
-use super::*;
+use super::{notch_clicks::Pressed, *};
 
 impl Desktop {
-    /// The clipboard changed: keep its text on the Copied list when capture is on. Contents are never logged.
-    pub(super) fn capture_clip(&mut self) {
-        let hwnd = self
-            .surfaces
-            .iter()
-            .find(|s| s.kind() == SurfaceKind::Notch)
-            .map(|s| s.window.0);
-        if self.settings.clipboard
-            && let Some(hwnd) = hwnd
-        {
-            match clipboard_os::read(hwnd) {
-                clipboard_os::Read::Text(text) => self.change_clips(|clips| clips.add(&text)),
-                clipboard_os::Read::Nothing => {}
-                clipboard_os::Read::Busy => native_window::clip_again(),
+    /// The texts the clipboard worker read join the Copied list, unless capture was paused meanwhile. Contents are
+    /// never logged.
+    pub(super) fn take_clips(&mut self) {
+        for text in clipboard_os::take() {
+            if self.settings.clipboard {
+                self.change_clips(|clips| clips.add(&text));
             }
         }
     }
@@ -66,35 +58,92 @@ impl Desktop {
             );
             return true;
         }
-        if let Some(at) = layout::shelf_remove_at(width, dpi, progress, false, x, y)
-            .and_then(|slot| clips.absolute(slot))
-        {
-            self.change_clips(|clips| clips.remove(at));
-            return true;
-        }
-        let Some(slot) =
-            layout::shelf_at(width, dpi, progress, live, false, x, y).filter(|&slot| {
-                slot < clips.slot_count()
-                    && (clips.absolute(slot).is_some()
-                        || (slot == clipboard::VISIBLE - 1 && clips.has_more()))
-            })
-        else {
+        let Some(over) = self.clip_at(notch, (x, y)) else {
             return false;
         };
-        match clips.absolute(slot) {
-            Some(at) => {
-                let clip = &clips.items()[at];
-                if !clipboard_os::write(hwnd, &clip.text) {
+        if self.surfaces[notch].pressed.take().as_ref() != Some(&over) {
+            return true; // a copy moved the rows since the press
+        }
+        match over {
+            Pressed::Clip { text, remove: true } => self.change_clips(|clips| clips.remove(&text)),
+            Pressed::Clip { text, .. } => {
+                let cut = clips
+                    .items()
+                    .iter()
+                    .any(|clip| clip.text == text && clip.cut);
+                if !clipboard_os::write(hwnd, &text) {
                     self.show_notice("Couldn't copy.".into(), Instant::now());
-                } else if clip.cut {
+                } else if cut {
                     self.show_notice("Only the start was kept.".into(), Instant::now());
                 }
             }
-            None => self.change_clips(|clips| {
+            _ => self.change_clips(|clips| {
                 clips.next_page();
                 true
             }),
         }
         true
+    }
+    /// The Copied list's clip, its remove cross or the pager at a window point.
+    pub(super) fn clip_at(&self, notch: usize, (x, y): (i32, i32)) -> Option<Pressed> {
+        if !self.shelf.copied {
+            return None;
+        }
+        let surface = &self.surfaces[notch];
+        let (width, dpi) = (surface.bounds.width, surface.dpi);
+        let progress = surface.motion.value(Instant::now());
+        let live = self.pages.track(&self.media).is_some();
+        clip_pressed(
+            &self.shelf.clips,
+            layout::shelf_remove_at(width, dpi, progress, false, x, y),
+            layout::shelf_at(width, dpi, progress, live, false, x, y),
+        )
+    }
+}
+
+/// What the slot under a point holds: the clip whose cross is in slot `cross`, else the clip or the pager in `slot`.
+fn clip_pressed(clips: &Clips, cross: Option<usize>, slot: Option<usize>) -> Option<Pressed> {
+    let clip = |slot: Option<usize>, remove| {
+        let clip = clips.visible().get(slot?)?;
+        Some(Pressed::Clip {
+            text: clip.text.clone(),
+            remove,
+        })
+    };
+    clip(cross, true).or_else(|| clip(slot, false)).or_else(|| {
+        (slot == Some(clipboard::VISIBLE - 1) && clips.has_more()).then_some(Pressed::More)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_that_arrives_mid_click_leaves_the_other_clips_alone() {
+        let mut clips = Clips::default();
+        clips.add("B");
+        clips.add("A");
+        let pressed = clip_pressed(&clips, Some(0), Some(0));
+        assert!(
+            pressed
+                == Some(Pressed::Clip {
+                    text: "A".into(),
+                    remove: true
+                })
+        );
+        assert!(clip_pressed(&clips, None, Some(0)) != pressed, "its text");
+        clips.add("C");
+        assert!(
+            clip_pressed(&clips, Some(0), Some(0)) != pressed,
+            "C took the slot: the release does nothing"
+        );
+        assert!(
+            clip_pressed(&clips, Some(1), Some(1)) == pressed,
+            "the press follows its clip"
+        );
+        let pager = clipboard::VISIBLE - 1;
+        assert!(clip_pressed(&clips, None, Some(pager)) == Some(Pressed::More));
+        assert!(clip_pressed(&Clips::default(), Some(0), Some(0)).is_none());
     }
 }

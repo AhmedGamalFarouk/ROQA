@@ -92,12 +92,37 @@ pub(super) struct Footer {
     action: Option<FootAction>,
     pub restore: HWND,
     pub act: HWND,
+    /// Saves fail, or there is no file to save to.
+    unsaved: bool,
     pub bar: Bar,
     /// The taskbar state the page was last laid out for (bar, switch, displays off).
     laid: Option<(Bar, bool, Vec<String>)>,
 }
 
+impl Footer {
+    /// The status line with nothing else to say.
+    pub fn idle(&self) -> &'static str {
+        if self.unsaved {
+            "Changes aren't being saved."
+        } else {
+            DEFAULT_STATUS
+        }
+    }
+}
+
 impl SettingsWindow {
+    /// Changes do not reach the disk: the line says so at once, and again whenever it has nothing else to say.
+    pub fn set_unsaved(&mut self, unsaved: bool) {
+        if self.footer.unsaved == unsaved {
+            return;
+        }
+        let idle = text(self.status, 128) == self.footer.idle();
+        self.footer.unsaved = unsaved;
+        if (unsaved || idle) && self.footer.foot == Foot::Plain {
+            let _ = self.say("");
+        }
+    }
+
     pub(super) fn build_foot(&mut self) -> Result<()> {
         let style = WS_CLIPSIBLINGS.0 | BS_OWNERDRAW as u32;
         let flat = WINDOW_EX_STYLE(0);
@@ -140,7 +165,7 @@ impl SettingsWindow {
         }
         if foot == Foot::Plain
             && status.right - status.left >= px(180)
-            && text(self.status, 128) == DEFAULT_STATUS
+            && text(self.status, 128) == self.footer.idle()
         {
             status.top = (status.top + status.bottom - px(20)) / 2;
         }

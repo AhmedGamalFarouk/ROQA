@@ -143,7 +143,7 @@ impl NoticeFooter {
         (footer.plate.y < body.height).then_some(footer)
     }
 
-    fn new(
+    pub(crate) fn new(
         body: NotchBody,
         radius: f32,
         window_width: i32,

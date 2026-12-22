@@ -89,6 +89,8 @@ enum Purpose {
 }
 pub(super) struct Preferences {
     pub first_run: bool,
+    /// What `startup_notice` says about a damaged file.
+    pub damaged: Option<&'static str>,
     /// The first-run hello, or a replay asked for in About (`refresh_greeting`).
     greeting: Option<Greeting>,
     epoch: u64,
@@ -102,12 +104,14 @@ pub(super) struct Preferences {
     export_status: String,
     undo_target: Option<(Settings, PinConfig, Vec<String>)>,
     /// Remove ROQA while its worker runs: the steps, and the store path held back so nothing saves meanwhile.
-    removal: Option<(removal::Job, Vec<Step>, Option<std::path::PathBuf>)>,
+    /// `true`: the settings go too.
+    removal: Option<(removal::Job, Vec<Step>, bool, Option<std::path::PathBuf>)>,
 }
 impl Preferences {
-    pub fn new(first_run: bool) -> Self {
+    pub fn new(first_run: bool, damaged: Option<&'static str>) -> Self {
         Self {
             first_run,
+            damaged,
             greeting: first_run.then(Greeting::default),
             epoch: 0,
             dirty: true,
@@ -429,10 +433,19 @@ impl Desktop {
             }
             ExtraAction::MascotHere => self.call_mascot(),
             ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
+            ExtraAction::Licences => crate::launch::open_notices(),
             ExtraAction::Update => self.update_click(),
             ExtraAction::Remove if self.preferences.removal.is_none() => self.start_removal()?,
-            // SAFETY: a scalar quit request to this thread's own message loop; quitting drops the taskbar guard.
-            ExtraAction::QuitAnyway => unsafe { PostQuitMessage(0) },
+            ExtraAction::QuitAnyway => {
+                let removed = |window: &SettingsWindow| window.removed();
+                if self.settings_window.as_ref().is_some_and(removed)
+                    && let Ok(exe) = std::env::current_exe()
+                {
+                    removal::show_exe(&exe);
+                }
+                // SAFETY: a scalar quit request to this thread's own message loop; quitting drops the taskbar guard.
+                unsafe { PostQuitMessage(0) }
+            }
             ExtraAction::Export if self.preferences.preview.is_none() => self.backup_job(
                 Purpose::Export,
                 Task::Export(Box::new((self.settings.clone(), self.pins.clone()))),
@@ -502,6 +515,7 @@ impl Desktop {
         else {
             return Ok(());
         };
+        let trusted = self.record_trusted();
         // Deleting settings: no save may write the folder back, from now through quit.
         let held = if delete { self.store_path.take() } else { None };
         let at = removal::Places {
@@ -511,54 +525,76 @@ impl Desktop {
             delete,
             stamp: crate::prayer_os::stamp(),
             startup_off: || crate::system_os::set_autostart(false),
+            history: self.store.history.clone(),
+            trusted,
+            keep_in: None,
         };
         match removal::Job::start(steps.clone(), at) {
-            Ok(job) => self.preferences.removal = Some((job, steps, held)),
+            Ok(job) => self.preferences.removal = Some((job, steps, delete, held)),
             Err(error) => {
                 eprintln!("Removal worker: {error}");
-                self.store_path = self.store_path.take().or(held);
-                let failed: Vec<_> = steps.iter().map(|&s| (s, false)).collect();
+                self.save_again(held);
                 if let Some(window) = &mut self.settings_window {
-                    window.set_remove_done(&failed)?;
+                    window.set_remove_done(removal::Outcome::failed(&steps), delete)?;
                 }
             }
         }
         Ok(())
     }
+    /// The removal gave the store back: what waited, and a prayer record a half-done delete took, are saved again.
+    fn save_again(&mut self, held: Option<std::path::PathBuf>) {
+        if held.is_some() {
+            self.store_path = held;
+            self.pending.mark(Instant::now());
+        }
+    }
+    /// ROQA quits while the removal runs, which may leave the settings: they get the last changes. A folder it deleted
+    /// stays gone (`store::delete_folder`).
+    pub(super) fn quit_removal(&mut self) {
+        if let Some((.., held)) = self.preferences.removal.take() {
+            self.save_again(held);
+        }
+    }
     /// The worker finished. What it undid is kept in the settings (a kept store must not put startup or the hidden
-    /// taskbar back on the next start), the taskbar comes back here, and ROQA quits when every step finished.
+    /// taskbar back on the next start), the taskbar comes back here, and ROQA quits when every step finished, unless a
+    /// copy of the prayer record was kept: then Settings says where, and its button quits.
     fn finish_removal(&mut self, catalog: &mut Catalog) -> Result<()> {
-        let Some(done) = self
+        let Some(outcome) = self
             .preferences
             .removal
             .as_ref()
-            .and_then(|(job, steps, _)| job.take(steps))
+            .and_then(|(job, steps, ..)| job.take(steps))
         else {
             return Ok(());
         };
-        let Some((_, _, held)) = self.preferences.removal.take() else {
+        let Some((_, _, delete, held)) = self.preferences.removal.take() else {
             return Ok(());
         };
-        let ok = |step| done.contains(&(step, true));
-        if done.contains(&(Step::Settings, false)) {
-            self.store_path = self.store_path.take().or(held);
+        let ok = |step| outcome.done.contains(&(step, true));
+        if outcome.done.contains(&(Step::Settings, false)) {
+            self.save_again(held);
         }
         let mut next = self.settings.clone();
         next.autostart &= !ok(Step::Startup);
         next.hide_taskbar &= !ok(Step::Taskbar);
         let (autostart, hide) = (next.autostart, next.hide_taskbar);
-        self.apply_settings(next, catalog)?;
+        let applied = self.apply_settings(next, catalog); // the results show first, whatever this says
         if let Some(window) = &mut self.settings_window {
             window.set_autostart(autostart);
             window.set_hide_taskbar(hide);
         }
-        if done.iter().all(|&(_, ok)| ok) {
+        let told = |window: &SettingsWindow| window.remove_kept_copy();
+        if outcome.finished() && !self.settings_window.as_ref().is_some_and(told) {
             // SAFETY: a scalar quit request to this thread's own message loop.
             unsafe { PostQuitMessage(0) };
-        } else if let Some(window) = &mut self.settings_window {
-            window.set_remove_done(&done)?;
+            return Ok(());
         }
-        Ok(())
+        // Settings may have been closed meanwhile: it opens again to say what happened.
+        self.open_settings()?;
+        if let Some(window) = &mut self.settings_window {
+            window.set_remove_done(outcome, delete)?;
+        }
+        applied
     }
     pub(super) fn poll_preferences(&mut self, catalog: &mut Catalog) -> Result<()> {
         self.finish_removal(catalog)?;
@@ -612,13 +648,17 @@ impl Desktop {
                     self.sync_preferences(owner == Some(job.owner))?;
                 }
                 Ok(None) => self.sync_preferences(owner == Some(job.owner))?,
-                Ok(Some(Done::Saved)) => {
-                    self.preferences.export_status = "Backup saved.".into();
+                Ok(Some(Done::Saved(left))) => {
+                    let text = match backup::left_out(&left) {
+                        Some(left) => format!("Backup saved.\n{left}"),
+                        None => "Backup saved.".into(),
+                    };
                     if owner == Some(job.owner)
                         && let Some(w) = &self.settings_window
                     {
-                        w.say("Backup saved.")?;
+                        w.say(&text)?;
                     }
+                    self.preferences.export_status = text;
                     self.sync_preferences(false)?;
                 }
                 Ok(Some(Done::Read { path, doc, facts })) => {
@@ -657,7 +697,7 @@ impl Desktop {
                     }
                 }
                 // The prayer record's own worker answers in `poll_prayer_log`.
-                Ok(Some(Done::Prayers(..))) => {}
+                Ok(Some(Done::Prayers(..) | Done::Kept(_))) => {}
             }
         }
         self.sync_preferences(false)
@@ -1025,7 +1065,7 @@ mod tests {
 
     #[test]
     fn a_replay_starts_over_and_counts_no_file_from_before() {
-        let mut state = Preferences::new(false);
+        let mut state = Preferences::new(false, None);
         assert!(state.greeting.is_none());
         state.greeting = Some(Greeting::default());
         let g = state.greeting.unwrap();
@@ -1090,7 +1130,7 @@ mod tests {
     }
     #[test]
     fn settings_and_pin_events_and_changed_validation_facts_invalidate_review() {
-        let mut state = Preferences::new(false);
+        let mut state = Preferences::new(false, None);
         state.preview = Some(preview());
         let facts = state.preview.as_ref().unwrap().facts.clone();
         assert!(state.reviewed(&facts));
@@ -1107,7 +1147,7 @@ mod tests {
     }
     #[test]
     fn shelf_events_only_invalidate_a_changed_capacity_adjustment() {
-        let mut state = Preferences::new(false);
+        let mut state = Preferences::new(false, None);
         state.preview = Some(preview());
         state.shelf_changed(2);
         assert_eq!(state.epoch, 0);
@@ -1116,7 +1156,7 @@ mod tests {
     }
     #[test]
     fn a_second_import_cannot_replace_undo_and_window_closure_cannot_release_it() {
-        let mut state = Preferences::new(false);
+        let mut state = Preferences::new(false, None);
         let before = Settings {
             city: "First".into(),
             ..Default::default()

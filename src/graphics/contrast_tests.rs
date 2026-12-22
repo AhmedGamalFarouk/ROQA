@@ -1,0 +1,786 @@
+//! Reads the notch pages, the Command Center and the lists back from offscreen pixels: every label must stand out
+//! from what is really drawn under it, in high contrast and on Light.
+use super::stills::{Shot, offscreen};
+use super::*;
+use crate::dock_menu::Quick;
+use crate::theme::{Rgb, Theme, contrast};
+
+/// Two of the high-contrast themes shipped with Windows 11, a dark and a light one.
+fn system_palettes() -> [(&'static str, Palette); 2] {
+    [
+        (
+            "night-sky",
+            Palette::contrast((0, 0, 0), (255, 255, 255), (0, 0, 0), (166, 166, 166)),
+        ),
+        (
+            "desert",
+            Palette::contrast(
+                (255, 250, 239),
+                (61, 61, 61),
+                (255, 250, 239),
+                (103, 103, 103),
+            ),
+        ),
+    ]
+}
+
+const SCALE: f32 = 2.0;
+const DPI: u32 = 192;
+
+fn scene<'a>(tab: Tab) -> NotchScene<'a> {
+    NotchScene {
+        time: "9:50 pm",
+        date: "Tuesday",
+        hijri: "",
+        track: None,
+        art: None,
+        progress: 1.0,
+        dpi: DPI,
+        played: None,
+        volume: None,
+        bars: [0; BARS],
+        timer: None,
+        focus_summary: "",
+        reminders: &[],
+        notice: None,
+        extra: Extra::None,
+        footer: None,
+        shot: None,
+        shelf: &[],
+        shelf_undo: false,
+        shelf_hover: false,
+        shelf_all: None,
+        clips: false,
+        clips_paused: false,
+        low_battery: false,
+        tab,
+        rail: None,
+        ring: None,
+        privacy: [0.0; 4],
+        grip: Grip::default(),
+        line_wash: 0.0,
+        output: None,
+        volume_fill: 0.0,
+        weather: None,
+        prayer: None,
+        dhikr: None,
+        reading: None,
+        log: None,
+        today: None,
+        leaving: None,
+        fx: Fx::REST,
+        slim: 0.0,
+        lyric: None,
+        sysbar: None,
+        water: None,
+    }
+}
+
+fn page(scene: &NotchScene, p: &Palette) -> Shot {
+    let height = if scene.reading.is_some() {
+        f32::from(layout::dhikr::READ_HEIGHT)
+    } else if scene.log.is_some() {
+        f32::from(layout::prayer_log::LOG_HEIGHT)
+    } else {
+        layout::NOTCH_EXPANDED.height
+    };
+    offscreen(
+        ((360.0 * SCALE) as u32, (height * SCALE) as u32),
+        p,
+        |context, body| tab_art::page(context, scene, (scene.tab, false), &body, SCALE, 1.0, p),
+    )
+}
+
+/// A slot in DIPs from the page's corner, in pixels.
+fn dips(x: f32, y: f32, width: f32, height: f32) -> Bounds {
+    let px = |v: f32| (v * SCALE) as i32;
+    Bounds {
+        x: px(x),
+        y: px(y),
+        width: px(width),
+        height: px(height),
+    }
+}
+
+/// The commonest colour in `area`: what lies under its label.
+fn ground(shot: &Shot, area: Bounds) -> Rgb {
+    let mut seen = std::collections::HashMap::new();
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            *seen.entry(shot.at(x as u32, y as u32)).or_insert(0u32) += 1;
+        }
+    }
+    seen.into_iter().max_by_key(|&(_, count)| count).unwrap().0
+}
+
+/// The label in `area` stands out from its ground: enough of its pixels pass the text limit.
+fn assert_reads(shot: &Shot, area: Bounds, what: &str) {
+    let ground = ground(shot, area);
+    let inked = (area.y..area.y + area.height)
+        .flat_map(|y| (area.x..area.x + area.width).map(move |x| (x as u32, y as u32)))
+        .filter(|&(x, y)| contrast(shot.at(x, y), ground) >= 4.5)
+        .count();
+    assert!(inked > 30, "{what}: {inked} readable pixels on {ground:?}");
+}
+
+/// The middle of a control, clear of its rounded ends and its outline.
+fn inside(slot: Bounds) -> Bounds {
+    let (dx, dy) = (slot.height / 3, slot.height / 6);
+    Bounds {
+        x: slot.x + dx,
+        y: slot.y + dy,
+        width: slot.width - 2 * dx,
+        height: slot.height - 2 * dy,
+    }
+}
+
+fn weather() -> crate::weather::View {
+    crate::weather::View {
+        title: "Giza".into(),
+        temp: "24°".into(),
+        cond: "Clear".into(),
+        footer: "Updated 9:40".into(),
+        hours: ["9 PM", "10 PM", "11 PM", "12 AM", "1 AM", "2 AM"]
+            .map(|label| crate::weather::Cell {
+                label: label.into(),
+                icon: Default::default(),
+                temp: "23°".into(),
+            })
+            .into(),
+        ..Default::default()
+    }
+}
+
+fn prayer() -> crate::prayer_tab::View {
+    use crate::tracking::Mark;
+    let row = |name, mark| crate::prayer_tab::Row {
+        name,
+        time: "5:12".into(),
+        current: false,
+        mark: Some(mark),
+    };
+    crate::prayer_tab::View {
+        next: "Maghrib 5:01".into(),
+        left: "in 1 h 20 min".into(),
+        hijri: "13 Rajab 1448".into(),
+        rows: vec![
+            row("Fajr", Mark::Done),
+            row("Dhuhr", Mark::Late),
+            row("Asr", Mark::Open),
+            row("Maghrib", Mark::Later),
+            row("Isha", Mark::Later),
+        ],
+        sun: 0.6,
+        chip: Some(3),
+        ..Default::default()
+    }
+}
+
+/// The adhkar reader on its first item.
+fn reader(p: &Palette, options: bool) -> Shot {
+    reader_with(p, |read| read.options = options)
+}
+
+fn reader_with(p: &Palette, change: impl FnOnce(&mut crate::dhikr::ReadView)) -> Shot {
+    let (evening, more) = (false, false);
+    let mut half = [0u8; 13];
+    half[0] = 1;
+    let mut read = crate::dhikr::Reading::open_in(evening, more, &half, false).view(
+        &half,
+        0.0,
+        (1.0, 1.0),
+        crate::dhikr::Side {
+            other: &[0; 13],
+            week: [3, 2],
+            confirm: false,
+            options: false,
+            undo: true,
+            show: crate::dhikr::SHOW_EN,
+            scroll: 0.0,
+            audio: crate::dhikr::Audio::None,
+        },
+    );
+    change(&mut read);
+    page(
+        &NotchScene {
+            reading: Some(&read),
+            ..scene(Tab::Dhikr)
+        },
+        p,
+    )
+}
+
+/// Every notch page with a fill under a label, each drawn in `p`, saved when asked and handed to `check` with the
+/// label's place.
+fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
+    // Weather: the tile, then the message with its button.
+    let view = weather();
+    let shot = page(
+        &NotchScene {
+            weather: Some(&view),
+            ..scene(Tab::Weather)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-weather"));
+    check(&shot, dips(195.0, 52.0, 140.0, 45.0), "weather hours");
+    let empty = crate::weather::View {
+        message: Some("Set a city to see the weather."),
+        action: crate::weather::Action::SetCity,
+        ..Default::default()
+    };
+    let shot = page(
+        &NotchScene {
+            weather: Some(&empty),
+            ..scene(Tab::Weather)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-weather-empty"));
+    check(&shot, inside(layout::recovery_button(DPI)), "Set city");
+
+    let shot = page(&scene(Tab::Timer), p);
+    shot.still(&format!("{theme}-timer"));
+    for index in 0..4 {
+        check(&shot, inside(layout::page_button(index, 0, DPI)), "preset");
+    }
+    let view = timer::View::paused(600, 1500, "Focus".into(), Some((2, 8)));
+    let shot = page(
+        &NotchScene {
+            timer: Some(&view),
+            ..scene(Tab::Timer)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-timer-paused"));
+    let count = timer::controls(Some(&view)).len();
+    for index in 0..count {
+        check(
+            &shot,
+            inside(layout::page_button(index, count, DPI)),
+            "timer control",
+        );
+    }
+
+    let today = Today {
+        drank: 3,
+        goal: 8,
+        day: 22,
+        weekday: "Tue",
+        month: "Dec",
+        hijri: "13 Rajab".into(),
+        meters: [Some(20), Some(55), None],
+    };
+    let shot = page(
+        &NotchScene {
+            today: Some(&today),
+            ..scene(Tab::Widgets)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-today"));
+    for (x, y, w, h) in layout::TODAY_TILES {
+        check(&shot, inside(dips(x, y, w, h)), "today tile");
+    }
+
+    let slot = |name, missing| ShelfSlot {
+        name,
+        missing,
+        more: false,
+        add: false,
+        thumb: None,
+    };
+    let shelf = [slot("Report.pdf", false), slot("Gone.txt", true)];
+    for (name, clips, paused) in [
+        ("files", false, false),
+        ("copied", true, false),
+        ("paused", true, true),
+    ] {
+        let shot = page(
+            &NotchScene {
+                shelf: &shelf,
+                shelf_hover: true,
+                shelf_undo: !clips,
+                clips,
+                clips_paused: paused,
+                ..scene(Tab::Shelf)
+            },
+            p,
+        );
+        shot.still(&format!("{theme}-shelf-{name}"));
+        for index in 0..2 {
+            check(&shot, inside(layout::shelf_switch(DPI, index)), "switch");
+            check(
+                &shot,
+                inside(layout::shelf_slot(false, index, DPI)),
+                "shelf row",
+            );
+        }
+        if clips {
+            check(&shot, inside(layout::copied_button(DPI, true)), "pause");
+        }
+    }
+
+    let view = prayer();
+    let shot = page(
+        &NotchScene {
+            prayer: Some(&view),
+            ..scene(Tab::Prayer)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-prayer"));
+    for index in 0..5 {
+        check(&shot, inside(layout::prayer_chip(index, DPI)), "prayer");
+    }
+
+    let count = crate::dhikr::Count { phrase: 0, n: 12 };
+    let view = count.view(0.0, 0.4, count, 1.0);
+    let shot = page(
+        &NotchScene {
+            dhikr: Some(&view),
+            ..scene(Tab::Dhikr)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-dhikr"));
+    for index in 0..crate::dhikr::PHRASES.len() {
+        let (x, y, w, h) = layout::dhikr::chip(index);
+        check(&shot, inside(dips(x, y, w, h)), "dhikr chip");
+    }
+    let (x, y, w, h) = layout::dhikr::RESET;
+    check(&shot, inside(dips(x, y, w, h)), "reset");
+
+    for options in [false, true] {
+        let shot = reader(p, options);
+        shot.still(&format!("{theme}-reader-{options}"));
+        if options {
+            for (x, y, w, h) in layout::dhikr::panel_slots(false) {
+                if w > 0.0 {
+                    check(&shot, inside(dips(x, y, w, h)), "reader option");
+                }
+            }
+        }
+    }
+
+    use crate::tracking::{CalendarView, Mark, Zoom};
+    let marks = [
+        [
+            Mark::Done,
+            Mark::Late,
+            Mark::Missed,
+            Mark::Excused,
+            Mark::Unrecorded,
+        ],
+        [Mark::Done, Mark::Done, Mark::Open, Mark::Later, Mark::Later],
+    ];
+    for (zoom, days) in [(Zoom::Week, 7), (Zoom::Month, 31)] {
+        let mut log = CalendarView {
+            zoom,
+            title: "December".into(),
+            rows: std::array::from_fn(|_| "86%".into()),
+            summary: "Prayed 86% (24 of 28)".into(),
+            insight: "Fajr is steady.".into(),
+            ..Default::default()
+        };
+        log.columns.resize(days, Default::default());
+        for (day, column) in log.columns.iter_mut().enumerate() {
+            if day % 7 == 0 || days == 7 {
+                column.label = "Mo".into();
+            }
+            column.today = day == 3;
+            column.marks = marks[usize::from(column.today)];
+        }
+        let shot = page(
+            &NotchScene {
+                log: Some(&log),
+                ..scene(Tab::Prayer)
+            },
+            p,
+        );
+        shot.still(&format!("{theme}-log-{days}"));
+        for (x, y, w, h) in layout::prayer_log::ZOOMS {
+            check(&shot, inside(dips(x, y, w, h)), "zoom");
+        }
+    }
+
+    let track = Track {
+        title: "Song".into(),
+        artist: "Artist".into(),
+        playing: true,
+        controls: [true, true, false],
+        shuffle: Some(true),
+        repeat: Some(0),
+        players: vec!["Music".into(), "Web".into()],
+        chosen: 1,
+        ..Track::default()
+    };
+    let shot = panel(
+        &NotchScene {
+            track: Some(&track),
+            volume: Some(Level {
+                percent: 60,
+                muted: false,
+            }),
+            volume_fill: 60.0,
+            output: Some("Speakers"),
+            line_wash: 1.0,
+            ..scene(Tab::Media)
+        },
+        Some("On Speakers"),
+        p,
+    );
+    shot.still(&format!("{theme}-media"));
+    for index in 0..2 {
+        let chip = layout::player_chip(DPI, 2, index);
+        check(&shot, inside(chip), "player");
+        check(&shot, inside(layout::mode_chip(DPI, 2, index)), "mode");
+    }
+    check(&shot, inside(layout::output_button(DPI)), "output");
+
+    let shot = panel(
+        &NotchScene {
+            line_wash: 1.0,
+            notice: Some("Bash: cargo test"),
+            extra: Extra::Ask(1),
+            ..scene(Tab::Media)
+        },
+        Some("Rain at 6"),
+        p,
+    );
+    shot.still(&format!("{theme}-ask"));
+    for from_right in 0..2 {
+        check(
+            &shot,
+            inside(layout::notice_button(false, DPI, from_right)),
+            "ask button",
+        );
+    }
+    let shot = panel(
+        &NotchScene {
+            line_wash: 1.0,
+            ..scene(Tab::Media)
+        },
+        Some("Rain at 6"),
+        p,
+    );
+    shot.still(&format!("{theme}-glance"));
+    check(&shot, dips(240.0, 50.0, 100.0, 60.0), "glance");
+
+    let body = layout::notch_body(720, DPI, layout::NOTCH_EXPANDED);
+    let adhkar = Extra::Adhkar {
+        day: 0,
+        evening: false,
+    };
+    for (name, extra, text, buttons, hover) in [
+        (
+            "snooze",
+            Extra::Snooze,
+            "Tea\nIn the kitchen",
+            2,
+            Some(layout::Part::Quiet),
+        ),
+        ("progress", Extra::Progress(40), "Downloading", 0, None),
+        (
+            "adhkar",
+            adhkar,
+            "سبحان الله\nGlory be to Allah",
+            0,
+            Some(layout::Part::Row),
+        ),
+    ] {
+        let mut footer =
+            layout::NoticeFooter::new(body, 74.0, 720, DPI, 4.0, name == "adhkar", buttons);
+        footer.hover = hover;
+        let notice = NotchScene {
+            notice: Some(text),
+            extra,
+            footer: Some(footer),
+            ..scene(Tab::Media)
+        };
+        let shot = offscreen((720, 104), p, |context, body| {
+            // SAFETY: a rectangle of the test's own factory; the sink is closed before use.
+            let outline = unsafe {
+                let path = context.GetFactory()?.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                let point = |x, y| Vector2 { X: x, Y: y };
+                sink.BeginFigure(point(0.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(point(body.right, 0.0));
+                sink.AddLine(point(body.right, body.bottom));
+                sink.AddLine(point(0.0, body.bottom));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                path
+            };
+            notice_footer::draw(context, &notice, &body, &outline, p)
+        });
+        shot.still(&format!("{theme}-notice-{name}"));
+        check(&shot, inside(footer.text), name);
+        for slot in [footer.button, footer.quiet].into_iter().flatten() {
+            check(&shot, inside(slot), name);
+        }
+    }
+
+    let rail = layout::Rail {
+        count: 7,
+        active: 1,
+        expansion: [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    };
+    let handle = RailScene {
+        layout: rail,
+        tabs: &crate::tabs::DEFAULT_ORDER,
+        ind: 1.0,
+        pop: 1.0,
+        press: 0.0,
+    };
+    let shot = offscreen((720, 72), p, |context, surface| {
+        let hang = dips(0.0, 0.0, 360.0, 36.0);
+        tab_art::rail(context, &scene(Tab::Media), &handle, hang, surface, p)
+    });
+    shot.still(&format!("{theme}-rail"));
+}
+
+/// The open panel's own text, controls and notice row, without the body behind them.
+fn panel(scene: &NotchScene, status: Option<&str>, p: &Palette) -> Shot {
+    offscreen((720, 360), p, |context, body| {
+        notch_text(context, scene, &body, SCALE, None, status, p)
+    })
+}
+
+fn command(row: ListRow, hover: bool, p: &Palette) -> Shot {
+    offscreen(
+        (row.rect.width as u32, row.rect.height as u32),
+        p,
+        |context, cell| dock_art::command_row(context, cell, &row, hover, SCALE, p),
+    )
+}
+
+fn row(name: &str) -> ListRow<'_> {
+    ListRow {
+        name,
+        quick: None,
+        calendar: None,
+        current: false,
+        icon: None,
+        room: false,
+        level: None,
+        bar: None,
+        limit: None,
+        moon: None,
+        qr: false,
+        value: None,
+        card: None,
+        command: true,
+        rect: dips(0.0, 0.0, 180.0, 48.0),
+    }
+}
+
+/// The Command Center's rows and the plain list rows, as `notch_pages`.
+fn rows(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
+    let text = dips(48.0, 6.0, 90.0, 36.0);
+    for (state, on, hover) in [
+        ("rest", false, false),
+        ("hover", false, true),
+        ("on", true, false),
+        ("on-hover", true, true),
+    ] {
+        let tile = ListRow {
+            quick: Some((Quick::Bluetooth, on, true)),
+            ..row("Bluetooth\tConnected")
+        };
+        let shot = command(tile, hover, p);
+        shot.still(&format!("{theme}-command-{state}"));
+        check(&shot, text, state);
+    }
+    let shot = command(row("Hotspot isn't available"), false, p);
+    shot.still(&format!("{theme}-command-note"));
+    check(&shot, dips(18.0, 6.0, 120.0, 36.0), "note");
+
+    for (percent, muted) in [(5, false), (60, false), (100, false), (80, true)] {
+        let level = || ListRow {
+            level: Some((percent, muted)),
+            ..row("Volume")
+        };
+        for hover in [false, true] {
+            let what = format!("{theme} {percent} {muted} {hover}");
+            let shot = command(level(), hover, p);
+            shot.still(&format!("{theme}-slider-{percent}-{muted}-{hover}"));
+            check(&shot, dips(40.0, 10.0, 44.0, 28.0), &what);
+            check(&shot, dips(132.0, 10.0, 36.0, 28.0), &what);
+            let shot = offscreen((360, 96), p, |context, cell| {
+                list_row::draw(context, cell, &level(), hover, SCALE, p)
+            });
+            shot.still(&format!("{theme}-mixer-{percent}-{muted}-{hover}"));
+            if hover && p.high_contrast.is_none() {
+                continue; // no list shows a mixer row today; its hover wash would need its own limit
+            }
+            check(&shot, dips(40.0, 10.0, 50.0, 28.0), &what);
+            check(&shot, dips(132.0, 10.0, 36.0, 28.0), &what);
+        }
+    }
+    let shot = offscreen((360, 72), p, |context, cell| {
+        list_row::draw(context, cell, &row("Speakers"), true, SCALE, p)
+    });
+    shot.still(&format!("{theme}-list-hover"));
+    check(&shot, dips(10.0, 6.0, 100.0, 24.0), "hovered list row");
+}
+
+#[test]
+fn every_label_reads_on_its_own_fill_in_high_contrast() {
+    for (theme, p) in system_palettes() {
+        notch_pages(theme, &p, &assert_reads);
+        rows(theme, &p, &assert_reads);
+    }
+}
+
+/// The Weather, Shelf and Today cards are the soft tint Prayer uses, not a mid grey.
+#[test]
+fn light_cards_share_one_soft_tint() {
+    let p = Theme::Light.palette().with_text_contrast(true);
+    assert_eq!(tile_and_chip(&p), [(221, 225, 231); 2]);
+    notch_pages("light", &p, &|shot, area, what| {
+        // The lit mode icon is the accent: it answers to the 3.0 limit for icons, not to the text limit.
+        if what != "mode" {
+            assert_reads(shot, area, what);
+        }
+    });
+    rows("light", &p, &|_, _, _| {});
+}
+
+/// Slider and mixer labels lie partly on the filled level. Classic is left out: its fixed look keeps white on its
+/// own level, at 4.2 (`Palette::level`). The level must still stand out from its track.
+#[test]
+fn slider_labels_read_over_the_filled_part() {
+    for theme in Theme::ALL.into_iter().filter(|&t| t != Theme::Classic) {
+        let p = theme.palette().with_text_contrast(true);
+        rows(theme.key(), &p, &assert_reads);
+        let level = ListRow {
+            level: Some((60, false)),
+            ..row("Volume")
+        };
+        let mixer = offscreen((360, 96), &p, |context, cell| {
+            list_row::draw(context, cell, &level, false, SCALE, &p)
+        });
+        for shot in [command(level, false, &p), mixer] {
+            let seen = contrast(shot.at(150, 6), shot.at(300, 6));
+            assert!(seen >= 1.4, "{}: the level at {seen:.2}", theme.key());
+        }
+    }
+}
+
+fn privacy(p: &Palette, privacy: [f32; 4]) -> Shot {
+    offscreen((160, 40), p, |context, body| {
+        let scene = NotchScene {
+            privacy,
+            ..scene(Tab::Weather)
+        };
+        tab_art::draw_privacy(context, &scene, &body, 1.0, p)
+    })
+}
+
+/// The camera's dot is centred 14 in from the right, the microphone's 23, both 15 down.
+#[test]
+fn privacy_dots_read_and_a_muted_microphone_is_a_ring() {
+    for (theme, camera, live) in [
+        (Theme::Classic, (34, 197, 94), (245, 158, 11)),
+        (Theme::Light, (21, 128, 61), (180, 83, 9)),
+    ] {
+        let p = theme.palette();
+        let Rgba(r, g, b, _) = p.body;
+        let body = (r, g, b);
+        let on = privacy(&p, [1.0, 1.0, 0.0, 0.0]);
+        on.still(&format!("{}-privacy-live", theme.key()));
+        assert_eq!([on.at(146, 15), on.at(137, 15)], [camera, live]);
+        assert!(contrast(camera, body) >= 3.0 && contrast(live, body) >= 3.0);
+        let muted = privacy(&p, [1.0, 1.0, 1.0, 0.0]);
+        muted.still(&format!("{}-privacy-muted", theme.key()));
+        assert_eq!(muted.at(137, 15), body, "the ring is hollow");
+        assert!(contrast(muted.at(139, 15), body) >= 3.0, "the ring shows");
+    }
+}
+
+/// With Match accent on, a heading takes the accent only where it reads.
+#[test]
+fn reader_headings_read_with_a_dark_windows_accent() {
+    let mut p = Theme::Classic.palette();
+    p.accent = (0, 103, 192);
+    let shot = reader(&p.with_text_contrast(true), false);
+    shot.still("classic-0067c0-reader");
+    assert_reads(&shot, dips(16.0, 210.0, 60.0, 18.0), "Translation");
+}
+
+/// The largest change of any channel between two shots.
+fn furthest(a: &Shot, b: &Shot) -> u8 {
+    let pairs = a.pixels.iter().zip(&b.pixels);
+    pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+}
+
+/// The contrast floor of a text never holds up its fade: one step from the end, the frame is all but the last one.
+#[test]
+fn text_that_fades_is_gone_at_the_end_of_its_fade() {
+    let mut palettes = vec![("light", Theme::Light.palette().with_text_contrast(true))];
+    palettes.extend(system_palettes());
+    for (theme, p) in palettes {
+        let dhikr = |swap| {
+            let count = crate::dhikr::Count { phrase: 0, n: 12 };
+            let mut view = count.view(0.0, 0.4, count, 1.0);
+            view.old_count = "88".into();
+            (view.old_helper, view.helper) = ("Tap to count", "Tap for next");
+            view.swap = swap;
+            page(
+                &NotchScene {
+                    dhikr: Some(&view),
+                    ..scene(Tab::Dhikr)
+                },
+                &p,
+            )
+        };
+        let left = furthest(&dhikr(0.99), &dhikr(1.0));
+        assert!(left < 8, "{theme} dhikr: {left}");
+        for done in [false, true] {
+            let read = |slide| {
+                reader_with(&p, |read| {
+                    (read.done, read.slide, read.dir) = (done, slide, 0.0);
+                })
+            };
+            let left = furthest(&read(0.01), &read(0.0));
+            assert!(left < 8, "{theme} reader, done {done}: {left}");
+            assert!(
+                furthest(&read(0.0), &read(1.0)) > 60,
+                "{theme} reader rests"
+            );
+        }
+    }
+}
+
+/// The black look is fixed: its tile and Prayer's chip keep the exact greys they had.
+#[test]
+fn classic_keeps_its_greys() {
+    let p = Theme::Classic.palette().with_text_contrast(true);
+    assert_eq!(tile_and_chip(&p), [(20, 20, 20), (23, 23, 25)]);
+    notch_pages("classic", &p, &|_, _, _| {});
+    rows("classic", &p, &|_, _, _| {});
+}
+
+/// The Weather card's ground and that of a resting Prayer chip.
+fn tile_and_chip(p: &Palette) -> [Rgb; 2] {
+    let (weather, prayer) = (weather(), prayer());
+    let tile = page(
+        &NotchScene {
+            weather: Some(&weather),
+            ..scene(Tab::Weather)
+        },
+        p,
+    );
+    let chip = page(
+        &NotchScene {
+            prayer: Some(&prayer),
+            ..scene(Tab::Prayer)
+        },
+        p,
+    );
+    [
+        ground(&tile, dips(190.0, 44.0, 150.0, 60.0)),
+        ground(&chip, inside(layout::prayer_chip(0, DPI))),
+    ]
+}

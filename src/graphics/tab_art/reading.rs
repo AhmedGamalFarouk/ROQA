@@ -41,7 +41,7 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
         } else if current {
             g.ink(STRONG)
         } else {
-            g.ink(SELECTED)
+            g.quiet(SELECTED)
         };
         let height = if current { 4.0 } else { 2.0 };
         g.fill(
@@ -69,16 +69,17 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
             &(Matrix3x2::translation(view.dir * 18.0 * g.scale * (1.0 - settled), 0.0) * base),
         );
     }
+    let sliding = &g.faded(settled);
     let drawn = if view.done {
-        done_card(g, view, settled)
+        done_card(sliding, view)
     } else {
-        passage(g, view, settled)
+        passage(sliding, view)
     };
     // SAFETY: restores what was read above.
     unsafe { g.context.SetTransform(&base) };
     drawn?;
     if !view.done {
-        g.fill(g.at(16.0, 236.0, 328.0, 1.0), Some(0.0), g.ink(SELECTED))?;
+        g.fill(g.at(16.0, 236.0, 328.0, 1.0), Some(0.0), g.quiet(SELECTED))?;
         if view.options {
             return options(g, view);
         }
@@ -94,8 +95,13 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
             at(POSITION),
             g.text_ink(SECONDARY, TextSurface::Body),
         )?;
-        g.fill(at(PREV), None, g.ink(RAISED))?;
-        g.fill(at(NEXT), None, g.ink(RAISED))?;
+        let back = if view.first {
+            Stand::Disabled
+        } else {
+            Stand::Rest
+        };
+        g.surface(at(PREV), None, RAISED, back)?;
+        g.surface(at(NEXT), None, RAISED, Stand::Rest)?;
         counter(g, view)?;
     }
     glyph_in(
@@ -103,7 +109,11 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
         Glyph::Back,
         at(PREV),
         16.0,
-        g.ink(if view.first { SELECTED } else { SECONDARY }),
+        if view.first {
+            g.quiet(SELECTED)
+        } else {
+            g.ink(SECONDARY)
+        },
     )?;
     let go = if view.done {
         SELECTED
@@ -153,17 +163,17 @@ fn options(g: &Page, view: &ReadView) -> Result<()> {
             continue;
         }
         let on = view.show & bit != 0;
-        let fill = if on {
-            g.accent(1.0)
-        } else {
-            g.choice_fill(false)
-        };
         let ink = if on {
+            g.fill(at(slot), Some(10.0), g.accent(1.0))?;
             g.on_accent()
         } else {
+            if g.p.high_contrast.is_some() {
+                g.surface(at(slot), Some(10.0), RAISED, Stand::Rest)?;
+            } else {
+                g.fill(at(slot), Some(10.0), g.choice_fill(false))?;
+            }
             g.text_ink(STRONG, TextSurface::Raised)
         };
-        g.fill(at(slot), Some(10.0), fill)?;
         g.text(
             text,
             &g.font(if bit == SHOW_EN { 13.0 } else { 15.0 }, SEMI, MIDDLE),
@@ -193,7 +203,7 @@ fn counter(g: &Page, view: &ReadView) -> Result<()> {
 
 /// The passage pane's content: the document, scrolled and clipped to the pane with its edges faded where more text
 /// waits, and the scroll bar on the left (the start side of the Arabic) whenever it does not all fit.
-fn passage(g: &Page, view: &ReadView, alpha: f32) -> Result<()> {
+fn passage(g: &Page, view: &ReadView) -> Result<()> {
     let Ok(doc) = arabic::document(view, g.scale) else {
         return Ok(());
     };
@@ -224,7 +234,7 @@ fn passage(g: &Page, view: &ReadView, alpha: f32) -> Result<()> {
     };
     // SAFETY: the layer is popped below on the same live context, whatever the blocks' drawing returns.
     unsafe { g.context.PushLayer(&parameters, None) };
-    let drawn = blocks(g, &doc, (pane, scroll), alpha);
+    let drawn = blocks(g, &doc, (pane, scroll));
     // SAFETY: balances the PushLayer above.
     unsafe { g.context.PopLayer() };
     // The layer took its own reference; this one is released here.
@@ -237,7 +247,7 @@ fn passage(g: &Page, view: &ReadView, alpha: f32) -> Result<()> {
             right: pane.left + 5.0 * g.scale,
             bottom: pane.bottom - 14.0 * g.scale,
         };
-        g.fill(track, Some(1.0), g.ink(SELECTED * alpha))?;
+        g.fill(track, Some(1.0), g.quiet(SELECTED))?;
         let length = ((track.bottom - track.top) * TEXT.3 / doc.height).max(24.0 * g.scale);
         let top = track.top + (track.bottom - track.top - length) * scroll / max;
         let thumb = D2D_RECT_F {
@@ -245,17 +255,12 @@ fn passage(g: &Page, view: &ReadView, alpha: f32) -> Result<()> {
             bottom: top + length,
             ..track
         };
-        g.fill(thumb, Some(1.0), g.ink(SECONDARY * alpha))?;
+        g.fill(thumb, Some(1.0), g.ink(SECONDARY))?;
     }
     Ok(())
 }
 
-fn blocks(
-    g: &Page,
-    doc: &arabic::Doc,
-    (pane, scroll): (D2D_RECT_F, f32),
-    alpha: f32,
-) -> Result<()> {
+fn blocks(g: &Page, doc: &arabic::Doc, (pane, scroll): (D2D_RECT_F, f32)) -> Result<()> {
     let left = pane.left + COLUMN.0 * g.scale;
     let right = left + COLUMN.1 * g.scale;
     let inset = ((TEXT.3 - doc.height) / 2.0).max(0.0);
@@ -273,13 +278,15 @@ fn blocks(
                 right,
                 bottom: top - 6.0 * g.scale + g.scale.max(1.0),
             };
-            g.fill(rule, Some(0.0), g.ink(SELECTED * alpha))?;
+            g.fill(rule, Some(0.0), g.quiet(SELECTED))?;
         }
         let paint: TextPaint = match block.ink {
-            arabic::Ink::Passage => g.text_ink(alpha, body),
-            arabic::Ink::Caption => g.text_ink(SECONDARY * alpha, body),
-            arabic::Ink::Heading => g.accent(alpha).into(),
-            arabic::Ink::Note => g.text_ink(STRONG * alpha, body),
+            arabic::Ink::Passage => g.text_ink(1.0, body),
+            arabic::Ink::Caption => g.text_ink(SECONDARY, body),
+            arabic::Ink::Heading => {
+                with_alpha(g.p.accent_text_ink(), g.p.ink_alpha(1.0) * g.reveal).into()
+            }
+            arabic::Ink::Note => g.text_ink(STRONG, body),
         };
         let rect = D2D_RECT_F {
             left,
@@ -293,14 +300,14 @@ fn blocks(
 }
 
 /// The calm Done card in the pane: the ring, the line for the time of day, the week, and the other collection.
-fn done_card(g: &Page, view: &ReadView, alpha: f32) -> Result<()> {
+fn done_card(g: &Page, view: &ReadView) -> Result<()> {
     let body = TextSurface::Body;
     glyph_in(
         g,
         Glyph::Dhikr,
         g.at(144.0, 56.0, 72.0, 40.0),
         36.0,
-        g.ink(SECONDARY * alpha),
+        g.ink(SECONDARY),
     )?;
     let (said, back) = match (view.evening, view.more) {
         (false, false) => ("All done for this morning.", "Come back this evening."),
@@ -311,22 +318,22 @@ fn done_card(g: &Page, view: &ReadView, alpha: f32) -> Result<()> {
         said,
         &g.display(15.0, SEMI, MIDDLE),
         g.at(16.0, 102.0, 328.0, 22.0),
-        g.text_ink(alpha, body),
+        g.text_ink(1.0, body),
     )?;
     g.text(
         back,
         &g.font(BODY, NORMAL, MIDDLE),
         g.at(16.0, 126.0, 328.0, 16.0),
-        g.text_ink(SECONDARY * alpha, body),
+        g.text_ink(SECONDARY, body),
     )?;
     g.text(
         &view.week,
         &g.font(CAPTION, NORMAL, MIDDLE),
         g.at(16.0, 152.0, 328.0, 16.0),
-        g.text_ink(SECONDARY * alpha, body),
+        g.text_ink(SECONDARY, body),
     )?;
     let more = g.at(MORE.0, MORE.1, MORE.2, MORE.3);
-    g.fill(more, Some(10.0), g.accent(alpha))?;
+    g.fill(more, Some(10.0), g.accent(1.0))?;
     g.text(
         if view.more {
             "Back to the daily list"
@@ -374,7 +381,7 @@ pub(super) fn dhikr_entry(g: &Page, entry: &crate::dhikr::Entry) -> Result<()> {
     for (evening, (x, y, w, h)) in [(false, MORNING), (true, EVENING)] {
         let slot = g.at(x, y, w, h);
         let due = entry.due == Some(evening);
-        g.fill(slot, None, g.choice_fill(false))?;
+        g.choice(slot, false, Stand::Rest)?;
         g.text(
             &entry.labels[usize::from(evening)],
             &g.font(CAPTION + 1.0, if due { SEMI } else { NORMAL }, MIDDLE),
@@ -389,100 +396,26 @@ pub(super) fn dhikr_entry(g: &Page, entry: &crate::dhikr::Entry) -> Result<()> {
 mod tests {
     use super::*;
     use crate::dhikr::{Reading, Side};
-    use windows::Win32::Graphics::Direct2D::{
-        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory,
-        ID2D1Factory1,
-    };
-    use windows::Win32::Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
-        WICBitmapCacheOnLoad,
-    };
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use crate::graphics::stills::{Shot, offscreen};
 
-    /// The reader `view` drawn offscreen at `scale` in `theme` (no window, nothing on screen): its premultiplied
-    /// BGRA pixels, top row first, and the size.
-    fn render(view: &ReadView, scale: f32, theme: crate::theme::Theme) -> (Vec<u8>, u32, u32) {
-        let (width, height) = (
+    /// The reader `view` drawn offscreen at `scale` in `theme`.
+    fn render(view: &ReadView, scale: f32, theme: crate::theme::Theme) -> Shot {
+        let size = (
             (360.0 * scale) as u32,
             (f32::from(crate::layout::dhikr::READ_HEIGHT) * scale) as u32,
         );
         let palette = theme.palette();
-        let _com = crate::shelf_os::Sta::enter();
-        // SAFETY: a test-owned WIC bitmap and render target, drawn between BeginDraw and EndDraw, then read back.
-        unsafe {
-            let wic: IWICImagingFactory =
-                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
-            let bitmap = wic
-                .CreateBitmap(
-                    width,
-                    height,
-                    &GUID_WICPixelFormat32bppPBGRA,
-                    WICBitmapCacheOnLoad,
-                )
-                .unwrap();
-            let factory: ID2D1Factory1 =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
-            let target = factory
-                .CreateWicBitmapRenderTarget(
-                    &bitmap,
-                    &D2D1_RENDER_TARGET_PROPERTIES {
-                        dpiX: 96.0,
-                        dpiY: 96.0,
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let context: ID2D1DeviceContext = target.cast().unwrap();
-            let body = D2D_RECT_F {
-                left: 0.0,
-                top: 0.0,
-                right: width as f32,
-                bottom: height as f32,
-            };
-            context.BeginDraw();
-            let crate::theme::Rgba(r, g, b, _) = palette.body;
-            context.Clear(Some(&color(crate::theme::Rgba(r, g, b, 1.0))));
+        offscreen(size, &palette, |context, body| {
             let page = Page {
-                context: &context,
+                context,
                 body: &body,
                 scale,
                 reveal: 1.0,
                 dpi: (96.0 * scale) as u32,
                 p: &palette,
             };
-            reading_page(&page, view).unwrap();
-            context.EndDraw(None, None).unwrap();
-            crate::graphics::glyphs::release_test_graphics();
-            let mut pixels = vec![0u8; (width * height * 4) as usize];
-            bitmap
-                .CopyPixels(std::ptr::null(), width * 4, &mut pixels)
-                .unwrap();
-            (pixels, width, height)
-        }
-    }
-
-    /// Writes `pixels` as a BMP when `ROQA_STILLS` names a folder (evidence for a review; never the store).
-    fn still(name: &str, (pixels, width, height): &(Vec<u8>, u32, u32)) {
-        let Ok(folder) = std::env::var("ROQA_STILLS") else {
-            return;
-        };
-        let mut file = Vec::new();
-        file.extend_from_slice(b"BM");
-        file.extend_from_slice(&(54 + pixels.len() as u32).to_le_bytes());
-        file.extend_from_slice(&[0; 4]);
-        file.extend_from_slice(&54u32.to_le_bytes());
-        file.extend_from_slice(&40u32.to_le_bytes());
-        file.extend_from_slice(&(*width as i32).to_le_bytes());
-        file.extend_from_slice(&(-(*height as i32)).to_le_bytes());
-        file.extend_from_slice(&1u16.to_le_bytes());
-        file.extend_from_slice(&32u16.to_le_bytes());
-        file.extend_from_slice(&[0; 24]);
-        file.extend_from_slice(pixels);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "test-only evidence still, written only when ROQA_STILLS names a folder; never the store"
-        )]
-        let _ = std::fs::write(format!("{folder}/{name}.bmp"), file);
+            reading_page(&page, view)
+        })
     }
 
     fn view(
@@ -512,7 +445,7 @@ mod tests {
     }
 
     /// Rows of the pane (in pixels) that carry ink unlike the pane's own fill.
-    fn inked_rows((pixels, width, _): &(Vec<u8>, u32, u32), scale: f32) -> usize {
+    fn inked_rows(shot: &Shot, scale: f32) -> usize {
         let (top, bottom) = (
             (TEXT.1 * scale) as u32 + 4,
             ((TEXT.1 + TEXT.3) * scale) as u32 - 4,
@@ -521,11 +454,14 @@ mod tests {
             ((TEXT.0 + COLUMN.0) * scale) as u32,
             ((TEXT.0 + COLUMN.0 + COLUMN.1) * scale) as u32,
         );
-        let at = |x: u32, y: u32| &pixels[((y * width + x) * 4) as usize..][..3];
+        let at = |x: u32, y: u32| {
+            let (r, g, b) = shot.at(x, y);
+            [r, g, b]
+        };
         let fill = at(left - 2, top);
         (top..bottom)
             .filter(|&y| {
-                (left..right).any(|x| at(x, y).iter().zip(fill).any(|(a, b)| a.abs_diff(*b) > 40))
+                (left..right).any(|x| at(x, y).iter().zip(fill).any(|(a, b)| a.abs_diff(b) > 40))
             })
             .count()
     }
@@ -570,17 +506,14 @@ mod tests {
                 2.0,
                 theme,
             );
-            still(name, &shot);
+            shot.still(name);
         }
         let mut options = view(false, false, 0, &half, (SHOW_EN, 0.0, Audio::Ready));
         options.options = true;
-        still("reader-options-light", &render(&options, 1.5, Theme::Light));
+        render(&options, 1.5, Theme::Light).still("reader-options-light");
         options.audio = Audio::None;
         options.fadl = "";
-        still(
-            "reader-options-dark",
-            &render(&options, 1.5, Theme::Classic),
-        );
+        render(&options, 1.5, Theme::Classic).still("reader-options-dark");
         let panels = SHOW_EN | SHOW_FADL | SHOW_SOURCE;
         let open = view(false, false, 0, &half, (panels, 0.0, Audio::None));
         let (_, marks_open) = crate::graphics::reading_extent(&open);
@@ -591,19 +524,19 @@ mod tests {
             2.0,
             Theme::Light,
         );
-        still("reader-kursi-virtue-light", &shot);
+        shot.still("reader-kursi-virtue-light");
         let nas = render(
             &view(true, false, 3, &half, (SHOW_EN, 0.0, Audio::None)),
             1.5,
             Theme::Classic,
         );
-        still("reader-nas-english-dark", &nas);
+        nas.still("reader-nas-english-dark");
         let dua = render(
             &view(false, false, 5, &half, (0, 0.0, Audio::None)),
             1.5,
             Theme::Classic,
         );
-        still("reader-dua-dark", &dua);
+        dua.still("reader-dua-dark");
         let mut full = [0; 13];
         for (n, item) in full.iter_mut().zip(crate::dhikr::items(false, false)) {
             *n = item.count;
@@ -613,7 +546,7 @@ mod tests {
             2.0,
             Theme::Classic,
         );
-        still("reader-done-dark", &done);
+        done.still("reader-done-dark");
         // Scrolled to its end, the passage's last line is in the pane (the top rows now carry other text).
         let top = render(
             &view(false, false, 0, &half, (0, 0.0, Audio::None)),
@@ -625,6 +558,6 @@ mod tests {
             1.0,
             Theme::Classic,
         );
-        assert_ne!(top.0, bottom.0, "scrolling moves the passage");
+        assert_ne!(top.pixels, bottom.pixels, "scrolling moves the passage");
     }
 }

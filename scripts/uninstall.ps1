@@ -10,6 +10,35 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Copies every prayer file as it is, set-aside and kept copies included. Throws when one cannot be copied.
+function Save-PrayerHistory([string]$DataDir, [string]$Destination) {
+    $files = @(Get-ChildItem -LiteralPath $DataDir -Recurse -File -Force |
+        Where-Object { $_.Name -like 'prayers*' -or $_.Name -like '*.roqa-prayers' })
+    if ($files.Count -eq 0) { return $null }
+    $folder = Join-Path $Destination ('ROQA prayer history ' + (Get-Date -Format 'yyyy-MM-dd HHmmss'))
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    foreach ($file in $files) {
+        $copy = Join-Path $folder $file.Name
+        if (Test-Path -LiteralPath $copy) { $copy = Join-Path $folder "$($file.Directory.Name) $($file.Name)" }
+        Copy-Item -LiteralPath $file.FullName -Destination $copy
+        if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+            throw "Prayer history could not be copied to $folder. Nothing was deleted."
+        }
+    }
+    return $folder
+}
+
+# Deletes only the files ROQA itself puts beside its exe, and the folder only when that leaves it empty.
+function Remove-RoqaBinaries([string]$Folder) {
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Force |
+        Where-Object { $_.Name -in 'roqa.exe', 'roqa.old.exe' -or $_.Name -match '^roqa\.[0-9a-f]{32}\.part$' })
+    if ($files.Count -eq 0) { return 'NOT_PRESENT' }
+    $files | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+    if (@(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 0) { return 'REMOVED (folder kept, it holds other files)' }
+    Remove-Item -LiteralPath $Folder
+    return 'REMOVED'
+}
+
 if ($KeepData -and $PurgeData) {
     throw 'Cannot specify both -KeepData and -PurgeData simultaneously.'
 }
@@ -118,6 +147,10 @@ $localAppData = $env:LOCALAPPDATA
 if ($localAppData) {
     $roqaDataDir = Join-Path $localAppData 'ROQA'
     $summary.DataPath = $roqaDataDir
+    # Prayer marks are private: not into a folder that syncs or sits on the network.
+    $copyTo = [Environment]::GetFolderPath('MyDocuments')
+    $synced = @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial | Where-Object { $_ -and "$copyTo\".StartsWith("$_\", 'OrdinalIgnoreCase') })
+    if (!$copyTo -or $copyTo.StartsWith('\\') -or $synced.Count -gt 0) { $copyTo = $env:USERPROFILE }
     if (Test-Path -LiteralPath $roqaDataDir) {
         $shouldPurge = $false
         if ($PurgeData) {
@@ -134,7 +167,7 @@ if ($localAppData) {
                              ($null -ne $Host.UI.RawUI) -and 
                              !([Console]::IsInputRedirected)
             if ($isInteractive) {
-                $choice = Read-Host "Remove ROQA user data ($roqaDataDir)? [y/N]"
+                $choice = Read-Host "Remove ROQA settings, pins and prayer history ($roqaDataDir)? A copy of the prayer history goes to $copyTo first. [y/N]"
                 if ($choice -match '^[yY]') {
                     $shouldPurge = $true
                 }
@@ -145,12 +178,14 @@ if ($localAppData) {
 
         if ($shouldPurge) {
             if ($DryRun) {
-                Write-Host "[DryRun] Would remove user data directory: $roqaDataDir"
+                Write-Host "[DryRun] Would copy any prayer history to $copyTo, then remove user data directory: $roqaDataDir"
                 $summary.DataAction = '[DryRun] Would purge data'
             } else {
+                $prayerCopy = Save-PrayerHistory $roqaDataDir $copyTo
+                if ($prayerCopy) { Write-Host "Prayer history copied to: $prayerCopy" }
                 Remove-Item -LiteralPath $roqaDataDir -Recurse -Force
                 Write-Host "Removed user data directory: $roqaDataDir"
-                $summary.DataAction = 'PURGED'
+                $summary.DataAction = if ($prayerCopy) { "PURGED (prayer history kept in $prayerCopy)" } else { 'PURGED' }
             }
         } else {
             if ($DryRun) {
@@ -176,12 +211,11 @@ if ($RemoveBinaries -or $InstallDirectory) {
             $summary.BinariesAction = 'SKIPPED (git repository detected)'
         } else {
             if ($DryRun) {
-                Write-Host "[DryRun] Would remove installation directory: $targetDir"
-                $summary.BinariesAction = '[DryRun] Would remove directory'
+                Write-Host "[DryRun] Would remove ROQA's own files from: $targetDir"
+                $summary.BinariesAction = '[DryRun] Would remove ROQA files'
             } else {
-                Remove-Item -LiteralPath $targetDir -Recurse -Force
-                Write-Host "Removed installation directory: $targetDir"
-                $summary.BinariesAction = 'REMOVED'
+                $summary.BinariesAction = Remove-RoqaBinaries $targetDir
+                Write-Host "ROQA files in ${targetDir}: $($summary.BinariesAction)"
             }
         }
     }

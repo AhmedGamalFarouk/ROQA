@@ -497,6 +497,11 @@ impl Power {
         }
     }
 
+    /// `text` shows on the row or waits for it.
+    pub fn holds(&self, text: &str) -> bool {
+        self.text() == Some(text) || self.next.iter().any(|queued| queued.0 == text)
+    }
+
     /// Whether a notice with this `extra` waits for the row.
     pub fn waiting(&self, extra: Extra) -> bool {
         self.next.iter().any(|queued| queued.2 == extra)

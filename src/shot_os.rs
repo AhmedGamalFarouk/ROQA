@@ -1,5 +1,5 @@
-//! The screenshot pill's OS side: a Windows screenshot tool's clipboard image is read once on a short worker
-//! (a delay-rendered image would make the host wait on the tool), and a shot is dragged out from memory: an app
+//! The screenshot pill's OS side: a Windows screenshot tool's clipboard image is read once on the clipboard worker
+//! (`clipboard_os::check`), and a shot is dragged out from memory: an app
 //! gets the image or a virtual `Screenshot HH-MM.png` file whose bytes never touch the disk, the Shelf its id.
 //! Nothing here logs or saves an image.
 
@@ -12,7 +12,7 @@ use std::{
     mem::ManuallyDrop,
     sync::{
         Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
 };
 use windows::{
@@ -42,7 +42,6 @@ use windows::{
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE},
             SystemInformation::GetLocalTime,
-            Threading::GetCurrentThreadId,
         },
         UI::{
             Shell::{
@@ -67,40 +66,28 @@ const TOOLS: [&str; 4] = [
     "explorer.exe",
 ];
 
-static BUSY: AtomicBool = AtomicBool::new(false);
 static SEEN: AtomicU32 = AtomicU32::new(0);
 static NEXT: AtomicU64 = AtomicU64::new(0);
 static READY: Mutex<Vec<Shot>> = Mutex::new(Vec::new());
 
-/// The clipboard changed: a new image starts one read on a worker, which wakes the host when it has a shot.
-pub fn check() {
+/// Whether the clipboard holds an image that was not read yet; it is not opened.
+pub fn waiting() -> bool {
     // SAFETY: plain clipboard queries; neither opens the clipboard.
-    let (seq, image) = unsafe {
-        (
-            GetClipboardSequenceNumber(),
-            IsClipboardFormatAvailable(u32::from(DIB)).is_ok(),
-        )
-    };
-    if !image || SEEN.swap(seq, Ordering::AcqRel) == seq || BUSY.swap(true, Ordering::AcqRel) {
-        return;
+    unsafe {
+        IsClipboardFormatAvailable(u32::from(DIB)).is_ok()
+            && SEEN.load(Ordering::Acquire) != GetClipboardSequenceNumber()
     }
-    // SAFETY: the calling thread's id, a plain value.
-    let host = unsafe { GetCurrentThreadId() };
-    let spawned = std::thread::Builder::new()
-        .name("shot".into())
-        .spawn(move || {
-            if let Some(shot) = read() {
-                READY
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(shot);
-                let _ = crate::native_window::post_wake(host, crate::native_window::CLIPBOARD);
-            }
-            BUSY.store(false, Ordering::Release);
-        });
-    if spawned.is_err() {
-        BUSY.store(false, Ordering::Release);
-    }
+}
+
+/// Reads that image, on the clipboard worker; true when it is a new shot for `take`.
+pub fn check() -> bool {
+    let shot = waiting().then(read).flatten();
+    let found = shot.is_some();
+    READY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .extend(shot);
+    found
 }
 
 /// The shots the worker finished since the last pass.
@@ -109,6 +96,10 @@ pub fn take() -> Vec<Shot> {
 }
 
 /// The clipboard's image when a screenshot tool put it there and did not mark it private.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "runs on the clipboard worker alone"
+)]
 fn read() -> Option<Shot> {
     // SAFETY: the owner is only queried for its process id; the clipboard is open between the open and close
     // below, and the image's global is read only while locked.
@@ -138,6 +129,8 @@ fn read() -> Option<Shot> {
             let _ = GlobalUnlock(global);
             Some(bytes)
         })();
+        // Read while it is still open: an image made on request counts as a change of its own.
+        SEEN.store(GetClipboardSequenceNumber(), Ordering::Release);
         let _ = CloseClipboard();
         bytes?
     };

@@ -133,6 +133,13 @@ impl Mascot {
         (self.sense, self.due, self.seen, self.pointer) = (None, None, None, None);
         (self.again, self.stir, self.over) = (false, false, false);
     }
+    /// Its window failed while `surface` was the first one.
+    fn fail(&mut self, surface: usize) {
+        self.conceal();
+        self.body.vanish(); // a fall would hold the dock and notch open
+        (self.window, self.glass) = (None, false);
+        self.failed = Some(surface);
+    }
     /// Releases the pointer if its window still has it.
     fn let_go(&self) {
         // SAFETY: scalar capture query, then this thread's own capture goes only if it is this window's.
@@ -347,9 +354,7 @@ impl Desktop {
             && let Err(error) = mascot.paint(&monitor, &palette, opacity)
         {
             eprintln!("Mascot window: {error}");
-            mascot.conceal();
-            (mascot.window, mascot.glass) = (None, false);
-            mascot.failed = Some(self.surfaces.first().map_or(0, |s| s.window.0.0 as usize));
+            mascot.fail(self.surfaces.first().map_or(0, |s| s.window.0.0 as usize));
             return false;
         }
         self.order_mascot(&monitor, world.ducked);
@@ -770,6 +775,54 @@ mod tests {
             assert_eq!(passes(false, through, ducked, peeks), reasons != 0);
             assert!(!passes(true, through, ducked, peeks));
         }
+    }
+    #[test]
+    fn a_window_that_fails_in_a_fall_holds_no_surface_open() {
+        let mut now = Instant::now();
+        let mut mascot = Mascot::new(now);
+        let mut world = World {
+            pointer: None,
+            notch: None,
+            notch_out: false,
+            dock: Some(Ledge {
+                left: 60.0,
+                right: 652.0,
+                top: 376.0,
+            }),
+            dock_out: true,
+            size: (712.0, 440.0),
+            top: 0.0,
+            bottom: 440.0,
+            frame: eyes::Frame {
+                mood: eyes::Mood::Idle,
+                pose: eyes::Pose::Rest,
+                alpha: 1.0,
+                look: 0.0,
+            },
+            event: false,
+            quiet: false,
+            waiting: false,
+            calm: false,
+            ducked: false,
+        };
+        mascot.body.arrive(Place::Dock, 0.5, now);
+        let mut frames = |mascot: &mut Mascot, world: &World| {
+            for _ in 0..180 {
+                now += Duration::from_millis(16);
+                mascot.body.step(now, world);
+            }
+            now
+        };
+        let at = frames(&mut mascot, &world);
+        world.pointer = mascot.body.look().map(|look| look.head);
+        assert!(mascot.body.press(world.pointer.unwrap(), at));
+        frames(&mut mascot, &world);
+        world.pointer = Some((300.0, 150.0));
+        let at = frames(&mut mascot, &world);
+        mascot.body.release(at, &world);
+        assert!(!mascot.body.held() && mascot.body.loose(), "it falls");
+        mascot.fail(1);
+        assert!(!mascot.body.loose());
     }
     #[test]
     fn its_size_follows_the_monitor_alone() {

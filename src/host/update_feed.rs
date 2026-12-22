@@ -29,18 +29,23 @@ impl Desktop {
             .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
 
-    /// Update, Cancel or Restart, from the notice or About.
+    /// Update, Cancel, Restart or Try again, from the notice or About.
     pub(super) fn update_click(&mut self) {
-        let update = &mut self.pages.update;
-        match update.stage {
-            crate::update::Stage::Offer(..) => {
-                update.start();
+        match self.pages.update.stage {
+            crate::update::Stage::Offer(..) | crate::update::Stage::Failed(..) => {
+                self.pages.update.start();
             }
             crate::update::Stage::Getting(_) => {
-                update.cancel();
+                self.pages.update.cancel();
             }
-            crate::update::Stage::Ready(_) => {
-                if update.restart() {
+            crate::update::Stage::Ready(..) => {
+                // The new ROQA reads the file this one leaves: no restart over a change that did not reach it.
+                if self.save_now().is_err() {
+                    if matches!(self.power.extra(), Extra::Update(_)) {
+                        self.power.clear();
+                    }
+                    self.show_notice(settings_bridge::UNSAVED.into(), Instant::now());
+                } else if self.pages.update.restart() {
                     // SAFETY: a scalar quit request to this thread's own message loop; `main` starts the new ROQA.
                     unsafe { PostQuitMessage(0) };
                 }

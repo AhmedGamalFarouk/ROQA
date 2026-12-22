@@ -5,7 +5,7 @@
 //! says missed. Days before tracking began and days while it was paused count toward nothing unless something was
 //! recorded on them; excused prayers and prayers still to come count toward nothing either.
 
-use crate::prayer::Prayer;
+use crate::prayer::{Entry, Prayer};
 use std::collections::BTreeMap;
 
 mod calendar;
@@ -118,8 +118,8 @@ impl Mark {
     }
 }
 
-/// One prayer's window in seconds from today's midnight, and the day it belongs to relative to today (0, or -1 for
-/// the Isha of last night while it still runs after midnight).
+/// One prayer's window in seconds from today's midnight, and the day it belongs to relative to today: 0, or -1 for a
+/// prayer of last night that still runs, or is still to come, after midnight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
     pub day: i64,
@@ -130,39 +130,36 @@ pub struct Slot {
 pub type Windows = [Slot; PRAYERS];
 
 /// The five windows from `prayer::timeline`: Fajr to sunrise, then each prayer to the next of the five, Isha to the
-/// next Fajr. Before today's Fajr the Isha slot is last night's, still open.
-pub fn slots(line: &[(i32, Prayer)], now: i32) -> Option<Windows> {
-    let five: Vec<(i32, Prayer)> = line
+/// next Fajr. The night ends at today's Fajr: until then last night's prayer still running, and any after it (an Isha
+/// that begins past midnight), stand in for today's.
+pub fn slots(line: &[Entry], now: i32) -> Option<Windows> {
+    let own = |day, prayer| line.iter().find(|e| e.day == day && e.prayer == prayer);
+    let night = now < own(0, Prayer::Fajr)?.at;
+    let current = line
         .iter()
-        .copied()
-        .filter(|e| FIVE.contains(&e.1))
-        .collect();
-    let current = five.iter().rev().find(|e| e.0 <= now).copied();
+        .rev()
+        .find(|e| e.at <= now && FIVE.contains(&e.prayer))
+        .map_or(i32::MIN, |e| e.at);
     let mut out = [Slot {
         day: 0,
         start: 0,
         end: 0,
     }; PRAYERS];
-    for (i, prayer) in FIVE.into_iter().enumerate() {
-        let (day, start) = match current {
-            Some((start, p)) if p == prayer && start < 0 => (-1, start),
-            _ => (
-                0,
-                five.iter()
-                    .find(|e| e.1 == prayer && (0..86_400).contains(&e.0))
-                    .or_else(|| five.iter().rev().find(|e| e.1 == prayer && e.0 <= now))?
-                    .0,
-            ),
-        };
+    for (slot, prayer) in out.iter_mut().zip(FIVE) {
+        let entry = own(-1, prayer)
+            .filter(|e| night && e.at >= current)
+            .or_else(|| own(0, prayer))?;
         // Fajr's time ends at sunrise; the others run to the next of the five.
-        let end = line
-            .iter()
-            .find(|e| {
-                e.0 > start
-                    && (FIVE.contains(&e.1) || (prayer == Prayer::Fajr && e.1 == Prayer::Sunrise))
-            })?
-            .0;
-        out[i] = Slot { day, start, end };
+        let end = line.iter().find(|e| {
+            e.at > entry.at
+                && (FIVE.contains(&e.prayer)
+                    || (prayer == Prayer::Fajr && e.prayer == Prayer::Sunrise))
+        })?;
+        *slot = Slot {
+            day: entry.day,
+            start: entry.at,
+            end: end.at,
+        };
     }
     Some(out)
 }
@@ -187,14 +184,15 @@ pub fn tap(slot: Slot, now: i32, state: State) -> Option<State> {
     }
 }
 
-/// Where today stands for counting and editing: which of today's five have begun and which have ended, and whether
-/// last night's Isha still runs (after midnight, before Fajr).
+/// Where today stands for counting and editing: which of today's five have begun and which have ended, and which of
+/// yesterday's are still to come or still run (after midnight, before Fajr).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Clock {
     pub today: i64,
     pub begun: [bool; PRAYERS],
     pub ended: [bool; PRAYERS],
-    pub night_isha: bool,
+    pub night_later: [bool; PRAYERS],
+    pub night_open: [bool; PRAYERS],
 }
 
 impl Clock {
@@ -209,21 +207,28 @@ impl Clock {
                 clock.begun[i] = now >= slot.start;
                 clock.ended[i] = now >= slot.end;
             } else {
-                clock.night_isha = now < slot.end;
+                clock.night_later[i] = now < slot.start;
+                clock.night_open[i] = now < slot.end;
             }
         }
         clock
     }
     /// A prayer may be recorded once its window began: never a future day or a prayer still to come.
     pub fn begun(&self, day: i64, prayer: usize) -> bool {
-        prayer < PRAYERS && (day < self.today || (day == self.today && self.begun[prayer]))
+        prayer < PRAYERS
+            && match self.today - day {
+                0 => self.begun[prayer],
+                1 => !self.night_later[prayer],
+                back => back > 1,
+            }
     }
     /// The prayer's window is over, so it counts even when nothing was recorded.
     fn ended(&self, day: i64, prayer: usize) -> bool {
-        if day == self.today {
-            return self.ended[prayer];
+        match self.today - day {
+            0 => self.ended[prayer],
+            1 => !self.night_open[prayer],
+            back => back > 1,
         }
-        day < self.today && !(day == self.today - 1 && prayer == 4 && self.night_isha)
     }
 }
 
@@ -292,6 +297,11 @@ impl History {
         }
         let bits = self.days.get(&day).map_or(0, |d| d >> (3 * prayer) & 7);
         State::from_bits(bits).unwrap_or_default()
+    }
+    /// Whether `prayer` on `day` may be changed: it has begun, or it already holds a record (older builds filed an Isha
+    /// prayed past midnight on the new day, whose own Isha is still to come).
+    pub fn editable(&self, clock: &Clock, day: i64, prayer: usize) -> bool {
+        clock.begun(day, prayer) || self.get(day, prayer) != State::None
     }
     /// Stores `state` for `prayer` on `day` (None clears it); true when that changed something.
     pub fn set(&mut self, day: i64, prayer: usize, state: State) -> bool {
@@ -412,14 +422,22 @@ impl History {
         states.clone().all(|s| s.prayed() || s == State::Excused)
             && states.into_iter().any(State::prayed)
     }
-    /// Days in a row, up to today, with all five prayed; today counts once it is complete and never breaks it.
+    /// Days in a row, up to today, with all five prayed; today counts once it is complete and never breaks it, and a day
+    /// excused whole is stepped over.
     pub fn streak(&self, today: i64) -> u32 {
         let start = if self.complete(today) {
             today
         } else {
             today - 1
         };
-        (0..).take_while(|back| self.complete(start - back)).count() as u32
+        // Ends at the first day without a record, so never before the first one.
+        (0..)
+            .map(|back| start - back)
+            .take_while(|&day| {
+                self.complete(day) || (0..PRAYERS).all(|p| self.get(day, p) == State::Excused)
+            })
+            .filter(|&day| self.complete(day))
+            .count() as u32
     }
     /// Days in `from..=to` with all five prayed.
     pub fn full_days(&self, from: i64, to: i64) -> u32 {
@@ -585,7 +603,7 @@ pub fn insights(
 mod tests {
     use super::*;
 
-    const LINE: [(i32, Prayer); 8] = [
+    const TIMES: [(i32, Prayer); 8] = [
         (-9_000, Prayer::Isha),
         (18_000, Prayer::Fajr),
         (21_600, Prayer::Sunrise),
@@ -596,13 +614,17 @@ mod tests {
         (104_400, Prayer::Fajr),
     ];
 
+    fn windows_at(now: i32) -> Windows {
+        slots(&crate::prayer::line(&TIMES), now).unwrap()
+    }
+
     fn clock_at(today: i64, now: i32) -> Clock {
-        Clock::new(today, slots(&LINE, now).as_ref(), now)
+        Clock::new(today, Some(&windows_at(now)), now)
     }
 
     #[test]
     fn fajr_ends_at_sunrise_and_the_others_at_the_next_prayer() {
-        let w = slots(&LINE, 30_000).unwrap();
+        let w = windows_at(30_000);
         assert_eq!((w[0].start, w[0].end), (18_000, 21_600), "Fajr to sunrise");
         assert_eq!((w[1].start, w[1].end), (43_200, 57_600));
         assert_eq!(w[3].end, 75_600);
@@ -638,7 +660,7 @@ mod tests {
 
     #[test]
     fn isha_runs_to_fajr_across_midnight_and_belongs_to_the_night_before() {
-        let evening = slots(&LINE, 80_000).unwrap();
+        let evening = windows_at(80_000);
         assert_eq!(
             evening[4],
             Slot {
@@ -647,7 +669,7 @@ mod tests {
                 end: 104_400
             }
         );
-        let night = slots(&LINE, -100).unwrap();
+        let night = windows_at(-100);
         assert_eq!(
             night[4],
             Slot {
@@ -659,7 +681,7 @@ mod tests {
         assert_eq!(mark(night[4], -100, State::None), Mark::Open);
         // After midnight, last night's Isha is still open: not owed yet, but recordable on yesterday.
         let clock = Clock::new(100, Some(&night), 100);
-        assert!(clock.night_isha && clock.begun(99, 4) && !clock.begun(100, 4));
+        assert!(clock.night_open[4] && clock.begun(99, 4) && !clock.begun(100, 4));
         let mut h = History::default();
         h.start(99);
         assert_eq!(h.tally(99, 99, &clock)[4].due(), 0);
@@ -855,6 +877,94 @@ mod tests {
         assert_eq!(h.full_days(1, 7), 4);
         h.set(3, 0, State::Missed);
         assert_eq!(h.streak(4), 1);
+    }
+
+    /// Paris, Muslim World League, summer time.
+    fn paris(day: crate::prayer::Ymd, now: i32) -> Windows {
+        let paris = crate::prayer::Params {
+            lat: 48.8566,
+            lon: 2.3522,
+            utc_offset_min: 120,
+            zone: crate::prayer::fixed,
+            method: crate::prayer::Method::Mwl,
+            hanafi: false,
+            ramadan: false,
+            shift: [0; 6],
+        };
+        slots(&crate::prayer::timeline(&paris, day).unwrap(), now).unwrap()
+    }
+
+    #[test]
+    fn an_isha_after_midnight_belongs_to_the_evening_it_ends() {
+        let isha = |day, now| paris(day, now)[4];
+        // 20 June, 23:00: tonight's Isha is still to come, at about 00:10.
+        let evening = isha((2026, 6, 20), 23 * 3600);
+        assert_eq!(evening.day, 0);
+        assert!((86_400..88_200).contains(&evening.start), "{evening:?}");
+        assert_eq!(mark(evening, 23 * 3600, State::None), Mark::Later);
+        // 00:05 and 00:30 on the 21st: the same Isha, now the night before's.
+        for (now, want) in [(300, Mark::Later), (1800, Mark::Open)] {
+            let night = isha((2026, 6, 21), now);
+            assert_eq!((night.day, night.start), (-1, evening.start - 86_400));
+            assert_eq!(mark(night, now, State::None), want);
+        }
+        // Noon on the 21st: that evening's, not the one just gone.
+        assert_eq!(isha((2026, 6, 21), 43_200).day, 0);
+        // 26 July begins with one Isha and ends with another: each keeps its own day.
+        let (first, second) = (isha((2026, 7, 26), 600), isha((2026, 7, 26), 86_399));
+        assert_eq!((first.day, second.day), (-1, 0));
+        assert!(second.start - first.start > 80_000);
+    }
+
+    #[test]
+    fn an_isha_still_to_come_after_midnight_is_neither_owed_nor_recordable() {
+        let today = crate::prayer_tab::day_number((2026, 6, 21));
+        let mut h = History::default();
+        h.start(today - 1);
+        let clock_at = |now| Clock::new(today, Some(&paris((2026, 6, 21), now)), now);
+        let before = clock_at(300);
+        assert!(!before.begun(today - 1, 4) && before.begun(today - 1, 3));
+        assert_eq!(h.tally(today - 1, today - 1, &before)[4].due(), 0);
+        let during = clock_at(1800);
+        assert!(during.begun(today - 1, 4) && !during.begun(today, 4));
+        assert_eq!(h.tally(today - 1, today - 1, &during)[4].due(), 0);
+        assert_eq!(h.tally(today - 1, today - 1, &clock_at(43_200))[4].due(), 1);
+    }
+
+    /// The first night after the update: the old build filed the Isha of 20 June, prayed at 00:20, on the 21st.
+    #[test]
+    fn an_isha_the_old_build_filed_after_midnight_stays_and_both_days_can_be_edited() {
+        let today = crate::prayer_tab::day_number((2026, 6, 21));
+        let mut h = History::default();
+        h.start(today - 5);
+        h.set(today, 4, State::OnTime);
+        let now = 1800;
+        let night = paris((2026, 6, 21), now);
+        let clock = Clock::new(today, Some(&night), now);
+        assert_eq!(h.get(today, 4), State::OnTime, "not moved");
+        let day = today + night[4].day;
+        assert_eq!(tap(night[4], now, h.get(day, 4)), Some(State::OnTime));
+        assert!(h.editable(&clock, day, 4) && h.editable(&clock, today, 4));
+        h.set(today, 4, State::None);
+        assert!(!h.editable(&clock, today, 4), "tonight's has not begun");
+    }
+
+    #[test]
+    fn a_run_of_excused_days_is_stepped_over_and_not_counted() {
+        let mut h = History::default();
+        let mut fill = |day, state| (0..PRAYERS).for_each(|p| _ = h.set(day, p, state));
+        fill(1, State::OnTime);
+        (2..=6).for_each(|day| fill(day, State::Excused));
+        fill(7, State::OnTime);
+        assert_eq!(h.streak(7), 2);
+        assert_eq!(h.streak(8), 2, "today is still open");
+        for p in 0..PRAYERS {
+            h.set(8, p, State::Excused);
+        }
+        assert_eq!(h.streak(8), 2, "an excused today adds nothing");
+        assert_eq!(h.full_days(1, 8), 2);
+        h.set(4, 2, State::Missed);
+        assert_eq!(h.streak(8), 1);
     }
 
     #[test]

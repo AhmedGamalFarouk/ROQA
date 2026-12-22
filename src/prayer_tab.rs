@@ -3,7 +3,7 @@
 //! No clock, window or file is touched here; `prayer_os.rs` supplies the facts.
 
 use crate::motion::{self, Tween};
-use crate::prayer::{self, Method, Params, Prayer, Ymd};
+use crate::prayer::{self, Entry, Method, Params, Prayer, Ymd};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -144,13 +144,13 @@ pub const MORNING_LINE: &str = "أَذْكَارُ الصَّبَاحِ\nMorning
 pub const EVENING_LINE: &str = "أَذْكَارُ الْمَسَاءِ\nEvening adhkar. Tap to read.";
 /// Today's morning and evening adhkar reminder seconds: `after` minutes past the day's own Fajr and Asr (the
 /// timeline spans three days), each only when it lands inside today.
-pub fn adhkar_times(timeline: &[(i32, Prayer)], after: u8) -> [Option<i32>; 2] {
+pub fn adhkar_times(timeline: &[Entry], after: u8) -> [Option<i32>; 2] {
     let at = |prayer| {
         timeline
             .iter()
-            .map(|&(t, p)| (t + i32::from(after) * 60, p))
-            .find(|&(t, p)| p == prayer && (0..86_400).contains(&t))
-            .map(|(t, _)| t)
+            .filter(|e| e.prayer == prayer)
+            .map(|e| e.at + i32::from(after) * 60)
+            .find(|t| (0..86_400).contains(t))
     };
     [at(Prayer::Fajr), at(Prayer::Asr)]
 }
@@ -247,7 +247,7 @@ pub fn day_number((y, m, d): Ymd) -> i64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
-    /// Seconds since local midnight.
+    /// Seconds since today's midnight, as `prayer::Entry::at`.
     pub at: i32,
     pub prayer: Prayer,
     /// Minutes before the prayer; 0 is the prayer time itself.
@@ -260,9 +260,12 @@ pub struct Event {
 /// set, a heads-up before it. In Ramadan mode Maghrib is Iftar and Fajr gains Imsak and, when set, the Suhoor
 /// reminder before it (a Fajr heads-up that would fall on Imsak is left to it). Kept: those from `-GRACE` (a
 /// reminder just before midnight that a late wake may still announce) up to the end of today.
-pub fn events(timeline: &[(i32, Prayer)], lead: u32, ramadan: Option<Ramadan>) -> Vec<Event> {
+pub fn events(timeline: &[Entry], lead: u32, ramadan: Option<Ramadan>) -> Vec<Event> {
     let mut all = Vec::with_capacity(24);
-    for &(time, prayer) in timeline.iter().filter(|e| FIVE.contains(&e.1)) {
+    for &Entry {
+        at: time, prayer, ..
+    } in timeline.iter().filter(|e| FIVE.contains(&e.prayer))
+    {
         let mut keep = |at: i32, lead: u32, kind: Kind| {
             if (-GRACE..86_400).contains(&at) {
                 all.push(Event {
@@ -296,12 +299,7 @@ pub fn events(timeline: &[(i32, Prayer)], lead: u32, ramadan: Option<Ramadan>) -
 /// Tahajjud is the last third of each night (Maghrib to the next Fajr); a night shifted past midnight, or without
 /// a Fajr in the list, has none. Duha needs a Dhuhr at least `DUHA_BEFORE` after it (none near the poles).
 /// Isha's evening notice is `evening` for an Isha after noon, `late` for one shifted past midnight.
-pub fn schedule(
-    timeline: &[(i32, Prayer)],
-    lead: u32,
-    ramadan: Option<Ramadan>,
-    x: &Extras,
-) -> Vec<Event> {
+pub fn schedule(timeline: &[Entry], lead: u32, ramadan: Option<Ramadan>, x: &Extras) -> Vec<Event> {
     let mut all = events(timeline, lead, ramadan);
     let mut put = |at: i32, prayer, lead, kind| {
         if (-GRACE..86_400).contains(&at) {
@@ -313,7 +311,13 @@ pub fn schedule(
             });
         }
     };
-    for (i, &(t, p)) in timeline.iter().enumerate() {
+    for (
+        i,
+        &Entry {
+            at: t, prayer: p, ..
+        },
+    ) in timeline.iter().enumerate()
+    {
         let (morning, evening) = x.adhkar;
         let replaced = (p == Prayer::Fajr && morning) || (p == Prayer::Asr && evening);
         if x.dhikr && FIVE.contains(&p) && !replaced {
@@ -331,9 +335,9 @@ pub fn schedule(
                 // pairs with the n-th Dhuhr, even when that Dhuhr is shifted before sunrise.
                 let dhuhr = timeline
                     .iter()
-                    .filter(|e| e.1 == Prayer::Dhuhr)
-                    .nth(timeline[..i].iter().filter(|e| e.1 == p).count());
-                if x.duha && dhuhr.is_some_and(|d| d.0 - (t + DUHA_AFTER) >= DUHA_BEFORE) {
+                    .filter(|e| e.prayer == Prayer::Dhuhr)
+                    .nth(timeline[..i].iter().filter(|e| e.prayer == p).count());
+                if x.duha && dhuhr.is_some_and(|d| d.at - (t + DUHA_AFTER) >= DUHA_BEFORE) {
                     put(t + DUHA_AFTER, p, 0, Kind::Duha);
                 }
                 if let Some(kind) = x.morning {
@@ -341,7 +345,10 @@ pub fn schedule(
                 }
             }
             Prayer::Maghrib if x.tahajjud => {
-                if let Some(&(fajr, _)) = timeline.iter().find(|e| e.1 == Prayer::Fajr && e.0 > t) {
+                let next = timeline
+                    .iter()
+                    .find(|e| e.prayer == Prayer::Fajr && e.at > t);
+                if let Some(&Entry { at: fajr, .. }) = next {
                     put(t + (fajr - t) * 2 / 3, Prayer::Fajr, 0, Kind::Tahajjud);
                 }
             }
@@ -359,23 +366,22 @@ pub fn schedule(
 
 /// One pass of the schedule: the reminders to announce now (every due one within `GRACE` and not before the
 /// last pass, in time order, a prayer ahead of an extra at its second) and the seconds until the next pass is needed: the next event or a second after midnight, when
-/// the date, the UTC offset and so the times are read again. `last` is the previous pass's (date, second); the
-/// first pass (none yet) announces nothing, so starting the app just after a prayer is silent.
-pub fn step(events: &[Event], now: (Ymd, i32), last: &mut Option<(Ymd, i32)>) -> (Vec<Event>, u32) {
-    let (ymd, secs) = now;
-    // Absolute seconds, so an event at -10 (just before today's midnight) that fired yesterday does not fire twice.
-    let abs = |ymd: Ymd, secs: i32| day_number(ymd) * 86_400 + i64::from(secs);
-    let seen = last.map(|(y, s)| abs(y, s));
+/// the date, the UTC offset and so the times are read again. `last` is the previous pass's UTC second, so neither
+/// travel nor the repeated autumn hour skips or repeats one; the first pass (none yet) announces nothing, so starting
+/// the app just after a prayer is silent, and neither does the first one after the clock itself was set back.
+pub fn step(events: &[Event], now: Local, last: &mut Option<i64>) -> (Vec<Event>, u32) {
+    let secs = now.secs;
+    let midnight = day_number(now.ymd) * 86_400 - i64::from(now.offset_min) * 60;
+    let utc = |secs: i32| midnight + i64::from(secs);
+    let seen = last.filter(|&seen| utc(secs) >= seen - i64::from(GRACE));
     let fire = events
         .iter()
         .filter(|e| {
-            seen.is_some_and(|seen| abs(ymd, e.at) > seen) && e.at <= secs && secs - e.at <= GRACE
+            seen.is_some_and(|seen| utc(e.at) > seen) && e.at <= secs && secs - e.at <= GRACE
         })
         .copied()
         .collect();
-    if seen.is_none_or(|seen| abs(ymd, secs) > seen) {
-        *last = Some((ymd, secs));
-    }
+    *last = Some(seen.map_or(utc(secs), |seen| seen.max(utc(secs))));
     let next = events
         .iter()
         .find(|e| e.at > secs)
@@ -623,12 +629,17 @@ fn next_month(ymd: Ymd, hijri: &dyn Fn(Ymd) -> Option<String>) -> Option<(String
     })
 }
 
-/// The popup facts for `ymd` (see `MoonDay`); `hijri` is `prayer_os::hijri`.
-pub fn moon_day(ymd: Ymd, south: bool, hijri: &dyn Fn(Ymd) -> Option<String>) -> MoonDay {
+/// The popup facts for `ymd` (see `MoonDay`); `hijri` is `prayer_os::hijri`, `offset` as `moon` takes it.
+pub fn moon_day(
+    ymd: Ymd,
+    south: bool,
+    hijri: &dyn Fn(Ymd) -> Option<String>,
+    offset: &dyn Fn(i64) -> i32,
+) -> MoonDay {
     MoonDay {
         ymd,
         south,
-        moon: moon(ymd, south),
+        moon: moon(ymd, south, offset),
         hijri: hijri(ymd)
             .map(|text| text.trim_end_matches(" AH").to_owned())
             .unwrap_or_default(),
@@ -636,12 +647,30 @@ pub fn moon_day(ymd: Ymd, south: bool, hijri: &dyn Fn(Ymd) -> Option<String>) ->
     }
 }
 
-/// The moon at local noon of `ymd` from the mean synodic month (within a day of the true phase).
+/// The mean synodic month in days, and the mean new moon of 2000-01-06 in days since 1970-01-01.
+const MONTH: f64 = 29.530_588_861;
+const NEW: f64 = 10_962.597_66;
+
+/// The Unix second of the new moon `k` months after `NEW`, or of the full moon with `k` at a half: Meeus,
+/// "Astronomical Algorithms", chapter 49, its largest terms (within 10 minutes this century).
+fn phase_at(k: f64) -> i64 {
+    let sin = |degrees: f64| degrees.to_radians().sin();
+    let sun = 2.5534 + 29.105_356_7 * k;
+    let moon = 201.5643 + 385.816_935_28 * k;
+    let node = 160.7108 + 390.670_502_84 * k;
+    let days = NEW + MONTH * k - 0.4067 * sin(moon)
+        + 0.1727 * sin(sun)
+        + 0.0161 * sin(2.0 * moon)
+        + 0.0104 * sin(2.0 * node)
+        + 0.0074 * sin(moon - sun)
+        - 0.0051 * sin(moon + sun);
+    (days * 86_400.0) as i64
+}
+
+/// The moon at local noon of `ymd` from the mean synodic month (within a day of the true phase), and the local dates
+/// of the next phases, by the zone's `offset` from UTC in minutes at a Unix second.
 /// South of the equator the same moon is seen upside down, so the lit limb swaps sides.
-pub fn moon(ymd: Ymd, south: bool) -> Moon {
-    const MONTH: f64 = 29.530_588_853;
-    // The new moon of 2000-01-06 18:14 UTC, in days since 1970-01-01.
-    const NEW: f64 = 10_962.0 + 18.233 / 24.0;
+pub fn moon(ymd: Ymd, south: bool, offset: &dyn Fn(i64) -> i32) -> Moon {
     const NAMES: [&str; 8] = [
         "New moon",
         "Waxing crescent",
@@ -653,18 +682,17 @@ pub fn moon(ymd: Ymd, south: bool) -> Moon {
         "Waning crescent",
     ];
     let today = day_number(ymd);
-    let age = ((today as f64 + 0.5 - NEW) / MONTH).rem_euclid(1.0);
-    // The day after today whose noon is nearest the phase `at` (today itself counts as done: the next one).
+    let months = (today as f64 + 0.5 - NEW) / MONTH;
+    let age = months.rem_euclid(1.0);
+    // The first day after today with the phase `at` (today itself counts as done). A true phase is within a day of
+    // the mean one, so it is one of the next few.
     let next = |at: f64| {
-        let ahead = ((at - age).rem_euclid(1.0) * MONTH).round() as i64;
-        ymd_of(
-            today
-                + if ahead == 0 {
-                    MONTH.round() as i64
-                } else {
-                    ahead
-                },
-        )
+        let day = |ahead| {
+            let due = phase_at(months.floor() + at + f64::from(ahead));
+            (due + 60 * i64::from(offset(due))).div_euclid(86_400)
+        };
+        let after = (0..3).map(day).find(|&day| day > today);
+        ymd_of(after.unwrap_or(today))
     };
     let lit = (1.0 - (age * std::f64::consts::TAU).cos()) / 2.0;
     Moon {
@@ -706,10 +734,10 @@ pub fn view(
     let Some(params) = params else {
         return none(message);
     };
-    let (Some(times), Some(line)) = (
-        prayer::times(params, local.ymd),
-        prayer::timeline(params, local.ymd),
-    ) else {
+    let line = prayer::timeline(params, local.ymd).unwrap_or_default();
+    let own = |p: Prayer| line.iter().find(|e| e.day == 0 && e.prayer == p);
+    let today: Vec<Entry> = FIVE.iter().filter_map(|&p| own(p).copied()).collect();
+    let &[fajr, dhuhr, asr, maghrib, isha] = today.as_slice() else {
         return none("No prayer times for this place today");
     };
     // The current prayer is the latest started; before Fajr it is still last night's Isha.
@@ -717,47 +745,52 @@ pub fn view(
     let current = line
         .iter()
         .rev()
-        .find(|e| e.0 <= local.secs && FIVE.contains(&e.1))
-        .and_then(|e| FIVE.iter().position(|&p| p == e.1))
+        .find(|e| e.at <= local.secs && FIVE.contains(&e.prayer))
+        .and_then(|e| FIVE.iter().position(|&p| p == e.prayer))
         .unwrap_or(FIVE.len() - 1);
-    let Some(&(at, ahead)) = line.iter().find(|e| e.0 > local.secs) else {
+    let Some(&next) = line.iter().find(|e| e.at > local.secs) else {
         return none("No prayer times for this place today");
     };
     // Ramadan mode: the hero counts down to the next Imsak or Iftar instead.
     let friday = friday(local.ymd);
-    let (mut at, mut next_name, mut ahead) = (at, prayer_name(ahead, friday), ahead);
+    let (mut next, mut next_name) = (next, prayer_name(next.prayer, friday));
     let mut fast = None;
     if let Some(r) = ramadan {
-        let imsak = times[Prayer::Fajr as usize] - r.imsak as i32 * 60;
-        let iftar = times[Prayer::Maghrib as usize];
+        let before = |fajr: Entry| Entry {
+            at: fajr.at - r.imsak as i32 * 60,
+            clock: fajr.clock - r.imsak as i32 * 60,
+            ..fajr
+        };
+        let imsak = before(fajr);
         let target = line
             .iter()
-            .filter_map(|&(t, p)| match p {
-                Prayer::Fajr => Some((t - r.imsak as i32 * 60, "Imsak", p)),
-                Prayer::Maghrib => Some((t, "Iftar", p)),
+            .filter_map(|&e| match e.prayer {
+                Prayer::Fajr => Some((before(e), "Imsak")),
+                Prayer::Maghrib => Some((e, "Iftar")),
                 _ => None,
             })
             // Iftar stays the target at its own second (the sun-set moment) until it has passed.
-            .filter(|e| e.0 > local.secs || (e.0 == local.secs && e.1 == "Iftar"))
-            .min_by_key(|e| e.0);
-        if let Some((t, name, prayer)) = target {
-            (at, next_name, ahead) = (t, name, prayer);
-            let left = t - local.secs;
+            .filter(|(e, name)| e.at > local.secs || (e.at == local.secs && *name == "Iftar"))
+            .min_by_key(|(e, _)| e.at);
+        if let Some((entry, name)) = target {
+            (next, next_name) = (entry, name);
+            let left = entry.at - local.secs;
             let to_imsak = name == "Imsak";
-            let began = local.secs >= imsak;
+            let began = local.secs >= imsak.at;
             let sunset = !to_imsak && left < 60;
             let fill = if to_imsak {
                 0.0
             } else if sunset {
                 1.0
             } else {
-                ((local.secs - imsak) as f32 / (t - imsak).max(1) as f32).clamp(0.0, 1.0)
+                ((local.secs - imsak.at) as f32 / (entry.at - imsak.at).max(1) as f32)
+                    .clamp(0.0, 1.0)
             };
             let day = r.tick.then_some(r.date).flatten();
             let ticked = day.is_some_and(|(day, year)| r.ticks.has(year, day));
             fast = Some(Fasting {
-                imsak: label(imsak),
-                iftar: label(iftar),
+                imsak: label(imsak.clock),
+                iftar: label(maghrib.clock),
                 fill,
                 began,
                 to_imsak,
@@ -767,11 +800,11 @@ pub fn view(
             });
         }
     }
-    let today = day_number(local.ymd);
+    let day = day_number(local.ymd);
     let windows = track.and_then(|(days, sunday)| {
         Some((days, sunday, crate::tracking::slots(&line, local.secs)?))
     });
-    let left = (at - local.secs) as u32;
+    let left = (next.at - local.secs) as u32;
     let short = countdown(left);
     View {
         message: None,
@@ -779,27 +812,27 @@ pub fn view(
         next: next_name.to_owned(),
         left: short,
         secs: left,
-        at: label(at),
+        at: label(next.clock),
         hijri,
-        sun: sun(FIVE.map(|p| times[p as usize]), local.secs),
-        chip: FIVE.iter().position(|&p| p == ahead),
+        sun: sun([fajr, dhuhr, asr, maghrib, isha].map(|e| e.at), local.secs),
+        chip: FIVE.iter().position(|&p| p == next.prayer),
         fast,
         tracking: windows.map(|(days, sunday, slots)| {
-            let clock = crate::tracking::Clock::new(today, Some(&slots), local.secs);
-            let (from, to) = crate::tracking::week(today, sunday);
+            let clock = crate::tracking::Clock::new(day, Some(&slots), local.secs);
+            let (from, to) = crate::tracking::week(day, sunday);
             let week = days.total(from, to, &clock);
-            (slots, today, (week.prayed(), week.due()))
+            (slots, day, (week.prayed(), week.due()))
         }),
-        rows: FIVE
+        rows: today
             .iter()
             .enumerate()
-            .map(|(i, &p)| Row {
-                name: prayer_name(p, friday),
-                time: label(times[p as usize]),
+            .map(|(i, e)| Row {
+                name: prayer_name(e.prayer, friday),
+                time: label(e.clock),
                 current: i == current,
                 mark: windows.map(|(days, _, slots)| {
                     let slot = slots[i];
-                    crate::tracking::mark(slot, local.secs, days.get(today + slot.day, i))
+                    crate::tracking::mark(slot, local.secs, days.get(day + slot.day, i))
                 }),
             })
             .collect(),
@@ -920,9 +953,21 @@ mod tests {
     use crate::prayer::Method;
 
     /// The old one-reminder view of `step`: the newest due event.
-    fn newest(e: &[Event], now: (Ymd, i32), last: &mut Option<(Ymd, i32)>) -> (Option<Event>, u32) {
-        let (due, wait) = step(e, now, last);
+    fn newest(e: &[Event], now: (Ymd, i32), last: &mut Option<i64>) -> (Option<Event>, u32) {
+        let (due, wait) = step(e, utc_day(now), last);
         (due.last().copied(), wait)
+    }
+
+    /// A moment on a clock at UTC, and the second it is.
+    fn utc_day((ymd, secs): (Ymd, i32)) -> Local {
+        Local {
+            ymd,
+            secs,
+            offset_min: 0,
+        }
+    }
+    fn utc(ymd: Ymd, secs: i32) -> i64 {
+        day_number(ymd) * 86_400 + i64::from(secs)
     }
 
     const NO_OWN: [String; 5] = [
@@ -941,11 +986,8 @@ mod tests {
         assert!(missing(r"C:\no\such\folder\takbeer.wav"));
     }
     /// A day's times as the timeline `events` reads (today only).
-    fn line(times: &prayer::Times) -> Vec<(i32, Prayer)> {
-        Prayer::ALL
-            .into_iter()
-            .map(|p| (times[p as usize], p))
-            .collect()
+    fn line(times: &prayer::Times) -> Vec<Entry> {
+        prayer::line(&Prayer::ALL.map(|p| (times[p as usize], p)))
     }
     const TIMES: prayer::Times = [
         4 * 3600 + 900,
@@ -1010,7 +1052,7 @@ mod tests {
         // A resume three hours later: Asr passed a long time ago.
         assert_eq!(newest(&ev, (DAY, TIMES[3] + 3600), &mut last).0, None);
         // Within the grace after a resume it still counts.
-        let mut last = Some((DAY, TIMES[3] - 3600));
+        let mut last = Some(utc(DAY, TIMES[3] - 3600));
         assert_eq!(
             newest(&ev, (DAY, TIMES[3] + 90), &mut last)
                 .0
@@ -1041,6 +1083,7 @@ mod tests {
             lat: 30.0444,
             lon: 31.2357,
             utc_offset_min: offset_min,
+            zone: crate::prayer::fixed,
             method: Method::Egyptian,
             hanafi: false,
             ramadan: false,
@@ -1068,7 +1111,7 @@ mod tests {
             (85_200, fajr),
             (86_400 + 20_000, Prayer::Asr),
         ];
-        let ev = events(&tl, 10, None);
+        let ev = events(&prayer::line(&tl), 10, None);
         let at: Vec<(i32, u32)> = ev.iter().map(|e| (e.at, e.lead)).collect();
         // Isha 00:20 (heads-up 00:10), Fajr 04:43, tomorrow's early Fajr 23:40, 23:59; nothing from tomorrow.
         assert_eq!(
@@ -1085,16 +1128,16 @@ mod tests {
             ]
         );
         // The heads-up of tomorrow's early prayer still falls today.
-        let ev = events(&[(86_400 + 100, fajr)], 5, None);
+        let ev = events(&prayer::line(&[(86_400 + 100, fajr)]), 5, None);
         assert_eq!(
             ev.iter().map(|e| (e.at, e.lead)).collect::<Vec<_>>(),
             [(86_200, 5)]
         );
         // A reminder at 23:59:50 fires yesterday and is not repeated by today's list holding it at -10.
         let before = [(-10, fajr)];
-        let ev = events(&before, 0, None);
-        let mut last = Some(((2026, 11, 11), 86_380));
-        let yesterday = events(&[(86_390, fajr)], 0, None);
+        let ev = events(&prayer::line(&before), 0, None);
+        let mut last = Some(utc((2026, 11, 11), 86_380));
+        let yesterday = events(&prayer::line(&[(86_390, fajr)]), 0, None);
         assert_eq!(
             newest(&yesterday, ((2026, 11, 11), 86_395), &mut last)
                 .0
@@ -1103,14 +1146,14 @@ mod tests {
         );
         assert_eq!(newest(&ev, ((2026, 11, 12), 5), &mut last).0, None);
         // Woken after midnight with nothing seen: 15 s late is inside the grace, so it fires once.
-        let mut last = Some(((2026, 11, 11), 80_000));
+        let mut last = Some(utc((2026, 11, 11), 80_000));
         assert_eq!(
             newest(&ev, ((2026, 11, 12), 5), &mut last).0.map(|e| e.at),
             Some(-10)
         );
         assert_eq!(newest(&ev, ((2026, 11, 12), 6), &mut last).0, None);
         // More than two minutes late is stale and skipped.
-        let mut last = Some(((2026, 11, 11), 80_000));
+        let mut last = Some(utc((2026, 11, 11), 80_000));
         assert_eq!(newest(&ev, ((2026, 11, 12), 200), &mut last).0, None);
     }
 
@@ -1120,6 +1163,7 @@ mod tests {
             lat: 30.0444,
             lon: 31.2357,
             utc_offset_min: offset_min,
+            zone: crate::prayer::fixed,
             method: Method::Egyptian,
             hanafi: false,
             ramadan: false,
@@ -1194,6 +1238,7 @@ mod tests {
             lat: 30.0444,
             lon: 31.2357,
             utc_offset_min: 120,
+            zone: crate::prayer::fixed,
             method: Method::Egyptian,
             hanafi: false,
             ramadan: false,
@@ -1283,6 +1328,7 @@ mod tests {
             lat: 30.0444,
             lon: 31.2357,
             utc_offset_min: 120,
+            zone: crate::prayer::fixed,
             method: Method::Egyptian,
             hanafi: false,
             ramadan: false,
@@ -1519,28 +1565,55 @@ mod tests {
     fn the_moon_follows_known_new_and_full_moons() {
         // New: 2000-01-06, 2024-04-08 (eclipse), 2026-11-09. Full: 2000-01-21 (eclipse), 2026-11-24.
         for day in [(2000, 1, 6), (2024, 4, 8), (2026, 11, 9)] {
-            let m = moon(day, false);
+            let m = moon(day, false, &|_| 0);
             assert_eq!(m.name, "New moon", "{day:?}");
             assert!(m.lit < 0.05, "{day:?} {}", m.lit);
         }
         for day in [(2000, 1, 21), (2026, 11, 24)] {
-            let m = moon(day, false);
+            let m = moon(day, false, &|_| 0);
             assert_eq!(m.name, "Full moon", "{day:?}");
             assert!(m.lit > 0.95, "{day:?} {}", m.lit);
         }
         // First quarter 2026-11-17: half lit, on the right in the north and on the left in the south.
-        let north = moon((2026, 11, 17), false);
+        let north = moon((2026, 11, 17), false, &|_| 0);
         assert_eq!(north.name, "First quarter");
         assert!((north.lit - 0.5).abs() < 0.15, "{}", north.lit);
-        assert!(north.right && !moon((2026, 11, 17), true).right);
-        assert_eq!(moon((2026, 11, 12), false).name, "Waxing crescent");
-        assert_eq!(moon((2026, 11, 28), false).name, "Waning gibbous");
-        assert!(!moon((2026, 11, 28), false).right);
+        assert!(north.right && !moon((2026, 11, 17), true, &|_| 0).right);
+        assert_eq!(moon((2026, 11, 12), false, &|_| 0).name, "Waxing crescent");
+        assert_eq!(moon((2026, 11, 28), false, &|_| 0).name, "Waning gibbous");
+        assert!(!moon((2026, 11, 28), false, &|_| 0).right);
         // The next full and new moon after a day; on the day itself, the one after it.
-        assert_eq!(moon((2026, 11, 17), false).next_full, (2026, 11, 24));
-        assert_eq!(moon((2026, 11, 24), false).next_new, (2026, 12, 9));
-        assert_eq!(moon((2026, 11, 24), false).next_full, (2026, 12, 24));
-        assert_eq!(moon((2026, 11, 24), false).pct, 100);
+        assert_eq!(
+            moon((2026, 11, 17), false, &|_| 0).next_full,
+            (2026, 11, 24)
+        );
+        assert_eq!(moon((2026, 11, 24), false, &|_| 0).next_new, (2026, 12, 9));
+        assert_eq!(
+            moon((2026, 11, 24), false, &|_| 0).next_full,
+            (2026, 12, 24)
+        );
+        assert_eq!(moon((2026, 11, 24), false, &|_| 0).pct, 100);
+        // The date is the zone's own. Cairo, 2027: new 7 April 01:52 (+2), full 16 September 02:04 (+3).
+        let cairo = |from, offset| moon(from, false, &move |_| offset);
+        assert_eq!(cairo((2027, 4, 1), 120).next_new, (2027, 4, 7));
+        assert_eq!(cairo((2027, 4, 6), 120).next_new, (2027, 4, 7));
+        assert_eq!(cairo((2027, 4, 7), 120).next_new, (2027, 5, 6));
+        assert_eq!(cairo((2027, 4, 1), 0).next_new, (2027, 4, 6), "in London");
+        assert_eq!(cairo((2027, 9, 1), 180).next_full, (2027, 9, 16));
+    }
+
+    #[test]
+    fn the_phases_fall_at_their_own_minute() {
+        // Meeus' own examples: new 1977-02-18 03:37, and the total eclipses of 2024-04-08 and 2026-08-12.
+        for (k, ymd, minute) in [
+            (-283.0, (1977, 2, 18), 3 * 60 + 37),
+            (300.0, (2024, 4, 8), 18 * 60 + 21),
+            (329.0, (2026, 8, 12), 17 * 60 + 37),
+            (340.5, (2027, 7, 18), 15 * 60 + 45),
+        ] {
+            let off = phase_at(k) / 60 - day_number(ymd) * 1440 - minute;
+            assert!(off.abs() <= 10, "{ymd:?}: {off} minutes");
+        }
     }
 
     #[test]
@@ -1565,7 +1638,7 @@ mod tests {
             Some(("1 Rajab".to_owned(), (2026, 12, 10)))
         );
         assert_eq!(next_month((2026, 11, 23), &|_| None), None);
-        let day = moon_day((2026, 11, 23), false, &hijri);
+        let day = moon_day((2026, 11, 23), false, &hijri, &|_| 0);
         assert_eq!(day.hijri, "25 Jumada II 1448");
     }
 
@@ -1950,8 +2023,8 @@ mod tests {
         let ev = schedule(&line, 0, None, &x);
         let night = |p| {
             line.iter()
-                .filter(|e| e.1 == p)
-                .map(|e| e.0)
+                .filter(|e| e.prayer == p)
+                .map(|e| e.at)
                 .collect::<Vec<_>>()
         };
         let (maghrib, fajr) = (night(Prayer::Maghrib), night(Prayer::Fajr));
@@ -1978,7 +2051,7 @@ mod tests {
         let only: Vec<_> = line
             .iter()
             .copied()
-            .filter(|e| e.1 != Prayer::Fajr)
+            .filter(|e| e.prayer != Prayer::Fajr)
             .collect();
         assert!(
             schedule(&only, 0, None, &x)
@@ -2085,14 +2158,18 @@ mod tests {
         assert_eq!(at(Kind::White), [times[5]], "Isha, today's only");
         assert_eq!(at(Kind::Eid), [times[1]], "sunrise");
         // Isha and its notice are due together: one pass announces both, the prayer first.
-        let mut last = Some((DAY, times[5] - 5));
-        let (both, _) = step(&ev, (DAY, times[5]), &mut last);
+        let mut last = Some(utc(DAY, times[5] - 5));
+        let (both, _) = step(&ev, utc_day((DAY, times[5])), &mut last);
         assert_eq!(
             both.iter().map(|e| (e.kind, e.prayer)).collect::<Vec<_>>(),
             [(Kind::None, Prayer::Isha), (Kind::White, Prayer::Isha)]
         );
         // The next pass has nothing.
-        assert!(step(&ev, (DAY, times[5] + 1), &mut last).0.is_empty());
+        assert!(
+            step(&ev, utc_day((DAY, times[5] + 1)), &mut last)
+                .0
+                .is_empty()
+        );
         assert_eq!(notice(both[1], false), "White day fast tomorrow.");
         assert_eq!(
             notice(
@@ -2152,21 +2229,79 @@ mod tests {
             ev(43_230, Prayer::Sunrise, Kind::Kahf),
             ev(43_300, Prayer::Asr, Kind::None),
         ];
-        let mut last = Some((DAY, 43_100));
-        let (due, wait) = step(&list, (DAY, 43_231), &mut last);
+        let mut last = Some(utc(DAY, 43_100));
+        let (due, wait) = step(&list, utc_day((DAY, 43_231)), &mut last);
         assert_eq!(due, list[..2], "Dhuhr then Kahf, nothing replaced");
         assert_eq!(wait, 69);
-        assert!(step(&list, (DAY, 43_232), &mut last).0.is_empty());
+        assert!(step(&list, utc_day((DAY, 43_232)), &mut last).0.is_empty());
         // A restart has no baseline: it announces nothing.
-        assert!(step(&list, (DAY, 43_231), &mut None).0.is_empty());
+        assert!(step(&list, utc_day((DAY, 43_231)), &mut None).0.is_empty());
         // A wake across midnight still gets the pre-midnight event and the new day's first, in order.
         let across = [
             ev(-10, Prayer::Isha, Kind::Fast),
             ev(5, Prayer::Fajr, Kind::None),
         ];
-        let mut last = Some(((2026, 11, 11), 86_000));
-        let (due, _) = step(&across, ((2026, 11, 12), 20), &mut last);
+        let mut last = Some(utc((2026, 11, 11), 86_000));
+        let (due, _) = step(&across, utc_day(((2026, 11, 12), 20)), &mut last);
         assert_eq!(due, across);
+    }
+
+    #[test]
+    fn a_clock_set_back_neither_silences_nor_repeats_a_prayer() {
+        let at = |secs, offset_min| Local {
+            ymd: DAY,
+            secs,
+            offset_min,
+        };
+        let asr = [ev(14 * 3600 + 1200, Prayer::Asr, Kind::None)];
+        // Cairo at 20:00, then New York at 13:01: Asr there is still ahead and fires once.
+        let mut last = None;
+        step(&[], at(20 * 3600, 120), &mut last);
+        let (due, wait) = step(&asr, at(13 * 3600 + 60, -300), &mut last);
+        assert_eq!((due.len(), wait), (0, 79 * 60));
+        assert_eq!(step(&asr, at(asr[0].at, -300), &mut last).0, asr);
+        assert!(step(&asr, at(asr[0].at + 1, -300), &mut last).0.is_empty());
+        // The autumn hour comes twice: what fired at 02:30 is an hour behind at the second 02:30.
+        let fajr = |at| [ev(at, Prayer::Fajr, Kind::None)];
+        let mut last = Some(utc(DAY, 0) - 7200);
+        assert_eq!(step(&fajr(9000), at(9000, 120), &mut last).0.len(), 1);
+        assert!(step(&fajr(5400), at(9000, 60), &mut last).0.is_empty());
+        // The clock itself a few seconds back repeats nothing; an hour back it starts again, silent at first.
+        let mut last = Some(utc(DAY, asr[0].at));
+        assert!(step(&asr, at(asr[0].at - 5, 0), &mut last).0.is_empty());
+        assert!(step(&asr, at(asr[0].at + 5, 0), &mut last).0.is_empty());
+        assert!(step(&asr, at(asr[0].at - 3600, 0), &mut last).0.is_empty());
+        assert_eq!(step(&asr, at(asr[0].at, 0), &mut last).0, asr);
+    }
+
+    #[test]
+    fn the_page_counts_real_time_and_names_the_clocks_time_over_a_change() {
+        // Cairo, 23 April 2026, 23:00: the clock goes from 24:00 to 01:00.
+        fn zone(utc: i64, _: i32) -> i32 {
+            120 + 60 * i32::from(utc >= 1_776_981_600)
+        }
+        let p = Params { zone, ..cairo() };
+        let local = Local {
+            ymd: (2026, 4, 23),
+            secs: 23 * 3600,
+            offset_min: 120,
+        };
+        let page = view(
+            Some(&p),
+            "x",
+            local,
+            String::new(),
+            &|s| s.rem_euclid(86_400).to_string(),
+            None,
+            None,
+        );
+        let summer = Params {
+            utc_offset_min: 180,
+            ..p
+        };
+        let fajr = prayer::times(&summer, (2026, 4, 24)).unwrap()[0];
+        assert_eq!((page.next.as_str(), &page.at), ("Fajr", &fajr.to_string()));
+        assert_eq!(page.secs as i32, fajr, "an hour of night less to wait");
     }
 
     #[test]
@@ -2176,7 +2311,7 @@ mod tests {
             ..Extras::default()
         };
         let duha = |line: &[(i32, Prayer)]| {
-            schedule(line, 0, None, &x)
+            schedule(&prayer::line(line), 0, None, &x)
                 .iter()
                 .any(|e| e.kind == Kind::Duha)
         };
@@ -2194,7 +2329,7 @@ mod tests {
             ..Extras::default()
         };
         let duha = |line: &[(i32, Prayer)]| {
-            schedule(line, 0, None, &x)
+            schedule(&prayer::line(line), 0, None, &x)
                 .iter()
                 .filter(|e| e.kind == Kind::Duha)
                 .count()
@@ -2250,7 +2385,7 @@ mod tests {
         };
         // Yesterday's Isha 23:50 shifted to 00:20 today: today's list holds it at 1200 with the date's `late`.
         let kinds = |line: &[(i32, Prayer)]| -> Vec<(i32, Kind)> {
-            schedule(line, 0, None, &x)
+            schedule(&prayer::line(line), 0, None, &x)
                 .iter()
                 .filter(|e| e.kind != Kind::None)
                 .map(|e| (e.at, e.kind))

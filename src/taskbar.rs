@@ -2,8 +2,9 @@
 //! and set to auto-hide, so its reserved space goes back to apps. Explorer show events re-hide the exact taskbar.
 //! ROQA restores the owner's auto-hide choice when it quits, signs out or turns the switch off. If ROQA crashes
 //! or is killed, the watcher (`--taskbar <pid> <state>`) restores it after the process exits; without a watcher
-//! nothing is hidden.
+//! nothing is hidden. A power cut takes both, so the owner's choice also waits in a small file until it is back.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM},
@@ -119,6 +120,31 @@ fn hiding(state: u32) -> u32 {
     state | ABS_AUTOHIDE
 }
 
+/// The owner's state, kept here from before the hide until `put_back`; found later, nothing put it back.
+fn mark() -> Option<PathBuf> {
+    crate::store::default_path().map(|store| store.with_file_name("taskbar.roqa"))
+}
+
+/// The owner's state when Windows reports `now`. Auto-hide with a mark left behind is ROQA's own, from a run that a
+/// power cut ended: the mark is the owner's choice. Without auto-hide the owner has chosen since.
+fn original(mark: Option<&Path>, now: u32) -> u32 {
+    mark.filter(|_| hiding(now) == now)
+        .and_then(|mark| std::fs::read_to_string(mark).ok()?.trim().parse().ok())
+        .unwrap_or(now)
+}
+
+/// Keeps the owner's `state` at `mark`. It is not flushed, so the host never waits on the disk; a torn mark reads as
+/// none. A missing folder stays missing.
+fn remember(mark: &Path, state: u32) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "one digit in ROQA's own file, never the store"
+    )]
+    if let Err(error) = std::fs::write(mark, state.to_string()) {
+        eprintln!("Taskbar mark: {error}");
+    }
+}
+
 /// True while ROQA suppresses the Windows taskbar, so nothing has to reserve space for it.
 pub fn hidden() -> bool {
     HIDDEN.load(Relaxed)
@@ -141,6 +167,9 @@ pub fn restore() {
 fn put_back(state: u32) {
     appbar(ABM_SETSTATE, state);
     show_all(true);
+    if let Some(mark) = mark() {
+        let _ = std::fs::remove_file(mark);
+    }
 }
 
 /// Starts the watcher: this exe with `--taskbar <pid> <state>`, inheriting no handle. It is parented to Explorer
@@ -253,11 +282,15 @@ pub fn visible() -> bool {
 impl Taskbar {
     /// Hides the taskbar, or leaves Windows alone and returns `None` when the crash watcher will not start.
     pub fn hide() -> Option<Self> {
-        let state = appbar(ABM_GETSTATE, 0);
+        let (now, mark) = (appbar(ABM_GETSTATE, 0), mark());
+        let state = original(mark.as_deref(), now);
         let watcher = guarded(start_watcher(state), || {
             SAVED.store(state, Relaxed);
             HIDDEN.store(true, Relaxed);
-            if hiding(state) != state {
+            if hiding(now) != now {
+                if let Some(mark) = &mark {
+                    remember(mark, state);
+                }
                 appbar(ABM_SETSTATE, hiding(state));
             }
             show_all(false);
@@ -300,6 +333,7 @@ pub fn watch(pid: &str, state: &str) -> windows::core::Result<()> {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_methods, reason = "a test writes temp files")]
 mod tests {
     use super::*;
 
@@ -330,6 +364,28 @@ mod tests {
             ABS_AUTOHIDE,
             "already auto-hide: no change"
         );
+    }
+
+    #[test]
+    fn a_power_cut_never_makes_roqas_auto_hide_the_owners_choice() {
+        let dir = std::env::temp_dir().join(format!("roqa-taskbar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("taskbar.roqa");
+        remember(&file, 2);
+        assert!(!dir.exists(), "a removed folder is not made again");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = Some(file.as_path());
+        assert_eq!(original(mark, hiding(2)), hiding(2), "the owner's own");
+        remember(&file, 2);
+        assert_eq!(original(mark, hiding(2)), 2, "left by a power cut");
+        assert_eq!(original(mark, 0), 0, "the owner chose since");
+        // Quit put it back: from then on auto-hide is the owner's.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(original(mark, hiding(0)), hiding(0));
+        std::fs::File::create(&file).unwrap();
+        assert_eq!(original(mark, hiding(0)), hiding(0), "a torn mark");
+        assert_eq!(original(None, hiding(0)), hiding(0));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

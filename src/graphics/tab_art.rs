@@ -6,6 +6,7 @@ mod prayer_log;
 mod reading;
 use super::*;
 use crate::tabs::Tab;
+use crate::theme::Stand;
 use forecast::{days_disc, weather_page};
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN},
@@ -155,7 +156,8 @@ fn items(
                 context.DrawRoundedRectangle(&lens, &edge, 1., None);
             }
         } else {
-            capsule(cell, with_alpha(p.ink, p.ink_alpha(HOVER * alpha)))?;
+            let (color, tone) = p.fill(HOVER);
+            capsule(cell, with_alpha(color, tone * alpha))?;
         }
     }
     for (index, &tab) in handle.tabs.iter().enumerate() {
@@ -235,6 +237,7 @@ fn items(
 /// What a page draws with: the frame's context, the body's corner, the scale, the page's reveal and the palette.
 /// Everything is placed in DIPs from the body's corner on the shared grid (`layout`: 16 margins, the header row, the
 /// content from `BODY_Y`, 8 gutters, 24 high chips, 14 radius tiles), so no page measures its own padding.
+#[derive(Clone, Copy)]
 struct Page<'a> {
     context: &'a ID2D1DeviceContext,
     body: &'a D2D_RECT_F,
@@ -252,7 +255,7 @@ const BOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_BOLD;
 
 impl Page<'_> {
     fn ink(&self, alpha: f32) -> D2D1_COLOR_F {
-        with_alpha(self.p.ink, self.p.ink_alpha(alpha * self.reveal))
+        with_alpha(self.p.ink, self.p.ink_alpha(alpha) * self.reveal)
     }
     fn choice_fill(&self, selected: bool) -> D2D1_COLOR_F {
         // Neutral surfaces have their own Light tones, independent of the faint-ink contrast lift.
@@ -263,9 +266,19 @@ impl Page<'_> {
             crate::theme::Rgba(0, 0, 0, _) if self.p.high_contrast.is_none() => {
                 [(23, 23, 25), (41, 41, 45)]
             }
-            _ => return self.ink(if selected { SELECTED } else { RAISED }),
+            _ => {
+                let (color, alpha) = self.p.fill(if selected { SELECTED } else { RAISED });
+                return with_alpha(color, alpha * self.reveal);
+            }
         };
         with_alpha(colours[usize::from(selected)], self.reveal)
+    }
+    /// The page for a part that fades: contrast holds up the strength of a colour, never its fade.
+    fn faded(&self, fade: f32) -> Self {
+        Self {
+            reveal: self.reveal * fade,
+            ..*self
+        }
     }
     fn text_ink(&self, alpha: f32, surface: crate::theme::TextSurface) -> TextPaint {
         text_ink(self.p, alpha, self.reveal, surface, false)
@@ -277,7 +290,7 @@ impl Page<'_> {
         )
     }
     fn accent(&self, alpha: f32) -> D2D1_COLOR_F {
-        with_alpha(self.p.accent, self.p.ink_alpha(alpha * self.reveal))
+        with_alpha(self.p.accent, self.p.ink_alpha(alpha) * self.reveal)
     }
     fn on_accent(&self) -> TextPaint {
         text_ink(
@@ -343,23 +356,58 @@ impl Page<'_> {
         }
         Ok(())
     }
+    /// A control's surface (`face::surface`), a capsule without a radius (in DIPs).
+    fn surface(
+        &self,
+        rect: D2D_RECT_F,
+        radius: Option<f32>,
+        strength: f32,
+        stand: Stand,
+    ) -> Result<()> {
+        let radius = radius.map_or((rect.bottom - rect.top) / 2.0, |dips| dips * self.scale);
+        face::surface(
+            self.context,
+            self.p,
+            &rounded(rect, radius),
+            (strength, stand),
+            (self.reveal, self.scale),
+        )
+    }
+    /// A choice's surface: `choice_fill`'s tone, or its state in high contrast.
+    fn choice(&self, rect: D2D_RECT_F, strong: bool, stand: Stand) -> Result<()> {
+        if self.p.high_contrast.is_some() {
+            return self.surface(rect, None, RAISED, stand);
+        }
+        self.fill(rect, None, self.choice_fill(strong))
+    }
+    /// The empty part of a bar: `colour`, or in high contrast the system's track, so it never looks full.
+    fn track(&self, rect: D2D_RECT_F, colour: D2D1_COLOR_F) -> Result<()> {
+        if self.p.high_contrast.is_none() {
+            return self.fill(rect, None, colour);
+        }
+        let shape = rounded(rect, (rect.bottom - rect.top) / 2.0);
+        draw_track(self.context, self.p, &shape, self.reveal)
+    }
+    /// A hairline or a waiting mark: faint ink, the grey text colour in high contrast.
+    fn quiet(&self, alpha: f32) -> D2D1_COLOR_F {
+        let (ink, alpha) = self.p.ink_dim(true, alpha);
+        with_alpha(ink, alpha * self.reveal)
+    }
     /// A soft tile on the grid's 14 radius.
     fn tile(&self, rect: D2D_RECT_F) -> Result<()> {
-        self.fill(rect, Some(layout::TILE_RADIUS), self.ink(RAISED))
+        self.surface(rect, Some(layout::TILE_RADIUS), RAISED, Stand::Rest)
     }
     /// A page button: a filled capsule. The one primary action of a page is a solid accent capsule with dark ink;
     /// the others are a faint ink fill with ink text.
     fn chip(&self, rect: D2D_RECT_F, label: &str) -> Result<()> {
         let primary = matches!(label, "Pause" | "Resume");
-        let (fill, ink) = if primary {
-            (self.accent(1.0), self.on_accent())
+        let ink = if primary {
+            self.fill(rect, None, self.accent(1.0))?;
+            self.on_accent()
         } else {
-            (
-                self.ink(SELECTED),
-                self.text_ink(STRONG, crate::theme::TextSurface::Selected),
-            )
+            self.surface(rect, None, SELECTED, Stand::Rest)?;
+            self.text_ink(STRONG, crate::theme::TextSurface::Selected)
         };
-        self.fill(rect, None, fill)?;
         self.text(label, &self.font(CAPTION, SEMI, MIDDLE), rect, ink)
     }
     /// A page's one-line message, with the chip under it its state asks for: "Set city" without a place,
@@ -378,7 +426,7 @@ impl Page<'_> {
             Action::SetCity => self.chip(slot, "Set city")?,
             Action::Refresh(false) => self.chip(slot, "Refresh")?,
             Action::Refresh(true) => {
-                self.fill(slot, None, self.ink(RAISED))?;
+                self.surface(slot, None, RAISED, Stand::Disabled)?;
                 self.text(
                     "Updating...",
                     &self.font(CAPTION, SEMI, MIDDLE),
@@ -552,7 +600,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text_ink(1.0, crate::theme::TextSurface::Raised),
     )?;
     let bar = g.at(wx + 12.0, wy + 56.0, 40.0, 5.0);
-    g.fill(bar, None, g.ink(SELECTED))?;
+    g.track(bar, g.ink(SELECTED))?;
     let share = (f32::from(today.drank) / f32::from(today.goal.max(1))).min(1.0);
     if share > 0.0 {
         let width = ((bar.right - bar.left) * share).max(5.0 * g.scale);
@@ -610,7 +658,7 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
             )?;
             continue;
         };
-        g.fill(bar, None, g.ink(SELECTED))?;
+        g.track(bar, g.ink(SELECTED))?;
         if width > 0.0 {
             g.fill(
                 D2D_RECT_F {
@@ -643,7 +691,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let controls = crate::timer::controls(scene.timer);
         for (index, control) in controls[..4].iter().enumerate() {
             let rect = g.slot(layout::page_button(index, 0, scene.dpi));
-            g.fill(rect, None, g.choice_fill(true))?;
+            g.choice(rect, true, Stand::Rest)?;
             g.text(
                 &control.label(),
                 &g.font(14.0, SEMI, MIDDLE),
@@ -786,7 +834,7 @@ fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
     let mut left = layout::PAD;
     for index in 0..count {
         let segment = g.at(left, y, unit * weight(index), height);
-        g.fill(segment, None, g.ink(SELECTED))?;
+        g.track(segment, g.ink(SELECTED))?;
         let share = match index.cmp(&current) {
             std::cmp::Ordering::Less => 1.0,
             std::cmp::Ordering::Equal => elapsed,
@@ -848,19 +896,21 @@ fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
         // Pause holds the corner in every state; nothing copied yet has nothing to clear. Paused is the
         // held SELECTED fill at full ink, never Lamp: it is not the page's primary action.
         let (pause, ink, fill) = if scene.clips_paused {
-            ("Resume", 1.0, SELECTED)
+            ("Resume", 1.0, (SELECTED, Stand::Selected))
         } else {
-            ("Pause", STRONG, HOVER)
+            ("Pause", STRONG, (HOVER, Stand::Rest))
         };
-        let clear = (!scene.shelf.is_empty()).then_some(("Clear", false, STRONG, HOVER));
+        let clear =
+            (!scene.shelf.is_empty()).then_some(("Clear", false, STRONG, (HOVER, Stand::Rest)));
         for (label, at, ink, fill) in clear.into_iter().chain([(pause, true, ink, fill)]) {
             let slot = g.slot(layout::copied_button(scene.dpi, at));
-            g.fill(slot, None, g.ink(fill))?;
+            g.surface(slot, None, fill.0, fill.1)?;
+            let on = g.p.on(fill.1);
             g.text(
                 label,
                 &g.font(CAPTION, NORMAL, MIDDLE),
                 slot,
-                g.text_ink(ink, crate::theme::TextSurface::Hover),
+                Page { p: &on, ..*g }.text_ink(ink, crate::theme::TextSurface::Hover),
             )?;
         }
         if scene.clips_paused && !scene.shelf.is_empty() {
@@ -874,7 +924,7 @@ fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
     } else {
         // The add button is always there: a quiet disc with a plus.
         let slot = g.slot(layout::shelf_action(scene.dpi, false));
-        g.fill(slot, None, g.ink(HOVER))?;
+        g.surface(slot, None, HOVER, Stand::Rest)?;
         let side = 16.0 * g.scale;
         glyphs::draw(
             g.context,
@@ -916,7 +966,12 @@ fn take_all_chip(g: &Page, scene: &NotchScene, all: crate::graphics::ShelfAll) -
         right: cx + hw,
         bottom: cy + hh,
     };
-    g.fill(rect, None, g.ink(SELECTED + (0.24 - SELECTED) * hover))?;
+    let stand = if hover >= 0.5 {
+        Stand::Hover
+    } else {
+        Stand::Rest
+    };
+    g.surface(rect, None, SELECTED + (0.24 - SELECTED) * hover, stand)?;
     for dy in [-2.0, 2.0] {
         let top = cy + (dy - 0.875) * g.scale;
         let bar = D2D_RECT_F {
@@ -946,20 +1001,19 @@ fn take_all_chip(g: &Page, scene: &NotchScene, all: crate::graphics::ShelfAll) -
 fn shelf_switch(g: &Page, scene: &NotchScene) -> Result<()> {
     let half = |index: usize| g.slot(layout::shelf_switch(scene.dpi, index));
     let (files, copied) = (half(0), half(1));
-    g.fill(
-        D2D_RECT_F {
-            right: copied.right,
-            ..files
-        },
-        None,
-        g.ink(RAISED),
-    )?;
+    let both = D2D_RECT_F {
+        right: copied.right,
+        ..files
+    };
+    g.surface(both, None, RAISED, Stand::Rest)?;
     for (index, rect, label) in [(0, files, "Files"), (1, copied, "Copied")] {
         let on = (index == 1) == scene.clips;
+        let mut p = *g.p;
         if on {
-            g.fill(rect, None, g.ink(SELECTED))?;
+            g.surface(rect, None, SELECTED, Stand::Selected)?;
+            p = p.on(Stand::Selected);
         }
-        let ink = g.text_ink(
+        let ink = Page { p: &p, ..*g }.text_ink(
             if on { 1.0 } else { STRONG },
             crate::theme::TextSurface::Stacked,
         );
@@ -1049,9 +1103,15 @@ fn drop_zone(
 /// The footer line's size (DIPs): the CAPTION step of the type ladder, in a 13 DIP row (`layout::footer`).
 const FOOTER_SIZE: f32 = CAPTION;
 
-/// Prayer and Dhikr share the same selection indicator below their two-line choices.
-fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<()> {
-    g.fill(rect, None, g.choice_fill(selected))?;
+/// Prayer and Dhikr share the same selection indicator below their two-line choices. The chip's content draws with
+/// the returned palette.
+fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<Palette> {
+    let stand = if selected {
+        Stand::Selected
+    } else {
+        Stand::Rest
+    };
+    g.choice(rect, selected, stand)?;
     if selected {
         let middle = (rect.left + rect.right) / 2.0;
         g.fill(
@@ -1065,7 +1125,7 @@ fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<()> {
             g.accent(1.0),
         )?;
     }
-    Ok(())
+    Ok(g.p.on(stand))
 }
 
 fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
@@ -1110,7 +1170,8 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     for (index, row) in view.rows.iter().enumerate() {
         let chip = g.slot(layout::prayer_chip(index, scene.dpi));
         let next = view.chip == Some(index);
-        choice_chip(g, chip, next)?;
+        let on = choice_chip(g, chip, next)?;
+        let g = &Page { p: &on, ..*g };
         let alpha = if next { 1.0 } else { SECONDARY };
         let (left, top) = (chip.left, chip.top);
         let line = |dy: f32, h: f32| D2D_RECT_F {
@@ -1307,17 +1368,23 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 g.at(20.0 + after, 45.0, 100.0 - after, 18.0),
             )
         };
-        g.text(text, &big, number, g.text_ink(alpha, on))?;
+        let g = &g.faded(alpha);
+        g.text(text, &big, number, g.text_ink(1.0, on))?;
         g.text(
             &view.caption,
             &g.font(LABEL, NORMAL, LEAD),
             goal,
-            g.text_ink(SECONDARY * alpha, on),
+            g.text_ink(SECONDARY, on),
         )?;
     }
     let bead = g.at(BEAD.0, BEAD.1, BEAD.2, BEAD.3);
-    g.fill(bead, None, g.choice_fill(false))?;
-    if view.press > 0.0 {
+    let pressed = g.p.high_contrast.is_some() && view.press > 0.0;
+    g.choice(
+        bead,
+        false,
+        if pressed { Stand::Hover } else { Stand::Rest },
+    )?;
+    if view.press > 0.0 && !pressed {
         let mut pressed = g.choice_fill(true);
         pressed.a *= view.press.min(1.0);
         g.fill(bead, None, pressed)?;
@@ -1345,13 +1412,13 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 text,
                 &g.font(CAPTION, NORMAL, MIDDLE),
                 g.at(BEAD.0, BEAD.1 + 18.0, BEAD.2, 13.0),
-                g.text_ink(SECONDARY * alpha, raised),
+                g.faded(alpha).text_ink(SECONDARY, raised),
             )?;
         }
     }
     if view.track && !helper_visible {
         let track = g.at(BEAD.0 + 37.0, BEAD.1 + 27.0, BEAD.2 - 74.0, 3.0);
-        g.fill(track, None, g.choice_fill(true))?;
+        g.track(track, g.choice_fill(true))?;
         let width = (track.right - track.left) * view.fill.clamp(0.0, 1.0);
         if width > 0.0 {
             g.fill(
@@ -1366,7 +1433,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     }
     if view.counting {
         let reset = g.at(RESET.0, RESET.1, RESET.2, RESET.3);
-        g.fill(reset, None, g.choice_fill(false))?;
+        g.choice(reset, false, Stand::Rest)?;
         g.text(
             "Reset",
             &g.font(CAPTION, NORMAL, MIDDLE),
@@ -1378,7 +1445,8 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     for (index, (name, target)) in crate::dhikr::PHRASES.iter().enumerate() {
         let (x, y, w, h) = chip(index);
         let chosen = index == view.chosen;
-        choice_chip(g, g.at(x, y, w, h), chosen)?;
+        let on = choice_chip(g, g.at(x, y, w, h), chosen)?;
+        let g = &Page { p: &on, ..*g };
         let selected = crate::theme::TextSurface::Selected;
         g.text(
             name,
@@ -1426,7 +1494,7 @@ fn fast_strip(
     } else {
         caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
     }
-    g.fill(g.at(206.0, 43.0, 130.0, 6.0), None, g.choice_fill(true))?;
+    g.track(g.at(206.0, 43.0, 130.0, 6.0), g.choice_fill(true))?;
     if share > 0.0 {
         let width = (130.0 * share).max(6.0);
         g.fill(g.at(206.0, 43.0, width, 6.0), None, g.accent(1.0))?;
@@ -1453,11 +1521,11 @@ fn fast_strip(
         return Ok(());
     };
     let chip = g.slot(layout::fast_tick(dpi));
-    g.fill(
-        chip,
-        None,
-        g.ink(RAISED + (SELECTED - RAISED) * pop.clamp(0.0, 1.0)),
-    )?;
+    let stand = if ticked { Stand::Selected } else { Stand::Rest };
+    let tone = RAISED + (SELECTED - RAISED) * pop.clamp(0.0, 1.0);
+    g.surface(chip, None, tone, stand)?;
+    let on = g.p.on(stand);
+    let g = &Page { p: &on, ..*g };
     let (label, weight, alpha) = if ticked {
         ("Fasted today", SEMI, 1.0)
     } else {
@@ -1528,12 +1596,16 @@ fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
         Y: g.body.top + (66.0 - 22.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
     };
     let sun = view.sun.clamp(0.0, 1.0);
+    let waiting = if g.p.high_contrast.is_some() {
+        g.quiet(1.0)
+    } else {
+        g.choice_fill(true)
+    };
     // SAFETY: brushes and shapes live for this draw on the frame's own device context.
     unsafe {
         let (passed, ahead) = (
             g.context.CreateSolidColorBrush(&g.accent(1.0), None)?,
-            g.context
-                .CreateSolidColorBrush(&g.choice_fill(true), None)?,
+            g.context.CreateSolidColorBrush(&waiting, None)?,
         );
         // One round-capped stroke per part: separate flat-capped lines notch every bend of the curve.
         let factory = g.context.GetFactory()?;
@@ -1607,21 +1679,25 @@ pub(super) fn draw_privacy(
     let middle =
         (layout::notch_shape(scene.progress, scene.track.is_some()).height / 2.0).min(15.0);
     let (r, y) = (3.0 * scale, body.top + middle * scale);
-    // Orange for the microphone, green for the camera: fixed signal colours on every theme. A muted mic's dot
-    // takes the mic's place in the theme's accent (`privacy::mic_dot` is that place).
+    // Amber for the microphone, green for the camera: signal colours, a deeper pair on a light body. A muted mic is a
+    // ring in the theme's accent in the mic's place (`privacy::mic_dot`), so it differs by shape too.
+    let (green, amber) = if p.ink.0 < 128 {
+        ((21, 128, 61), (180, 83, 9))
+    } else {
+        ((34, 197, 94), (245, 158, 11))
+    };
     let muted = scene.privacy[2];
-    for (slot, (alpha, colour)) in [
-        (scene.privacy[1], (34, 197, 94)),
-        (scene.privacy[0] * (1.0 - muted), (245, 158, 11)),
-        (p.ink_alpha(muted), p.accent),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (inset, alpha, colour, ring) in [
+        (14.0, scene.privacy[1], green, false),
+        (23.0, scene.privacy[0] * (1.0 - muted), amber, false),
+        (23.0, p.ink_alpha(muted), p.accent, true),
+    ] {
         if alpha <= 0.0 {
             continue;
         }
-        let x = body.right - (14.0 + 9.0 * slot.min(1) as f32) * scale;
+        let x = body.right - inset * scale;
+        let width = 1.5 * scale;
+        let r = if ring { r - width / 2.0 } else { r };
         let dot = D2D_RECT_F {
             left: x - r,
             top: y - r,
@@ -1631,7 +1707,11 @@ pub(super) fn draw_privacy(
         // SAFETY: context is live between surface BeginDraw/EndDraw; the brush lives for this draw.
         unsafe {
             let brush = context.CreateSolidColorBrush(&with_alpha(colour, alpha), None)?;
-            context.FillRoundedRectangle(&rounded(dot, r), &brush);
+            if ring {
+                context.DrawRoundedRectangle(&rounded(dot, r), &brush, width, None);
+            } else {
+                context.FillRoundedRectangle(&rounded(dot, r), &brush);
+            }
         }
     }
     Ok(())
@@ -1692,7 +1772,6 @@ fn shelf_row(
         return Ok(());
     }
     let media = scene.track.is_some();
-    let ink = |alpha: f32| with_alpha(p.ink, p.ink_alpha(alpha));
     // The "Drag all" chip previews what goes: hovered, files lift and what stays fades; mid-drag, what left dims.
     let all = scene.shelf_all.filter(|_| !scene.clips);
     let (preview, dragging) = all.map_or((0.0, false), |all| (all.hover, all.dragging));
@@ -1722,12 +1801,18 @@ fn shelf_row(
         };
         let lift = if slot.more || stays { 0.0 } else { preview };
         let alpha = reveal * tone * if slot.missing { DISABLED } else { 1.0 };
-        // SAFETY: a brush and a fill on the frame's own device context.
-        unsafe {
-            let fill = (RAISED + (HOVER - RAISED) * lift) * reveal;
-            let brush = context.CreateSolidColorBrush(&ink(fill), None)?;
-            context.FillRoundedRectangle(&rounded(rect, cell.height as f32 / 2.0), &brush);
-        }
+        let stand = if slot.missing {
+            Stand::Disabled
+        } else if lift >= 0.5 {
+            Stand::Hover
+        } else {
+            Stand::Rest
+        };
+        let shape = rounded(rect, cell.height as f32 / 2.0);
+        let fill = RAISED + (HOVER - RAISED) * lift;
+        face::surface(context, p, &shape, (fill, stand), (reveal, scale))?;
+        let p = &p.on(stand);
+        let ink = |alpha: f32| with_alpha(p.ink, p.ink_alpha(alpha));
         let side = (SHELF_ICON * scale).round();
         let square = pixel_square(
             left + 10.0 * scale,

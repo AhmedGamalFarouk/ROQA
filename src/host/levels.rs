@@ -501,9 +501,7 @@ impl Desktop {
         }
         if let Err(error) = switched {
             eprintln!("Dock volume: switch device: {error}");
-            if !dock::launch("ms-settings:sound") {
-                self.show_open_failed();
-            }
+            Self::open_target(launch::Target::new("ms-settings:sound"));
         }
     }
 }

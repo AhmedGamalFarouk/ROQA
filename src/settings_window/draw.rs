@@ -29,7 +29,7 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
     let ink = if selected && p.pal.contrast {
         p.pal.seltext
     } else if selected {
-        p.pal.accent
+        p.pal.rail_icon()
     } else if p.pal.contrast {
         p.pal.text
     } else {
@@ -40,7 +40,7 @@ fn draw_side(item: &DRAWITEMSTRUCT, p: &Paint) {
         fill(dc, row, p.pal.side);
         batch_gdi(dc, row, |b| {
             if selected {
-                ringed_in(b, cell, (cell.bottom - cell.top) / 2, p.pal.sel, focused, p);
+                faced_in(b, cell, (p.pal.sel, p.pal.sel), focused, p);
             }
             b.glyph(tile, route.glyph, swap(ink));
         });
@@ -185,7 +185,7 @@ pub(super) fn switch(
         let (from, to) = if on { (off_at, on_at) } else { (on_at, off_at) };
         from + ((to - from) as f32 * motion::smooth(t)).round() as i32
     };
-    let track = if on && live { p.pal.accent } else { p.pal.off };
+    let (track, thumb_colour) = p.pal.switch(general, on, live);
     let knob = RECT {
         left: thumb,
         top: pill.top + inset,
@@ -193,13 +193,7 @@ pub(super) fn switch(
         bottom: pill.top + inset + knob_side,
     };
     ringed_in(b, pill, px(12), track, focused, p);
-    let knob_colour = swap(if !live && !p.pal.contrast {
-        p.pal.disabled
-    } else if general && on && !p.pal.contrast {
-        p.pal.on_accent
-    } else {
-        p.pal.thumb
-    });
+    let knob_colour = swap(thumb_colour);
     b.round(knob, (knob_side + 1) / 2, knob_colour, knob_colour);
 }
 
@@ -296,7 +290,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     }
     let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY)
         || (id == foot::ACT && text(h, 64) == "Keep")
-        || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart"));
+        || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart" | "Try again"));
     let back = if matches!(id, CLOSE | foot::RESTORE | foot::ACT) {
         p.pal.side
     } else {
@@ -309,19 +303,24 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
 fn push_face(note: &NMCUSTOMDRAW, p: &Paint, primary: bool, back: u32) {
     let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
     let state = note.uItemState.0;
-    let (fill_colour, ink) = if state & CDIS_DISABLED.0 != 0 {
+    let live = state & CDIS_DISABLED.0 == 0;
+    let over = state & (CDIS_HOT.0 | CDIS_SELECTED.0) != 0;
+    let theme = if !live {
         (p.pal.off, p.pal.disabled)
     } else if primary {
         (p.pal.accent, p.pal.on_accent)
-    } else if state & (CDIS_HOT.0 | CDIS_SELECTED.0) != 0 {
+    } else if over {
         (p.pal.field, p.pal.text)
     } else {
         (p.pal.sel, p.pal.text)
     };
+    let (face, ink, line) = p.pal.face(live, primary || over, theme);
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
         fill(dc, r, back);
-        ringed(dc, r, (r.bottom - r.top) / 2, fill_colour, focus_ring(h), p);
+        batch_gdi(dc, r, |b| {
+            faced_in(b, r, (face, line), focus_ring(h), p);
+        });
         SetBkMode(dc, TRANSPARENT);
         let close = GetDlgCtrlID(h) as usize == CLOSE;
         SelectObject(dc, if close { p.bold } else { p.font }.into());
@@ -346,22 +345,20 @@ fn draw_tab(note: &NMCUSTOMDRAW, p: &Paint) {
     let px = |v: i32| (v as f64 * p.scale).round() as i32;
     let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
     let on = checked(h);
-    let fill_colour = if on {
-        p.pal.sel
-    } else if note.uItemState.0 & CDIS_HOT.0 != 0 {
-        p.pal.field
+    let hot = note.uItemState.0 & CDIS_HOT.0 != 0;
+    let theme = if on {
+        (p.pal.sel, p.pal.seltext)
+    } else if hot {
+        (p.pal.field, p.pal.text)
     } else {
-        p.pal.card
+        (p.pal.card, p.pal.text)
     };
+    let (face, ink, line) = p.pal.face(true, on || hot, theme);
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
         fill(dc, r, p.pal.content);
         batch_gdi(dc, r, |b| {
-            ringed_in(b, r, (r.bottom - r.top) / 2, fill_colour, focus_ring(h), p);
-            if p.pal.line == p.pal.text {
-                // High contrast: the chip is the window's colour, so it gets the text colour's outline.
-                b.round(r, (r.bottom - r.top) / 2, u32::MAX, swap(p.pal.line));
-            }
+            faced_in(b, r, (face, line), focus_ring(h), p);
         });
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, p.font.into());
@@ -370,13 +367,7 @@ fn draw_tab(note: &NMCUSTOMDRAW, p: &Paint) {
             right: r.right - px(14),
             ..r
         };
-        write(
-            dc,
-            &text(h, 64),
-            name,
-            if on { p.pal.seltext } else { p.pal.text },
-            DT_LEFT | DT_NOPREFIX,
-        );
+        write(dc, &text(h, 64), name, ink, DT_LEFT | DT_NOPREFIX);
     }
 }
 
@@ -601,7 +592,6 @@ pub(super) unsafe extern "system" fn combo_proc(
                 let _ = GetClientRect(hwnd, &mut rect);
                 paint_combo_buffered(dc, rect, |dc| {
                     fill(dc, rect, p.pal.card);
-                    let radius = (rect.bottom - rect.top) / 2;
                     let px = |v: i32| (v as f64 * p.scale).round() as i32;
                     let glyph = RECT {
                         left: rect.right - px(22),
@@ -610,14 +600,19 @@ pub(super) unsafe extern "system" fn combo_proc(
                         bottom: (rect.bottom + px(16)) / 2,
                     };
                     let focused = focus_ring(hwnd);
-                    let (face, ink) = if IsWindowEnabled(hwnd).as_bool() {
+                    let live = IsWindowEnabled(hwnd).as_bool();
+                    let theme = if live {
                         (p.pal.sel, p.pal.text)
                     } else {
                         (p.pal.off, p.pal.disabled)
                     };
+                    let (face, ink, line) = p.pal.face(live, false, theme);
                     batch_gdi(dc, rect, |b| {
-                        ringed_in(b, rect, radius, face, focused, p);
-                        b.round(rect, radius, u32::MAX, swap(p.pal.field));
+                        faced_in(b, rect, (face, line), focused, p);
+                        if !p.pal.contrast {
+                            let radius = (rect.bottom - rect.top) / 2;
+                            b.round(rect, radius, u32::MAX, swap(p.pal.field));
+                        }
                         b.glyph(glyph, Glyph::Expand, swap(ink));
                     });
                     let name = RECT {
@@ -714,7 +709,7 @@ impl Look {
         unsafe {
             fill(dc, client, p.pal.card);
             let radius = (field.bottom - field.top) / 2;
-            ringed(dc, field, radius, p.pal.well, focused, p);
+            batch_gdi(dc, field, |b| boxed_in(b, field, radius, focused, p));
         }
     }
 

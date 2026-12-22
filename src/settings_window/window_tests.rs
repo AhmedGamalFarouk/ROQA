@@ -3,7 +3,7 @@
 //! owner's settings or their screen; the window is hidden and destroyed with the test.
 
 use super::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_ESCAPE};
 
 #[test]
 fn about_update_keeps_one_status_row_and_the_button_routes_to_the_host() {
@@ -202,6 +202,8 @@ fn replay_the_hello_asks_the_host_and_says_when_it_plays() {
         "The hello plays when Settings closes."
     );
     assert_eq!(page_of(GUIDE_SHOW), pages_of(ROUTES.len() - 1).start);
+    window.extra_click(LICENCES).unwrap();
+    assert_eq!(window.take_extra(), Some(ExtraAction::Licences));
 }
 
 #[test]
@@ -258,6 +260,62 @@ fn applying_plain_import_values_keeps_the_independent_settings_window_position()
     assert_eq!((after.left, after.top), (before.left, before.top));
 }
 
+/// Windows sends every open window a setting change now and then, and a theme or text size change lays it out again.
+#[test]
+fn laying_out_again_keeps_the_window_where_it_was_dragged() {
+    let mut window = sample(1400, 900);
+    // SAFETY: only our hidden test window moves, with no activation or change to the user's desktop.
+    unsafe {
+        SetWindowPos(
+            window.window,
+            None,
+            40,
+            30,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+    }
+    let before = rect(window.window);
+    window.relayout().unwrap();
+    assert_eq!(rect(window.window), before);
+}
+
+#[test]
+fn an_imported_iftar_sound_shows_and_survives_the_next_edit() {
+    let mut window = sample(1400, 900);
+    let next = Settings {
+        iftar_sound: r"D:\mine\iftar.mp3".into(),
+        ..window.current.clone()
+    };
+    window.set_current(&next).unwrap();
+    assert!(
+        window.isound_row(&next.iftar_sound) > 1,
+        "the file is listed"
+    );
+    window.commit().unwrap();
+    assert_eq!(window.current.iftar_sound, next.iftar_sound);
+}
+
+#[test]
+fn an_imported_text_contrast_choice_recolours_the_open_window() {
+    let mut window = sample(1400, 900);
+    let next = Settings {
+        theme: Theme::Light,
+        text_contrast: !window.current.text_contrast,
+        ..window.current.clone()
+    };
+    window.set_current(&next).unwrap();
+    window.pal.side = 1; // a mark that only new colours remove
+    let next = Settings {
+        text_contrast: !next.text_contrast,
+        ..next
+    };
+    window.set_current(&next).unwrap();
+    assert_ne!(window.pal.side, 1);
+}
+
 fn page_of(id: usize) -> usize {
     PAGES
         .iter()
@@ -265,7 +323,7 @@ fn page_of(id: usize) -> usize {
         .expect("a page holds it")
 }
 
-fn rect(h: HWND) -> RECT {
+pub(super) fn rect(h: HWND) -> RECT {
     let mut r = RECT::default();
     // SAFETY: a live window of the test.
     unsafe { GetWindowRect(h, &mut r).expect("a window rectangle") };
@@ -277,7 +335,7 @@ fn parent(h: HWND) -> HWND {
     unsafe { GetParent(h) }.expect("a parent")
 }
 
-fn visible_style(h: HWND) -> bool {
+pub(super) fn visible_style(h: HWND) -> bool {
     // SAFETY: a scalar query of a live window.
     unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 }
 }
@@ -881,6 +939,20 @@ fn reset_restores_the_notch_page_order_in_the_change_it_hands_over() {
     assert_eq!(window.current.page_order, next.page_order);
 }
 
+/// Only the picked prayer's sound is on the page, so the others must not depend on the controls.
+#[test]
+fn reset_clears_the_sounds_chosen_for_single_prayers() {
+    let mut window = sample(1400, 900);
+    let mut custom = Settings::default();
+    custom.prayer_sounds[2] = SILENT.into();
+    window.set_current(&custom).unwrap();
+    window.reset().unwrap();
+    let next = window.take_change().expect("the change reaches the host");
+    assert_eq!(next.prayer_sounds, Settings::default().prayer_sounds);
+    assert_eq!(next.prayer_sound, Settings::default().prayer_sound);
+    assert_eq!(window.current, next);
+}
+
 #[test]
 fn pin_move_buttons_turn_off_at_the_ends() {
     let window = sample(1400, 900);
@@ -1045,6 +1117,270 @@ fn reset_asks_in_place_and_keep_puts_the_button_back() {
     click(&mut window, RESET);
     window.show_route(0).unwrap();
     assert!(!window.extras.reset);
+}
+
+/// Esc answers Keep to the record's two questions, as it does to Reset, and leaves Settings open.
+#[test]
+fn escape_keeps_the_prayer_record_and_the_window() {
+    let mut window = sample(900, 700);
+    window.show_page(page_of(PLOG_CLEAR)).unwrap();
+    let escape = |window: &mut SettingsWindow, h: HWND| {
+        let message = MSG {
+            hwnd: h,
+            message: WM_KEYDOWN,
+            wParam: WPARAM(usize::from(VK_ESCAPE.0)),
+            ..Default::default()
+        };
+        window.message(&message).unwrap();
+        drain(window.window)
+            .iter()
+            .any(|m| m.message == ACTION && m.wParam.0 & 0xffff == CLOSE)
+    };
+    window.extra_click(PLOG_CLEAR).unwrap();
+    let h = window.h(PLOG_CLEAR_KEEP);
+    assert!(!escape(&mut window, h), "Settings stays open");
+    assert!(!window.extras.clearing);
+    assert_eq!(window.take_extra(), None);
+
+    let asks = LogView {
+        question: Some("Replace 3 days?".into()),
+        ..Default::default()
+    };
+    window.set_prayer_log(asks).unwrap();
+    let h = window.h(PLOG_KEEP);
+    assert!(!escape(&mut window, h), "Settings stays open");
+    assert_eq!(window.take_extra(), Some(ExtraAction::PrayerKeep));
+    // The Restore question outlives its page: Esc elsewhere closes Settings as ever.
+    window.show_route(0).unwrap();
+    let h = window.h(DOCK);
+    assert!(escape(&mut window, h));
+    assert_eq!(window.take_extra(), None);
+}
+
+/// The Update result has no button of its own until there is an update: it leads to the switch beside it.
+#[test]
+fn the_update_result_reaches_a_control_that_shows() {
+    let mut window = sample(900, 700);
+    assert_eq!(window.search_id(UPD_BTN), UPDCHK);
+    window
+        .set_update(("ROQA 9.9.9 is ready.".into(), "Update"))
+        .unwrap();
+    assert_eq!(window.search_id(UPD_BTN), UPD_BTN);
+    // An open question stands in for the button that asked it.
+    for (ask, keep) in [
+        (PLOG_CLEAR, PLOG_CLEAR_KEEP),
+        (RESET, RESET_KEEP),
+        (REMOVE, REMOVE_KEEP),
+    ] {
+        assert_eq!(window.search_id(ask), ask);
+        window.show_page(page_of(ask)).unwrap();
+        if ask == RESET {
+            window.confirm_reset(true).unwrap();
+        } else {
+            window.extra_click(ask).unwrap();
+        }
+        assert_eq!(window.search_id(ask), keep);
+        assert!(window.extras.visible(keep));
+    }
+}
+
+#[test]
+fn clearing_history_says_nothing_until_it_happened_and_a_busy_record_disables_every_button() {
+    let mut window = sample(900, 700);
+    window.show_page(page_of(PLOG_CLEAR)).unwrap();
+    window.extra_click(PLOG_CLEAR).unwrap();
+    window.extra_click(PLOG_CLEAR_YES).unwrap();
+    assert_eq!(window.take_extra(), Some(ExtraAction::PrayerClear));
+    assert_eq!(text(window.status, 128), DEFAULT_STATUS);
+    for busy in [true, false] {
+        let view = LogView {
+            busy,
+            ..Default::default()
+        };
+        window.set_prayer_log(view).unwrap();
+        for id in PLOG_EXPORT..=PLOG_CLEAR_YES {
+            // SAFETY: scalar query on the test window's own live control.
+            let on = unsafe {
+                windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(window.h(id))
+            };
+            assert_eq!(on.as_bool(), !busy, "{id:#x}");
+        }
+        window.extra_click(PLOG_CLEAR_YES).unwrap();
+        let action = window.take_extra();
+        assert_eq!(action, (!busy).then_some(ExtraAction::PrayerClear));
+    }
+}
+
+#[test]
+fn removing_prayer_history_says_so_and_stays_until_quit_when_a_copy_was_kept() {
+    use crate::removal::{Outcome, Step};
+    let mut w = sample(900, 700);
+    w.show_page(page_of(REMOVE)).unwrap();
+    // The review as `confirm_remove` opens it, without asking this PC which steps apply.
+    w.extras.remove = Some(sohrus::Remove {
+        steps: vec![(Step::Startup, None), (Step::Settings, None)],
+        delete: true,
+        ..Default::default()
+    });
+    let label = |w: &SettingsWindow, id: usize| {
+        let item = w.items.iter().find(|i| i.id == id).unwrap();
+        text(item.label, 1024)
+    };
+    for (history, title, first) in [
+        (
+            false,
+            "Also delete my settings and pins",
+            "Stop starting with Windows.",
+        ),
+        (
+            true,
+            "Also delete settings, pins and prayer history",
+            "Delete your prayer history.",
+        ),
+    ] {
+        let view = LogView {
+            text: format!("{history}"),
+            history,
+            ..Default::default()
+        };
+        w.set_prayer_log(view).unwrap();
+        assert_eq!(text(w.h(REMOVE_DATA), 128), title);
+        assert!(label(&w, REMOVE_TEXT).starts_with(first));
+    }
+    let run = |w: &mut SettingsWindow| {
+        let done = [Step::Startup, Step::Settings].map(|step| (step, true));
+        let outcome = Outcome {
+            done: done.to_vec(),
+            copies: Some(vec![r"C:\Users\A\Documents\a.roqa-prayers".into()]),
+        };
+        w.set_remove_done(outcome, true).unwrap();
+    };
+    run(&mut w);
+    let lines = label(&w, REMOVE_TEXT);
+    assert!(
+        lines.starts_with("A copy was kept.\nC:\\Users\\A\\Documents\\a.roqa-prayers\n"),
+        "{lines}"
+    );
+    assert!(w.removed() && !w.extras.visible(REMOVE_YES) && !w.extras.visible(REMOVE_DATA));
+    // Leaving the page does not take the results away, and the one button quits.
+    w.show_route(0).unwrap();
+    assert!(w.removed());
+    assert_eq!(text(w.h(REMOVE_KEEP), 64), "Quit ROQA");
+    w.extra_click(REMOVE_KEEP).unwrap();
+    assert_eq!(w.take_extra(), Some(ExtraAction::QuitAnyway));
+    // Settings was closed and opened again while it ran: the results still show.
+    let mut again = sample(900, 700);
+    run(&mut again);
+    assert!(again.removed() && label(&again, REMOVE_TEXT).starts_with("A copy was kept."));
+    // A review opened in it meanwhile, with its switch off, does not change what the run did.
+    let mut review = sample(900, 700);
+    review.show_page(page_of(REMOVE)).unwrap();
+    review.extra_click(REMOVE).unwrap();
+    run(&mut review);
+    assert!(label(&review, REMOVE_TEXT).contains("Settings and pins deleted."));
+}
+
+#[test]
+fn the_footer_says_changes_are_not_saved_until_a_write_lands() {
+    let mut w = sample(900, 700);
+    let status = |w: &SettingsWindow| text(w.status, 128);
+    w.say("Settings reset. Your pins stayed.").unwrap();
+    w.set_unsaved(true);
+    assert_eq!(status(&w), "Changes aren't being saved.");
+    w.say("Removing ROQA.").unwrap();
+    w.say("").unwrap();
+    assert_eq!(status(&w), "Changes aren't being saved.");
+    // A question in the footer keeps its words, and the truth comes back after it.
+    w.set_foot(Foot::Hidden);
+    w.set_unsaved(false);
+    w.set_unsaved(true);
+    assert!(status(&w).starts_with("Taskbar is hidden."));
+    w.set_foot(Foot::Plain);
+    assert_eq!(status(&w), "Changes aren't being saved.");
+    w.set_unsaved(false);
+    assert_eq!(status(&w), DEFAULT_STATUS);
+}
+
+#[test]
+fn the_import_review_names_each_setting_as_its_row_does() {
+    let rows = || PAGES.iter().flat_map(|p| p.cards).flat_map(|c| c.rows);
+    let mut wrong = Vec::new();
+    let mut check = |key: &str, title: &str| {
+        let name = crate::backup::setting_name(key);
+        if name != title {
+            wrong.push(format!("{key}: {name} is {title}"));
+        }
+    };
+    // A switch names its own key: flip it and see which one changed.
+    let before = Settings::default();
+    let values = crate::backup::values;
+    for row in rows().filter(|r| r.kind == Kind::Check) {
+        let mut after = before.clone();
+        let Some(on) = flag(&mut after, row.id) else {
+            continue;
+        };
+        *on = !*on;
+        let old = values(&before);
+        for (key, _) in values(&after).iter().filter(|(k, v)| old[*k] != **v) {
+            // Several rows share these two.
+            if key != "dockwidgets" && key != "ptremind" {
+                check(key, row.title);
+            }
+        }
+    }
+    for (key, id) in [
+        ("shelfcap", SHELF),
+        ("theme", THEME),
+        ("dockstyle", DOCKSTYLE),
+        ("mascotdock", MASCOT_HOME),
+        ("city", CITY),
+        ("units", UNITS),
+        ("pmethod", PMETHOD),
+        ("hanafi", ASR),
+        ("plead", PLEAD),
+        ("hijriadj", HIJRIADJ),
+        ("psound", PSOUND),
+        ("limgroup", LIMGROUP),
+        ("fshide", FSHIDE),
+        ("revealdelay", REVEAL),
+        ("hidedelay", HIDE),
+        ("openwait", NWAIT),
+        ("notchopen", NOPEN),
+        ("notchsize", NSIZE),
+        ("animspeed", ANIM),
+        ("clickkey", CLICK_KEY),
+        ("dockwidgetlimit", WIDGET_LIMIT),
+        ("dockgroupstyle", GROUP_STYLE),
+        ("dockgroupopen", GROUP_OPEN),
+        ("netbits", NETU),
+        ("weeksun", WEEK1),
+        ("caldate", CALDATE),
+        ("lowat", LOWAT),
+        ("diskdrive", DISKD),
+        ("ramadan", RAMADAN),
+        ("imsak", IMSAK),
+        ("suhoor", SUHOOR),
+        ("isound", ISOUND),
+        ("jumuah", JUMUAH),
+        ("sfast", SFAST),
+        ("dhikrrand", DHIKRRAND),
+        ("adhkarat", ADHKARAT),
+        ("ptlead", PTLEAD),
+    ] {
+        check(key, rows().find(|r| r.id == id).unwrap().title);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_export_row_says_what_the_file_holds() {
+    let w = sample(900, 700);
+    let item = w.items.iter().find(|i| i.id == BACKUP_EXPORT).unwrap();
+    assert_eq!(
+        text(item.label, 128),
+        "Includes hidden apps and local paths."
+    );
+    assert!(w.extras.visible(BACKUP_EXPORT));
 }
 
 #[test]

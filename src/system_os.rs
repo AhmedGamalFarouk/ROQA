@@ -32,8 +32,8 @@ use windows::{
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
         UI::Shell::{
-            FOLDERID_LocalAppData, FOLDERID_Programs, IShellLinkW, KF_FLAG_DONT_VERIFY,
-            SHGetKnownFolderPath, SLGP_RAWPATH, ShellLink,
+            FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_Programs,
+            IShellLinkW, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath, SLGP_RAWPATH, ShellLink,
         },
     },
     core::{HSTRING, Interface, w},
@@ -139,6 +139,46 @@ fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
         CoTaskMemFree(Some(path.0 as _));
         owned
     }
+}
+
+/// Where a file outlives ROQA on this PC: Documents, or the profile folder when OneDrive or a network holds Documents.
+/// A test profile keeps it inside itself.
+pub fn lasting_folder() -> Option<PathBuf> {
+    let env = std::env::var_os("LOCALAPPDATA");
+    if redirected(env.as_deref(), &known_folder(&FOLDERID_LocalAppData)?) {
+        return env.map(PathBuf::from);
+    }
+    let clouds = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
+    local_of(
+        known_folder(&FOLDERID_Documents),
+        known_folder(&FOLDERID_Profile),
+        &clouds,
+        |path| crate::shelf_os::is_network(&path.to_string_lossy()),
+    )
+}
+
+fn local_of(
+    documents: Option<PathBuf>,
+    profile: Option<PathBuf>,
+    clouds: &[PathBuf],
+    network: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let cloud = |path: &Path| {
+        let path = lower(path);
+        path.iter()
+            .any(|part| part.to_string_lossy().starts_with("onedrive"))
+            || clouds
+                .iter()
+                .any(|root| !root.as_os_str().is_empty() && path.starts_with(lower(root)))
+    };
+    documents
+        .filter(|path| !cloud(path) && !network(path))
+        .or(profile.filter(|path| !network(path)))
 }
 
 /// True when LOCALAPPDATA is not the user's real folder: the test and capture scripts point it at a private profile.
@@ -527,12 +567,23 @@ pub fn eject_volume_in_background(volume: Volume) -> bool {
 /// when a drive is not one USB volume alone on its device. A later arrival never replaces an earlier one.
 static ARRIVED: std::sync::Mutex<Vec<Option<Volume>>> = std::sync::Mutex::new(Vec::new());
 
+/// How many of those reads the host has not taken yet.
+static IDENTIFYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// An eject or an identity read runs, or its answer waits for the host.
+pub fn working() -> bool {
+    use std::sync::atomic::Ordering::Acquire;
+    EJECT.load(Acquire) != 0 || IDENTIFYING.load(Acquire) != 0
+}
+
 /// Reads arrived drive `letter`'s identity (`usb_volume`) on a short worker, as Places does on its own; the host
 /// takes it through `arrived`. False when no worker could start.
 pub fn identify_in_background(letter: char) -> bool {
+    use std::sync::atomic::Ordering::AcqRel;
     // SAFETY: a scalar thread id query.
     let host = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-    std::thread::Builder::new()
+    IDENTIFYING.fetch_add(1, AcqRel);
+    let started = std::thread::Builder::new()
         .name("roqa-drive".into())
         .spawn(move || {
             let volume = usb_volume(letter);
@@ -543,16 +594,22 @@ pub fn identify_in_background(letter: char) -> bool {
             // A failed post is picked up on the host's next pass.
             let _ = crate::native_window::post_wake(host, EJECTED);
         })
-        .is_ok()
+        .is_ok();
+    if !started {
+        IDENTIFYING.fetch_sub(1, AcqRel);
+    }
+    started
 }
 
 /// The arrived drives' identities read since the last call, oldest first.
 pub fn arrived() -> Vec<Option<Volume>> {
-    std::mem::take(
+    let volumes = std::mem::take(
         &mut *ARRIVED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
+    );
+    IDENTIFYING.fetch_sub(volumes.len(), std::sync::atomic::Ordering::AcqRel);
+    volumes
 }
 
 /// The finished eject's drive and how it ended, once.
@@ -639,6 +696,27 @@ mod tests {
             Some(Path::new(r"g:\code\roqa\TARGET\release\ROQA.EXE")),
             exe
         ));
+    }
+
+    #[test]
+    fn a_kept_file_stays_off_onedrive_and_network_folders() {
+        let at = |documents: &str, cloud: &str| {
+            local_of(
+                Some(documents.into()),
+                Some(r"C:\Users\A".into()),
+                &[cloud.into()],
+                |path| path.to_string_lossy().starts_with(r"\\"),
+            )
+        };
+        let (documents, profile) = (r"C:\Users\A\Documents", Some(PathBuf::from(r"C:\Users\A")));
+        assert_eq!(at(documents, ""), Some(documents.into()));
+        assert_eq!(at(r"C:\Users\A\OneDrive - Work\Documents", ""), profile);
+        assert_eq!(at(r"D:\Cloud\Documents", r"d:\cloud"), profile);
+        assert_eq!(at(r"\\server\a\Documents", ""), profile);
+        assert_eq!(
+            local_of(None, Some(r"\\server\a".into()), &[], |_| true),
+            None
+        );
     }
 
     #[test]

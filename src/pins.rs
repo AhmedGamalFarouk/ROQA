@@ -47,7 +47,7 @@ fn encode(identity: &Identity) -> Option<String> {
     }
 }
 
-fn decode(text: &str) -> Option<Identity> {
+pub(crate) fn decode(text: &str) -> Option<Identity> {
     let identity = match text.split_once(':')? {
         ("app", id) => Identity::Application(id.into()),
         ("exe", path) => Identity::Executable(path.into()),

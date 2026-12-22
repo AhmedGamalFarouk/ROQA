@@ -25,6 +25,7 @@ pub(super) const REMOVE_YES: usize = 0x22e;
 pub(super) const UPD_TEXT: usize = 0x240;
 pub(super) const UPD_BTN: usize = 0x241;
 pub(super) const GUIDE_SHOW: usize = 0x231;
+pub(super) const LICENCES: usize = 0x232;
 /// The Prayer tracking card's record rows: what is kept, Export, Restore (and its in-place question), Clear (and its).
 pub(super) const PLOG_TEXT: usize = 0x250;
 pub(super) const PLOG_EXPORT: usize = 0x251;
@@ -49,11 +50,13 @@ pub enum ExtraAction {
     MascotHere,
     /// Replay the hello: it plays on the notch once Settings closes.
     Hello,
+    /// Opens the open-source notices.
+    Licences,
     /// The About update row's button: Update, Cancel, Restart or Open release page.
     Update,
     /// Remove ROQA's pending steps (`remove_request`).
     Remove,
-    /// Some removal steps failed and the person quits anyway.
+    /// The removal is over and the person quits: some steps failed, or its results were read.
     QuitAnyway,
     /// The prayer record: save a copy, choose a file to restore, answer its question, and the confirmed Clear.
     PrayerExport,
@@ -68,6 +71,8 @@ pub struct LogView {
     pub text: String,
     pub question: Option<String>,
     pub busy: bool,
+    /// Removing ROQA's folder would lose prayer history (`kept::any`).
+    pub history: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackupView {
@@ -106,10 +111,17 @@ pub(super) struct Remove {
     pub steps: Vec<(Step, Option<bool>)>,
     pub delete: bool,
     pub working: bool,
+    /// The copies of the prayer record made so far, and whether the last try could not make one.
+    pub copies: Vec<std::path::PathBuf>,
+    pub uncopied: bool,
 }
 impl Remove {
     fn failed(&self) -> bool {
         self.steps.iter().any(|s| s.1 == Some(false))
+    }
+    /// Everything is removed and a copy was kept: the results stay until ROQA quits.
+    fn finished(&self) -> bool {
+        self.steps.iter().all(|s| s.1 == Some(true))
     }
 }
 static OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -138,8 +150,9 @@ impl Extras {
             REMOVE_DATA => self
                 .remove
                 .as_ref()
-                .is_some_and(|r| !r.working && !r.failed()),
-            REMOVE_KEEP | REMOVE_YES => self.remove.as_ref().is_some_and(|r| !r.working),
+                .is_some_and(|r| !r.working && !r.failed() && !r.finished()),
+            REMOVE_KEEP => self.remove.as_ref().is_some_and(|r| !r.working),
+            REMOVE_YES => self.remove_open(),
             PLOG_IMPORT => self.log.question.is_none(),
             PLOG_KEEP | PLOG_RESTORE => self.log.question.is_some(),
             PLOG_CLEAR => !self.clearing,
@@ -147,11 +160,20 @@ impl Extras {
             _ => true,
         }
     }
-    /// Leaving the page answers Keep to an open Reset or Remove question (never to a removal that runs).
+    /// The Remove ROQA review waits for an answer: not while it runs, nor once everything is removed.
+    pub fn remove_open(&self) -> bool {
+        self.remove
+            .as_ref()
+            .is_some_and(|r| !r.working && !r.finished())
+    }
+    /// Leaving the page answers Keep to an open Reset or Remove question (never to a removal that runs or is done).
     pub fn leave(&mut self) -> bool {
         std::mem::take(&mut self.reset)
             | std::mem::take(&mut self.clearing)
-            | self.remove.take_if(|r| !r.working).is_some()
+            | self
+                .remove
+                .take_if(|r| !r.working && !r.finished())
+                .is_some()
     }
 }
 impl SettingsWindow {
@@ -166,17 +188,22 @@ impl SettingsWindow {
     }
     pub fn set_current(&mut self, settings: &Settings) -> Result<()> {
         let restyle = self.current.theme != settings.theme
-            || self.current.match_accent != settings.match_accent;
+            || self.current.match_accent != settings.match_accent
+            || self.current.text_contrast != settings.text_contrast;
         self.current = settings.clone();
         // Imported paths were validated by the worker. Do not repeat a disk probe on the UI thread.
         let known = self.sounds.len();
         let own = settings.prayer_sounds.iter().map(String::as_str);
         muslim::keep_paths(
             &mut self.sounds,
-            std::iter::once(settings.prayer_sound.as_str()).chain(own),
+            [settings.prayer_sound.as_str(), &settings.iftar_sound]
+                .into_iter()
+                .chain(own),
         );
         for path in &self.sounds[known..] {
-            add_row(self.h(PSOUND), prayer_tab::label(path));
+            for list in [PSOUND, ISOUND] {
+                add_row(self.h(list), prayer_tab::label(path));
+            }
         }
         self.show(settings);
         self.refresh_page_order()?;
@@ -280,20 +307,19 @@ impl SettingsWindow {
                 "Export history"
             },
         )?;
-        for id in [PLOG_EXPORT, PLOG_IMPORT, PLOG_KEEP, PLOG_RESTORE] {
+        for id in PLOG_EXPORT..=PLOG_CLEAR_YES {
             // SAFETY: owned live child controls.
             let _ = unsafe { EnableWindow(self.h(id), !view.busy) };
         }
         self.extras.log = view;
-        self.refresh_extra_visibility();
-        self.layout()?;
+        self.show_remove()?;
         if asks {
             self.focus_extra(PLOG_KEEP)?;
         }
         Ok(())
     }
     /// The Clear history row's in-place question; either answer puts its button back and focuses it.
-    fn confirm_clear(&mut self, on: bool) -> Result<()> {
+    pub(super) fn confirm_clear(&mut self, on: bool) -> Result<()> {
         self.extras.clearing = on;
         self.refresh_extra_visibility();
         self.layout()?;
@@ -357,23 +383,44 @@ impl SettingsWindow {
     /// The review, or the results once a run left steps unfinished, and the question row that goes with it.
     fn show_remove(&mut self) -> Result<()> {
         if let Some(r) = &self.extras.remove {
-            let failed = r.failed();
-            let lines = if failed {
+            let (failed, finished) = (r.failed(), r.finished());
+            let history = self.extras.log.history;
+            set_text(
+                self.h(REMOVE_DATA),
+                if history {
+                    "Also delete settings, pins and prayer history"
+                } else {
+                    "Also delete my settings and pins"
+                },
+            )?;
+            if let Some(item) = self.items.iter().find(|i| i.id == REMOVE_DATA) {
+                set_text(
+                    item.cap,
+                    if history {
+                        "A copy of prayers is kept first."
+                    } else {
+                        "Off keeps them for next time."
+                    },
+                )?;
+            }
+            let lines = if failed || finished {
                 let done: Vec<_> = r
                     .steps
                     .iter()
                     .map(|&(s, ok)| (s, ok == Some(true)))
                     .collect();
-                removal::results(&done, r.delete)
+                removal::results(&done, r.delete, (!r.uncopied).then_some(&r.copies))
             } else {
                 let steps: Vec<_> = r.steps.iter().map(|s| s.0).collect();
-                removal::review(&steps, r.delete)
+                removal::review(&steps, r.delete, history)
             };
             self.note(REMOVE_TEXT, &lines)?;
             if let Some(item) = self.items.iter().find(|i| i.id == REMOVE_KEEP) {
                 set_text(
                     item.label,
-                    if failed {
+                    if finished {
+                        "Then delete roqa.exe yourself."
+                    } else if failed {
                         "Some steps didn't finish."
                     } else {
                         "Remove ROQA from this PC?"
@@ -382,7 +429,13 @@ impl SettingsWindow {
             }
             set_text(
                 self.h(REMOVE_KEEP),
-                if failed { "Try again" } else { "Keep" },
+                if finished {
+                    "Quit ROQA"
+                } else if failed {
+                    "Try again"
+                } else {
+                    "Keep"
+                },
             )?;
             set_text(
                 self.h(REMOVE_YES),
@@ -398,14 +451,37 @@ impl SettingsWindow {
         let todo = r.steps.iter().filter(|s| s.1 != Some(true)).map(|s| s.0);
         Some((todo.collect(), r.delete))
     }
-    /// A run that left steps unfinished: the review turns into its results and Try again takes focus.
-    pub fn set_remove_done(&mut self, done: &[(Step, bool)]) -> Result<()> {
-        let Some(r) = &mut self.extras.remove else {
-            return Ok(());
-        };
+    /// Everything is removed and the results, with where the copy is, show until ROQA quits.
+    pub fn removed(&self) -> bool {
+        self.extras.remove.as_ref().is_some_and(Remove::finished)
+    }
+    /// An earlier try kept a copy, so the results stay to say where even when this one finishes the rest.
+    pub fn remove_kept_copy(&self) -> bool {
+        let r = self.extras.remove.as_ref();
+        r.is_some_and(|r| !r.copies.is_empty())
+    }
+    /// A run is over and ROQA still runs: the review turns into its results, also in a Settings opened again since,
+    /// and Try again or Quit takes focus.
+    pub fn set_remove_done(&mut self, outcome: removal::Outcome, delete: bool) -> Result<()> {
+        let removal::Outcome { done, copies } = outcome;
+        // A review opened in a Settings opened again since says nothing about this run.
+        if !self.extras.remove.as_ref().is_some_and(|r| r.working) {
+            self.extras.remove = Some(Remove {
+                steps: done.iter().map(|&(step, _)| (step, None)).collect(),
+                delete,
+                ..Remove::default()
+            });
+        }
+        let r = self.extras.remove.get_or_insert_default();
         for (step, ok) in &mut r.steps {
             if let Some(&(_, now)) = done.iter().find(|d| d.0 == *step) {
                 *ok = Some(now);
+            }
+        }
+        r.uncopied = copies.is_none();
+        for path in copies.unwrap_or_default() {
+            if !r.copies.contains(&path) {
+                r.copies.push(path);
             }
         }
         r.working = false;
@@ -524,8 +600,10 @@ impl SettingsWindow {
                 self.extras.action = Some(ExtraAction::Hello);
                 self.say("The hello plays when Settings closes.")?;
             }
+            LICENCES => self.extras.action = Some(ExtraAction::Licences),
             UPD_BTN => self.extras.action = Some(ExtraAction::Update),
-            PLOG_EXPORT | PLOG_IMPORT | PLOG_KEEP | PLOG_RESTORE if !self.extras.log.busy => {
+            PLOG_EXPORT..=PLOG_CLEAR_YES if self.extras.log.busy => {}
+            PLOG_EXPORT | PLOG_IMPORT | PLOG_KEEP | PLOG_RESTORE => {
                 self.extras.action = Some(match id {
                     PLOG_EXPORT => ExtraAction::PrayerExport,
                     PLOG_IMPORT => ExtraAction::PrayerImport,
@@ -533,12 +611,10 @@ impl SettingsWindow {
                     _ => ExtraAction::PrayerRestore,
                 });
             }
-            PLOG_EXPORT | PLOG_IMPORT | PLOG_KEEP | PLOG_RESTORE => {}
             PLOG_CLEAR => self.confirm_clear(true)?,
             PLOG_CLEAR_KEEP => self.confirm_clear(false)?,
             PLOG_CLEAR_YES => {
                 self.extras.action = Some(ExtraAction::PrayerClear);
-                self.say("Prayer history cleared.")?;
                 self.confirm_clear(false)?;
             }
             REMOVE => self.confirm_remove(true)?,
@@ -553,6 +629,10 @@ impl SettingsWindow {
                 let Some(r) = self.extras.remove.as_mut().filter(|r| !r.working) else {
                     return Ok(true);
                 };
+                if r.finished() {
+                    self.extras.action = Some(ExtraAction::QuitAnyway);
+                    return Ok(true);
+                }
                 match (id == REMOVE_YES, r.failed()) {
                     (false, false) => self.confirm_remove(false)?,
                     (true, true) => self.extras.action = Some(ExtraAction::QuitAnyway),

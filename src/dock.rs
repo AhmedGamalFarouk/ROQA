@@ -16,8 +16,9 @@ use windows::Win32::{
         WindowsAndMessaging::{
             GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
             HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-            SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SetForegroundWindow, SetWindowPos, ShowWindowAsync, WM_CLOSE, WS_EX_TOPMOST,
+            SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WM_CLOSE,
+            WS_EX_TOPMOST,
         },
     },
 };
@@ -1174,30 +1175,27 @@ pub fn restore_foreground(from: HWND, to: Option<WindowKey>) {
     }
 }
 
-/// Starts a not-running pin through the shell, on the user's click only. No UI on failure (a missing target
-/// would otherwise open a modal error box on the host thread); false means it did not start.
-pub fn launch(target: &str) -> bool {
-    launch_with(target, None)
+/// Starts a not-running pin through the shell on a worker (`launch`), on the user's click only.
+pub fn launch(target: &str) {
+    crate::launch::open(
+        crate::launch::Target::new(target),
+        crate::launch::Failure::Say("Windows couldn't open this app."),
+    );
 }
 
-/// `launch` with command-line `parameters`, for the file shelf's reveal and files dropped on a pin. A UNC path or
-/// mapped drive can stall the shell on a dead share: it starts on the Shelf's worker, so `true` means asked, not
-/// started, and `false` that the worker is busy or could not start.
-pub fn launch_with(target: &str, parameters: Option<&str>) -> bool {
-    if crate::shelf_os::is_network(target) {
-        return crate::shelf_os::open_network(target, parameters);
-    }
-    shell(target, parameters, false)
-}
-
-/// The shell call itself. `wait` is for a short-lived thread with no message loop (the network worker), where the
-/// call must finish its launch before the thread ends (`SEE_MASK_NOASYNC`).
-pub fn shell(target: &str, parameters: Option<&str>, wait: bool) -> bool {
+/// The shell call itself, only for a short-lived worker: it has no message loop, so the call must finish its launch
+/// before the thread ends (`SEE_MASK_NOASYNC`). No UI on failure (a missing target would open an error box); false
+/// means it did not start.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one shell call, made on a worker (`launch`, `removal`)"
+)]
+pub fn shell(target: &str, parameters: Option<&str>) -> bool {
     let file = HSTRING::from(target);
     let parameters = parameters.map(HSTRING::from);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_FLAG_NO_UI | if wait { SEE_MASK_NOASYNC } else { 0 },
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: parameters
             .as_ref()
@@ -1274,28 +1272,35 @@ pub fn is_on_top(key: WindowKey) -> bool {
 
 /// Keeps the window above all others, or lets it fall back. Windows may decline (an elevated window).
 pub fn set_on_top(key: WindowKey, on: bool) {
-    if !valid_target(key) {
-        return;
+    if valid_target(key) {
+        order(HWND(key.handle as *mut _), on);
     }
+}
+
+/// The order change alone, posted to the window's thread: an app that hangs never holds up the host.
+fn order(window: HWND, on: bool) {
     let order = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-    // SAFETY: a z-order change only (no move, size or activation) on a revalidated foreign HWND.
+    // SAFETY: a z-order change only (no move, size or activation); a stale handle just fails.
     let _ = unsafe {
         SetWindowPos(
-            HWND(key.handle as *mut _),
+            window,
             Some(order),
             0,
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         )
     };
 }
 
-/// Executes a dock action and describes the recovery when Windows declines it.
+/// Executes a dock action and describes the recovery when Windows declines it (a launch tells that later).
 pub fn action_failure(action: Action) -> Option<&'static str> {
     let (succeeded, message) = match action {
-        Action::Launch(target) => (launch(&target), "Windows couldn't open this app."),
+        Action::Launch(target) => {
+            launch(&target);
+            return None;
+        }
         Action::Activate(_) => (perform(action), "Can't switch. Try the Windows taskbar."),
         Action::Minimize(_) => (perform(action), "Windows couldn't minimize this window."),
     };

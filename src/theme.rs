@@ -33,6 +33,19 @@ pub const STRONG: f32 = 0.85;
 /// Opacity of a control that does not accept input now.
 pub const DISABLED: f32 = 0.30;
 
+/// Light's fills: slate over the body, so a card is a soft tint. Faint ink there makes a flat mid grey.
+const SLATE: Rgb = (24, 53, 86);
+
+/// Where a control stands. The themes tell these apart by tone. High contrast has no tones: it uses the outline and,
+/// for a selected or primary control, ink under body-coloured text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    Rest,
+    Hover,
+    Selected,
+    Disabled,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     /// The notch body and the dock bar at rest, one flat fill.
@@ -346,7 +359,7 @@ pub fn system_palette(theme: Theme, accent: Option<Rgb>, text_contrast: bool) ->
 }
 
 impl Palette {
-    fn contrast(body: Rgb, ink: Rgb, tile: Rgb, gray: Rgb) -> Self {
+    pub(crate) fn contrast(body: Rgb, ink: Rgb, tile: Rgb, gray: Rgb) -> Self {
         // The button face usually equals the window colour in a high-contrast theme: then use grey text.
         let track = if tile == body { gray } else { tile };
         let opaque = |(r, g, b)| Rgba(r, g, b, 1.0);
@@ -421,6 +434,45 @@ impl Palette {
             alpha
         }
     }
+    /// A surface's fill at `strength` on the tone ladder, never text (`ink_alpha` lifts faint ink on Light). In high
+    /// contrast it is the body colour, and `outline` shows where the surface is.
+    pub fn fill(&self, strength: f32) -> (Rgb, f32) {
+        if self.high_contrast.is_some() {
+            (self.on_ink, if strength > 0.0 { 1.0 } else { 0.0 })
+        } else if self.ink.0 < 128 {
+            // Fitted to the two chip tones on Light: (221, 225, 231) at RAISED and (207, 212, 220) at SELECTED.
+            let alpha = strength.min(RAISED) * 0.88 + (strength - RAISED).max(0.0) * 0.68;
+            (SLATE, alpha)
+        } else {
+            (self.ink, strength)
+        }
+    }
+    /// High contrast only: the outline of a surface, its colour and its width in DIPs.
+    pub fn outline(&self, stand: Stand) -> Option<(Rgb, f32)> {
+        let (_, gray) = self.high_contrast?;
+        match stand {
+            Stand::Rest => Some((self.ink, 1.0)),
+            Stand::Hover => Some((self.ink, 2.0)),
+            Stand::Selected => None,
+            Stand::Disabled => Some((gray, 1.0)),
+        }
+    }
+    /// What a surface and its content draw with: this palette, but in high contrast a selected surface swaps body and
+    /// ink, and a disabled one has grey content.
+    pub fn on(self, stand: Stand) -> Self {
+        match (self.high_contrast, stand) {
+            (Some((_, gray)), Stand::Selected) => {
+                Self::contrast(self.ink, self.on_ink, self.ink, gray)
+            }
+            (Some((_, gray)), Stand::Disabled) => Self {
+                ink: gray,
+                accent: gray,
+                glyph: gray,
+                ..self
+            },
+            _ => self,
+        }
+    }
     /// The 1 px edge alpha of a flat body: `base` on dark bodies, firmer on a light one that would merge
     /// with a white page.
     pub fn edge_alpha(&self, base: f32) -> f32 {
@@ -456,6 +508,33 @@ impl Palette {
             Some((_, gray)) if dim => (gray, self.ink_alpha(alpha)),
             _ => (self.ink, self.ink_alpha(alpha)),
         }
+    }
+
+    /// A slider's level: the accent's opacity over a track of ink, and the track's own. Until `label` passes the text
+    /// limit over the level the track gets fainter first, which sets the level off more, and only then the accent.
+    pub fn level(&self, wash: f32, track: f32, label: (Rgb, f32)) -> (f32, f32) {
+        // Classic with its own accent is a fixed look: white on its level stays at 4.2.
+        let fixed = self.body == Rgba(0, 0, 0, 1.0) && self.accent == LAMP;
+        if self.text.is_none() || fixed {
+            return (self.ink_alpha(wash), track);
+        }
+        let bodies = self.text_fills(TextSurface::Body);
+        let reads = |&(wash, track): &(f32, f32)| {
+            bodies.iter().all(|&body| {
+                let level = over(self.accent, wash, over(self.ink, track, body));
+                contrast(over(label.0, label.1, level), level) >= 4.55 // rounding room
+            })
+        };
+        let down = |from: f32, to: u8| {
+            (to..=(from * 100.0).round() as u8)
+                .rev()
+                .map(|step| f32::from(step) / 100.0)
+        };
+        let wash = self.ink_alpha(wash);
+        // The glass sliders' track, the faintest there is.
+        let tracks = down(track, 8).map(|track| (wash, track));
+        let washes = down(wash, 0).map(|wash| (wash, 0.08));
+        tracks.chain(washes).find(reads).unwrap_or((0.0, 0.08))
     }
 
     /// The dock bar fill for a hover progress of `inside` (0 at rest, 1 with the pointer in).
@@ -571,6 +650,10 @@ impl Palette {
     }
     fn text_fills(&self, surface: TextSurface) -> [Rgb; 6] {
         let mut fills = [(0, 0, 0); 6];
+        let tone = |strength, under| {
+            let (color, alpha) = self.fill(strength);
+            over(color, alpha, under)
+        };
         for (index, Rgba(r, g, b, alpha)) in self.fills().into_iter().enumerate() {
             for (side, backdrop) in [(0, 0, 0), (255, 255, 255)].into_iter().enumerate() {
                 let mut body = over((r, g, b), alpha, backdrop);
@@ -588,22 +671,14 @@ impl Palette {
                 }
                 fills[index * 2 + side] = match surface {
                     TextSurface::Body => body,
-                    TextSurface::Raised => over(self.ink, self.ink_alpha(RAISED), body),
-                    TextSurface::Hover => over(self.ink, self.ink_alpha(HOVER), body),
-                    TextSurface::Selected => over(self.ink, self.ink_alpha(SELECTED), body),
+                    TextSurface::Raised => tone(RAISED, body),
+                    TextSurface::Hover => tone(HOVER, body),
+                    TextSurface::Selected => tone(SELECTED, body),
                     TextSurface::AccentWash => over(self.accent, ACCENT_WASH, body),
                     TextSurface::Quick if self.sheen.is_some() => over(self.ink, 0.26, body),
                     TextSurface::Quick => over(self.ink, self.ink_alpha(0.35), body),
-                    TextSurface::Stacked => over(
-                        self.ink,
-                        self.ink_alpha(SELECTED),
-                        over(self.ink, self.ink_alpha(RAISED), body),
-                    ),
-                    TextSurface::Rail => over(
-                        self.ink,
-                        self.ink_alpha(HOVER),
-                        (self.body.0, self.body.1, self.body.2),
-                    ),
+                    TextSurface::Stacked => tone(SELECTED, tone(RAISED, body)),
+                    TextSurface::Rail => tone(HOVER, (self.body.0, self.body.1, self.body.2)),
                     TextSurface::Primary => match index {
                         0 => self.accent,
                         1 => over(self.on_ink, HOVER, self.accent),
@@ -924,6 +999,60 @@ mod tests {
         assert_eq!(palette.ink_alpha(0.6), 1.0);
         assert_eq!(palette.ink_alpha(0.0), 0.0);
         assert_eq!((palette.shadow, palette.rim), (0.0, None));
+    }
+    /// Two pairs from the high-contrast themes Windows ships, a dark and a light one.
+    #[test]
+    fn high_contrast_tells_the_four_control_states_apart() {
+        for p in [
+            Palette::contrast((0, 0, 0), (255, 255, 255), (0, 0, 0), (166, 166, 166)),
+            Palette::contrast(
+                (255, 250, 239),
+                (61, 61, 61),
+                (255, 250, 239),
+                (103, 103, 103),
+            ),
+        ] {
+            let states =
+                [Stand::Rest, Stand::Hover, Stand::Selected, Stand::Disabled].map(|stand| {
+                    let on = p.on(stand);
+                    let (fill, alpha) = on.fill(RAISED);
+                    assert_eq!(alpha, 1.0);
+                    let text = on.text_ink(SECONDARY, 1.0, TextSurface::Raised, false);
+                    assert!(contrast(text.0, fill) >= 4.5, "{stand:?}");
+                    assert_eq!(text.1, 1.0);
+                    (fill, p.outline(stand), text.0)
+                });
+            for (index, state) in states.iter().enumerate() {
+                assert!(!states[..index].contains(state), "{index} repeats a state");
+            }
+            // A selected surface shows by its fill, the others by their outline.
+            assert_ne!(states[2].0, states[0].0);
+            assert_eq!(p.fill(0.0).1, 0.0, "nothing drawn stays nothing");
+        }
+        assert_eq!(Theme::Light.palette().outline(Stand::Rest), None);
+        let light = Theme::Light.palette();
+        assert_eq!(light.on(Stand::Selected), light);
+    }
+    #[test]
+    fn light_fills_are_the_prayer_tones_and_dark_fills_stay_faint_ink() {
+        let light = Theme::Light.palette();
+        let on_body = |strength| {
+            let (color, alpha) = light.fill(strength);
+            over(color, alpha, (light.body.0, light.body.1, light.body.2))
+        };
+        assert_eq!(on_body(RAISED), (221, 225, 231));
+        assert_eq!(on_body(SELECTED), (207, 212, 220));
+        let hover = on_body(HOVER);
+        assert!(hover.0 < 221 && hover.0 > 207, "{hover:?}");
+        for theme in Theme::ALL
+            .into_iter()
+            .filter(|&theme| theme != Theme::Light)
+        {
+            let p = theme.palette();
+            for tone in [RAISED, HOVER, SELECTED] {
+                assert_eq!(p.fill(tone), (p.ink, tone), "{theme:?}");
+            }
+        }
     }
     #[test]
     fn light_lifts_faint_ink_and_edge_while_dark_themes_keep_them() {

@@ -13,7 +13,13 @@ use windows::{
             TIME_NOSECONDS, TIME_NOTIMEMARKER,
         },
         Media::Multimedia::mciSendStringW,
-        System::SystemInformation::{GetLocalTime, GetSystemTime},
+        System::{
+            SystemInformation::{GetLocalTime, GetSystemTime},
+            Time::{
+                DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation,
+                SystemTimeToTzSpecificLocalTimeEx,
+            },
+        },
     },
     core::{HSTRING, PCWSTR, w},
 };
@@ -30,14 +36,60 @@ pub fn stamp() -> String {
     )
 }
 
+fn ymd(t: &SYSTEMTIME) -> crate::prayer::Ymd {
+    (i32::from(t.wYear), u32::from(t.wMonth), u32::from(t.wDay))
+}
+
+/// Which time zone the PC is in: its standard offset and its name. Daylight saving never changes it.
+pub type ZoneKey = (i32, [u16; 128]);
+
+pub fn zone_key() -> ZoneKey {
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: fills a live structure; on failure it stays empty, which compares equal to the last failure.
+    unsafe { GetDynamicTimeZoneInformation(&mut zone) };
+    (zone.Bias, zone.TimeZoneKeyName)
+}
+
+/// Minutes since 1970 of the date and time in `t`, seconds dropped.
+fn minutes(t: &SYSTEMTIME) -> i64 {
+    prayer_tab::day_number(ymd(t)) * 1440 + i64::from(t.wHour) * 60 + i64::from(t.wMinute)
+}
+
+/// The user's zone (`prayer::Zone`): its offset from UTC in minutes at a Unix second, daylight saving included; `now`
+/// when Windows cannot say.
+pub fn offset_at(utc: i64, now: i32) -> i32 {
+    offset_in(None, utc).unwrap_or(now)
+}
+
+/// The Unix second `utc` moved so that the offset now reads as its own date and time, over a clock change too.
+pub fn read_at(utc: u64, now: i32) -> u64 {
+    let moved = offset_at(utc as i64, now) - now;
+    utc.saturating_add_signed(60 * i64::from(moved))
+}
+
+/// `offset_at` for `zone`, or the user's own without one.
+fn offset_in(zone: Option<&DYNAMIC_TIME_ZONE_INFORMATION>, utc: i64) -> Option<i32> {
+    let (year, month, day) = crate::widgets::civil(utc.div_euclid(86_400));
+    let secs = utc.rem_euclid(86_400);
+    let there = SYSTEMTIME {
+        wYear: u16::try_from(year).ok()?,
+        wMonth: month as u16,
+        wDay: day as u16,
+        wHour: (secs / 3600) as u16,
+        wMinute: (secs / 60 % 60) as u16,
+        ..Default::default()
+    };
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: a zone that outlives the call or NULL for the user's own, and two live SYSTEMTIMEs.
+    unsafe { SystemTimeToTzSpecificLocalTimeEx(zone.map(std::ptr::from_ref), &there, &mut local) }
+        .ok()?;
+    i32::try_from(minutes(&local) - minutes(&there)).ok()
+}
+
 /// The local date and time and the offset from UTC (DST included) at this moment.
 pub fn local_now() -> Local {
     // SAFETY: plain clock reads into value results.
     let (local, utc) = unsafe { (GetLocalTime(), GetSystemTime()) };
-    let ymd = |t: &SYSTEMTIME| (i32::from(t.wYear), u32::from(t.wMonth), u32::from(t.wDay));
-    let minutes = |t: &SYSTEMTIME| {
-        prayer_tab::day_number(ymd(t)) * 1440 + i64::from(t.wHour) * 60 + i64::from(t.wMinute)
-    };
     Local {
         ymd: ymd(&local),
         secs: i32::from(local.wHour) * 3600
@@ -215,6 +267,48 @@ mod tests {
         assert_eq!(now.offset_min % 15, 0, "{now:?}");
         assert!((-720..=840).contains(&now.offset_min));
         assert!((0..86_400).contains(&now.secs) && now.ymd.0 >= 2026);
+    }
+
+    /// A Windows zone by its registry name.
+    fn zone(name: &str) -> DYNAMIC_TIME_ZONE_INFORMATION {
+        (0..)
+            .map_while(|index| {
+                let mut found = DYNAMIC_TIME_ZONE_INFORMATION::default();
+                // SAFETY: a live structure; 0 means it was filled.
+                let code = unsafe {
+                    windows::Win32::System::Time::EnumDynamicTimeZoneInformation(index, &mut found)
+                };
+                (code == 0).then_some(found)
+            })
+            .find(|found| {
+                let key = &found.TimeZoneKeyName;
+                let end = key.iter().position(|&c| c == 0).unwrap_or(key.len());
+                String::from_utf16_lossy(&key[..end]) == name
+            })
+            .expect("a zone Windows knows")
+    }
+
+    #[test]
+    fn a_zones_offset_changes_at_its_own_moment() {
+        let day = |ymd| prayer_tab::day_number(ymd) * 86_400;
+        // Paris, 2026: 29 March and 25 October at 01:00 UTC.
+        let paris = zone("Romance Standard Time");
+        for (at, before, after) in [
+            (day((2026, 3, 29)) + 3600, 60, 120),
+            (day((2026, 10, 25)) + 3600, 120, 60),
+        ] {
+            assert_eq!(offset_in(Some(&paris), at - 60), Some(before));
+            assert_eq!(offset_in(Some(&paris), at), Some(after));
+        }
+        // Cairo changes at midnight: Friday 24 April 2026 begins at 01:00.
+        let cairo = zone("Egypt Standard Time");
+        let at = day((2026, 4, 23)) + 22 * 3600;
+        assert_eq!(offset_in(Some(&cairo), at - 60), Some(120));
+        assert_eq!(offset_in(Some(&cairo), at), Some(180));
+        assert_eq!(offset_in(Some(&zone("Samoa Standard Time")), at), Some(780));
+        let now = local_now();
+        let utc = crate::timer::wall_now() as i64;
+        assert_eq!(offset_at(utc, 1), now.offset_min, "the user's own zone");
     }
 
     #[test]
