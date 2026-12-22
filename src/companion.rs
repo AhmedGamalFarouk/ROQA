@@ -1,5 +1,5 @@
-//! The mascot's body and what it does: hang from the notch, sit on the dock, lean, be stroked, sleep, peek, be carried,
-//! fall and melt from one home into another. Pure state: the host says what is around it (`World`) and paints the
+//! The mascot's body and what it does: hang from the notch, slide along it, sit on the dock, be stroked, sleep, peek,
+//! be carried, fall and melt from one home into another. Pure state: the host says what is around it (`World`) and paints the
 //! `Look`; moods and shows come from `eyes.rs`. Lengths are DIPs from the monitor's top-left corner.
 pub mod shape;
 #[cfg(test)]
@@ -9,7 +9,7 @@ use crate::{
     eyes::{self, Mood, Pose},
     motion::smooth,
 };
-use shape::{Body, Drip, Eye, Look, Outline, Point, between, length, mix};
+use shape::{Body, Drip, Eye, Look, Outline, Point, RADIUS, between, length, mix};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,29 +19,52 @@ pub enum Place {
     Dock,
 }
 
-/// Where it was left: the monitor's device path (its short name can mean another screen after a restart) and the place
-/// along that monitor's dock.
+/// Where it was left: the monitor's device path (its short name can mean another screen after a restart), the place along
+/// that monitor's dock and the place along its notch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     pub monitor: String,
     pub along: f32,
+    pub hang: f32,
 }
 
-// `along` is always a number: `parse` and the dock's own arithmetic give nothing else.
+// Both places are always numbers: `parse` and the homes' own arithmetic give nothing else.
 impl Eq for Spot {}
 
 impl Spot {
-    /// The place along a dock nobody chose.
-    pub const ALONG: f32 = 0.62;
+    /// The places nobody chose.
+    pub fn new(monitor: String) -> Self {
+        Self {
+            monitor,
+            along: 0.62,
+            hang: 0.5,
+        }
+    }
 
-    /// The store's `<along>,<path>`; `None` for a place that is not on a dock or an empty path.
+    pub fn on(&self, place: Place) -> f32 {
+        match place {
+            Place::Notch => self.hang,
+            Place::Dock => self.along,
+        }
+    }
+
+    /// The store's `<along>,<hang>,<path>`, or the older `<along>,<path>`; `None` for a place that is not on its home
+    /// or an empty path.
     pub fn parse(line: &str) -> Option<Self> {
-        let (along, monitor) = line.split_once(',')?;
-        let along: f32 = along.parse().ok()?;
-        ((0.0..=1.0).contains(&along) && !monitor.is_empty()).then(|| Self {
-            monitor: monitor.to_owned(),
-            along,
-        })
+        let (along, rest) = line.split_once(',')?;
+        let old = Self::new(rest.to_owned());
+        let spot = Self {
+            along: along.parse().ok()?,
+            ..match rest.split_once(',') {
+                Some((hang, monitor)) => hang.parse().map_or(old, |hang| Self {
+                    hang,
+                    ..Self::new(monitor.to_owned())
+                }),
+                None => old,
+            }
+        };
+        let on = |place: f32| (0.0..=1.0).contains(&place);
+        (on(spot.along) && on(spot.hang) && !spot.monitor.is_empty()).then_some(spot)
     }
 }
 
@@ -144,8 +167,10 @@ pub struct Step {
 /// What a release did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drop {
-    /// A click, or a neck that springs back.
+    /// A click.
     Back,
+    /// It was moved along its notch.
+    Slid,
     /// It is the notch's again.
     Notch,
     Falls,
@@ -154,6 +179,8 @@ pub enum Drop {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Hold {
     from: Point,
+    /// From the pointer to the head: it stays under the finger where it was taken.
+    grip: Point,
     moved: bool,
     free: bool,
 }
@@ -185,9 +212,9 @@ const STROKE: f32 = 22.0;
 const BREATH_TIME: Duration = Duration::from_millis(1500);
 /// Nobody near for this long and it sleeps.
 pub const SLEEP_AFTER: Duration = Duration::from_secs(120);
-/// A press that moves less is a click; a neck pulled further than `SNAP` breaks; a drop this near the corner merges.
+/// A press that moves less is a click; a neck pulled further than `SNAP` breaks; a drop this near the notch merges.
 const SLOP: f32 = 6.0;
-const SNAP: f32 = 112.0;
+const SNAP: f32 = 90.0;
 const MERGE: f32 = 80.0;
 /// The drip on the notch ends when the hand is this far away: both share one window.
 const DRIP_END: f32 = 400.0;
@@ -198,7 +225,15 @@ const FADE_TIME: Duration = Duration::from_millis(120);
 const SUBSTEP: f32 = 1.0 / 240.0;
 const LONGEST: f32 = 0.05;
 /// While it peeks at the bottom it stands this far below the work area.
-const PEEK_LEDGE: f32 = 14.0;
+const PEEK_LEDGE: f32 = 6.0;
+/// The air between the notch and the shell: the logo's upper curve shows on both sides of the neck.
+const GAP: f32 = 2.0;
+/// The middle of the shell above the dock's edge: it sinks in by one, so no light shows under it.
+const SEAT: f32 = RADIUS - 1.0;
+/// The furthest it tilts, in radians (7 degrees).
+const TILT: f32 = 0.122;
+/// How far a working face reads to the left, in units of the gaze.
+const ASIDE: f32 = -1.2;
 
 #[derive(Clone, Copy, Debug)]
 struct Spring {
@@ -251,28 +286,6 @@ fn glide(v: &mut f32, to: f32, rate: f32, dt: f32) -> bool {
     false
 }
 
-/// How a mood sits in the body, on top of the resting pose.
-#[derive(Clone, Copy, Default)]
-struct Bearing {
-    /// Hanging: how far right and down. Sitting: how far it leans and how much taller it is.
-    hang: Point,
-    sit: Point,
-    wide: f32,
-}
-
-fn bearing(mood: Mood) -> Bearing {
-    let (hang, sit, wide) = match mood {
-        Mood::Idle | Mood::Adhan => ((0.0, 0.0), (0.0, 0.0), 0.0),
-        Mood::Happy => ((-0.5, -2.0), (0.0, -2.0), 0.0),
-        Mood::Sleepy => ((0.0, 2.0), (1.0, -4.0), 0.0),
-        Mood::Surprised => ((0.0, 4.0), (0.0, 4.0), 0.0),
-        Mood::Wince => ((-1.0, -3.0), (0.0, -6.0), 0.0),
-        Mood::Rain => ((0.0, 3.0), (0.0, -5.0), 0.13),
-        Mood::Busy => ((3.0, 0.0), (3.0, 0.0), 0.0),
-    };
-    Bearing { hang, sit, wide }
-}
-
 /// Where the creature hangs: the root under the notch, and the head at rest and asleep.
 #[derive(Clone, Copy)]
 struct Hang {
@@ -285,14 +298,14 @@ struct Hang {
 pub struct Companion {
     place: Place,
     phase: Phase,
-    /// How far along the dock it sits, 0 to 1.
+    /// How far along its home it is, 0 to 1.
     along: f32,
     x: Spring,
     y: Spring,
     h: Spring,
     lean: Spring,
     sink: Spring,
-    /// The line it stands on, and how far the notch's corner has given way to the screen's edge.
+    /// The line it stands on, and how far the notch has given way to the screen's edge.
     floor: Spring,
     tuck: Spring,
     drip: Spring,
@@ -307,8 +320,7 @@ pub struct Companion {
     drowsy: bool,
     wide: f32,
     happy: f32,
-    puff: f32,
-    hands: f32,
+    lit: f32,
     grow: f32,
     fade: f32,
     sway: f32,
@@ -345,11 +357,11 @@ impl Companion {
         Self {
             place: Place::Notch,
             phase: Phase::Away,
-            along: Spot::ALONG,
+            along: 0.5,
             x: Spring::new(0.0, 13.0, 0.42),
             y: Spring::new(0.0, 13.0, 0.42),
-            h: Spring::new(24.0, 15.0, 0.36),
-            lean: Spring::new(4.5, 12.0, 0.5),
+            h: Spring::new(SEAT, 15.0, 0.36),
+            lean: Spring::new(0.0, 12.0, 0.5),
             sink: Spring::new(0.0, 15.0, 0.62),
             floor: Spring::new(0.0, 16.0, 0.9),
             tuck: Spring::new(0.0, 16.0, 0.9),
@@ -364,8 +376,7 @@ impl Companion {
             drowsy: false,
             wide: 0.0,
             happy: 0.0,
-            puff: 0.0,
-            hands: 0.0,
+            lit: 0.0,
             grow: 1.0,
             fade: 1.0,
             sway: 0.0,
@@ -396,6 +407,9 @@ impl Companion {
     pub fn place(&self) -> Place {
         self.place
     }
+    pub fn along(&self) -> f32 {
+        self.along
+    }
     pub fn away(&self) -> bool {
         self.phase == Phase::Away
     }
@@ -423,7 +437,7 @@ impl Companion {
         self.look.as_ref()
     }
 
-    /// Comes out of `place`, `along` the dock.
+    /// Comes out of `place`, this far `along` it.
     pub fn arrive(&mut self, place: Place, along: f32, now: Instant) {
         (self.place, self.along) = (place, along.clamp(0.0, 1.0));
         self.phase = Phase::Home;
@@ -474,9 +488,10 @@ impl Companion {
             && self.look.is_some_and(|look| {
                 length(between(look.head, p)) <= 24.0 || look.distance(p) < 0.0
             });
-        if on {
+        if let Some(look) = self.look.filter(|_| on) {
             self.phase = Phase::Held(Hold {
                 from: p,
+                grip: between(p, look.head),
                 moved: false,
                 free: false,
             });
@@ -492,26 +507,29 @@ impl Companion {
         };
         self.phase = Phase::Home;
         self.attention = now;
+        if hold.moved && !hold.free && self.place == Place::Notch {
+            return Drop::Slid;
+        }
         if !hold.free {
             // A click: wide eyes for a moment.
             self.startled = Some(now + Duration::from_millis(450));
             return Drop::Back;
         }
         if let Some(notch) = world.notch.filter(|_| world.notch_out) {
-            // Where it is or where the hand already was: after a quick throw it is still on its way there.
-            let home = self.hang(&notch, world).head;
-            let near = [(self.x.v, self.y.v), (self.x.to, self.y.to)]
+            // Where the hand already was, or where it is: after a quick throw it is still on its way there.
+            let near = [(self.x.to, self.y.to), (self.x.v, self.y.v)]
                 .into_iter()
-                .any(|at| length(between(home, at)) < MERGE);
-            let on = world.pointer.is_some_and(|p| notch.distance(p) < 6.0);
-            if near || on {
+                .find(|&at| length(between(self.nearest(&notch, at.0, world), at)) < MERGE);
+            let on = world.pointer.filter(|&p| notch.distance(p) < 6.0);
+            if let Some((x, _)) = near.or(on) {
                 self.place = Place::Notch;
+                self.along = notch.along(x);
                 self.ridden = None;
                 self.drip.set(0.0);
                 self.tuck.set(0.0);
                 self.grow = 1.0;
-                // Dropped on the far side of the notch: it comes out of its corner.
-                self.fresh = !near;
+                // Dropped on an open notch, far from its edge: it comes out of that.
+                self.fresh = near.is_none();
                 return Drop::Notch;
             }
         }
@@ -574,12 +592,12 @@ impl Companion {
         self.floor.set(self.ledge(world));
         if let Some(notch) = world.notch {
             let (x, y) = self.hang(&notch, world).root;
-            self.x.set(x - 4.0);
-            self.y.set(y - 4.0);
+            self.x.set(x);
+            self.y.set(y);
         }
-        self.h.set(12.0);
-        self.sink.set(50.0);
-        self.lean.set(4.5);
+        self.h.set(SEAT);
+        self.sink.set(40.0);
+        self.lean.set(0.0);
         self.drip.set(0.0);
         self.tail = 0.0;
         self.grow = 0.3;
@@ -611,14 +629,28 @@ impl Companion {
 
     fn hang(&self, notch: &Outline, world: &World) -> Hang {
         let t = self.tuck.v.clamp(0.0, 1.0);
-        let (corner, root) = (notch.corner(0.0), notch.corner(7.0));
-        // Tucked, everything gathers under the screen's edge at `y` below it.
-        let edge = |at: Point, y: f32| (mix(at.0, corner.0 - 6.0, t), mix(at.1, world.top + y, t));
+        let at = notch.at(self.along);
+        // On a whole DIP the shell's straight edges are crisp; in the hand it follows without steps.
+        let x = if self.held() { at } else { at.round() };
+        // Tucked, everything gathers under the screen's edge at `edge` below it.
+        let y = |below: f32, edge: f32| (x, mix(notch.bottom + below, world.top + edge, t));
         Hang {
-            root: edge(root, -9.0),
-            head: edge((corner.0 + 1.0, corner.1 + 16.0), 6.0),
-            asleep: edge((root.0 - 3.0, root.1 + 10.0), 2.0),
+            root: y(-7.0, -9.0),
+            head: y(GAP + RADIUS, 6.0),
+            asleep: y(5.0, 2.0),
         }
+    }
+
+    /// Where it would hang from `notch` for a hand at `x`.
+    fn nearest(&self, notch: &Outline, x: f32, world: &World) -> Point {
+        let (_, y) = self.hang(notch, world).head;
+        (notch.at(notch.along(x)), y)
+    }
+
+    /// Nothing about it moves: the adhan, a reading page or a prayer reminder. Not in the hand.
+    fn hushed(&self, world: &World) -> bool {
+        let quiet = world.quiet || world.frame.mood == Mood::Adhan;
+        quiet && !self.held() && self.phase != Phase::Falling
     }
 
     fn foot(&self, world: &World) -> f32 {
@@ -734,9 +766,9 @@ impl Companion {
     /// How much the pointer draws the body, 0 to 1: it must be near and slow, with nothing more important going on.
     fn drawn(&self, now: Instant, world: &World) -> f32 {
         let slow = self.slow.is_some_and(|slow| now >= slow + SLOW_TIME);
-        let still = world.event || world.calm || self.asleep || self.peeks;
+        let still = world.event || world.calm || self.asleep || self.peeks || self.hushed(world);
         match self.seen {
-            Some((p, _)) if slow && !still && world.frame.mood != Mood::Adhan => {
+            Some((p, _)) if slow && !still => {
                 smooth(1.0 - (length(between(self.head(world), p)) - 14.0) / 135.0)
             }
             _ => 0.0,
@@ -751,13 +783,8 @@ impl Companion {
             // Reduced motion fades into the new place.
             self.fade = 0.0;
         }
-        let quiet = world.quiet && !self.held();
+        let quiet = self.hushed(world);
         let plain = !(self.asleep || quiet || self.petted || peeks);
-        let bearing = if plain {
-            bearing(world.frame.mood)
-        } else {
-            Bearing::default()
-        };
         let pointer = self.seen.map(|(p, _)| p).filter(|_| home);
         let near = self.drawn(now, world);
         let sway = |rate: f32| (self.time * rate).sin() * self.sway;
@@ -771,7 +798,7 @@ impl Companion {
 
         let hang = world.notch.map(|notch| (notch, self.hang(&notch, world)));
         if let Some((notch, hang)) = hang.filter(|_| self.place == Place::Notch && !self.loose()) {
-            // It rides the corner, a little behind it.
+            // It rides the edge, a little behind it.
             if let Some(was) = self.ridden.replace(notch).filter(|was| *was != notch) {
                 let (dx, dy) = between(self.hang(&was, world).head, hang.head);
                 self.x.v += dx * 0.7;
@@ -779,23 +806,20 @@ impl Companion {
             }
             let (mut x, mut y) = hang.head;
             if !home {
-                (x, y) = (hang.root.0 - 4.0, hang.root.1 - 4.0);
+                (x, y) = hang.root;
             } else if self.asleep || quiet && peeks {
                 (x, y) = hang.asleep;
-            } else {
-                x += bearing.hang.0;
-                y += bearing.hang.1;
-                if let Some(p) = pointer.filter(|_| !peeks) {
-                    let way = between(hang.head, p);
-                    let far = length(way).max(1.0);
-                    let pull = if self.petted && !world.calm {
-                        far * 0.3
-                    } else {
-                        (24.0 * near).min((far - 13.0).max(0.0))
-                    };
-                    x += way.0 / far * pull + sway(0.9) * 1.5;
-                    y = (y + way.1 / far * pull + sway(1.35)).max(hang.root.1 + 13.0);
-                }
+            } else if let Some(p) = pointer.filter(|_| !peeks) {
+                let way = between(hang.head, p);
+                let far = length(way).max(1.0);
+                let pull = if self.petted && !world.calm {
+                    far * 0.3
+                } else {
+                    (12.0 * near).min((far - RADIUS).max(0.0))
+                };
+                x += way.0 / far * pull + sway(0.9);
+                // Never up into the notch.
+                y = (y + way.1 / far * pull + sway(1.35)).max(y);
             }
             (self.x.to, self.y.to) = (x, y);
             let (f, z) = match (self.asleep, self.petted) {
@@ -810,21 +834,18 @@ impl Companion {
         let side = pointer.map_or(0.0, |p| p.0 - self.head(world).0);
         let above = pointer.is_some_and(|p| p.1 < self.floor.v - self.h.v);
         self.lean.to = if self.asleep {
-            5.0
+            0.0
         } else if self.petted && !peeks && !world.calm {
-            (side * 0.4).clamp(-6.0, 6.0)
-        } else if near > 0.05 {
-            (side / 40.0).clamp(-1.0, 1.0) * 12.0 * near + bearing.sit.0
+            (side * 0.4).clamp(-4.0, 4.0)
         } else {
-            4.5 + bearing.sit.0 + sway(0.8) * 1.2
+            (side / 40.0).clamp(-1.0, 1.0) * 6.0 * near + sway(0.8) * 0.6
         };
-        self.h.to = match (peeks, self.asleep || quiet) {
-            // Only the eyes tell anything while it peeks.
-            (true, true) => 20.0,
-            (true, false) => 24.0,
-            (false, _) if self.asleep => 13.0,
-            (false, _) if self.petted => 16.0,
-            _ => 24.0 + bearing.sit.1 + if above { 6.0 * near } else { 0.0 } + sway(1.5) * 0.7,
+        self.h.to = if self.asleep || quiet && peeks {
+            SEAT - 4.0
+        } else if self.petted && !peeks {
+            SEAT - 2.0
+        } else {
+            SEAT + if above { near } else { 0.0 } + sway(1.5) * 0.4
         };
         let (f, z) = if self.asleep {
             (6.0, 1.0)
@@ -833,77 +854,90 @@ impl Companion {
         };
         self.h.tune(f, z);
         self.sink.to = if matches!(self.phase, Phase::Leaving(_)) {
-            52.0
+            40.0
         } else if world.ducked && !peeks {
             // Eight DIPs of head stay above the dock under an open popup.
-            self.h.to + 11.5 - 8.0
+            self.h.to + RADIUS - 8.0
         } else {
             0.0
         };
 
-        // A wave: it hops, with its hands up on the dock.
+        // A wave: it hops.
         let waved = std::mem::replace(&mut self.pose, world.frame.pose) != Pose::Wave
             && world.frame.pose == Pose::Wave;
         if waved && plain && home && !world.calm {
             self.y.d += 90.0;
-            self.sink.d -= 190.0;
+            self.sink.d -= 120.0;
             self.hello = self.hello.max(Some(now + Duration::from_millis(900)));
         }
         if let Phase::Held(hold) = self.phase {
-            self.carry(hold, hang.map(|(_, hang)| hang), now, world);
+            self.carry(hold, now, world);
         }
     }
 
-    /// In the hand: the neck stretches and snaps, then it hangs from the pointer.
-    fn carry(&mut self, mut hold: Hold, hang: Option<Hang>, now: Instant, world: &World) {
+    /// In the hand: it slides along the notch, the neck stretches and snaps, then it hangs from the pointer.
+    fn carry(&mut self, mut hold: Hold, now: Instant, world: &World) {
         let Some(p) = world.pointer else { return };
         hold.moved |= length(between(hold.from, p)) >= SLOP;
-        let hang = hang.filter(|_| world.notch_out);
-        if hold.moved && !hold.free {
-            self.x.tune(26.0, 0.62);
-            self.y.tune(26.0, 0.62);
-            if let Some(hang) = hang.filter(|_| self.place == Place::Notch) {
-                let way = between(hang.root, p);
-                let far = length(way).max(1.0);
-                let way = (way.0 / far, way.1 / far);
-                let reach = far.min(36.0 + (far - 36.0) * 0.62);
-                self.x.to = hang.root.0 + way.0 * reach;
-                self.y.to = hang.root.1 + way.1 * reach;
+        let to = (p.0 + hold.grip.0, p.1 + hold.grip.1);
+        let notch = world.notch.filter(|_| world.notch_out);
+        if !hold.free
+            && let Some(notch) = notch.filter(|_| self.place == Place::Notch)
+        {
+            if hold.moved {
+                self.along = notch.along(to.0);
+            }
+            let hang = self.hang(&notch, world);
+            (self.x.to, self.y.to) = hang.head;
+            if hold.moved {
+                self.x.tune(26.0, 0.62);
+                self.y.tune(26.0, 0.62);
+                // Along the edge the root follows the hand; the rest of the way pulls on the neck.
+                let way = (to.0 - hang.head.0, (to.1 - hang.head.1).max(0.0));
+                let far = length(way);
+                let give = far.min(12.0 + (far - 12.0) * 0.62) / far.max(1.0);
+                self.x.to += way.0 * give;
+                self.y.to += way.1 * give;
                 if far > SNAP {
                     hold.free = true;
                     self.startled = Some(now + Duration::from_millis(550));
                     if !world.calm {
+                        let way = between(hang.root, to);
+                        let far = length(way).max(1.0);
+                        self.drip_way = (way.0 / far, way.1 / far);
                         (self.drip.v, self.drip.d) = (30.0, 0.0);
-                        self.drip_way = way;
                         self.tail = 24.0;
-                        self.tail_way = (-way.0, -way.1);
+                        self.tail_way = (-self.drip_way.0, -self.drip_way.1);
                     }
                 }
-            } else {
-                // Off the dock, or off a notch that went away, it lifts at once.
-                if self.place == Place::Dock {
-                    let (x, y) = self.head(world);
-                    self.x.set(x);
-                    self.y.set(y);
-                }
-                self.tail = 0.0;
-                hold.free = true;
             }
-        } else if !hold.moved
-            && let Some(hang) = hang.filter(|_| self.place == Place::Notch)
-        {
-            (self.x.to, self.y.to) = hang.head;
+        } else if hold.moved && !hold.free {
+            // Off the dock, or off a notch that went away, it lifts at once.
+            self.x.tune(26.0, 0.62);
+            self.y.tune(26.0, 0.62);
+            if self.place == Place::Dock {
+                let (x, y) = self.head(world);
+                self.x.set(x);
+                self.y.set(y);
+            }
+            self.tail = 0.0;
+            hold.free = true;
         }
         self.drip.to = 0.0;
         if hold.free {
-            (self.x.to, self.y.to) = (p.0, p.1 + 21.0);
-            if let Some(hang) = hang.filter(|_| !world.calm) {
+            (self.x.to, self.y.to) = to;
+            if let Some(notch) = notch.filter(|_| !world.calm) {
                 let head = (self.x.v, self.y.v);
+                // Anywhere along the edge a neck reaches out for it, once the broken one has pulled back.
+                let healed = self.startled.is_none_or(|end| now >= end);
+                if healed {
+                    self.along = notch.along(head.0);
+                }
+                let hang = self.hang(&notch, world);
                 let way = between(hang.root, head);
                 let far = length(way).max(1.0);
                 let gap = length(between(hang.head, head));
-                // Near the corner a neck reaches out for it, once the broken one has pulled back.
-                if gap < MERGE && self.startled.is_none_or(|end| now >= end) {
+                if gap < MERGE && healed {
                     self.drip_way = (way.0 / far, way.1 / far);
                     self.drip.to = (1.0 - gap / MERGE) * 34.0;
                 }
@@ -930,7 +964,7 @@ impl Companion {
             for spring in [&mut self.lean, &mut self.h, &mut self.sink] {
                 moving |= spring.run(dt, calm);
             }
-            self.h.v = self.h.v.clamp(8.0, 46.0);
+            self.h.v = self.h.v.clamp(SEAT - 5.0, SEAT + 3.5);
         } else {
             for spring in [&mut self.x, &mut self.y] {
                 moving |= spring.run(dt, calm);
@@ -946,10 +980,10 @@ impl Companion {
         self.express(dt, now, world) | moving
     }
 
-    /// The eyes, the hands and everything else that eases.
+    /// The eyes and everything else that eases.
     fn express(&mut self, dt: f32, now: Instant, world: &World) -> bool {
         let held = self.held() || self.phase == Phase::Falling;
-        let quiet = world.quiet && !held;
+        let quiet = self.hushed(world);
         let frame = &world.frame;
         let awake = !self.asleep && !quiet;
         let shown = !self.peeks;
@@ -970,7 +1004,14 @@ impl Companion {
             }
             None if self.asleep => ((0.0, if shown { 0.3 } else { 0.0 }), 7.0),
             None => (
-                (frame.look * 0.2, 0.0),
+                (
+                    if awake && frame.mood == Mood::Busy {
+                        ASIDE
+                    } else {
+                        frame.look * 0.2
+                    },
+                    0.0,
+                ),
                 if stepped { f32::INFINITY } else { 7.0 },
             ),
         };
@@ -1011,21 +1052,8 @@ impl Companion {
             f32::from(self.petted),
             if self.petted { 12.0 } else { 4.0 },
         );
-        let puff = if awake && shown && !held {
-            bearing(frame.mood).wide
-        } else {
-            0.0
-        };
-        ease(&mut self.puff, puff, 9.0);
-        let greets = self.hello.is_some() || self.visiting && !world.event;
-        let on_dock = self.place == Place::Dock && self.phase == Phase::Home;
-        let hands = match self.phase {
-            _ if world.calm => 0.0,
-            Phase::Falling | Phase::Held(Hold { free: true, .. }) => 0.8,
-            _ if on_dock && shown && awake && greets && !self.petted && !world.ducked => 1.0,
-            _ => 0.0,
-        };
-        ease(&mut self.hands, hands, 11.0);
+        let lit = frame.mood == Mood::Needs && !world.quiet;
+        ease(&mut self.lit, f32::from(lit), 9.0);
         ease(&mut self.tail, 0.0, 9.0);
         let melting = matches!(self.phase, Phase::Leaving(_));
         ease(&mut self.grow, if melting { 0.3 } else { 1.0 }, 11.0);
@@ -1046,7 +1074,7 @@ impl Companion {
             }
             return;
         };
-        let line = dock.top - 20.0;
+        let line = dock.top - SEAT;
         let to = self.x.v.clamp(dock.left, dock.right.max(dock.left));
         let beside = (to - self.x.v).abs() > 12.0 && self.y.v > line - 8.0;
         if self.fall >= 0.0 && (beside || self.y.v > line + 40.0) {
@@ -1069,8 +1097,9 @@ impl Companion {
             self.along = dock.along(self.x.v);
             self.peeks = false;
             self.lean.set(0.0);
-            self.h.set(20.0);
-            self.h.d = -self.fall * 0.3;
+            self.h.set(SEAT);
+            // It lands flat and springs back up.
+            self.h.d = -(self.fall * 0.1).min(90.0);
             self.sink.set(0.0);
             self.floor.set(dock.top);
             self.drip.set(0.0);
@@ -1090,65 +1119,58 @@ impl Companion {
             _ => (self.x.d, self.y.d),
         };
         let rush = length(speed);
-        let stretch = (rush / 1500.0).min(0.22);
+        let stretch = (rush / 4000.0).min(0.1);
         let rush = if stretch > 0.01 {
             (speed.0 / rush, speed.1 / rush, stretch)
         } else {
             (1.0, 0.0, 0.0)
         };
-        let (body, radius, squash) = if loose {
-            (self.airborne(), 12.0, 0.0)
-        } else if sitting {
-            let short = ((24.0 - self.h.v) / 16.0).clamp(-0.4, 1.0);
-            let body = Body::Sit {
-                x: self.foot(world),
-                floor: self.floor.v + self.sink.v,
-                toe: (self.lean.v * 0.9).clamp(-6.0, 6.0),
-                width: (15.5 * (24.0 / self.h.v).powf(0.75) * (1.0 + self.puff)).clamp(11.0, 25.0),
+        let swing = self.x.d * 0.0004;
+        let (body, squash, turn) = if loose {
+            let tail = if self.tail > 1.0 {
+                self.tail + 6.0
+            } else {
+                0.0
             };
-            (body, 11.5 - short * 1.2, 0.16 * self.happy + self.puff)
+            let tail = (self.tail_way.0 * tail, self.tail_way.1 * tail);
+            // A little rounder in the air.
+            (Body::Air { tail }, -0.04, swing)
+        } else if sitting {
+            // Taller, its lower edge stays in the dock; lower, half of it sinks in and half goes flat.
+            let short = (SEAT - self.h.v) / RADIUS;
+            let squash = if short > 0.0 { short * 0.5 } else { short };
+            (Body::Sit, squash + 0.1 * self.happy, self.lean.v * 0.02)
         } else {
             let root = world
                 .notch
                 .map_or(head, |notch| self.hang(&notch, world).root);
-            let way = between(root, head);
-            let far = length(way);
             let body = Body::Hang {
                 root,
                 mid: (
-                    (root.0 + head.0) / 2.0 - (self.x.d * 0.02).clamp(-7.0, 7.0) + way.1 * 0.06,
+                    (root.0 + head.0) / 2.0 - (self.x.d * 0.02).clamp(-7.0, 7.0),
                     (root.1 + head.1) / 2.0 - (self.y.d * 0.012).clamp(-5.0, 5.0),
                 ),
-                thin: (1.0 - (far - 22.0) / 70.0).clamp(0.2, 1.0),
+                thin: (1.0 - (length(between(root, head)) - 24.0) / 60.0).clamp(0.3, 1.0),
                 home: world.notch.filter(|_| world.notch_out),
             };
-            let thin = ((far - 30.0) / 60.0).clamp(0.0, 1.0) * 1.6;
-            (body, 12.5 - thin, 0.13 * self.happy + self.puff)
+            let turn = (root.0 - head.0) * 0.006 + swing;
+            (body, 0.13 * self.happy, turn)
         };
-        let swing = (self.x.d * 0.0004).clamp(-0.3, 0.3);
-        let turn = match body {
-            Body::Sit { .. } => {
-                (self.lean.v / self.h.v * 0.75).clamp(-0.3, 0.3) * mix(0.4, 1.0, self.lid)
-            }
-            Body::Hang { root, .. } => ((head.0 - root.0) / 60.0).clamp(-0.5, 0.5) * -0.35 + swing,
-            Body::Air { .. } => swing,
-        };
+        let turn = turn.clamp(-TILT, TILT);
         let drip = world
             .notch
             .filter(|_| world.notch_out && loose && self.drip.v > 0.6)
             .map(|home| {
-                let (x, y) = home.corner(7.0);
+                let (x, y) = self.hang(&home, world).root;
                 let far = self.drip.v.min(40.0);
                 Drip {
+                    root: (x, y),
                     to: (x + self.drip_way.0 * far, y + self.drip_way.1 * far),
                     size: smooth(far / 8.0),
                     home,
                 }
             });
-        let mut gaze = (
-            head.0 + self.gaze.0 * 3.3,
-            head.1 + f32::from(!sitting) + self.gaze.1 * 2.6,
-        );
+        let mut gaze = (head.0 + self.gaze.0 * 3.3, head.1 + self.gaze.1 * 2.6);
         if self.peeks() {
             // Both eyes stay on the screen.
             gaze.1 = gaze.1.clamp(world.top + 6.0, world.bottom - 6.0);
@@ -1158,22 +1180,18 @@ impl Companion {
         }
         Look {
             head,
-            radius,
             squash,
             rush,
             grow: if loose || sitting { 1.0 } else { self.grow },
             body,
-            arms: self.arms(head, world),
             drip,
             gaze,
             turn,
-            spread: (5.0 + 0.5 * self.happy) * (1.0 - self.gaze.0.abs() * 0.08),
+            spread: mix(6.0, eyes::eye(world.frame.mood, Pose::Rest).apart, self.lid)
+                * (1.0 - self.gaze.0.abs() * 0.08),
             eyes: self.eyes(&world.frame, held),
-            glow: if world.frame.mood == Mood::Adhan && !held && !world.quiet {
-                0.8 + 0.2 * world.frame.alpha
-            } else {
-                1.0
-            },
+            glow: 1.0 - 0.2 * self.level(),
+            lit: self.lit,
             alpha: self.fade,
             area: self.area(world),
         }
@@ -1197,46 +1215,9 @@ impl Companion {
         [0.0, top, width, bottom.min(height)]
     }
 
-    fn airborne(&self) -> Body {
-        let sag = if self.held() {
-            11.0
-        } else {
-            (9.0 - self.fall * 0.012).clamp(-9.0, 9.0)
-        };
-        let tail = if self.tail > 1.0 {
-            self.tail + 6.0
-        } else {
-            0.0
-        };
-        Body::Air {
-            belly: ((-self.x.d * 0.016).clamp(-9.0, 9.0), sag),
-            tail: (self.tail_way.0 * tail, self.tail_way.1 * tail),
-        }
-    }
-
-    fn arms(&self, head: Point, world: &World) -> Option<[(Point, Point); 2]> {
-        let up = self.hands;
-        if up <= 0.05 || !self.loose() && !self.sitting() {
-            return None;
-        }
-        Some([-1.0, 1.0].map(|side: f32| {
-            if self.loose() {
-                let from = (head.0 + side * 8.0, head.1 + 7.0);
-                return (from, (from.0 + side * 10.0 * up, head.1 + 1.0));
-            }
-            let from = (
-                self.foot(world) + self.lean.v * 0.45 + side * 9.0,
-                self.floor.v + self.sink.v - 14.0,
-            );
-            // One hand points at you.
-            let rise = match self.seen {
-                Some((p, _)) if self.hello.is_none() && (p.0 - head.0) * side > 0.0 => {
-                    ((p.1 - from.1) / 40.0).clamp(-1.0, 0.3)
-                }
-                _ => -0.75,
-            };
-            (from, (from.0 + side * 11.0 * up, from.1 + rise * 9.0 * up))
-        }))
+    /// How much the eyes are the quiet bars: closed and level.
+    fn level(&self) -> f32 {
+        (1.0 - self.lid) * (1.0 - self.bend.abs())
     }
 
     fn eyes(&self, frame: &eyes::Frame, held: bool) -> [Eye; 2] {
@@ -1250,10 +1231,8 @@ impl Companion {
         let mut pair = [Eye {
             w: shape.w + self.wide * 0.5,
             h: shape.h + self.wide * 2.6,
-            dy: shape.dy,
+            dy: shape.dy + 4.75 * self.level(),
             top: shape.top,
-            bottom: shape.bottom,
-            slant: shape.slant,
             open: self.lid,
             bend: self.bend,
         }; 2];

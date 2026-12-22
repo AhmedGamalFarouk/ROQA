@@ -53,11 +53,7 @@ impl Eyes {
     }
 
     pub(super) fn receptive(&self) -> bool {
-        matches!(
-            self.mood,
-            Mood::Idle | Mood::Sleepy | Mood::Happy | Mood::Rain
-        ) && !self.cheered
-            && !self.quiet
+        matches!(self.mood, Mood::Idle | Mood::Happy) && !self.cheered && !self.quiet
     }
 
     /// First visit of the day or a return after a long absence. Ordinary visits keep the hover cue.
@@ -130,13 +126,7 @@ mod tests {
     #[test]
     fn notices_and_timer_cheers_take_priority() {
         let now = Instant::now();
-        for mood in [
-            Mood::Adhan,
-            Mood::Busy,
-            Mood::Surprised,
-            Mood::Wince,
-            Mood::Happy,
-        ] {
+        for mood in [Mood::Adhan, Mood::Busy, Mood::Needs, Mood::Happy] {
             let mut eyes = Eyes::new(now, 1);
             let mut memory = Memory::default();
             eyes.set_mood(mood, now);

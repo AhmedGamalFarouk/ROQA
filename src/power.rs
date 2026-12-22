@@ -355,7 +355,7 @@ impl Power {
         )
     }
 
-    /// The row shows a low or critical battery notice (the mascot winces).
+    /// The row shows a low or critical battery notice (the mascot asks for you).
     pub fn low_showing(&self) -> bool {
         self.battery
             && self.notice.is_some()

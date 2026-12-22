@@ -9,19 +9,13 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
     Idle,
-    /// Music is playing.
+    /// Done: an agent, a timer or the water goal. Closed, smiling arcs.
     Happy,
-    /// Long idle, or late at night.
-    Sleepy,
-    /// A power or device notice shows.
-    Surprised,
-    /// A low or critical battery notice shows: small and flat.
-    Wince,
-    /// A prayer reminder is active: half-lidded, with a stepped glow.
+    /// It needs you: an agent asks or the battery is low. Tall eyes and a lit edge.
+    Needs,
+    /// A prayer reminder is active: two level bars, still.
     Adhan,
-    /// The weather report says it rains or storms: droopy.
-    Rain,
-    /// A coding agent is working: narrowed and steady.
+    /// A coding agent is working: narrowed, reading to one side.
     Busy,
 }
 
@@ -41,26 +35,19 @@ pub enum Pose {
     Wink,
 }
 
-/// No input for this long counts as long idle.
+/// A visit after this long is a return.
 pub const IDLE_AFTER: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Facts {
-    pub playing: bool,
-    pub alert: bool,
-    /// A timer or Pomodoro round just finished.
-    pub timer_done: bool,
+    /// A timer or Pomodoro round just finished, or the water goal is met.
+    pub done: bool,
     /// A low or critical battery notice shows.
     pub low: bool,
-    pub idle: bool,
     /// A prayer reminder is active.
     pub adhan: bool,
     /// What the coding agents last reported (`agent::Agents::state`).
     pub agent: Option<agent::State>,
-    /// The weather report shows a rain or storm condition.
-    pub rain: bool,
-    /// Local hour, 0 to 23.
-    pub hour: u8,
 }
 
 /// Late means 23:00 to 04:59.
@@ -68,64 +55,45 @@ pub fn late(hour: u8) -> bool {
     !(5..23).contains(&hour)
 }
 
-/// The mood the facts call for: a prayer reminder, then a fresh alert, outrank the rain page, which outranks
-/// music; music outranks sleep.
+/// The mood the facts call for: a prayer reminder outranks the agents, then a low battery, then something finished.
 pub fn mood(facts: Facts) -> Mood {
     if facts.adhan {
-        Mood::Adhan
-    } else if let Some(state) = facts.agent {
-        match state {
-            agent::State::Working => Mood::Busy,
-            agent::State::Needs => Mood::Surprised,
-            agent::State::Done => Mood::Happy,
-        }
-    } else if facts.low {
-        Mood::Wince
-    } else if facts.timer_done {
-        Mood::Happy
-    } else if facts.alert {
-        Mood::Surprised
-    } else if facts.rain {
-        Mood::Rain
-    } else if facts.playing {
-        Mood::Happy
-    } else if facts.idle || late(facts.hour) {
-        Mood::Sleepy
-    } else {
-        Mood::Idle
+        return Mood::Adhan;
+    }
+    match facts.agent {
+        Some(agent::State::Working) => Mood::Busy,
+        Some(agent::State::Needs) => Mood::Needs,
+        Some(agent::State::Done) => Mood::Happy,
+        None if facts.low => Mood::Needs,
+        None if facts.done => Mood::Happy,
+        None => Mood::Idle,
     }
 }
 
-/// One open eye in DIPs: size, vertical offset from the face's middle, and the fractions of its height cut off by
-/// a flat top and bottom lid. The top lid may slant: down towards the nose (above 0) or away from it. Both eyes
-/// share it.
+/// One open eye in DIPs: size, vertical offset from the face's middle, the share of its height a flat lid cuts off from
+/// above, and how far it is from the middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
     pub w: f32,
     pub h: f32,
     pub dy: f32,
     pub top: f32,
-    pub bottom: f32,
-    pub slant: f32,
+    pub apart: f32,
 }
 
-/// The base capsule.
-const BASE: (f32, f32) = (4.7, 10.0);
+/// The logo's eye.
+const BASE: (f32, f32) = (5.0, 9.0);
 
-/// (width factor, height factor, dy, top lid, bottom lid, slant) per mood, then the pose's factors on top: wide and flat
-/// at the squash, tall and thin at the stretch. Happy eyes are closed arcs, which the body draws.
+/// The mood's shape with the pose's factors on top: wide and flat at the squash, tall and thin at the stretch. Happy and
+/// prayer eyes are closed, which the body draws.
 pub fn eye(mood: Mood, pose: Pose) -> Eye {
-    let (sx, sy, dy, top, bottom, slant) = match mood {
-        Mood::Idle | Mood::Happy => (1.0, 1.0, 0.0, 0.0, 0.0, 0.0),
-        Mood::Sleepy => (1.35, 1.0, -0.5, 0.5, 0.0, 0.0),
-        Mood::Surprised => (1.05, 1.32, 0.0, 0.0, 0.0, 0.0),
-        Mood::Wince => (1.35, 0.36, 1.5, 0.0, 0.0, 0.0),
-        Mood::Adhan => (1.45, 1.0, 0.0, 0.26, 0.26, 0.0),
-        Mood::Rain => (1.3, 1.0, 1.0, 0.36, 0.0, -0.45),
-        Mood::Busy => (1.3, 1.0, 0.0, 0.38, 0.0, 0.3),
+    let (sx, sy, top, apart) = match mood {
+        Mood::Idle | Mood::Happy | Mood::Adhan => (1.0, 1.0, 0.0, 5.5),
+        Mood::Needs => (1.0, 1.67, 0.0, 6.5),
+        Mood::Busy => (1.2, 1.0, 0.39, 5.5),
     };
-    // Pose factors: width, height, extra dy and extra top lid.
-    let (px, py, pdy, ptop) = match pose {
+    // Pose factors: width, height, dy and extra top lid.
+    let (px, py, dy, ptop) = match pose {
         Pose::Rest | Pose::Wave | Pose::Wink => (1.0, 1.0, 0.0, 0.0),
         Pose::Squash => (1.1, 0.12, 0.0, 0.0),
         Pose::Stretch => (0.86, 1.14, 0.0, 0.0),
@@ -135,10 +103,9 @@ pub fn eye(mood: Mood, pose: Pose) -> Eye {
     Eye {
         w: BASE.0 * sx * px,
         h: BASE.1 * sy * py,
-        dy: dy + pdy,
+        dy,
         top: top + ptop,
-        bottom,
-        slant,
+        apart,
     }
 }
 
@@ -187,17 +154,6 @@ const SMILE: [Step; 7] = [
     (0.3, 0.0, true, R, 60),
     (0.0, 0.0, false, R, 0),
 ];
-/// A sleepy blink: close 160 ms, hold 120, open 260, then fade (`Doze` is the half-closed pose).
-const SLOW_BLINK: [Step; 8] = [
-    (0.5, 0.0, false, R, 60),
-    (1.0, 0.0, false, R, 500),
-    (1.0, 0.0, false, DZ, 160),
-    (1.0, 0.0, false, SQ, 120),
-    (1.0, 0.0, false, DZ, 260),
-    (1.0, 0.0, false, R, 450),
-    (0.5, 0.0, false, R, 60),
-    (0.0, 0.0, false, R, 0),
-];
 /// The pointer arrived while the eyes show: a quick squash, then back with the pop curve's overshoot (a
 /// stretch step), rest and out.
 const BUMP: [Step; 6] = [
@@ -218,7 +174,7 @@ const HELLO: [Step; 7] = [
     (0.3, 0.0, false, R, 60),
     (0.0, 0.0, false, R, 0),
 ];
-/// A mood event (happy or surprised): fade in squashing, overshoot, hold, fade out.
+/// A mood event (happy, busy or needs you): fade in squashing, overshoot, hold, fade out.
 const EVENT: [Step; 8] = [
     (0.4, 0.0, false, SQ, 80),
     (1.0, 0.0, false, SQ, 120),
@@ -227,30 +183,6 @@ const EVENT: [Step; 8] = [
     (0.7, 0.0, false, R, 60),
     (0.4, 0.0, false, R, 60),
     (0.15, 0.0, false, R, 60),
-    (0.0, 0.0, false, R, 0),
-];
-
-/// The adhan: fade in, three slow glow pulses (stepped opacity), fade out; 11 paints in about 4 s.
-const ADHAN: [Step; 11] = [
-    (0.4, 0.0, false, R, 80),
-    (0.7, 0.0, false, R, 80),
-    (1.0, 0.0, false, R, 700),
-    (0.65, 0.0, false, R, 700),
-    (1.0, 0.0, false, R, 700),
-    (0.65, 0.0, false, R, 700),
-    (1.0, 0.0, false, R, 700),
-    (0.65, 0.0, false, R, 300),
-    (0.35, 0.0, false, R, 80),
-    (0.15, 0.0, false, R, 80),
-    (0.0, 0.0, false, R, 0),
-];
-/// Rain: the droopy eyes fade in, hold and fade out.
-const RAIN: [Step; 6] = [
-    (0.4, 0.0, false, R, 80),
-    (0.8, 0.0, false, R, 80),
-    (1.0, 0.0, false, R, 1800),
-    (0.6, 0.0, false, R, 60),
-    (0.3, 0.0, false, R, 60),
     (0.0, 0.0, false, R, 0),
 ];
 
@@ -269,7 +201,7 @@ const CHEER: [Step; 10] = [
     (0.0, 0.0, false, R, 0),
 ];
 
-/// Waking up (start-up, resume, back from sleepy): the eyes open from a squash, stretch, smile and fade.
+/// Waking up (start-up, resume): the eyes open from a squash, stretch, smile and fade.
 /// then wave: the right eye hops twice.
 const WAKE: [Step; 11] = [
     (0.4, 0.0, false, SQ, 80),
@@ -347,10 +279,6 @@ impl Eyes {
         eyes.next_show = now + eyes.gap();
         eyes
     }
-    #[cfg(test)]
-    pub fn mood(&self) -> Mood {
-        self.mood
-    }
     /// The face now: the running show's step, else at rest.
     pub fn scene(&self) -> Frame {
         self.frame().unwrap_or(Frame {
@@ -404,27 +332,17 @@ impl Eyes {
             next: now + Duration::from_millis(steps[0].4),
         });
     }
-    /// A new happy, surprised, busy, adhan or rain mood shows the eyes once; any other change is silent. Returns whether a show
+    /// A new happy, busy or needs-you mood shows the eyes once; any other change is silent. Returns whether a show
     /// started (a repaint is needed).
     pub fn set_mood(&mut self, mood: Mood, now: Instant) -> bool {
         if mood == self.mood {
             return false;
         }
-        let was = std::mem::replace(&mut self.mood, mood);
-        if self.quiet {
+        self.mood = mood;
+        if self.quiet || matches!(mood, Mood::Idle | Mood::Adhan) {
             return false;
         }
-        // The night ends without a greeting for someone who is not there.
-        if was == Mood::Sleepy && mood == Mood::Idle && !self.responding() && !self.asleep {
-            return self.wake(now);
-        }
-        let show: &'static [Step] = match mood {
-            Mood::Happy | Mood::Surprised | Mood::Wince | Mood::Busy => &EVENT,
-            Mood::Adhan => &ADHAN,
-            Mood::Rain => &RAIN,
-            _ => return false,
-        };
-        self.start(show, now);
+        self.start(&EVENT, now);
         self.event = true;
         true
     }
@@ -477,12 +395,7 @@ impl Eyes {
         let Some(mut run) = self.run else {
             if now >= self.next_show && !self.quiet && !self.asleep {
                 self.next_show = now + self.gap();
-                let blink: &'static [Step] = if self.mood == Mood::Sleepy {
-                    &SLOW_BLINK
-                } else {
-                    &BLINK
-                };
-                let shows = [blink, &LOOK, &SMILE];
+                let shows: [&'static [Step]; 3] = [&BLINK, &LOOK, &SMILE];
                 let pick = if self.mood == Mood::Idle
                     && !crate::motion::calm()
                     && self.roll().is_multiple_of(24)
@@ -538,148 +451,44 @@ mod tests {
         let mut eyes = Eyes::new(now, 1);
         eyes.hush(false, true, now);
         assert!(!eyes.tick(later) && eyes.due().is_none());
-        assert!(eyes.set_mood(Mood::Surprised, now) && eyes.eventful());
+        assert!(eyes.set_mood(Mood::Needs, now) && eyes.eventful());
     }
 
     #[test]
-    fn the_night_ends_without_a_greeting_while_it_sleeps() {
-        let now = Instant::now();
-        let mut eyes = Eyes::new(now, 1);
-        eyes.set_mood(Mood::Sleepy, now);
-        eyes.hush(false, true, now);
-        assert!(!eyes.set_mood(Mood::Idle, now) && eyes.frame().is_none());
-    }
-
-    fn facts(playing: bool, alert: bool, idle: bool, hour: u8) -> Facts {
-        Facts {
-            playing,
-            alert,
-            idle,
-            hour,
-            ..Facts::default()
-        }
-    }
-
-    #[test]
-    fn an_agent_report_outranks_alerts_but_not_the_adhan() {
-        let base = facts(true, true, true, 3);
-        let with = |agent| Facts {
-            agent: Some(agent),
-            ..base
-        };
-        assert_eq!(mood(with(agent::State::Working)), Mood::Busy);
-        assert_eq!(mood(with(agent::State::Needs)), Mood::Surprised);
-        assert_eq!(mood(with(agent::State::Done)), Mood::Happy);
-        let adhan = Facts {
+    fn a_prayer_outranks_agents_and_agents_outrank_a_low_battery_and_a_finish() {
+        let all = Facts {
+            done: true,
+            low: true,
             adhan: true,
-            ..with(agent::State::Done)
+            agent: Some(agent::State::Working),
         };
-        assert_eq!(mood(adhan), Mood::Adhan);
-        let mut eyes = Eyes::new(Instant::now(), 7);
-        assert!(
-            eyes.set_mood(Mood::Busy, Instant::now()),
-            "a busy mood shows once"
-        );
-    }
-
-    #[test]
-    fn adhan_outranks_everything_and_rain_outranks_music_and_sleep() {
-        let base = facts(true, true, true, 3);
-        assert_eq!(
+        assert_eq!(mood(all), Mood::Adhan);
+        let with = |agent| {
             mood(Facts {
-                adhan: true,
-                rain: true,
-                ..base
-            }),
-            Mood::Adhan
-        );
-        assert_eq!(
-            mood(Facts { rain: true, ..base }),
-            Mood::Surprised,
-            "alerts first"
-        );
-        let calm = facts(true, false, true, 3);
-        assert_eq!(mood(Facts { rain: true, ..calm }), Mood::Rain);
-        assert_eq!(
-            mood(Facts {
-                adhan: true,
-                ..facts(false, false, false, 14)
-            }),
-            Mood::Adhan
-        );
-        assert_eq!(
-            mood(Facts {
-                rain: false,
-                ..calm
-            }),
-            Mood::Happy
-        );
-    }
-
-    #[test]
-    fn adhan_and_rain_show_once_with_their_own_shapes() {
-        let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 9);
-        assert!(eyes.set_mood(Mood::Adhan, t0));
-        let (frames, end) = play(&mut eyes, t0);
-        assert!(frames.iter().all(|f| f.mood == Mood::Adhan));
-        // Stepped glow: opacity returns to full more than once, and the show is short.
-        assert!(frames.iter().filter(|f| f.alpha == 1.0).count() >= 3);
-        assert!(frames.len() <= 12 && end - t0 < Duration::from_secs(5));
-        assert!(
-            !eyes.set_mood(Mood::Adhan, t0),
-            "the same mood shows nothing"
-        );
-        assert!(!eyes.set_mood(Mood::Idle, t0), "leaving it is silent");
-        assert!(eyes.set_mood(Mood::Rain, t0));
-        let (frames, _) = play(&mut eyes, t0);
-        assert!(frames.iter().all(|f| f.mood == Mood::Rain) && frames.len() <= 6);
-        let (half, droop) = (eye(Mood::Adhan, Pose::Rest), eye(Mood::Rain, Pose::Rest));
-        assert!(half.top > 0.0 && half.bottom > 0.0, "half-lidded");
-        assert!(
-            droop.top > 0.0 && droop.dy > 0.0,
-            "droopy: lid down, sitting low"
-        );
-    }
-
-    #[test]
-    fn events_pick_the_mood_and_alerts_outrank_music_and_sleep() {
-        assert_eq!(mood(facts(false, false, false, 14)), Mood::Idle);
-        assert_eq!(mood(facts(true, false, false, 14)), Mood::Happy);
-        assert_eq!(mood(facts(false, true, false, 14)), Mood::Surprised);
-        assert_eq!(mood(facts(true, true, true, 3)), Mood::Surprised);
-        assert_eq!(
-            mood(facts(true, false, true, 3)),
-            Mood::Happy,
-            "music keeps it awake"
-        );
-        assert_eq!(
-            mood(facts(false, false, true, 14)),
-            Mood::Sleepy,
-            "long idle"
-        );
-        assert_eq!(mood(facts(false, false, false, 2)), Mood::Sleepy, "late");
+                adhan: false,
+                agent,
+                ..all
+            })
+        };
+        assert_eq!(with(Some(agent::State::Working)), Mood::Busy);
+        assert_eq!(with(Some(agent::State::Needs)), Mood::Needs);
+        assert_eq!(with(Some(agent::State::Done)), Mood::Happy);
+        assert_eq!(with(None), Mood::Needs, "the battery first");
+        let done = Facts {
+            done: true,
+            ..Facts::default()
+        };
+        assert_eq!(mood(done), Mood::Happy);
+        assert_eq!(mood(Facts::default()), Mood::Idle);
         assert!(late(23) && late(0) && late(4) && !late(5) && !late(22));
     }
 
     #[test]
-    fn a_finished_timer_is_happy_a_low_battery_winces_and_sleepy_blinks_slowly() {
-        let done = Facts {
-            alert: true,
-            timer_done: true,
-            ..Facts::default()
-        };
-        assert_eq!(mood(done), Mood::Happy);
-        assert_eq!(mood(Facts { low: true, ..done }), Mood::Wince);
-        assert_eq!(
-            mood(Facts {
-                alert: true,
-                ..Facts::default()
-            }),
-            Mood::Surprised
-        );
-        let wince = eye(Mood::Wince, Pose::Rest);
-        assert!(wince.h < eye(Mood::Idle, Pose::Rest).h && wince.top == 0.0 && wince.bottom == 0.0);
+    fn a_prayer_reminder_and_leaving_it_show_nothing() {
+        let t0 = Instant::now();
+        let mut eyes = Eyes::new(t0, 9);
+        assert!(!eyes.set_mood(Mood::Adhan, t0) && !eyes.set_mood(Mood::Idle, t0));
+        assert!(eyes.frame().is_none());
     }
 
     #[test]
@@ -690,8 +499,8 @@ mod tests {
         assert!(squash.w > rest.w && squash.h < rest.h / 5.0);
         let stretch = eye(Mood::Idle, Pose::Stretch);
         assert!(stretch.w < rest.w && stretch.h > rest.h);
-        assert!(eye(Mood::Surprised, Pose::Rest).h > rest.h);
-        assert!(eye(Mood::Sleepy, Pose::Rest).top > 0.0);
+        assert!(eye(Mood::Needs, Pose::Rest).h > rest.h);
+        assert!(eye(Mood::Busy, Pose::Rest).top > 0.0);
     }
 
     #[test]
@@ -729,7 +538,7 @@ mod tests {
         eyes.dhikr(now);
         let (frames, end) = play(&mut eyes, now);
         assert!(frames.iter().any(|f| f.mood == Mood::Happy));
-        assert!(frames.iter().all(|f| f.mood != Mood::Surprised));
+        assert!(frames.iter().all(|f| f.mood != Mood::Needs));
         assert!(eyes.frame().is_none());
         eyes.wake(end);
         let wake = eyes.frame();
@@ -748,11 +557,10 @@ mod tests {
         assert!(eyes.frame().is_none());
         let due = eyes.due().unwrap();
         assert!(due >= t0 + MIN_GAP && due < t0 + MIN_GAP + Duration::from_millis(60_000));
-        // Time before the deadline, the same mood and a quiet mood start nothing.
+        // Time before the deadline and the same mood start nothing.
         assert!(!eyes.tick(due - Duration::from_millis(1)));
         assert!(!eyes.set_mood(Mood::Idle, t0));
-        assert!(!eyes.set_mood(Mood::Sleepy, t0), "sleep is silent");
-        assert!(eyes.frame().is_none() && eyes.mood() == Mood::Sleepy);
+        assert!(eyes.frame().is_none());
     }
 
     #[test]
@@ -787,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn happy_and_surprised_show_once_and_other_moods_stay_hidden() {
+    fn happy_and_needs_you_show_once_and_other_moods_stay_hidden() {
         let t0 = Instant::now();
         let mut eyes = Eyes::new(t0, 3);
         assert!(eyes.set_mood(Mood::Happy, t0));
@@ -799,7 +607,7 @@ mod tests {
             !eyes.set_mood(Mood::Happy, t0),
             "the same mood shows nothing"
         );
-        assert!(eyes.set_mood(Mood::Surprised, t0));
+        assert!(eyes.set_mood(Mood::Needs, t0));
         assert!(!eyes.set_mood(Mood::Idle, t0));
     }
 
@@ -831,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn waking_plays_open_smile_fade_and_waking_from_sleepy_wakes() {
+    fn waking_plays_open_smile_fade_and_keeps_the_idle_gap() {
         let t0 = Instant::now();
         let mut eyes = Eyes::new(t0, 5);
         assert!(eyes.wake(t0));
@@ -839,11 +647,8 @@ mod tests {
         assert!(frames.iter().any(|f| f.pose == Pose::Stretch));
         assert!(frames.iter().any(|f| f.mood == Mood::Happy), "smiles");
         assert!(end - t0 < Duration::from_secs(3) && eyes.frame().is_none());
-        // Falling asleep is silent; coming back to idle wakes; the idle gap is not touched.
         let gap = eyes.due();
-        assert!(!eyes.set_mood(Mood::Sleepy, t0));
-        assert!(eyes.set_mood(Mood::Idle, t0));
-        assert!(eyes.frame().is_some());
+        assert!(eyes.wake(t0));
         play(&mut eyes, t0);
         assert_eq!(eyes.due(), gap);
     }

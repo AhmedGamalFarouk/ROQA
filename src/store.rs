@@ -498,7 +498,8 @@ impl Store {
             ));
         }
         if let Some(home) = &self.home {
-            out.push_str(&format!("home={},{}\n", home.along, home.monitor));
+            let line = format!("home={},{},{}\n", home.along, home.hang, home.monitor);
+            out.push_str(&line);
         }
         if let Some(line) = self.adhkar.line() {
             out.push_str(&format!("adhkar={line}\n"));
@@ -1292,13 +1293,29 @@ mod tests {
         store.home = Some(crate::companion::Spot {
             monitor: r"\\?\DISPLAY#ABC,1#5&2".into(),
             along: 0.25,
+            hang: 0.75,
         });
         let text = store.serialize();
         assert_eq!(parse(&text).unwrap().home, store.home);
+        // A file from before it could move along the notch: it hangs from the middle.
+        let old = parse(&text.replace("0.25,0.75,", "0.25,")).unwrap();
+        let (was, is) = (store.home.unwrap(), old.home.unwrap());
+        assert_eq!((is.along, is.hang), (0.25, 0.5));
+        assert_eq!(is.monitor, was.monitor);
         for bad in [
-            "NaN,x", "inf,x", "-0.1,x", "1.5,x", "0.5,", "0.5", "", "x,y",
+            "NaN,x",
+            "inf,x",
+            "-0.1,x",
+            "1.5,x",
+            "0.5,",
+            "0.5",
+            "",
+            "x,y",
+            "0.5,NaN,x",
+            "0.5,1.5,x",
+            "0.5,0.5,",
         ] {
-            let text = text.replace(r"0.25,\\?\DISPLAY#ABC,1#5&2", bad);
+            let text = text.replace(r"0.25,0.75,\\?\DISPLAY#ABC,1#5&2", bad);
             assert_eq!(parse(&text).unwrap().home, None, "{bad}");
         }
     }

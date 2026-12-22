@@ -245,28 +245,20 @@ impl Desktop {
         self.refresh_greeting();
         let now = Instant::now();
         self.agents.prune(now);
-        let (prayer_near, goal, rain) = self.widget_moods(now);
+        let (prayer_near, goal) = self.widget_moods(now);
         let timer = self.pages.tabs.on(Tab::Timer) && self.timers.finished();
         let facts = eyes::Facts {
             agent: self.agents.state(now),
-            playing: self
-                .pages
-                .track(&self.media)
-                .is_some_and(|track| track.playing),
-            alert: self.power.text().is_some() && self.power.extra().mark() != power::Mark::Beads,
-            timer_done: timer || goal,
+            done: timer || goal,
             low: self.power.low_showing(),
-            idle: now.saturating_duration_since(self.pages.last_input) >= eyes::IDLE_AFTER,
             adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
-            rain,
-            hour: self.pages.hour,
         };
         let (quiet, quiet_end) = self.mascot_quiet(now);
         let resting = self.mascot.body.asleep() || !self.mascot.shown;
         let Some(eyes) = &mut self.pages.eyes else {
             return INFINITE;
         };
-        eyes.hush(quiet, resting, now);
+        eyes.hush(quiet || facts.adhan, resting, now);
         eyes.set_mood(eyes::mood(facts), now);
         eyes.cheer(timer, now);
         eyes.tick(now);
@@ -364,15 +356,22 @@ impl Desktop {
     /// The edge line of the notch it hangs from stops at its neck; true when a notch has to be painted for it.
     fn part_notch(&mut self) -> bool {
         let mascot = &self.mascot;
-        let joined = mascot.shown && mascot.body.look().is_some_and(|look| look.joined());
+        let monitor = self.monitors.iter().find(|m| m.device == mascot.monitor);
+        let gap = mascot.body.look().filter(|_| mascot.shown);
+        let gap = gap.and_then(|look| look.gap()).zip(monitor);
         let mut painting = false;
         for surface in &mut self.surfaces {
-            if surface.kind() == SurfaceKind::Notch
-                && surface
-                    .canvas
-                    .part_edge(joined && surface.monitor == mascot.monitor)
-                && surface.visible
-            {
+            if surface.kind() != SurfaceKind::Notch {
+                continue;
+            }
+            let gap = gap
+                .filter(|(_, monitor)| monitor.device == surface.monitor)
+                .map(|((left, right), monitor)| {
+                    let at =
+                        |x: f32| x * scale(monitor) + (monitor.rect.x - surface.bounds.x) as f32;
+                    (at(left).floor(), at(right).ceil())
+                });
+            if surface.canvas.part_edge(gap) && surface.visible {
                 (surface.live, painting) = (true, true);
             }
         }
@@ -421,7 +420,7 @@ impl Desktop {
         }
         if self.mascot.body.away() {
             let (place, device) = want?;
-            let along = self.store.home.as_ref().map_or(Spot::ALONG, |s| s.along);
+            let along = self.mascot_spot().on(place);
             if self.mascot.monitor != device {
                 (self.mascot.notch, self.mascot.dock) = (None, None);
             }
@@ -578,6 +577,10 @@ impl Desktop {
             self.pending.mark(now);
         }
     }
+    fn mascot_spot(&self) -> Spot {
+        let saved = self.store.home.clone();
+        saved.unwrap_or_else(|| Spot::new(String::new()))
+    }
     /// It was left here: it lives here from now on.
     fn save_mascot_home(
         &mut self,
@@ -586,18 +589,17 @@ impl Desktop {
         along: Option<f32>,
         now: Instant,
     ) {
-        let old = self.store.home.as_ref().map_or(Spot::ALONG, |s| s.along);
-        let path = self
-            .mascot
-            .paths
-            .iter()
-            .find(|p| p.0 == monitor.device)
-            .map(|p| p.1.clone())
-            .unwrap_or_default();
-        self.store.home = Some(Spot {
-            monitor: path,
-            along: along.unwrap_or(old),
-        });
+        let path = self.mascot.paths.iter().find(|p| p.0 == monitor.device);
+        let mut spot = Spot {
+            monitor: path.map(|p| p.1.clone()).unwrap_or_default(),
+            ..self.mascot_spot()
+        };
+        match (along, place) {
+            (Some(along), Place::Notch) => spot.hang = along,
+            (Some(along), Place::Dock) => spot.along = along,
+            (None, _) => {}
+        }
+        self.store.home = Some(spot);
         self.settings.mascot_dock = place == Place::Dock;
         self.store.settings = self.settings.clone();
         self.pending.mark(now);
@@ -749,8 +751,14 @@ impl Desktop {
         if let Some(monitor) = monitor {
             let mut world = self.mascot_world(&monitor, now);
             world.pointer = pointer().map(|at| dips(&monitor, at.x as f32, at.y as f32));
-            if self.mascot.body.release(now, &world) == Dropped::Notch {
-                self.save_mascot_home(Place::Notch, &monitor, None, now);
+            let dropped = self.mascot.body.release(now, &world);
+            let along = Some(self.mascot.body.along());
+            match dropped {
+                Dropped::Notch => self.save_mascot_home(Place::Notch, &monitor, along, now),
+                // On the notch only while its dock is away, it still lives on the dock.
+                Dropped::Slid if self.mascot_place() == Place::Dock => {}
+                Dropped::Slid => self.save_mascot_home(Place::Notch, &monitor, along, now),
+                Dropped::Back | Dropped::Falls => {}
             }
         }
         self.mascot.let_go();

@@ -462,8 +462,8 @@ pub struct Canvas {
     draw_origin: Cell<POINT>,
     /// The fallback tint and rim brushes live as long as the canvas.
     glass: RefCell<Option<(Sheen, Glass)>>,
-    /// The mascot hangs from the notch's lower right corner: no edge line runs across it.
-    parted: Cell<bool>,
+    /// Where the mascot joins the notch's lower edge, in pixels from the left: no edge line runs across it.
+    parted: Cell<Option<(f32, f32)>>,
     /// The whole visual's opacity (1 except while the click-through key is held).
     opacity: Cell<f32>,
 }
@@ -503,9 +503,9 @@ impl Canvas {
         }
     }
     /// Leaves the edge line out where the mascot joins, or closes it again; true when that needs a repaint.
-    pub fn part_edge(&self, on: bool) -> bool {
+    pub fn part_edge(&self, gap: Option<(f32, f32)>) -> bool {
         let line = self.palette.rim.is_some() || self.palette.ink.0 < 128;
-        self.parted.replace(on) != on && line
+        self.parted.replace(gap) != gap && line
     }
     /// Sets how see-through the whole canvas is; a value it already has costs nothing.
     pub fn set_opacity(&self, value: f32) -> Result<()> {
@@ -604,7 +604,6 @@ impl Canvas {
                 )?;
             }
             let shape = geometry_shape(context, &outline);
-            let seam = companion_seam(surface.bounds, radius, scale);
             self.body(
                 context,
                 &surface_rect(rect, surface.span()),
@@ -612,15 +611,16 @@ impl Canvas {
                 // A faint edge so the panel does not merge into a dark backdrop.
                 (p.ink.0 < 128).then_some(0.14),
                 &|brush, width| {
-                    if width.is_none() || !self.parted.get() {
+                    let Some((left, right)) = self.parted.get().filter(|_| width.is_some()) else {
                         return shape(brush, width);
-                    }
-                    let (x, y) = (rect.left + seam.0, rect.top + seam.1);
+                    };
                     for part in [
-                        D2D_RECT_F { right: x, ..rect },
                         D2D_RECT_F {
-                            left: x,
-                            bottom: y,
+                            right: rect.left + left,
+                            ..rect
+                        },
+                        D2D_RECT_F {
+                            left: rect.left + right,
                             ..rect
                         },
                     ] {
@@ -2096,18 +2096,6 @@ fn line<const N: usize>(
 
 /// Alpha of the content backing for a tinted panel without live glass.
 const GLASS_BACKING: f32 = 0.97;
-
-/// Where the notch's edge line stops beside the mascot (x along the bottom, y down the right side), in window pixels.
-fn companion_seam(body: Bounds, radius: f32, scale: f32) -> (f32, f32) {
-    let cut = crate::companion::shape::Outline {
-        left: body.x as f32 / scale,
-        right: (body.x + body.width) as f32 / scale,
-        bottom: (body.y + body.height) as f32 / scale,
-        radius: radius / scale,
-    }
-    .seam();
-    (cut.0 * scale, cut.1 * scale)
-}
 
 /// Glass themes only: a near-opaque body-coloured backing under the panel's content, following the body's own
 /// outline inset by `layout::BACKING_INSET` so every label and control sits inside it and only an unoccupied
