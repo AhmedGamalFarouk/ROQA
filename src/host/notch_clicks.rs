@@ -358,6 +358,10 @@ impl Desktop {
                     if extra == power::Extra::Bell && self.power.settled(now) {
                         self.open_saved();
                     }
+                    if extra == power::Extra::Toast && self.power.settled(now) {
+                        let hwnd = self.surfaces[notch].window.0;
+                        self.open_flyout(hwnd, crate::anchored::Kind::Notices);
+                    }
                     // A tracking reminder: Prayed records the prayer, Later (when offered) asks again in a while;
                     // then the row retires like Later below (Dismiss, or a click elsewhere on it, only dismisses it).
                     if let power::Extra::Track(later) = extra
@@ -705,8 +709,14 @@ impl Desktop {
                 return true;
             }
         } else if page == Tab::Dhikr
-            && let Some(hit) =
-                layout::dhikr::hit_at(width, dpi, progress, live, (x, y), self.store.dhikr.n > 0)
+            && let Some(hit) = layout::dhikr::hit_at(
+                width,
+                dpi,
+                progress,
+                live,
+                (x, y),
+                self.pages.practice.resets(),
+            )
         {
             self.dhikr_click(hit);
             return true;
@@ -980,7 +990,7 @@ impl Desktop {
             }
             (Tab::Widgets, _) => stops.push(at(layout::TODAY_PLUS)),
             (Tab::Dhikr, _) => {
-                if self.store.dhikr.n > 0 {
+                if self.pages.practice.resets() {
                     stops.push(at(dhikr::RESET));
                 }
                 stops.extend([at(dhikr::MORNING), at(dhikr::EVENING)]);

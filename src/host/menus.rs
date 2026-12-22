@@ -849,6 +849,7 @@ impl Desktop {
             }
             (Button::Places, _) => self.ask_places(hwnd),
             (Button::Tray, _) => self.open_flyout(hwnd, crate::anchored::Kind::Tray),
+            (Button::Notices, _) => self.open_flyout(hwnd, crate::anchored::Kind::Notices),
             (Button::Start, _) => self.open_flyout(hwnd, crate::anchored::Kind::Start),
             (Button::Search, _) => self.open_flyout(hwnd, crate::anchored::Kind::Search),
             (_, Some(keys)) => {

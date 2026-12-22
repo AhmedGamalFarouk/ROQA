@@ -12,6 +12,9 @@ use crate::motion::Tween;
 pub(super) struct Practice {
     /// The counter, kept in step with the store's copy (which is what reaches the file).
     pub count: Count,
+    /// The count Reset or another phrase just cleared, and when: Undo until the next count or the page closes. Never
+    /// stored.
+    undo: Option<(Count, Instant)>,
     motion: Option<(Tween, Tween, Tween, Count)>,
     mark: Option<(usize, Tween)>,
     /// The Today tile's Hijri date and what it was read for (day, adjustment): the formatter runs once a day.
@@ -145,6 +148,33 @@ impl Read {
 }
 
 impl Practice {
+    /// The counter after a click on `hit` at `now`. Clearing a count keeps it for Undo, which takes Reset's place at
+    /// zero; a second click of a double click on Reset is not an Undo.
+    fn click(&mut self, hit: layout::dhikr::Hit, now: Instant) -> Count {
+        use layout::dhikr::Hit;
+        let before = self.count;
+        let after = match hit {
+            Hit::List(_) => before,
+            Hit::Bead => before.tap(),
+            Hit::Chip(phrase) => before.pick(phrase),
+            Hit::Reset => match self.undo {
+                Some((count, since)) if now >= since + HOLD => count,
+                Some(_) => before,
+                None => before.reset(),
+            },
+        };
+        if after.n > 0 {
+            self.undo = None;
+        } else if before.n > 0 {
+            self.undo = Some((before, now));
+        }
+        self.count = after;
+        after
+    }
+    /// The Dhikr header shows Reset, or Undo in its place.
+    pub(super) fn resets(&self) -> bool {
+        self.count.n > 0 || self.undo.is_some()
+    }
     fn tapped(&mut self, from: Count, to: Count) {
         let (press, fill, swap, old) = self.motion.get_or_insert_with(|| {
             (
@@ -173,15 +203,18 @@ impl Practice {
         let (press, fill, swap, old) = self.motion.map_or((0.0, count.share(), 1.0, count), |m| {
             (m.0.value(now), m.1.value(now), m.2.value(now), m.3)
         });
-        count.view(press, fill, old, swap)
+        dhikr::View {
+            undo: self.undo.is_some(),
+            ..count.view(press, fill, old, swap)
+        }
     }
-    /// The adhkar reading page or the prayer calendar is open.
+    /// Something ends when the page closes: the adhkar reading page, the prayer calendar or the counter's Undo.
     pub fn open_page(&self) -> bool {
-        self.reading.is_some() || self.track.log.is_some()
+        self.reading.is_some() || self.track.log.is_some() || self.undo.is_some()
     }
-    /// Ends both pages; true when one was open.
+    /// Ends both pages and the counter's Undo; true when there was one to end.
     pub fn end_pages(&mut self) -> bool {
-        self.reading.take().is_some() | self.track.log.take().is_some()
+        self.undo.take().is_some() | self.reading.take().is_some() | self.track.log.take().is_some()
     }
     /// A tracking mark changed on chip `index`: it pops in from nothing.
     pub(super) fn marked(&mut self, index: usize) {
@@ -239,21 +272,19 @@ impl Practice {
 }
 
 impl Desktop {
-    /// A click on the Dhikr page: a bead tap counts, Reset clears the count, a chip picks its phrase, a list opens.
+    /// A click on the Dhikr page: a bead tap counts, Reset clears the count (or Undo brings it back), a chip picks its
+    /// phrase, a list opens.
     pub(super) fn dhikr_click(&mut self, hit: layout::dhikr::Hit) {
-        use layout::dhikr::Hit;
+        if let layout::dhikr::Hit::List(evening) = hit {
+            self.pages.practice.undo = None;
+            return self.open_reading(evening, false);
+        }
         let before = self.store.dhikr;
-        let after = match hit {
-            Hit::List(evening) => return self.open_reading(evening, false),
-            Hit::Bead => before.tap(),
-            Hit::Reset => before.reset(),
-            Hit::Chip(phrase) => before.pick(phrase),
-        };
+        let after = self.pages.practice.click(hit, Instant::now());
         if after == before {
             return;
         }
         self.store.dhikr = after;
-        self.pages.practice.count = after;
         self.pages.practice.tapped(before, after);
         self.pending.mark(Instant::now());
         self.animate_notches();
@@ -668,6 +699,41 @@ mod tests {
         assert!(chip == 2 && pop < 0.5 && practice.running(Instant::now()));
         assert_eq!(practice.mark(later), (2, 1.0));
         assert!(!practice.running(later));
+    }
+
+    #[test]
+    fn a_cleared_count_comes_back_once_until_the_next_count_or_the_page_closes() {
+        use layout::dhikr::Hit;
+        let (now, reached) = (Instant::now(), Count { phrase: 0, n: 32 });
+        let counting = || Practice {
+            count: reached,
+            ..Default::default()
+        };
+        let mut p = counting();
+        assert_eq!(p.click(Hit::Chip(0), now), reached, "the chosen phrase");
+        assert!(!p.view(now).undo);
+        // Reset, then the second click of a double click, then a real Undo.
+        assert_eq!(p.click(Hit::Reset, now).n, 0);
+        assert!(p.view(now).undo && p.resets());
+        assert_eq!(p.click(Hit::Reset, now + Duration::from_millis(120)).n, 0);
+        assert_eq!(p.click(Hit::Reset, now + HOLD), reached);
+        assert!(!p.view(now).undo, "one Undo");
+        // Another phrase, and one more before counting: the count reached is still the one that comes back.
+        p.click(Hit::Chip(1), now);
+        p.click(Hit::Chip(2), now);
+        assert_eq!(p.click(Hit::Reset, now + HOLD), reached);
+        // The next count, and the page closing, end it.
+        p.click(Hit::Chip(1), now);
+        p.click(Hit::Bead, now);
+        assert!(!p.view(now).undo && p.count == Count { phrase: 1, n: 1 });
+        let mut p = counting();
+        p.click(Hit::Reset, now);
+        assert!(p.open_page(), "the host ends it once every notch closed");
+        assert!(p.end_pages(), "the page is drawn again without Undo");
+        assert!(!p.view(now).undo && !p.resets());
+        // Nothing was counted: nothing to undo.
+        p.click(Hit::Chip(3), now);
+        assert!(!p.resets());
     }
 
     fn reader() -> Read {

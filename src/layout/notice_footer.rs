@@ -435,6 +435,15 @@ mod tests {
         assert_eq!(plate_top(Tab::Media, false, 0), 120);
         assert_eq!(plate_top(Tab::Media, true, 0), 132);
         assert!(plate_top(Tab::Prayer, false, 0) >= 126);
-        assert!(plate_top(Tab::Timer, false, reminders_height(3)) >= 154);
+        // Under the last row of any list, with the footer still inside the window at the open overshoot.
+        for count in 1..=crate::remind::MAX {
+            let page = reminders_height(count);
+            let last = super::super::remind_cancel(count - 1, 96);
+            assert!(i32::from(plate_top(Tab::Timer, false, page)) >= last.y + last.height);
+            assert!(
+                page < crate::layout::dhikr::READ_HEIGHT,
+                "{count}: as tall as the reader"
+            );
+        }
     }
 }

@@ -658,12 +658,29 @@ const NOTICES: &str = include_str!("../assets/THIRD-PARTY-NOTICES.txt");
 
 /// Writes the notices beside the store at `path`, for the person to read in their own editor.
 pub fn write_notices(path: &Path) -> io::Result<PathBuf> {
+    write_beside(path, "Licences.txt", NOTICES.as_bytes())
+}
+
+/// The takbeer for a copy of ROQA with no `assets` folder: Windows plays an mp3 from a file only.
+const TAKBEER: &[u8] = include_bytes!("../assets/takbeer1.mp3");
+
+/// The takbeer's file beside the store at `path`, written when it is not there whole.
+pub fn write_takbeer(path: &Path) -> io::Result<PathBuf> {
+    let file = path.with_file_name("takbeer1.mp3");
+    if std::fs::metadata(&file).is_ok_and(|found| found.len() == TAKBEER.len() as u64) {
+        return Ok(file);
+    }
+    write_beside(path, "takbeer1.mp3", TAKBEER)
+}
+
+/// Writes a file the exe carries beside the store at `path`, never into a folder the person removed.
+fn write_beside(path: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     let writes = NEWEST.lock().unwrap_or_else(PoisonError::into_inner);
     if *writes == SHUT {
         return Err(io::ErrorKind::NotFound.into());
     }
-    let file = path.with_file_name("Licences.txt");
-    write_capped(&file, NOTICES, NOTICES.len() as u64)?;
+    let file = path.with_file_name(name);
+    write_capped(&file, bytes, bytes.len() as u64)?;
     Ok(file)
 }
 
@@ -1759,6 +1776,16 @@ end
     }
 
     #[test]
+    fn the_takbeer_is_written_whole_and_a_cut_file_is_mended() {
+        let _writes = Writes::alone();
+        let dir = Dir::new("takbeer");
+        let file = write_takbeer(&dir.file()).unwrap();
+        std::fs::write(&file, b"cut").unwrap();
+        assert_eq!(write_takbeer(&dir.file()).unwrap(), file);
+        assert!(std::fs::read(file).unwrap() == TAKBEER);
+    }
+
+    #[test]
     fn a_removed_folder_is_not_written_back_by_a_held_copy_or_a_running_save() {
         let _writes = Writes::alone();
         let dir = Dir::new("removed");
@@ -1777,6 +1804,7 @@ end
         save_unsaved().unwrap();
         assert!(keep_copy(&path, &sample().history, "s").is_err());
         assert!(write_notices(&path).is_err());
+        assert!(write_takbeer(&path).is_err());
         assert!(!dir.0.exists(), "a later change wrote it back");
     }
 

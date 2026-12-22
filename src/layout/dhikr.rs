@@ -73,6 +73,7 @@ pub fn chip(index: usize) -> (f32, f32, f32, f32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Bead,
+    /// Reset, or Undo in its place.
     Reset,
     Chip(usize),
     /// A reading list: `false` morning, `true` evening.
@@ -112,7 +113,7 @@ pub struct Shown {
     pub options: bool,
 }
 
-/// What a window point is on (2 DIPs of slack; Reset only while `counting`); none closed.
+/// What a window point is on (2 DIPs of slack; Reset, or Undo in its place, only while `counting`); none closed.
 pub fn hit_at(
     window: i32,
     dpi: u32,

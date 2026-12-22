@@ -444,12 +444,15 @@ Reminder",
                 DEVICE_NOTICE
             }
         };
-        // A script's `roqa.exe notify` line shows the same way.
-        for text in [toast::take(), native_window::notify_take()]
-            .into_iter()
-            .flatten()
-        {
-            self.pill_with(Some(text.clone()), hold(&text), power::Extra::Bell);
+        // A script's `roqa.exe notify` line shows the same way, but Windows' panel does not hold it.
+        for (text, extra) in [
+            (toast::take(), power::Extra::Toast),
+            (native_window::notify_take(), power::Extra::Bell),
+        ] {
+            if let Some(text) = text {
+                let hold = hold(&text);
+                self.pill_with(Some(text), hold, extra);
+            }
         }
     }
     /// On the minute clock: a short pill when the fetched forecast turns wet next hour, once per such hour.
@@ -929,8 +932,8 @@ Reminder",
         self.refresh_prayer();
         self.request_notches(Repaint::Full, |_| true);
     }
-    /// Plays the chosen prayer sound (none when silent or no default exists); false when nothing played.
-    pub(super) fn play_prayer_sound(&mut self, now: Instant) -> bool {
+    /// Plays the sound chosen for the prayer picked in Settings.
+    pub(super) fn play_prayer_sound(&mut self, now: Instant) -> Played {
         let which = self
             .settings_window
             .as_ref()
@@ -944,23 +947,37 @@ Reminder",
         self.prayer.sound_end = None;
         self.prayer.player.stop();
     }
-    /// Plays the sound a `setting` names (as `prayer_sound`); false when nothing played.
-    fn play_sound(&mut self, setting: &str, now: Instant) -> bool {
-        let found = prayer_os::discover();
-        let Some(mut path) = prayer_tab::resolve(setting, &found) else {
-            return false;
-        };
-        // A file that is gone or on a share plays the default instead; the stored setting is left as it is.
-        if prayer_tab::missing(path) {
-            let Some(default) = prayer_tab::default_sound(&found) else {
-                return false;
-            };
-            path = default;
+    /// Plays the sound a `setting` names (as `prayer_sound`): that file, else the default, else the Windows chime, so
+    /// only silent is ever silent. The stored setting is left as it is.
+    fn play_sound(&mut self, setting: &str, now: Instant) -> Played {
+        if setting == prayer_tab::SILENT {
+            return Played::Silent;
         }
-        let length = self.prayer.player.play(path);
-        self.prayer.sound_end = length.map(|length| now + length);
-        length.is_some()
+        let found = prayer_os::discover();
+        self.prayer.player.stop();
+        let played = prayer_tab::to_try(setting, &found)
+            .into_iter()
+            .find_map(|path| Some((path, self.prayer.player.play(path)?)));
+        self.prayer.sound_end = played.map(|(_, length)| now + length);
+        match played {
+            None => {
+                chime();
+                Played::Chime
+            }
+            Some((path, _)) if setting.is_empty() || path == setting => Played::Chosen,
+            Some(_) => Played::Default,
+        }
     }
+}
+
+/// What playing a prayer sound came to.
+pub(super) enum Played {
+    Silent,
+    Chosen,
+    /// The chosen file is gone or would not play.
+    Default,
+    /// No file would play.
+    Chime,
 }
 
 /// Whether drive `letter` is among the removed drives in `mask` (bit 0 is A).

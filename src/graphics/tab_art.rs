@@ -1330,7 +1330,7 @@ fn glyph_in(
 }
 
 /// The Dhikr page: the count and its target at the left, one bead capsule (a tap counts; its fill lightens on the
-/// press and a Lamp track inside its foot shows the target), Reset once counting, and the four phrase chips.
+/// press and a Lamp track inside its foot shows the target), Reset once counting (Undo after it), and the four phrase chips.
 fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     use crate::layout::dhikr::{BEAD, RESET, chip};
     let Some(view) = scene.dhikr else {
@@ -1431,11 +1431,11 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             )?;
         }
     }
-    if view.counting {
+    if view.counting || view.undo {
         let reset = g.at(RESET.0, RESET.1, RESET.2, RESET.3);
         g.choice(reset, false, Stand::Rest)?;
         g.text(
-            "Reset",
+            if view.undo { "Undo" } else { "Reset" },
             &g.font(CAPTION, NORMAL, MIDDLE),
             reset,
             g.text_ink(STRONG, raised),

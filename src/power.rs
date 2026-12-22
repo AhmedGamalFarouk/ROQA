@@ -170,8 +170,10 @@ pub enum Extra {
     Snoozed,
     /// Deny and Allow buttons for the permission question of this hook process.
     Ask(u32),
-    /// A bell before the text: an app's notification or a script's line. Otherwise a plain notice.
+    /// A bell before the text: a finished download or a script's line. Otherwise a plain notice.
     Bell,
+    /// An app's Windows notification: like `Bell`, and a click on it opens Windows' own notification panel.
+    Toast,
     /// A short plain line in the compact row (Caps Lock, a device, rain) with its mark; it never opens the panel.
     Peek(Mark),
     /// Scheduled reading, identified even if its displayed wording changes.
@@ -204,6 +206,7 @@ impl Extra {
         matches!(
             self,
             Self::Bell
+                | Self::Toast
                 | Self::Adhkar { .. }
                 | Self::Snooze
                 | Self::Water
@@ -221,7 +224,7 @@ impl Extra {
     /// The glyph on the notice's icon disc.
     pub fn mark(self) -> Mark {
         match self {
-            Self::Bell => Mark::Bell,
+            Self::Bell | Self::Toast => Mark::Bell,
             Self::Snooze => Mark::Clock,
             Self::Snoozed => Mark::Moon,
             Self::Water => Mark::Glass,
@@ -261,6 +264,7 @@ impl Extra {
         matches!(
             self,
             Self::Bell
+                | Self::Toast
                 | Self::Adhkar { .. }
                 | Self::Snoozed
                 | Self::Catch(_)
@@ -277,6 +281,7 @@ impl Extra {
             Extra::None
                 | Extra::Adhkar { .. }
                 | Extra::Bell
+                | Extra::Toast
                 | Extra::Catch(_)
                 | Extra::Snoozed
                 | Extra::Peek(_)
@@ -1055,6 +1060,9 @@ mod tests {
         power.clear();
         assert!(power.promote(now));
         assert_eq!(power.extra(), Extra::Bell);
+        // A Windows notification's row is the same row: only its click differs.
+        let traits = |extra: Extra| (extra.footer(), extra.row(), extra.plain(), extra.mark());
+        assert_eq!(traits(Extra::Toast), traits(Extra::Bell));
     }
 
     #[test]

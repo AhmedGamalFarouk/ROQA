@@ -169,9 +169,10 @@ pub(super) fn draw(
             Extra::Progress(percent) | Extra::Update(Step::Getting(percent)) => Some(percent),
             _ => None,
         };
-        let (title, subtitle) = split_copy(text, scene.extra == Extra::Bell);
+        let bell = matches!(scene.extra, Extra::Bell | Extra::Toast);
+        let (title, subtitle) = split_copy(text, bell);
         if copy.right > copy.left {
-            if scene.extra == Extra::Bell && subtitle.is_none() && title.chars().count() > WRAP_AT {
+            if bell && subtitle.is_none() && title.chars().count() > WRAP_AT {
                 let wrapped = Font {
                     weight: DWRITE_FONT_WEIGHT_NORMAL,
                     ..font

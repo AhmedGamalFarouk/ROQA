@@ -927,8 +927,8 @@ pub fn remind_button_at(
 
 /// The idle Timer page lists the reminders waiting, at most `REMIND_ROWS`: 16 high rows from y 120, each with its
 /// time, its label and a quiet cancel at the right end. The page grows to hold them, plus the 22 the notice row needs
-/// under the last, so a list is never taller than three rows.
-pub const REMIND_ROWS: usize = 3;
+/// under the last.
+pub const REMIND_ROWS: usize = crate::remind::MAX;
 const REMIND_TOP: f32 = 120.0;
 const REMIND_ROW: f32 = 16.0;
 const REMIND_CANCEL: f32 = 28.0;
@@ -1379,7 +1379,7 @@ mod tests {
                     SurfaceKind::Notch,
                     0,
                     style,
-                    Buttons::of([true; 7])
+                    Buttons::of([true; 8])
                 ),
                 placement(work, 144, SurfaceKind::Notch, 0)
             );
@@ -1390,7 +1390,7 @@ mod tests {
                 SurfaceKind::Dock,
                 100,
                 style,
-                Buttons::of([true; 7]),
+                Buttons::of([true; 8]),
             );
             assert_eq!(wide.width, work.width);
         }
@@ -2076,11 +2076,8 @@ mod tests {
     fn the_reminder_rows_stack_under_the_presets_and_leave_the_notice_room() {
         assert_eq!(reminders_height(0), 0);
         assert!(reminders_height(1) < reminders_height(2));
-        assert_eq!(
-            reminders_height(9),
-            reminders_height(REMIND_ROWS),
-            "three rows at most"
-        );
+        assert_eq!(REMIND_ROWS, crate::remind::MAX, "every one that can wait");
+        assert_eq!(reminders_height(9), reminders_height(REMIND_ROWS));
         let tallest = NOTCH.height
             + (f32::from(reminders_height(REMIND_ROWS)) + NOTICE_ROOM - NOTCH.height) * 1.07;
         let rail = Rail {

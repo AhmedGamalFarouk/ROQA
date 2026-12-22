@@ -516,6 +516,9 @@ impl Desktop {
             return Ok(());
         };
         let trusted = self.record_trusted();
+        if delete {
+            self.mute_prayer_sound(); // a playing takbeer holds its file in the folder
+        }
         // Deleting settings: no save may write the folder back, from now through quit.
         let held = if delete { self.store_path.take() } else { None };
         let at = removal::Places {

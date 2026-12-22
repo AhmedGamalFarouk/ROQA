@@ -947,6 +947,19 @@ pub fn resolve<'a>(setting: &'a str, found: &'a [String]) -> Option<&'a str> {
     }
 }
 
+/// The files to try for a stored `setting`, in order: the chosen one unless it is `missing`, then the default. None
+/// when silent.
+pub fn to_try<'a>(setting: &'a str, found: &'a [String]) -> Vec<&'a str> {
+    let default = (setting != SILENT).then(|| default_sound(found)).flatten();
+    let mut paths: Vec<&str> = resolve(setting, found)
+        .filter(|path| !missing(path))
+        .into_iter()
+        .chain(default)
+        .collect();
+    paths.dedup();
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1685,6 +1698,19 @@ mod tests {
             "no takbeer: a silent expansion"
         );
         assert_eq!(label(&found[0]), "adhan.mp3");
+    }
+
+    #[test]
+    fn the_chosen_sound_is_tried_before_the_default_and_silent_tries_nothing() {
+        let here = |name: &str| format!(r"{}\assets\{name}", env!("CARGO_MANIFEST_DIR"));
+        let (default, mine) = (here("takbeer1.mp3"), here("takbeer2.mp3"));
+        let found = [default.clone(), mine.clone()];
+        assert_eq!(to_try("", &found), [default.as_str()]);
+        assert_eq!(to_try(&default, &found), [default.as_str()], "once");
+        assert_eq!(to_try(&mine, &found), [mine.as_str(), default.as_str()]);
+        assert_eq!(to_try(r"C:\gone.mp3", &found), [default.as_str()]);
+        assert!(to_try(SILENT, &found).is_empty());
+        assert!(to_try("", &[]).is_empty(), "nothing: the host chimes");
     }
 
     const FRIDAY: Ymd = (2026, 11, 13);

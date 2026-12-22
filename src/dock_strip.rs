@@ -51,7 +51,7 @@ pub fn layout(
     let margin = dock::px(GAP_DIPS, dpi);
     let mut buttons = Buttons {
         rtl,
-        ..Buttons::of([false; 7])
+        ..Buttons::of([false; 8])
     };
     buttons.widgets[..5].copy_from_slice(&tiles);
     let width = |buttons| dock::strip_width_px(buttons, dpi);

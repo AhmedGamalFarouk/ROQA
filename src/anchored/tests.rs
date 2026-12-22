@@ -155,6 +155,21 @@ fn shell_source_and_class_must_both_match_the_requested_kind() {
     assert!(Kind::Start.matches(Kind::Start.class(), "startmenuexperiencehost.exe"));
     assert!(!Kind::Start.matches(Kind::Start.class(), "searchhost.exe"));
     assert!(Kind::Search.matches(Kind::Search.class(), "searchhost.exe"));
+    let panel = r"c:\windows\systemapps\shell\shellexperiencehost.exe";
+    assert!(Kind::Notices.matches(Kind::Notices.class(), panel));
+    assert!(!Kind::Notices.matches(Kind::Notices.class(), "startmenuexperiencehost.exe"));
+    assert_eq!(Kind::Notices.keys(), [VK_LWIN, VK_N]);
+}
+#[test]
+fn the_notification_panel_is_held_from_its_uncloak_to_its_cloak() {
+    let mut r = request(11, Instant::now());
+    let uncloaked = event_at(EVENT_OBJECT_UNCLOAKED, 50, 110);
+    assert_eq!(r.observe(uncloaked, Some(key(50))), Transition::None);
+    r.kind = Kind::Notices;
+    assert_eq!(r.observe(uncloaked, Some(key(50))), Transition::Visible);
+    assert_eq!(r.due, None, "no deadline while it shows");
+    let cloaked = event_at(EVENT_OBJECT_CLOAKED, 50, 120);
+    assert_eq!(r.observe(cloaked, None), Transition::Closed);
 }
 #[test]
 fn destroy_cloak_and_menu_end_release_only_the_identified_popup() {

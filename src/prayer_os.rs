@@ -3,6 +3,7 @@
 //! on demand: nothing here waits, polls or keeps a handle between plays except the MCI alias while a sound runs.
 
 use crate::prayer_tab::{self, Local};
+use std::path::Path;
 use std::sync::atomic::{AtomicI8, Ordering};
 use std::time::Duration;
 use windows::{
@@ -172,7 +173,8 @@ fn hijri_with(ymd: (i32, u32, u32), days: i8) -> Option<String> {
         .and_then(|raw| prayer_tab::hijri_text(&raw))
 }
 
-/// The audio files in the `assets` folders around the exe, sorted, at most `MAX_FILES`.
+/// The audio files in the `assets` folders around the exe, sorted, at most `MAX_FILES`, then ROQA's own takbeer when
+/// none of them is one.
 pub fn discover() -> Vec<String> {
     const MAX_FILES: usize = 64;
     let Ok(exe) = std::env::current_exe() else {
@@ -190,6 +192,19 @@ pub fn discover() -> Vec<String> {
     found.sort();
     found.dedup();
     found.truncate(MAX_FILES);
+    with_own(found, crate::store::default_path().as_deref())
+}
+
+/// `found` with the takbeer the exe carries, written beside the store at `store`, when none of the files is a takbeer.
+fn with_own(mut found: Vec<String>, store: Option<&Path>) -> Vec<String> {
+    if prayer_tab::default_sound(&found).is_none()
+        && let Some(store) = store
+    {
+        match crate::store::write_takbeer(store) {
+            Ok(file) => found.extend(file.to_str().map(str::to_owned)),
+            Err(error) => eprintln!("Takbeer: {error}"),
+        }
+    }
     found
 }
 
@@ -260,6 +275,24 @@ impl Drop for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_takbeer_in_the_exe_joins_the_list_only_when_no_file_is_one() {
+        let _writes = crate::store::Writes::alone();
+        let dir = std::env::temp_dir().join(format!("roqa-takbeer-{}", std::process::id()));
+        let store = dir.join("store.roqa");
+        let own = vec![r"C:\x\assets\Takbeer.wav".to_owned()];
+        assert_eq!(with_own(own.clone(), Some(&store)), own);
+        assert!(
+            !dir.exists(),
+            "the person's own takbeer wins, nothing is written"
+        );
+        let found = with_own(vec![r"C:\x\assets\adhan.mp3".to_owned()], Some(&store));
+        let default = prayer_tab::default_sound(&found).expect("a copy with no takbeer file");
+        assert!(found.len() == 2 && !prayer_tab::missing(default));
+        assert!(with_own(Vec::new(), None).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_offset_is_a_whole_number_of_quarter_hours_and_the_date_plausible() {

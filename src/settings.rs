@@ -1238,7 +1238,7 @@ mod tests {
             diagnostics: Some("  \"C:\\logs\\roqa.json\"  ".into()),
             theme: Theme::Frosted,
             dock_style: DockStyle::Attached,
-            dock_buttons: Buttons::of([false, true, true, true, true, false, true]),
+            dock_buttons: Buttons::of([false, true, true, true, true, false, true, false]),
             desktop_only: true,
             edge_volume: false,
             edge_brightness: false,
@@ -1609,7 +1609,7 @@ mod tests {
             theme: Theme::Light,
             dark_theme: Theme::Midnight,
             dock_style: DockStyle::Attached,
-            dock_buttons: Buttons::of([false, true, true, true, true, false, true]),
+            dock_buttons: Buttons::of([false, true, true, true, true, false, true, false]),
             desktop_only: true,
             edge_volume: true,
             tabs: [false, true, false, true, false, true, true, false],
@@ -1673,7 +1673,7 @@ mod tests {
             dark_theme: Theme::Liquid,
             dock_style: DockStyle::Attached,
             dock_badges: true,
-            dock_buttons: Buttons::of([false, false, true, false, false, true, false]),
+            dock_buttons: Buttons::of([false, false, true, false, false, true, false, true]),
             desktop_only: true,
             edge_volume: true,
             edge_brightness: true,
@@ -1975,13 +1975,13 @@ mod tests {
         let defaults = Settings::default();
         assert_eq!(
             defaults.dock_buttons.shown,
-            [true, true, false, true, true, false, true]
+            [true, true, false, true, true, false, true, true]
         );
         let mut off = Settings::default();
         assert!(off.set("dbstart", "0") && off.set("dbtask", "1"));
         assert_eq!(
             off.dock_buttons.shown,
-            [false, true, true, true, true, false, true]
+            [false, true, true, true, true, false, true, true]
         );
         let mut text = String::new();
         off.write_lines(&mut text);

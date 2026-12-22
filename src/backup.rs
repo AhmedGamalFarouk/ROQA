@@ -82,6 +82,7 @@ const KEYS: &[(&str, &str)] = &[
     ("dbquick", "Command center button"),
     ("dbplaces", "Drives and Recycle Bin button"),
     ("dbtray", "Hidden icons button"),
+    ("dbnotify", "Notifications button"),
     ("hknotch", "Open or close the notch"),
     ("hkapps", "Open dock apps by number"),
     ("hkdock", "Hide or show the dock"),

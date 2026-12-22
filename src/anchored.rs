@@ -11,7 +11,7 @@ use windows::Win32::{
     Foundation::{HWND, RECT},
     System::SystemInformation::GetTickCount,
     UI::{
-        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_B, VK_ESCAPE, VK_LWIN, VK_RETURN, VK_S},
+        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_B, VK_ESCAPE, VK_LWIN, VK_N, VK_RETURN, VK_S},
         WindowsAndMessaging::*,
     },
 };
@@ -24,6 +24,8 @@ pub enum Kind {
     Start,
     Tray,
     Search,
+    /// The notification panel.
+    Notices,
 }
 impl Kind {
     fn keys(self) -> &'static [VIRTUAL_KEY] {
@@ -31,12 +33,18 @@ impl Kind {
             Self::Start => &[VK_LWIN],
             Self::Tray => &[VK_LWIN, VK_B],
             Self::Search => &[VK_LWIN, VK_S],
+            Self::Notices => &[VK_LWIN, VK_N],
         }
+    }
+    /// Whether `event` can be the panel appearing. Windows shows the notification panel's window once and from then on
+    /// only uncloaks it (seen on Windows 11).
+    fn appears(self, event: u32) -> bool {
+        event == EVENT_OBJECT_SHOW || (self == Self::Notices && event == EVENT_OBJECT_UNCLOAKED)
     }
     fn class(self) -> &'static str {
         match self {
             Self::Tray => "TopLevelWindowForOverflowXamlIsland",
-            Self::Start | Self::Search => "Windows.UI.Core.CoreWindow",
+            Self::Start | Self::Search | Self::Notices => "Windows.UI.Core.CoreWindow",
         }
     }
     fn matches(self, class: &str, executable: &str) -> bool {
@@ -47,6 +55,7 @@ impl Kind {
                     Self::Tray => "explorer.exe",
                     Self::Start => "startmenuexperiencehost.exe",
                     Self::Search => "searchhost.exe",
+                    Self::Notices => "shellexperiencehost.exe",
                 }
     }
 }
@@ -140,7 +149,7 @@ impl Request {
                 Transition::None
             };
         }
-        if event.kind == EVENT_OBJECT_SHOW
+        if self.kind.appears(event.kind)
             && let Some(key) = candidate
         {
             self.window = Some(key);
@@ -277,7 +286,7 @@ impl Native {
         let Some(r) = self.request.as_mut() else {
             return;
         };
-        let candidate = (event.kind == EVENT_OBJECT_SHOW && r.window.is_none() && r.current(event))
+        let candidate = (r.kind.appears(event.kind) && r.window.is_none() && r.current(event))
             .then(|| identify(event.window, r.kind))
             .flatten();
         match r.observe(event, candidate) {

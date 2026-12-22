@@ -20,7 +20,7 @@ fn scrolling_shows_a_later_run_of_slots_and_clamps_at_the_end() {
 }
 
 #[test]
-fn the_settings_cog_follows_the_chevron_and_hits_its_own_cell() {
+fn the_settings_cog_follows_the_bell_and_hits_its_own_cell() {
     for dpi in [96, 144] {
         for rtl in [false, true] {
             let buttons = Buttons {
@@ -35,11 +35,11 @@ fn the_settings_cog_follows_the_chevron_and_hits_its_own_cell() {
                 hit_at(buttons, left + size / 2, width, dpi, 3),
                 Some(Hit::Button(Button::Settings))
             );
-            let tray = cell_index(buttons, 3, Hit::Button(Button::Tray)).unwrap();
+            let bell = cell_index(buttons, 3, Hit::Button(Button::Notices)).unwrap();
             let cog = cell_index(buttons, 3, Hit::Button(Button::Settings)).unwrap();
             let pill = cell_index(buttons, 3, Hit::Button(Button::Desktop)).unwrap();
             let hide = cell_index(buttons, 3, Hit::Button(Button::Hide)).unwrap();
-            assert_eq!((cog, hide, pill), (tray + 1, tray + 2, tray + 3));
+            assert_eq!((cog, hide, pill), (bell + 1, bell + 2, bell + 3));
         }
     }
 }
@@ -124,8 +124,8 @@ fn battery_is_beside_tray_and_hits_its_own_cell_at_all_scales() {
 #[test]
 fn tail_groups_readings_before_controls_and_windows_shortcuts() {
     use Button::{
-        Battery, Brightness, Calendar, Desktop, Limits, Moon, Prayer, Quick, System, Timer, Tray,
-        Volume, Water, Weather,
+        Battery, Brightness, Calendar, Desktop, Limits, Moon, Notices, Prayer, Quick, System,
+        Timer, Tray, Volume, Water, Weather,
     };
     let all = Buttons {
         battery: true,
@@ -138,7 +138,7 @@ fn tail_groups_readings_before_controls_and_windows_shortcuts() {
     };
     let full = [
         Weather, Prayer, Calendar, Moon, Water, System, Timer, Limits, Quick, Volume, Brightness,
-        Battery, Tray, Desktop,
+        Battery, Tray, Notices, Desktop,
     ];
     let sparse = Buttons {
         brightness: true,
@@ -146,7 +146,7 @@ fn tail_groups_readings_before_controls_and_windows_shortcuts() {
     };
     for (config, expected) in [
         (all, full.as_slice()),
-        (Buttons::default(), &[Quick, Tray, Desktop]),
+        (Buttons::default(), &[Quick, Tray, Notices, Desktop]),
         (sparse, &[Brightness, Tray]),
         (only(Desktop), &[Desktop]),
         (N, &[]),
@@ -859,7 +859,7 @@ fn a_drag_released_off_the_app_lane_has_no_drop() {
     assert!(!lane(100, -1) && !lane(100, 64) && !lane(100, 500));
     assert!(!lane(7, 32) && !lane(width - 8, 32) && !lane(-300, 32) && !lane(10_000, 32));
     // Over the lead or tail buttons is not the lane either.
-    let wide = Buttons::of([true; 7]);
+    let wide = Buttons::of([true; 8]);
     let width = width_px(wide, 5, 96);
     assert!(!in_lane(wide, (10, 32), (width, 64), 96));
     assert!(in_lane(wide, (width / 2, 32), (width, 64), 96));
@@ -1029,11 +1029,11 @@ fn pin_toggle_target_follows_the_claiming_pin() {
 }
 
 fn only(button: Button) -> Buttons {
-    let mut on = [false; 7];
+    let mut on = [false; 8];
     on[button.index()] = true;
     Buttons::of(on)
 }
-const ALL: Buttons = Buttons::of([true; 7]);
+const ALL: Buttons = Buttons::of([true; 8]);
 
 #[test]
 fn width_grows_by_each_button_and_none_keeps_the_old_dock() {
@@ -1054,20 +1054,20 @@ fn width_grows_by_each_button_and_none_keeps_the_old_dock() {
     );
     assert_eq!(
         width_px(ALL, 3, 96),
-        PAD_DIPS + 4 * BTN_DIPS + sep + SLOT_DIPS * 3 + sep + 2 * BTN_DIPS + GROUP_DIPS
+        PAD_DIPS + 4 * BTN_DIPS + sep + SLOT_DIPS * 3 + sep + 3 * BTN_DIPS + GROUP_DIPS
             - 2 * INNER_DIPS
             + STRIP_DIPS
     );
     assert_eq!(
         Buttons::default().shown,
-        [true, true, false, true, true, false, true]
+        [true, true, false, true, true, false, true, true]
     );
 }
 
 #[test]
 fn cells_never_overlap_and_tile_the_dock_at_any_scale() {
     for dpi in [96, 120, 144, 192] {
-        for mask in 0..64u32 {
+        for mask in 0..256u32 {
             let b = Buttons::of(std::array::from_fn(|i| mask >> i & 1 == 1));
             let slots = 4;
             let width = width_px(b, slots, dpi);
@@ -1225,7 +1225,7 @@ fn a_dock_too_narrow_for_the_long_tile_never_admits_it() {
 fn hit_testing_maps_buttons_slots_and_gaps() {
     // 96 dpi, Start + Search + hidden-icons chevron + strip, 2 slots: pad 8, buttons 52, room 4 (8 less the
     // button's inner 4), slots 56.
-    let b = Buttons::of([true, true, false, true, false, false, true]);
+    let b = Buttons::of([true, true, false, true, false, false, true, false]);
     let width = width_px(b, 2, 96);
     let at = |x| hit_at(b, x, width, 96, 2);
     assert_eq!(at(7), None);
@@ -1264,7 +1264,7 @@ fn hit_testing_maps_buttons_slots_and_gaps() {
 
 #[test]
 fn slot_centres_and_drops_follow_the_lead_buttons() {
-    let b = Buttons::of([true, true, false, false, false, false, false]);
+    let b = Buttons::of([true, true, false, false, false, false, false, false]);
     // pad 8 + two buttons 104 + room 4 = 116; slot 1 centre = 116 + 56 + 28.
     let width = width_px(b, 6, 96);
     assert_eq!(slot_center_x(1000, b, width, 1, 96), 1000 + 116 + 56 + 28);
@@ -1287,11 +1287,12 @@ fn keys_follow_the_buttons() {
     assert_eq!(Button::Desktop.keys(), Some(&[VK_LWIN, VK_D][..]));
     assert_eq!(Button::Quick.keys(), None);
     assert_eq!(Button::Tray.keys(), None);
+    assert_eq!(Button::Notices.keys(), None, "opened through `anchored`");
     let keys: Vec<_> = Button::ALL.iter().map(|b| b.key()).collect();
     assert_eq!(
         keys,
         [
-            "dbstart", "dbsearch", "dbtask", "dbdesk", "dbquick", "dbplaces", "dbtray"
+            "dbstart", "dbsearch", "dbtask", "dbdesk", "dbquick", "dbplaces", "dbtray", "dbnotify"
         ]
     );
 }
@@ -1303,7 +1304,7 @@ fn mirrored(b: Buttons) -> Buttons {
 #[test]
 fn a_mirrored_dock_is_the_exact_mirror_of_the_left_to_right_one() {
     for dpi in [96, 144, 192] {
-        for mask in 0..64u32 {
+        for mask in 0..256u32 {
             let ltr = Buttons::of(std::array::from_fn(|i| mask >> i & 1 == 1));
             let rtl = mirrored(ltr);
             let slots = 4;
@@ -1359,8 +1360,8 @@ fn separators_sit_between_the_button_groups_and_the_slots() {
     // Lead: pad 8 + two buttons 104 = 112; the last button reaches 4 into the 8 room, so the hairline is on its edge.
     let [lead, tail] = separators(Buttons::default(), width, 96);
     assert_eq!(lead, Some(8 + 104));
-    // Tail: room 4, quick settings 52, hidden icons 52, the desktop control at the right edge.
-    assert_eq!(tail, Some(width - (4 + 52 + 52 + STRIP_DIPS) + 4));
+    // Tail: room 4, quick settings 52, hidden icons 52, notifications 52, the desktop control at the right edge.
+    assert_eq!(tail, Some(width - (4 + 3 * 52 + STRIP_DIPS) + 4));
     // 12 from hairline to a centred 28 DIP glyph (52 cell) and to a 40 DIP icon (56 slot), on both sides.
     let (slot, _) = span(Buttons::default(), width, 96, Hit::Slot(0));
     let (quick, _) = span(Buttons::default(), width, 96, Hit::Button(Button::Quick));

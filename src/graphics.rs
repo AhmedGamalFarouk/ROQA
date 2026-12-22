@@ -1827,6 +1827,7 @@ fn draw_button(
             }
             dock::Button::Places => Glyph::Drive,
             dock::Button::Tray => Glyph::Chevron,
+            dock::Button::Notices => Glyph::Bell,
             dock::Button::Battery => Glyph::Battery,
             dock::Button::Limits => Glyph::Limits,
             dock::Button::Volume => Glyph::Speaker,

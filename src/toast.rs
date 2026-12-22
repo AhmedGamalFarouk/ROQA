@@ -113,7 +113,7 @@ fn read(handle: usize) {
         if started {
             CoUninitialize();
         }
-        line
+        line.filter(|line| !line.is_empty())
     };
     READING.store(false, Relaxed);
     let host = HOST.load(Relaxed);
@@ -133,19 +133,39 @@ fn banner(window: HWND) -> Result<Option<String>> {
         let all = automation
             .ElementFromHandle(window)?
             .FindAll(TreeScope_Subtree, &automation.CreateTrueCondition()?)?;
-        let (mut app, mut title, mut text) = (String::new(), String::new(), String::new());
+        let mut parts = Vec::new();
         for index in 0..all.Length()? {
             let element = all.GetElement(index)?;
-            let slot = match element.CurrentAutomationId()?.to_string().as_str() {
-                "SenderName" => &mut app,
-                "Title" => &mut title,
-                "MessageText" => &mut text,
-                _ => continue,
-            };
-            *slot = element.CurrentName()?.to_string();
+            let id = element.CurrentAutomationId()?.to_string();
+            if [APP, TITLE, TEXT].contains(&id.as_str()) {
+                parts.push((id, element.CurrentName()?.to_string()));
+            } else if id == PANEL {
+                parts.push((id, String::new()));
+            }
         }
-        Ok(line(&app, &title, &text))
+        Ok(message(&parts))
     }
+}
+
+/// The shell's names for a banner's text blocks, and for the notification panel's root: the panel is the same kind of
+/// window and its list titles old messages the same way.
+const APP: &str = "SenderName";
+const TITLE: &str = "Title";
+const TEXT: &str = "MessageText";
+const PANEL: &str = "NotificationCenterGrid";
+
+/// The banner's line from its labelled `parts`; none while they are not filled in, and an empty one, which ends the
+/// retries, for the notification panel.
+fn message(parts: &[(String, String)]) -> Option<String> {
+    let part = |id| {
+        let found = parts.iter().rfind(|(name, _)| name == id);
+        found.map(|(_, text)| text.as_str())
+    };
+    if part(PANEL).is_some() {
+        return Some(String::new());
+    }
+    let of = |id| part(id).unwrap_or_default();
+    line(of(APP), of(TITLE), of(TEXT))
 }
 
 /// The parts that exist joined as "App: Title, text", one line, nothing for a window that had no title or text.
@@ -230,6 +250,19 @@ mod tests {
             line("Start", "", " "),
             None,
             "no title and no text is no banner"
+        );
+        let part = |id: &str, text: &str| (id.to_owned(), text.to_owned());
+        let mut banner = vec![
+            part(APP, "Mail"),
+            part(TITLE, "Alice"),
+            part(TEXT, "Lunch?"),
+        ];
+        assert_eq!(message(&banner).as_deref(), Some("Mail: Alice, Lunch?"));
+        banner.insert(0, part(PANEL, ""));
+        assert_eq!(
+            message(&banner).as_deref(),
+            Some(""),
+            "the panel's old messages"
         );
         assert_eq!(
             line("", &"a".repeat(500), "").unwrap().chars().count(),

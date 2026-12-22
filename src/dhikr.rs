@@ -27,12 +27,13 @@ impl Count {
             ..self
         }
     }
-    /// A chip: that phrase, counting from zero again.
+    /// A chip: that phrase, counting from zero again; the phrase already chosen keeps its count.
     pub fn pick(self, phrase: usize) -> Count {
-        Count {
-            phrase: phrase.min(PHRASES.len() - 1) as u8,
-            n: 0,
+        let phrase = phrase.min(PHRASES.len() - 1) as u8;
+        if phrase == self.phrase {
+            return self;
         }
+        Count { phrase, n: 0 }
     }
     pub fn reset(self) -> Count {
         Count { n: 0, ..self }
@@ -128,6 +129,8 @@ pub struct View {
     pub helper: &'static str,
     pub chosen: usize,
     pub counting: bool,
+    /// The count just cleared can come back: Undo stands in Reset's place.
+    pub undo: bool,
     /// The phrase has a target, so the bead has a progress track.
     pub track: bool,
     pub press: f32,
@@ -151,6 +154,7 @@ impl Count {
             helper: self.helper(),
             chosen: usize::from(self.phrase),
             counting: self.n > 0,
+            undo: false,
             track: self.target() > 0,
             press,
             fill,
@@ -1249,6 +1253,8 @@ mod tests {
             "a chip past the list is the last one"
         );
         assert_eq!(beads.reset().phrase, 2, "reset keeps the phrase");
+        assert_eq!(beads.pick(2), beads, "the chosen chip keeps its count");
+        assert_eq!(beads.pick(1), Count { phrase: 1, n: 0 });
     }
 
     #[test]

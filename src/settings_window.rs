@@ -563,7 +563,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         AGENT_ON => &mut s.agent_status,
         HOTKEY..=227 => &mut s.hotkeys[id - HOTKEY],
         TAB..=159 if id - TAB < 8 => &mut s.tabs[id - TAB],
-        DBTN..=136 => &mut s.dock_buttons.shown[id - DBTN],
+        DBTN..=137 => &mut s.dock_buttons.shown[id - DBTN],
         _ => return None,
     })
 }
@@ -2451,7 +2451,7 @@ mod tests {
         {
             assert!(flag(&mut s, row.id).is_some(), "{}", row.title);
         }
-        assert!(flag(&mut s, DBTN + 7).is_none() && flag(&mut s, MONITOR).is_none());
+        assert!(flag(&mut s, DBTN + 8).is_none() && flag(&mut s, MONITOR).is_none());
     }
 
     #[test]

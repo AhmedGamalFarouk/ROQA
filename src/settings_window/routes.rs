@@ -300,6 +300,7 @@ pub(super) const PAGES: &[Page] = &[
                 r(DBTN + 4, C, "Command center button", ""),
                 r(DBTN + 5, C, "Drives and Recycle Bin button", ""),
                 r(DBTN + 6, C, "Hidden icons button", ""),
+                r(DBTN + 7, C, "Notifications button", ""),
                 r(EDGE_VOLUME, C, "Volume button on the dock", ""),
                 r(EDGE_BRIGHTNESS, C, "Brightness button on the dock", ""),
                 r(PMOON, C, "Moon on the dock", ""),
@@ -1180,7 +1181,7 @@ mod tests {
                         DESKTOP,
                         HIDE_TASKBAR,
                     ],
-                    range(DBTN, 7),
+                    range(DBTN, 8),
                     vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5, WIDGET_LIMIT],
                     range(WIDGET_FIRST, 6),
                     vec![DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
@@ -1290,7 +1291,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 186);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 187);
     }
 
     #[test]

@@ -43,6 +43,7 @@ impl Desktop {
             && matches!(
                 self.power.extra(),
                 power::Extra::Bell
+                    | power::Extra::Toast
                     | power::Extra::Snooze
                     | power::Extra::Water
                     | power::Extra::Track(_)

@@ -326,6 +326,8 @@ pub enum Button {
     Places,
     /// Windows' own hidden-icons flyout, opened with Win+B and Enter and set beside the button.
     Tray,
+    /// Windows' own notification panel, opened with Win+N.
+    Notices,
     /// Connected wireless-device battery reports. Always present; no stored setting.
     Battery,
     /// AI plan limits: hover or a click shows them, the Refresh row reads. Shown by the Limits switch; no button key.
@@ -367,7 +369,7 @@ impl Button {
             | Button::Volume
             | Button::Brightness
             | Button::Battery => 1,
-            Button::Tray | Button::Settings | Button::Hide | Button::Desktop => 2,
+            Button::Tray | Button::Notices | Button::Settings | Button::Hide | Button::Desktop => 2,
             _ => 0,
         }
     }
@@ -389,7 +391,7 @@ impl Button {
         Button::Group,
     ];
     /// Configurable buttons; Battery is fixed and never stored.
-    pub const ALL: [Button; 7] = [
+    pub const ALL: [Button; 8] = [
         Button::Start,
         Button::Search,
         Button::TaskView,
@@ -397,6 +399,7 @@ impl Button {
         Button::Quick,
         Button::Places,
         Button::Tray,
+        Button::Notices,
     ];
     pub fn index(self) -> usize {
         self as usize
@@ -404,11 +407,11 @@ impl Button {
     /// Settings store key.
     pub fn key(self) -> &'static str {
         [
-            "dbstart", "dbsearch", "dbtask", "dbdesk", "dbquick", "dbplaces", "dbtray",
+            "dbstart", "dbsearch", "dbtask", "dbdesk", "dbquick", "dbplaces", "dbtray", "dbnotify",
         ][self.index()]
     }
     /// The keys a click sends: the Windows key alone opens Start; the rest are shell shortcuts. None for the
-    /// tray chevron, quick settings and places, which open their own popups.
+    /// tray chevron and the bell (`anchored`), and quick settings and places, which open their own popups.
     pub fn keys(self) -> Option<&'static [VIRTUAL_KEY]> {
         match self {
             Button::Start => Some(&[VK_LWIN]),
@@ -418,6 +421,7 @@ impl Button {
             Button::Quick
             | Button::Places
             | Button::Tray
+            | Button::Notices
             | Button::Battery
             | Button::Limits
             | Button::Moon
@@ -436,10 +440,10 @@ impl Button {
     }
 }
 
-/// Which buttons are on, and the dock's reading direction. Default: Start, Search, quick settings, the hidden-icons chevron and show-desktop; Task View off.
+/// Which buttons are on, and the dock's reading direction. Default: Start, Search, quick settings, the hidden-icons chevron, the notifications bell and show-desktop; Task View and Places off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Buttons {
-    pub shown: [bool; 7],
+    pub shown: [bool; 8],
     pub battery: bool,
     /// The Settings cog; the host always sets it.
     pub settings: bool,
@@ -470,8 +474,8 @@ pub struct Buttons {
 }
 impl Buttons {
     #[cfg(test)]
-    pub const NONE: Buttons = Buttons::of([false; 7]);
-    pub const fn of(shown: [bool; 7]) -> Self {
+    pub const NONE: Buttons = Buttons::of([false; 8]);
+    pub const fn of(shown: [bool; 8]) -> Self {
         Self {
             shown,
             battery: false,
@@ -564,6 +568,7 @@ impl Buttons {
             Button::Brightness,
             Button::Battery,
             Button::Tray,
+            Button::Notices,
             Button::Settings,
             Button::Hide,
             Button::Desktop,
@@ -580,7 +585,7 @@ impl Buttons {
 }
 impl Default for Buttons {
     fn default() -> Self {
-        Buttons::of([true, true, false, true, true, false, true])
+        Buttons::of([true, true, false, true, true, false, true, true])
     }
 }
 

@@ -239,18 +239,11 @@ impl Desktop {
                 }
             }
             Some(SoundAction::Test) => {
-                let which = self
-                    .settings_window
-                    .as_ref()
-                    .map_or(0, SettingsWindow::sound_for);
-                let missing = prayer_tab::resolve(self.settings.heard_sound(which), &[])
-                    .is_some_and(prayer_tab::missing);
-                let status = if !self.play_prayer_sound(Instant::now()) {
-                    "No sound to play. Pick another file."
-                } else if missing {
-                    "Sound file missing. Playing the default."
-                } else {
-                    "Playing the prayer sound."
+                let status = match self.play_prayer_sound(Instant::now()) {
+                    notices::Played::Silent => "No sound to play. Pick another file.",
+                    notices::Played::Chosen => "Playing the prayer sound.",
+                    notices::Played::Default => "Can't play that file. Playing the default.",
+                    notices::Played::Chime => "Can't play that file. Playing the Windows chime.",
                 };
                 if let Some(window) = &self.settings_window {
                     let _ = window.say(status);
