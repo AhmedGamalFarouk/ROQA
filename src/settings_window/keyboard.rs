@@ -54,10 +54,11 @@ pub(super) fn boxed_in(
     b: &crate::graphics::GdiBatch<'_>,
     r: RECT,
     radius: i32,
+    fill: u32,
     focused: bool,
     p: &Paint,
 ) {
-    ringed_in(b, r, radius, p.pal.well, focused, p);
+    ringed_in(b, r, radius, fill, focused, p);
     if p.pal.contrast {
         b.round(r, radius, u32::MAX, swap(p.pal.field));
     }

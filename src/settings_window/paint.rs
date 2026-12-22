@@ -19,6 +19,7 @@ impl Pal {
             line: text,
             field: text,
             well: window,
+            search: window,
             sel: select,
             text,
             dim: gray,
@@ -56,7 +57,7 @@ impl Pal {
     }
 
     /// A switch's track and thumb.
-    pub(super) fn switch(&self, general: bool, on: bool, live: bool) -> (u32, u32) {
+    pub(super) fn switch(&self, on: bool, live: bool) -> (u32, u32) {
         let light = !self.dark && !self.contrast;
         let track = match (live, on) {
             (true, true) => self.accent,
@@ -65,7 +66,7 @@ impl Pal {
         };
         let thumb = if !live && !self.contrast {
             self.disabled
-        } else if (general || light) && on && !self.contrast {
+        } else if on && !self.contrast {
             self.on_accent
         } else {
             self.thumb
@@ -73,7 +74,7 @@ impl Pal {
         (track, thumb)
     }
 
-    /// The Glance fills are local to General. Keep the live accent and
+    /// The Glance fills for every Settings page. Keep the live accent and
     /// Windows high contrast, and leave other themes' materials alone.
     pub(super) fn general(mut self, settings: &Settings) -> Self {
         if self.contrast {
@@ -93,7 +94,9 @@ impl Pal {
         self.card = group;
         self.line = group;
         self.sel = selected;
-        self.well = group;
+        // Search sits on the body; edits sit in groups, so they take the step above.
+        self.search = group;
+        self.well = selected;
         self.text = text;
         self.dim = dim;
         self.off = off;
@@ -203,7 +206,7 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
         if touches(f.search, dirty) {
             let focused = GetDlgItem(Some(window), search::EDIT as i32).is_ok_and(focus_ring);
             batch_gdi(dc, dirty, |batch| {
-                boxed_in(batch, f.search, px(17), focused, p);
+                boxed_in(batch, f.search, px(17), p.pal.search, focused, p);
                 let left = f.search.left + px(12);
                 let top = f.search.top + px(7);
                 batch.glyph(
@@ -220,7 +223,7 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
         }
         if p.bar.scrolls() && touches(p.bar.track, dirty) {
             batch_gdi(dc, dirty, |b| {
-                if p.geometry.display_hint.is_some() && !p.pal.contrast {
+                if !p.pal.contrast {
                     scroll::draw_bar(b, &p.bar, p.pal.content, p.pal.sel);
                 } else {
                     scroll::draw_bar(b, &p.bar, p.pal.card, p.pal.off);
@@ -260,11 +263,7 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
             write(dc, displays::HINT, hint, p.pal.dim, DT_LEFT | DT_NOPREFIX);
         }
         let line = if p.pal.dark { p.pal.card } else { p.pal.line };
-        let radius = px(if p.geometry.display_hint.is_some() {
-            18
-        } else {
-            16
-        });
+        let radius = px(18);
         batch_gdi(dc, dirty, |b| {
             for rect in &p.geometry.cards {
                 if touches(*rect, dirty) {

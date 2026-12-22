@@ -102,8 +102,7 @@ impl SettingsWindow {
     fn place_at(&self, page: usize, scale: f64, width: i32, dc: HDC) -> Result<(Geometry, i32)> {
         let px = |v: i32| (f64::from(v) * scale).round() as i32;
         let mut geometry = Geometry::default();
-        let general = page == 0;
-        let mut y = px(if general { 6 } else { 4 });
+        let mut y = px(6);
         for (index, card) in PAGES[page].cards.iter().enumerate() {
             geometry.labels.push((
                 RECT {
@@ -114,7 +113,7 @@ impl SettingsWindow {
                 },
                 card.label,
             ));
-            y += px(if general { 30 } else { 28 });
+            y += px(30);
             if page == 0 && index == DISPLAYS_CARD {
                 geometry.display_hint = Some(RECT {
                     left: 0,
@@ -135,8 +134,6 @@ impl SettingsWindow {
                 continue;
             }
             let mut top = y;
-            let pad = if general { 0 } else { px(4) };
-            y += pad;
             let rows = self
                 .items
                 .iter()
@@ -162,7 +159,7 @@ impl SettingsWindow {
                 if item.id == BACKUP_CANCEL
                     && let Some((label, words)) = caption
                 {
-                    let (a, b) = (px(16), width - px(16));
+                    let (a, b) = (px(18), width - px(18));
                     // Never an empty buffer: DrawTextW would read through its dangling pointer.
                     let mut words: Vec<u16> = words.encode_utf16().collect();
                     let mut r = RECT {
@@ -199,12 +196,12 @@ impl SettingsWindow {
                     } else {
                         "Backup imported"
                     };
-                    let title_width = width - px(32);
+                    let title_width = width - px(36);
                     let heading_height = heading_height(dc, title, title_width, scale).max(px(22));
                     let heading = RECT {
-                        left: px(16),
+                        left: px(18),
                         top: y + px(8),
-                        right: px(16) + title_width,
+                        right: px(18) + title_width,
                         bottom: y + px(8) + heading_height,
                     };
                     geometry.inner_labels.push((heading, title));
@@ -221,8 +218,7 @@ impl SettingsWindow {
                     y += px(22);
                     top = y;
                 }
-                let inset = px(if general { 18 } else { 16 });
-                let (height, field) = self.row(item, scale, (inset, width - inset), y, dc)?;
+                let (height, field) = self.row(item, scale, (px(18), width - px(18)), y, dc)?;
                 item.row.set((y, y + height));
                 let pair = [(RESET_KEEP, RESET_YES), (REMOVE_KEEP, REMOVE_YES)];
                 if let Some(&(_, yes)) = pair.iter().find(|p| p.0 == item.id)
@@ -233,21 +229,20 @@ impl SettingsWindow {
                 geometry.fields.extend(field);
                 y += height;
             }
-            y += pad;
             geometry.cards.push(RECT {
                 left: 0,
                 top,
                 right: width,
                 bottom: y,
             });
-            y += px(if general { 22 } else { 16 });
+            y += px(22);
         }
-        Ok((geometry, y - px(if general { 10 } else { 4 })))
+        Ok((geometry, y - px(10)))
     }
 
     fn place_actions(&self, ids: &[usize], y: i32, width: i32, scale: f64, dc: HDC) -> Result<i32> {
         let px = |v: i32| (f64::from(v) * scale).round() as i32;
-        let (a, b, gap) = (px(16), width - px(16), px(6));
+        let (a, b, gap) = (px(18), width - px(18), px(6));
         let actions: Vec<_> = ids
             .iter()
             .filter(|&&id| self.extras.visible(id))

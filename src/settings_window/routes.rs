@@ -79,57 +79,57 @@ pub(super) const ROUTES: [Route; 12] = [
     },
     Route {
         name: "Appearance",
-        caption: "Make ROQA feel like yours.",
+        caption: "Make ROQA feel like yours",
         glyph: Glyph::Sliders,
     },
     Route {
         name: "Dock",
-        caption: "Choose what stays close.",
+        caption: "Choose what stays close",
         glyph: Glyph::TaskView,
     },
     Route {
         name: "Notch",
-        caption: "Choose what your notch shows.",
+        caption: "Choose what your notch shows",
         glyph: Glyph::Notch,
     },
     Route {
         name: "Timers",
-        caption: "Timers and focus rounds.",
+        caption: "Timers and focus rounds",
         glyph: Glyph::Timer,
     },
     Route {
         name: "Water",
-        caption: "Drink reminders through your day.",
+        caption: "Drink reminders through your day",
         glyph: Glyph::Glass,
     },
     Route {
         name: "Weather",
-        caption: "Set your location and units.",
+        caption: "Set your location and units",
         glyph: Glyph::PartlyCloudy,
     },
     Route {
         name: "Prayer",
-        caption: "Tune prayer times and reminders.",
+        caption: "Tune prayer times and reminders",
         glyph: Glyph::Prayer,
     },
     Route {
         name: "Limits",
-        caption: "See your AI usage limits.",
+        caption: "See your AI usage limits",
         glyph: Glyph::Limits,
     },
     Route {
         name: "Agents",
-        caption: "Show when coding agents work.",
+        caption: "Show when coding agents work",
         glyph: Glyph::Prompt,
     },
     Route {
         name: "Hotkeys",
-        caption: "Choose which shortcuts ROQA uses.",
+        caption: "Choose which shortcuts ROQA uses",
         glyph: Glyph::Keys,
     },
     Route {
         name: "About",
-        caption: "Version, backups and defaults.",
+        caption: "Version, backups and defaults",
         glyph: Glyph::Info,
     },
 ];

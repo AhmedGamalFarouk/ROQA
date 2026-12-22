@@ -104,16 +104,7 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     } else {
         (r.top + r.bottom) / 2
     };
-    let pill = if p.geometry.display_hint.is_some() {
-        switch_rect(r.right, mid, p.scale)
-    } else {
-        RECT {
-            left: r.right - px(42),
-            top: mid - px(12),
-            right: r.right,
-            bottom: mid + px(12),
-        }
-    };
+    let pill = switch_rect(r.right, mid, p.scale);
     let title = RECT {
         right: pill.left - px(8),
         bottom: if tall { r.top + px(28) } else { r.bottom },
@@ -151,8 +142,7 @@ pub(super) fn switch(
     p: &Paint,
 ) {
     let px = |dip| (f64::from(dip) * p.scale).round() as i32;
-    let general = p.geometry.display_hint.is_some();
-    let knob_side = px(if general { 17 } else { 16 });
+    let knob_side = px(17);
     let inset = (pill.bottom - pill.top - knob_side) / 2;
     let (off_at, on_at) = (pill.left + inset, pill.right - inset - knob_side);
     // The thumb slides 150 ms when the state changes: the control remembers (state, start tick) in a window
@@ -185,7 +175,7 @@ pub(super) fn switch(
         let (from, to) = if on { (off_at, on_at) } else { (on_at, off_at) };
         from + ((to - from) as f32 * motion::smooth(t)).round() as i32
     };
-    let (track, thumb_colour) = p.pal.switch(general, on, live);
+    let (track, thumb_colour) = p.pal.switch(on, live);
     let knob = RECT {
         left: thumb,
         top: pill.top + inset,
@@ -429,6 +419,7 @@ pub(super) unsafe extern "system" fn settings_proc(
                         SIDE => (p.pal.text, p.pal.side),
                         CAPTION => (p.pal.dim, p.pal.card),
                         // An edit sits in its box, which is the control fill.
+                        search::EDIT if edit => (p.pal.text, p.pal.search),
                         _ if edit => (p.pal.text, p.pal.well),
                         _ if message == WM_CTLCOLORLISTBOX => (p.pal.text, list_fill(p)),
                         _ => (p.pal.text, p.pal.card),
@@ -709,7 +700,9 @@ impl Look {
         unsafe {
             fill(dc, client, p.pal.card);
             let radius = (field.bottom - field.top) / 2;
-            batch_gdi(dc, field, |b| boxed_in(b, field, radius, focused, p));
+            batch_gdi(dc, field, |b| {
+                boxed_in(b, field, radius, p.pal.well, focused, p)
+            });
         }
     }
 

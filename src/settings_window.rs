@@ -281,6 +281,8 @@ struct Pal {
     field: u32,
     /// What an edit's box is filled with (the window colour in high contrast, where `sel` is the highlight).
     well: u32,
+    /// The search box's fill.
+    search: u32,
     sel: u32,
     text: u32,
     dim: u32,
@@ -390,6 +392,7 @@ fn palette(settings: &Settings) -> Pal {
         line: tile,
         field: tile,
         well: tile,
+        search: tile,
         sel: tile,
         text: pack(tokens.ink),
         dim: pack(tokens.glyph),
@@ -2210,11 +2213,7 @@ Other hooks stay. A copy of the file is kept.",
             let route = &ROUTES[self.route];
             PAINT.with(|p| {
                 p.replace(Some(Paint {
-                    pal: if self.page == 0 && results.is_none() {
-                        self.pal.general(&self.current)
-                    } else {
-                        self.pal
-                    },
+                    pal: self.pal.general(&self.current),
                     scale,
                     font: handle,
                     title_font,

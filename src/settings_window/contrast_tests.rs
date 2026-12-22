@@ -142,16 +142,14 @@ fn a_switch_thumb_reads_on_its_track_in_both_states_on_light() {
         theme: Theme::Light,
         ..Settings::default()
     };
-    let base = palette(&light);
+    let pal = palette(&light).general(&light);
     let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
-    for (general, pal) in [(true, base.general(&light)), (false, base)] {
-        for on in [false, true] {
-            let (track, thumb) = pal.switch(general, on, true);
-            assert!(
-                contrast(rgb(track), rgb(thumb)) >= 3.0,
-                "general {general} on {on}: {track:06x} {thumb:06x}"
-            );
-        }
+    for on in [false, true] {
+        let (track, thumb) = pal.switch(on, true);
+        assert!(
+            contrast(rgb(track), rgb(thumb)) >= 3.0,
+            "on {on}: {track:06x} {thumb:06x}"
+        );
     }
 }
 
