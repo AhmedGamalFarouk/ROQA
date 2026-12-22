@@ -133,7 +133,7 @@ impl SettingsWindow {
                 y += px(24);
                 continue;
             }
-            let mut top = y;
+            let top = y;
             let rows = self
                 .items
                 .iter()
@@ -206,17 +206,6 @@ impl SettingsWindow {
                     };
                     geometry.inner_labels.push((heading, title));
                     y += heading_height + px(10);
-                }
-                if item.id == HIDE_CAPTURE {
-                    // Keep startup separate from the privacy controls below the fold.
-                    geometry.cards.push(RECT {
-                        left: 0,
-                        top,
-                        right: width,
-                        bottom: y,
-                    });
-                    y += px(22);
-                    top = y;
                 }
                 let (height, field) = self.row(item, scale, (px(18), width - px(18)), y, dc)?;
                 item.row.set((y, y + height));
@@ -353,8 +342,6 @@ impl SettingsWindow {
                     (px(32) + cap).max(px(56))
                 } else if matches!(item.id, DOCK | NOTCH) {
                     px(46)
-                } else if item.id == AUTOSTART {
-                    px(58)
                 } else {
                     px(44)
                 };
@@ -429,7 +416,7 @@ impl SettingsWindow {
                 put(item.cap, a, top + l, wide, c)?;
                 Ok((height, field))
             }
-            Kind::Btn => {
+            Kind::Btn(_) => {
                 // The button is as wide as its text plus margins (never narrower than 96 DIP), so no label clips.
                 let mut words: Vec<u16> = text(item.h, 256).encode_utf16().collect();
                 let mut measured = RECT::default();
@@ -453,16 +440,17 @@ impl SettingsWindow {
                 };
                 let side = b - a - width - px(8);
                 let stacked = side < px(160) && !item.label.0.is_null();
-                let l = lines(item.label, if stacked { b - a } else { side });
-                let height = if stacked {
-                    l + px(BOX + 22)
-                } else {
-                    (l + px(24)).max(px(44))
+                let wide = if stacked { b - a } else { side };
+                let (l, c) = (lines(item.label, wide), lines(item.cap, wide));
+                let height = match (stacked, c > 0) {
+                    (true, _) => l + c + px(BOX + 22),
+                    (false, true) => (px(12) + l + c).max(px(56)),
+                    (false, false) => (l + px(24)).max(px(44)),
                 };
                 let (x, top, w) = (
                     if stacked { a } else { b - width },
                     if stacked {
-                        y + l + px(14)
+                        y + l + c + px(14)
                     } else {
                         y + (height - px(BOX)) / 2
                     },
@@ -487,17 +475,13 @@ impl SettingsWindow {
                 } else {
                     put(item.h, x, top, w, px(BOX))?;
                 }
-                put(
-                    item.label,
-                    a,
-                    if stacked {
-                        y + px(6)
-                    } else {
-                        y + (height - l) / 2
-                    },
-                    if stacked { b - a } else { side },
-                    l,
-                )?;
+                let top = match (stacked, c > 0) {
+                    (true, _) => y + px(6),
+                    (false, true) => y + px(8),
+                    (false, false) => y + (height - l) / 2,
+                };
+                put(item.label, a, top, wide, l)?;
+                put(item.cap, a, top + l, wide, c)?;
                 Ok((height, None))
             }
             Kind::Note => {

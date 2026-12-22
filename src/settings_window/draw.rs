@@ -296,7 +296,7 @@ fn push_face(note: &NMCUSTOMDRAW, p: &Paint, primary: bool, back: u32) {
     let live = state & CDIS_DISABLED.0 == 0;
     let over = state & (CDIS_HOT.0 | CDIS_SELECTED.0) != 0;
     let theme = if !live {
-        (p.pal.off, p.pal.disabled)
+        (p.pal.sel, p.pal.disabled)
     } else if primary {
         (p.pal.accent, p.pal.on_accent)
     } else if over {
@@ -421,6 +421,9 @@ pub(super) unsafe extern "system" fn settings_proc(
                         // An edit sits in its box, which is the control fill.
                         search::EDIT if edit => (p.pal.text, p.pal.search),
                         _ if edit => (p.pal.text, p.pal.well),
+                        // A read-only or disabled edit asks as a static does, but still sits in its box.
+                        LIMSNIP => (p.pal.text, p.pal.well),
+                        WCFG..=186 => (p.pal.disabled, p.pal.well),
                         _ if message == WM_CTLCOLORLISTBOX => (p.pal.text, list_fill(p)),
                         _ => (p.pal.text, p.pal.card),
                     };
@@ -595,7 +598,7 @@ pub(super) unsafe extern "system" fn combo_proc(
                     let theme = if live {
                         (p.pal.sel, p.pal.text)
                     } else {
-                        (p.pal.off, p.pal.disabled)
+                        (p.pal.sel, p.pal.disabled)
                     };
                     let (face, ink, line) = p.pal.face(live, false, theme);
                     batch_gdi(dc, rect, |b| {

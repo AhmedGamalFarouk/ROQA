@@ -177,7 +177,7 @@ const SIDE: usize = 98;
 const NAV: usize = 97;
 /// The local tabs' drop-down for a strip too wide for the window.
 const TABPICK: usize = 99;
-const TABBTN: usize = 330;
+const TABBTN: usize = 400;
 const OK: usize = 1;
 const DISMISS: usize = 95;
 /// `SS_NOTIFY`: the footer message takes clicks, so scrolled rows cannot be hit under it.
@@ -396,12 +396,12 @@ fn palette(settings: &Settings) -> Pal {
         sel: tile,
         text: pack(tokens.ink),
         dim: pack(tokens.glyph),
-        // Ink at the disabled tier over a group's fill (itself ink at RAISED over the body).
+        // Stronger than the dock's disabled tier: a greyed row's words and button still have to be read.
         disabled: mix(crate::theme::Rgba(
             tokens.ink.0,
             tokens.ink.1,
             tokens.ink.2,
-            crate::theme::DISABLED + crate::theme::RAISED * (1.0 - crate::theme::DISABLED),
+            0.56,
         )),
         accent: pack(tokens.accent),
         off: tile,
@@ -1017,7 +1017,7 @@ Other hooks stay. A copy of the file is kept.",
         };
         let none = HWND::default();
         let (mut label, mut cap) = (none, none);
-        let tall = !caption.is_empty() && kind != Kind::Btn;
+        let tall = !caption.is_empty();
         let h = match kind {
             Kind::Check => control(
                 window,
@@ -1065,11 +1065,11 @@ Other hooks stay. A copy of the file is kept.",
                     flat,
                 )?
             }
-            Kind::Btn => {
-                if !caption.is_empty() {
-                    label = stat(caption, LABEL)?;
+            Kind::Btn(words) => {
+                if !title.is_empty() {
+                    label = stat(title, LABEL)?;
                 }
-                control(window, w!("Button"), title, id, clip, flat)?
+                control(window, w!("Button"), words, id, clip, flat)?
             }
             Kind::Note => {
                 label = stat(title, LABEL)?;
@@ -1771,12 +1771,12 @@ Other hooks stay. A copy of the file is kept.",
         std::mem::take(&mut self.drank)
     }
 
-    /// Today's water progress, shown beside the button.
+    /// Today's water progress, the caption of the button's row.
     pub fn set_water(&self, progress: &str) {
         if let Some(item) = self.items.iter().find(|i| i.id == WDRANK)
-            && text(item.label, 64) != progress
+            && text(item.cap, 64) != progress
         {
-            let _ = set_text(item.label, progress);
+            let _ = set_text(item.cap, progress);
         }
     }
 
@@ -1825,7 +1825,8 @@ Other hooks stay. A copy of the file is kept.",
                 let id = message.wParam.0 & 0xffff;
                 let notification = (message.wParam.0 >> 16) as u32;
                 let kind = self.items.iter().find(|i| i.id == id).map(|i| i.kind);
-                if ((notification == BN_CLICKED && matches!(kind, Some(Kind::Btn | Kind::Check)))
+                if ((notification == BN_CLICKED
+                    && matches!(kind, Some(Kind::Btn(_) | Kind::Check)))
                     || (id == PAGE_PICK && notification == CBN_SELCHANGE))
                     && self.extra_click(id)?
                 {
@@ -1852,7 +1853,6 @@ Other hooks stay. A copy of the file is kept.",
                         let first = pages_of(self.route).start;
                         self.show_page(first + chosen_row(self.pick).unwrap_or(0))?;
                     }
-                    // Tab buttons are not items; the Prayer switches (ids 344 to 349) share this id range.
                     (TABBTN..=0x1ff, None) if notification == BN_CLICKED => {
                         self.show_page(id - TABBTN)?;
                     }

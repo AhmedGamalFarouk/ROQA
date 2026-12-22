@@ -599,8 +599,8 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
         MONITOR + 1,
         AUTOSTART,
         HIDE_CAPTURE,
-        FSHIDE,
         RSOUNDS,
+        FSHIDE,
         CLICK_THRU,
         CLICK_KEY,
     ]));
@@ -1081,6 +1081,163 @@ fn a_dependent_row_greys_with_a_reason_and_keeps_its_value() {
 }
 
 #[test]
+fn rows_that_wait_on_a_switch_grey_and_the_ones_that_still_work_do_not() {
+    let window = sample(900, 700);
+    let greyed = |settings: &Settings| -> Vec<usize> {
+        window.show(settings);
+        let mut off: Vec<_> = window
+            .items
+            .iter()
+            // SAFETY: a scalar query of a live test control.
+            .filter(|i| !i.h.is_invalid() && !unsafe { IsWindowEnabled(i.h) }.as_bool())
+            .map(|i| i.id)
+            .collect();
+        off.sort_unstable();
+        off
+    };
+    let on = Settings {
+        water: true,
+        prayer_remind: true,
+        prayer_track: true,
+        tabs: [true; 8],
+        ..Settings::default()
+    };
+    let base = greyed(&on);
+    let newly = |settings: Settings| -> Vec<usize> {
+        let off = greyed(&settings);
+        assert!(base.iter().all(|id| off.contains(id)));
+        off.into_iter().filter(|id| !base.contains(id)).collect()
+    };
+    let sorted = |mut ids: Vec<usize>| {
+        ids.sort_unstable();
+        ids
+    };
+    // The goal and the glass size still drive the dock's Water tile.
+    let water = Settings {
+        water: false,
+        ..on.clone()
+    };
+    assert_eq!(newly(water), [WCFG + 2, WCFG + 3, WCFG + 4]);
+    // Adhkar need a place only; Imsak and the fasting tick also show on the Prayer tab.
+    let quiet = Settings {
+        prayer_remind: false,
+        ..on.clone()
+    };
+    assert_eq!(
+        newly(quiet),
+        sorted(vec![
+            PLEAD, PPAUSE, SOUNDFOR, PSOUND, PBROWSE, DHIKRNUDGE, SUHOOR, ISOUND, JUMUAH, KAHF,
+            TAHAJJUD, DUHA, SFAST, EID,
+        ])
+    );
+    let never = Settings {
+        ramadan: prayer_tab::RAMADAN_NEVER,
+        ..on.clone()
+    };
+    assert_eq!(newly(never), sorted(vec![IMSAK, SUHOOR, ISOUND, FASTTICK]));
+    let each: Vec<_> = (PTREM..=PTREM_END).collect();
+    let untracked = Settings {
+        prayer_track: false,
+        ..on.clone()
+    };
+    assert_eq!(
+        newly(untracked),
+        sorted([vec![PTLEAD, PTSTREAK], each.clone()].concat())
+    );
+    let unasked = Settings {
+        track_lead: 0,
+        ..on.clone()
+    };
+    assert_eq!(newly(unasked), each);
+    let mut hidden = on;
+    hidden.tabs[crate::tabs::Tab::Limits.index()] = false;
+    assert_eq!(newly(hidden), sorted(vec![LIMCODEX, LIMAGY, LIMGROUP]));
+}
+
+/// A local tab whose id is also a row's would run the row instead of opening its page.
+#[test]
+fn every_local_tab_opens_its_own_page() {
+    let mut w = sample(1400, 900);
+    for (page, shown) in PAGES.iter().enumerate() {
+        assert!(w.items.iter().all(|i| i.id != TABBTN + page), "page {page}");
+        if w.tabs[page].0.is_null() {
+            continue;
+        }
+        w.show_route(0).unwrap();
+        // SAFETY: a native click on our hidden test dialog's own tab.
+        unsafe { SendMessageW(w.tabs[page], BM_CLICK, None, None) };
+        for message in drain(w.window) {
+            w.message(&message).unwrap();
+        }
+        assert_eq!(w.page, page, "{}", shown.name);
+    }
+}
+
+#[test]
+fn change_location_opens_the_weather_city() {
+    let mut w = sample(900, 700);
+    w.show_page(page_of(PLOC)).unwrap();
+    w.extra_click(PLOC).unwrap();
+    assert_eq!(w.page, page_of(CITY));
+    assert!(w.take_change().is_none());
+}
+
+/// Only a button that acts on the row above it may stand without a title.
+#[test]
+fn button_rows_say_what_they_are_for() {
+    let mut bare: Vec<_> = PAGES
+        .iter()
+        .flat_map(|p| p.cards)
+        .flat_map(|c| c.rows)
+        .filter(|r| matches!(r.kind, Kind::Btn(_)) && r.title.is_empty())
+        .map(|r| r.id)
+        .collect();
+    bare.sort_unstable();
+    let mut want = vec![
+        EARLIER,
+        LATER,
+        SHOW,
+        START,
+        PLOG_RESTORE,
+        PLOG_CLEAR_YES,
+        BACKUP_UNDO,
+        BACKUP_KEEP,
+        BACKUP_CANCEL,
+        BACKUP_REFRESH,
+        RESET_YES,
+        REMOVE_YES,
+    ];
+    want.sort_unstable();
+    assert_eq!(bare, want);
+}
+
+#[test]
+fn a_button_rows_caption_sits_under_its_title_beside_the_button() {
+    for (width, stacked) in [(1400, false), (330, true)] {
+        let mut w = sample(width, 900);
+        w.show_page(page_of(BACKUP_EXPORT)).unwrap();
+        let item = w.items.iter().find(|i| i.id == BACKUP_EXPORT).unwrap();
+        let (title, cap, button) = (rect(item.label), rect(item.cap), rect(item.h));
+        assert!(title.bottom <= cap.top, "{width}");
+        assert_eq!(button.top >= cap.bottom, stacked, "{width}");
+        assert_eq!(button.left < cap.right, stacked, "{width}");
+    }
+}
+
+#[test]
+fn a_restore_question_is_shown() {
+    let mut w = sample(900, 700);
+    let asks = LogView {
+        question: Some("Replace 3 days?".into()),
+        ..Default::default()
+    };
+    w.set_prayer_log(asks).unwrap();
+    let item = w.items.iter().find(|i| i.id == PLOG_KEEP).unwrap();
+    assert_eq!(text(item.label, 64), "Replace 3 days?");
+    assert!(visible_style(item.label));
+}
+
+#[test]
 fn reset_asks_in_place_and_keep_puts_the_button_back() {
     let mut window = sample(900, 700);
     window.show_page(page_of(RESET)).unwrap();
@@ -1376,10 +1533,7 @@ fn the_import_review_names_each_setting_as_its_row_does() {
 fn the_export_row_says_what_the_file_holds() {
     let w = sample(900, 700);
     let item = w.items.iter().find(|i| i.id == BACKUP_EXPORT).unwrap();
-    assert_eq!(
-        text(item.label, 128),
-        "Includes hidden apps and local paths."
-    );
+    assert_eq!(text(item.cap, 128), "Includes hidden apps and local paths.");
     assert!(w.extras.visible(BACKUP_EXPORT));
 }
 

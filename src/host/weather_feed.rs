@@ -49,10 +49,11 @@ impl Desktop {
     fn forecast_shown(&self) -> bool {
         self.pages.tabs.on(Tab::Weather) || self.fitted_dock_widgets()[0]
     }
-    /// The Prayer tab, a fitted tile or the adhkar reminders use times made from the place.
+    /// The Prayer tab, a fitted tile, the prayer or adhkar reminders use times made from the place.
     fn place_for_prayer(&self) -> bool {
         self.pages.tabs.on(Tab::Prayer)
             || self.fitted_dock_widgets()[1]
+            || self.settings.prayer_remind
             || self.settings.adhkar_morning
             || self.settings.adhkar_evening
     }

@@ -598,17 +598,11 @@ Reminder",
             .sound_end
             .map_or(INFINITE, |end| milliseconds_until(end, now));
         let tile = self.fitted_dock_widgets()[1];
-        // The Dhikr page's Morning or Evening entry follows the prayers, so it reads the page's view too.
-        let dhikr = self.page() == Tab::Dhikr;
-        if !self.pages.tabs.on(Tab::Prayer) && !tile && !dhikr {
-            return sound_wait;
-        }
-        // The plain Media page's glance (`tabs::glance`) reads the page's next prayer too.
-        let shown = matches!(self.page(), Tab::Prayer | Tab::Media) || tile || dhikr;
         let remind = self.settings.prayer_remind;
-        if !shown && !remind {
+        let Some(shown) = prayer_pass(self.page(), self.pages.tabs.on(Tab::Prayer), tile, remind)
+        else {
             return sound_wait;
-        }
+        };
         let local = prayer_os::local_now();
         let method = (self.settings.prayer_method, self.settings.asr_hanafi);
         let shift = self.settings.shift6();
@@ -1001,12 +995,30 @@ fn drink_answer(drank: u8, goal: u16) -> (&'static str, Duration) {
     }
 }
 
+/// What a prayer pass is for: `None` does nothing, else whether the page's view is built too.
+fn prayer_pass(page: Tab, tab_on: bool, tile: bool, remind: bool) -> Option<bool> {
+    // The Dhikr page's Morning or Evening entry follows the prayers, so it reads the page's view too.
+    let dhikr = page == Tab::Dhikr;
+    // The plain Media page's glance (`tabs::glance`) reads the page's next prayer too.
+    let shown = tile || dhikr || (tab_on && matches!(page, Tab::Prayer | Tab::Media));
+    (shown || remind).then_some(shown)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{drink_answer, drive_gone, drive_line, water_reading_words};
     use crate::system_os::Volume;
     use std::time::Duration;
 
+    #[test]
+    fn prayer_reminders_run_with_the_prayer_tab_and_button_off() {
+        use super::{Tab, prayer_pass};
+        assert_eq!(prayer_pass(Tab::Media, false, false, true), Some(false));
+        assert_eq!(prayer_pass(Tab::Media, false, false, false), None);
+        assert_eq!(prayer_pass(Tab::Media, true, false, false), Some(true));
+        assert_eq!(prayer_pass(Tab::Timer, true, false, false), None);
+        assert_eq!(prayer_pass(Tab::Dhikr, false, false, false), Some(true));
+    }
     #[test]
     fn the_water_notice_words_and_holds_follow_the_goal() {
         assert_eq!(water_reading_words(3, 8), "3 of 8 glasses");

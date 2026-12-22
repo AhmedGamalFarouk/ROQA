@@ -596,6 +596,7 @@ impl SettingsWindow {
                     }
                 }
             }
+            PLOC => self.focus_city()?,
             GUIDE_SHOW => {
                 self.extras.action = Some(ExtraAction::Hello);
                 self.say("The hello plays when Settings closes.")?;

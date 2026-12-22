@@ -107,7 +107,7 @@ fn every_button_and_drop_down_reads_in_high_contrast() {
                 if visible_style(item.h)
                     && !text(item.h, 128).is_empty()
                     && rect(item.h).bottom < foot
-                    && matches!(item.kind, Kind::Btn | Kind::Combo(_))
+                    && matches!(item.kind, Kind::Btn(_) | Kind::Combo(_))
                 {
                     assert_reads(window, shot, item.h, &format!("{theme} {}", item.id));
                 }
@@ -133,6 +133,26 @@ fn every_button_state_is_a_system_pair_that_reads() {
         assert_eq!(lit, (pal.sel, pal.seltext, pal.sel));
         assert_eq!(off, (pal.card, pal.disabled, pal.disabled));
         assert!(rest != lit && rest != off && lit != off);
+    }
+}
+
+#[test]
+fn greyed_controls_read_on_their_fill_on_every_theme() {
+    let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    for theme in Theme::ALL {
+        let settings = Settings {
+            theme,
+            ..Settings::default()
+        };
+        let pal = palette(&settings).general(&settings);
+        // High contrast has its own pairs, checked above.
+        if pal.contrast {
+            continue;
+        }
+        for fill in [pal.sel, pal.card] {
+            let ratio = contrast(rgb(fill), rgb(pal.disabled));
+            assert!(ratio >= 3.0, "{theme:?} {fill:06x} {ratio}");
+        }
     }
 }
 

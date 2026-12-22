@@ -44,6 +44,8 @@ const PTLEAD_ROWS: [&str; 6] = [
     "20 min before it ends",
     "30 min before it ends",
 ];
+/// "Change location": opens the Weather page's city, which the prayer times follow.
+pub(super) const PLOC: usize = 364;
 /// "Asr time": Standard or Hanafi (`cook/design/asr-choice.md`).
 pub(super) const ASR: usize = 350;
 const ASR_ROWS: [&str; 2] = ["Standard", "Hanafi"];

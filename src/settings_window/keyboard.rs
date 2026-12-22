@@ -187,7 +187,7 @@ impl SettingsWindow {
             if key == Some(VK_RETURN.0)
                 && (h == self.close
                     || self.is_foot(h)
-                    || matches!(kind, Some(Kind::Check | Kind::Btn)))
+                    || matches!(kind, Some(Kind::Check | Kind::Btn(_))))
             {
                 SendMessageW(h, BM_CLICK, None, None);
                 return Ok(true);
@@ -200,7 +200,7 @@ impl SettingsWindow {
                 return Ok(true);
             }
             // The page's own keys, for a control that has no use for them (a drop-down, list or text caret does).
-            let plain = matches!(kind, Some(Kind::Check | Kind::Btn));
+            let plain = matches!(kind, Some(Kind::Check | Kind::Btn(_)));
             let paged = plain || matches!(kind, Some(Kind::Edit(_)));
             let ctrl = GetKeyState(i32::from(VK_CONTROL.0)) < 0;
             match key {

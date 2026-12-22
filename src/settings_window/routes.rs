@@ -32,8 +32,8 @@ pub(super) enum Kind {
     /// A drop-down list of this many DIPs wide.
     Combo(i32),
     Edit(i32),
-    /// A push button; the row caption is the text on its left.
-    Btn,
+    /// A push button with these words; the row's title and caption stand on its left (no title: the button alone).
+    Btn(&'static str),
     /// Text only.
     Note,
 }
@@ -161,13 +161,21 @@ pub(super) const PAGES: &[Page] = &[
                         "Hide from screen sharing",
                         "Recordings and shared screens skip ROQA.",
                     ),
+                ],
+            },
+            Card {
+                label: "Sound",
+                rows: &[r(RSOUNDS, C, "Reminder sounds", "Timer and prayer sounds.")],
+            },
+            Card {
+                label: "Around other apps",
+                rows: &[
                     r(
                         FSHIDE,
                         Kind::Combo(120),
                         "In full screen",
                         "Over a full-screen app.",
                     ),
-                    r(RSOUNDS, C, "Reminder sounds", "Timer and prayer sounds."),
                     r(
                         CLICK_THRU,
                         C,
@@ -294,6 +302,8 @@ pub(super) const PAGES: &[Page] = &[
                 r(DBTN + 6, C, "Hidden icons button", ""),
                 r(EDGE_VOLUME, C, "Volume button on the dock", ""),
                 r(EDGE_BRIGHTNESS, C, "Brightness button on the dock", ""),
+                r(PMOON, C, "Moon on the dock", ""),
+                r(TAB + 5, C, "Show AI limits in the dock", ""),
             ],
         }],
     },
@@ -334,15 +344,15 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Pinned apps",
                 rows: &[
                     r(PIN, Kind::Combo(200), "Pin to move", ""),
-                    r(EARLIER, Kind::Btn, "Move pin earlier", ""),
-                    r(LATER, Kind::Btn, "Move pin later", ""),
+                    r(EARLIER, Kind::Btn("Move pin earlier"), "", ""),
+                    r(LATER, Kind::Btn("Move pin later"), "", ""),
                 ],
             },
             Card {
                 label: "Hidden apps",
                 rows: &[
                     r(HIDDEN, Kind::Combo(200), "Hidden app", ""),
-                    r(SHOW, Kind::Btn, "Show in dock", ""),
+                    r(SHOW, Kind::Btn("Show in dock"), "", ""),
                 ],
             },
         ],
@@ -461,11 +471,16 @@ pub(super) const PAGES: &[Page] = &[
                     r(PAGE_PICK, Kind::Combo(216), "Tab to move", ""),
                     r(
                         PAGE_EARLIER,
-                        Kind::Btn,
-                        "Move earlier",
-                        "Toward the first tab.",
+                        Kind::Btn("Move earlier"),
+                        "Move this tab earlier",
+                        "",
                     ),
-                    r(PAGE_LATER, Kind::Btn, "Move later", "Toward the last tab."),
+                    r(
+                        PAGE_LATER,
+                        Kind::Btn("Move later"),
+                        "Move this tab later",
+                        "",
+                    ),
                 ],
             },
             Card {
@@ -495,7 +510,7 @@ pub(super) const PAGES: &[Page] = &[
                     "Timer length",
                     "Minutes, m:ss or h:mm:ss.",
                 ),
-                r(START, Kind::Btn, "Start timer", ""),
+                r(START, Kind::Btn("Start timer"), "", ""),
             ],
         }],
     },
@@ -517,11 +532,11 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[
                     r(
                         PSTART,
-                        Kind::Btn,
-                        "Start / pause",
+                        Kind::Btn("Start / pause"),
+                        "Focus round",
                         "Starts or pauses the round.",
                     ),
-                    r(PSKIP, Kind::Btn, "Skip", "Skip to the next phase."),
+                    r(PSKIP, Kind::Btn("Skip"), "Next phase", "Ends this one now."),
                 ],
             },
         ],
@@ -555,8 +570,8 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Today",
                 rows: &[r(
                     WDRANK,
-                    Kind::Btn,
-                    "I drank a glass",
+                    Kind::Btn("I drank a glass"),
+                    "Glasses today",
                     "Adds one to today's count.",
                 )],
             },
@@ -597,15 +612,15 @@ pub(super) const PAGES: &[Page] = &[
     },
     Page {
         route: 7,
-        name: "",
+        name: "Times",
         cards: &[
             Card {
-                label: "Reminders",
+                label: "Prayer times",
                 rows: &[
                     r(
-                        PRAYER,
-                        C,
-                        "Prayer reminders",
+                        PLOC,
+                        Kind::Btn("Change location"),
+                        "Location",
                         "Worked out here from your Weather location.",
                     ),
                     r(
@@ -626,7 +641,59 @@ pub(super) const PAGES: &[Page] = &[
                         "Hijri date",
                         "Moon sighting differs by country.",
                     ),
-                    r(PLEAD, Kind::Combo(170), "Heads-up before the prayer", ""),
+                ],
+            },
+            Card {
+                label: "Time adjustments",
+                rows: &[
+                    r(PSHIFT, Kind::Edit(70), "Fajr shift", "Minutes, -30 to 30."),
+                    r(
+                        PSHIFT + 1,
+                        Kind::Edit(70),
+                        "Dhuhr shift",
+                        "Minutes, -30 to 30.",
+                    ),
+                    r(
+                        PSHIFT + 2,
+                        Kind::Edit(70),
+                        "Asr shift",
+                        "Minutes, -30 to 30.",
+                    ),
+                    r(
+                        PSHIFT + 3,
+                        Kind::Edit(70),
+                        "Maghrib shift",
+                        "Minutes, -30 to 30.",
+                    ),
+                    r(
+                        PSHIFT + 4,
+                        Kind::Edit(70),
+                        "Isha shift",
+                        "Minutes, -30 to 30.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Page {
+        route: 7,
+        name: "Reminders",
+        cards: &[
+            Card {
+                label: "Reminders",
+                rows: &[
+                    r(
+                        PRAYER,
+                        C,
+                        "Prayer reminders",
+                        "A notice and a sound at each prayer.",
+                    ),
+                    r(
+                        PLEAD,
+                        Kind::Combo(170),
+                        "Heads-up before the prayer",
+                        "An early notice.",
+                    ),
                     r(
                         PPAUSE,
                         C,
@@ -635,6 +702,71 @@ pub(super) const PAGES: &[Page] = &[
                     ),
                 ],
             },
+            Card {
+                label: "Sound",
+                rows: &[
+                    r(
+                        SOUNDFOR,
+                        Kind::Combo(170),
+                        "Sound for",
+                        "Pick a prayer, then its sound.",
+                    ),
+                    r(PSOUND, Kind::Combo(230), "Prayer sound", ""),
+                    r(
+                        PBROWSE,
+                        Kind::Btn("Browse..."),
+                        "Your own sound",
+                        "Choose a sound file.",
+                    ),
+                    r(
+                        PTEST,
+                        Kind::Btn("Test sound"),
+                        "Hear it now",
+                        "Plays even when Reminder sounds is off.",
+                    ),
+                ],
+            },
+            Card {
+                label: "Adhkar and dhikr",
+                rows: &[
+                    r(
+                        DHIKRNUDGE,
+                        C,
+                        "Dhikr after prayer",
+                        "A short nudge, 5 min after each prayer.",
+                    ),
+                    r(
+                        ADHKARM,
+                        C,
+                        "Morning adhkar",
+                        "After Fajr. Needs a place, not prayer alerts.",
+                    ),
+                    r(
+                        ADHKARE,
+                        C,
+                        "Evening adhkar",
+                        "After Asr. Needs a place, not prayer alerts.",
+                    ),
+                    r(
+                        ADHKARAT,
+                        Kind::Combo(216),
+                        "Reminder time",
+                        "After Fajr and Asr.",
+                    ),
+                    r(
+                        DHIKRRAND,
+                        Kind::Combo(216),
+                        "Random dhikr",
+                        "A quiet phrase and its meaning, 9 am to 9 pm.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Page {
+        route: 7,
+        name: "Ramadan and Sunnah",
+        cards: &[
             Card {
                 label: "Ramadan",
                 rows: &[
@@ -692,19 +824,16 @@ pub(super) const PAGES: &[Page] = &[
                         EID,
                         C,
                         "Eid and Arafah notices",
-                        "Follows the Hijri date above.",
+                        "Follows the Hijri date in Times.",
                     ),
                 ],
             },
-            Card {
-                label: "Daily practice",
-                rows: &[r(
-                    DHIKRNUDGE,
-                    C,
-                    "Dhikr after prayer",
-                    "A short nudge, 5 min after each prayer.",
-                )],
-            },
+        ],
+    },
+    Page {
+        route: 7,
+        name: "Tracking",
+        cards: &[
             Card {
                 label: "Prayer tracking",
                 rows: &[
@@ -731,116 +860,44 @@ pub(super) const PAGES: &[Page] = &[
                         "Show streaks",
                         "Days in a row with all five, in the calendar.",
                     ),
+                ],
+            },
+            Card {
+                label: "Your record",
+                rows: &[
                     r(PLOG_TEXT, Kind::Note, "No prayers recorded yet.", ""),
                     r(
                         PLOG_EXPORT,
-                        Kind::Btn,
-                        "Export history",
+                        Kind::Btn("Export history"),
+                        "Back up your record",
                         "Save a copy to a file you choose.",
                     ),
                     r(
                         PLOG_IMPORT,
-                        Kind::Btn,
-                        "Restore history",
-                        "Replace this PC's record from a file.",
+                        Kind::Btn("Restore history"),
+                        "Bring back a copy",
+                        "Replaces this PC's record from a file.",
                     ),
-                    r(PLOG_KEEP, Kind::Btn, "Cancel", ""),
-                    r(PLOG_RESTORE, Kind::Btn, "Restore", ""),
+                    r(
+                        PLOG_KEEP,
+                        Kind::Btn("Cancel"),
+                        "Replace this PC's record?",
+                        "",
+                    ),
+                    r(PLOG_RESTORE, Kind::Btn("Restore"), "", ""),
                     r(
                         PLOG_CLEAR,
-                        Kind::Btn,
-                        "Clear history",
+                        Kind::Btn("Clear history"),
+                        "Delete your record",
                         "Removes every record. Turning tracking off keeps them.",
                     ),
                     r(
                         PLOG_CLEAR_KEEP,
-                        Kind::Btn,
-                        "Keep",
+                        Kind::Btn("Keep"),
                         "Clear all prayer history?",
+                        "",
                     ),
-                    r(PLOG_CLEAR_YES, Kind::Btn, "Clear", ""),
-                ],
-            },
-            Card {
-                label: "Adhkar",
-                rows: &[
-                    r(
-                        ADHKARM,
-                        C,
-                        "Morning adhkar",
-                        "After Fajr. Needs a place, not prayer alerts.",
-                    ),
-                    r(
-                        ADHKARE,
-                        C,
-                        "Evening adhkar",
-                        "After Asr. Needs a place, not prayer alerts.",
-                    ),
-                    r(
-                        ADHKARAT,
-                        Kind::Combo(216),
-                        "Reminder time",
-                        "After Fajr and Asr.",
-                    ),
-                    r(
-                        DHIKRRAND,
-                        Kind::Combo(216),
-                        "Random dhikr",
-                        "A quiet phrase and its meaning, 9 am to 9 pm.",
-                    ),
-                ],
-            },
-            Card {
-                label: "Dock",
-                rows: &[r(PMOON, C, "Moon on the dock", "")],
-            },
-            Card {
-                label: "Time adjustments",
-                rows: &[
-                    r(PSHIFT, Kind::Edit(70), "Fajr shift", "Minutes, -30 to 30."),
-                    r(
-                        PSHIFT + 1,
-                        Kind::Edit(70),
-                        "Dhuhr shift",
-                        "Minutes, -30 to 30.",
-                    ),
-                    r(
-                        PSHIFT + 2,
-                        Kind::Edit(70),
-                        "Asr shift",
-                        "Minutes, -30 to 30.",
-                    ),
-                    r(
-                        PSHIFT + 3,
-                        Kind::Edit(70),
-                        "Maghrib shift",
-                        "Minutes, -30 to 30.",
-                    ),
-                    r(
-                        PSHIFT + 4,
-                        Kind::Edit(70),
-                        "Isha shift",
-                        "Minutes, -30 to 30.",
-                    ),
-                ],
-            },
-            Card {
-                label: "Sound",
-                rows: &[
-                    r(
-                        SOUNDFOR,
-                        Kind::Combo(170),
-                        "Sound for",
-                        "Pick a prayer, then its sound.",
-                    ),
-                    r(PSOUND, Kind::Combo(230), "Prayer sound", ""),
-                    r(PBROWSE, Kind::Btn, "Browse...", "Choose a sound file."),
-                    r(
-                        PTEST,
-                        Kind::Btn,
-                        "Test sound",
-                        "Plays even when Reminder sounds is off.",
-                    ),
+                    r(PLOG_CLEAR_YES, Kind::Btn("Clear"), "", ""),
                 ],
             },
         ],
@@ -849,13 +906,6 @@ pub(super) const PAGES: &[Page] = &[
         route: 8,
         name: "",
         cards: &[
-            Card {
-                label: "Dock",
-                rows: &[
-                    r(TAB + 5, C, "Show AI limits in the dock", ""),
-                    r(LIMGROUP, Kind::Combo(240), "Antigravity models", ""),
-                ],
-            },
             Card {
                 label: "Permissions",
                 rows: &[
@@ -874,6 +924,15 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
+                label: "Antigravity",
+                rows: &[r(
+                    LIMGROUP,
+                    Kind::Combo(240),
+                    "Antigravity models",
+                    "Which limits the dock shows.",
+                )],
+            },
+            Card {
                 label: "Claude Code",
                 rows: &[
                     r(
@@ -882,7 +941,7 @@ pub(super) const PAGES: &[Page] = &[
                         "Statusline command",
                         "Optional. Paste into settings.json.",
                     ),
-                    r(LIMCOPY, Kind::Btn, "Copy", "Copy the whole command."),
+                    r(LIMCOPY, Kind::Btn("Copy"), "Copy the whole command", ""),
                 ],
             },
         ],
@@ -901,28 +960,18 @@ pub(super) const PAGES: &[Page] = &[
                 ),
                 r(
                     ADD_ALL,
-                    Kind::Btn,
-                    "Add all",
-                    "Status hooks of detected agents.",
+                    Kind::Btn("Add all"),
+                    "Every detected agent",
+                    "Adds the status hook to each.",
                 ),
-                r(
-                    AGENT_BTN,
-                    Kind::Btn,
-                    "Add hook",
-                    "Adds ROQA to Claude Code.",
-                ),
-                r(AGENT_BTN + 1, Kind::Btn, "Add hook", "Codex"),
-                r(AGENT_BTN + 2, Kind::Btn, "Add hook", "Gemini CLI"),
-                r(AGENT_BTN + 3, Kind::Btn, "Add hook", "Antigravity"),
-                r(AGENT_BTN + 4, Kind::Btn, "Add hook", "Cursor"),
-                r(AGENT_BTN + 5, Kind::Btn, "Add hook", "Copilot CLI"),
-                r(AGENT_BTN + 6, Kind::Btn, "Add hook", "opencode"),
-                r(
-                    ASK_BTN,
-                    Kind::Btn,
-                    "Add hook",
-                    "Shows Claude Code questions.",
-                ),
+                r(AGENT_BTN, Kind::Btn("Add hook"), "Claude Code", ""),
+                r(AGENT_BTN + 1, Kind::Btn("Add hook"), "Codex", ""),
+                r(AGENT_BTN + 2, Kind::Btn("Add hook"), "Gemini CLI", ""),
+                r(AGENT_BTN + 3, Kind::Btn("Add hook"), "Antigravity", ""),
+                r(AGENT_BTN + 4, Kind::Btn("Add hook"), "Cursor", ""),
+                r(AGENT_BTN + 5, Kind::Btn("Add hook"), "Copilot CLI", ""),
+                r(AGENT_BTN + 6, Kind::Btn("Add hook"), "opencode", ""),
+                r(ASK_BTN, Kind::Btn("Add hook"), "Claude Code questions", ""),
             ],
         }],
     },
@@ -973,9 +1022,14 @@ pub(super) const PAGES: &[Page] = &[
                         "Asks GitHub once when ROQA starts.",
                     ),
                     r(UPD_TEXT, Kind::Note, "", ""),
-                    r(UPD_BTN, Kind::Btn, "Update", "Checking for updates."),
-                    r(GUIDE_SHOW, Kind::Btn, "Replay the hello", ""),
-                    r(LICENCES, Kind::Btn, "Licences", "Open-source notices."),
+                    r(UPD_BTN, Kind::Btn("Update"), "Update ROQA", ""),
+                    r(
+                        GUIDE_SHOW,
+                        Kind::Btn("Replay the hello"),
+                        "ROQA's hello",
+                        "Plays on the notch when Settings closes.",
+                    ),
+                    r(LICENCES, Kind::Btn("Licences"), "Open-source notices", ""),
                 ],
             },
             Card {
@@ -996,27 +1050,27 @@ pub(super) const PAGES: &[Page] = &[
                         "Settings and pins, in one file.",
                         "",
                     ),
-                    r(BACKUP_UNDO, Kind::Btn, "Undo import", ""),
-                    r(BACKUP_KEEP, Kind::Btn, "Keep changes", ""),
+                    r(BACKUP_UNDO, Kind::Btn("Undo import"), "", ""),
+                    r(BACKUP_KEEP, Kind::Btn("Keep changes"), "", ""),
                     r(
                         BACKUP_EXPORT,
-                        Kind::Btn,
-                        "Export file",
+                        Kind::Btn("Export file"),
+                        "Save a backup",
                         "Includes hidden apps and local paths.",
                     ),
                     r(
                         BACKUP_IMPORT,
-                        Kind::Btn,
-                        "Choose backup",
-                        "Restore a backup.",
+                        Kind::Btn("Choose backup"),
+                        "Restore a backup",
+                        "You review it before anything changes.",
                     ),
-                    r(BACKUP_CANCEL, Kind::Btn, "Cancel", ""),
-                    r(BACKUP_REFRESH, Kind::Btn, "Refresh preview", ""),
+                    r(BACKUP_CANCEL, Kind::Btn("Cancel"), "", ""),
+                    r(BACKUP_REFRESH, Kind::Btn("Refresh preview"), "", ""),
                     r(
                         BACKUP_APPLY,
-                        Kind::Btn,
-                        "Import backup",
+                        Kind::Btn("Import backup"),
                         "Nothing to change.",
+                        "",
                     ),
                 ],
             },
@@ -1034,17 +1088,17 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[
                     r(
                         RESET,
-                        Kind::Btn,
-                        "Reset settings",
+                        Kind::Btn("Reset settings"),
+                        "Back to defaults",
                         "Pins, displays, taskbar and startup stay.",
                     ),
                     r(
                         RESET_KEEP,
-                        Kind::Btn,
-                        "Keep",
+                        Kind::Btn("Keep"),
                         "Reset settings? Pins, displays and startup stay.",
+                        "",
                     ),
-                    r(RESET_YES, Kind::Btn, "Reset", ""),
+                    r(RESET_YES, Kind::Btn("Reset"), "", ""),
                 ],
             },
             Card {
@@ -1052,8 +1106,8 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[
                     r(
                         REMOVE,
-                        Kind::Btn,
-                        "Remove ROQA",
+                        Kind::Btn("Remove ROQA"),
+                        "Uninstall ROQA",
                         "Puts Windows back as it was.",
                     ),
                     r(REMOVE_TEXT, Kind::Note, "", ""),
@@ -1063,8 +1117,13 @@ pub(super) const PAGES: &[Page] = &[
                         "Also delete my settings and pins",
                         "Off keeps them for next time.",
                     ),
-                    r(REMOVE_KEEP, Kind::Btn, "Keep", "Remove ROQA from this PC?"),
-                    r(REMOVE_YES, Kind::Btn, "Remove", ""),
+                    r(
+                        REMOVE_KEEP,
+                        Kind::Btn("Keep"),
+                        "Remove ROQA from this PC?",
+                        "",
+                    ),
+                    r(REMOVE_YES, Kind::Btn("Remove"), "", ""),
                 ],
             },
         ],
@@ -1097,8 +1156,8 @@ mod tests {
                     vec![
                         AUTOSTART,
                         HIDE_CAPTURE,
-                        FSHIDE,
                         RSOUNDS,
+                        FSHIDE,
                         CLICK_THRU,
                         CLICK_KEY,
                     ],
@@ -1122,7 +1181,7 @@ mod tests {
                         HIDE_TASKBAR,
                     ],
                     range(DBTN, 7),
-                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, WIDGET_LIMIT],
+                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5, WIDGET_LIMIT],
                     range(WIDGET_FIRST, 6),
                     vec![DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
                     vec![PIN, EARLIER, LATER, HIDDEN, SHOW],
@@ -1167,45 +1226,20 @@ mod tests {
             (
                 "Prayer",
                 cat(&[
-                    vec![PRAYER, PMETHOD, ASR, HIJRIADJ, PLEAD, PPAUSE],
-                    vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
-                    vec![
-                        JUMUAH,
-                        KAHF,
-                        TAHAJJUD,
-                        DUHA,
-                        SFAST,
-                        EID,
-                        DHIKRNUDGE,
-                        PTRACK,
-                        PTLEAD,
-                        PTREM,
-                        PTREM + 1,
-                        PTREM + 2,
-                        PTREM + 3,
-                        PTREM_END,
-                        PTSTREAK,
-                        PLOG_EXPORT,
-                        PLOG_IMPORT,
-                        PLOG_KEEP,
-                        PLOG_RESTORE,
-                        PLOG_CLEAR,
-                        PLOG_CLEAR_KEEP,
-                        PLOG_CLEAR_YES,
-                        ADHKARM,
-                        ADHKARE,
-                        ADHKARAT,
-                        DHIKRRAND,
-                        PMOON,
-                    ],
+                    vec![PLOC, PMETHOD, ASR, HIJRIADJ],
                     range(PSHIFT, 5),
+                    vec![PRAYER, PLEAD, PPAUSE],
                     vec![SOUNDFOR, PSOUND, PBROWSE, PTEST],
+                    vec![DHIKRNUDGE, ADHKARM, ADHKARE, ADHKARAT, DHIKRRAND],
+                    vec![RAMADAN, IMSAK, SUHOOR, ISOUND, FASTTICK],
+                    vec![JUMUAH, KAHF, TAHAJJUD, DUHA, SFAST, EID],
+                    vec![PTRACK, PTLEAD],
+                    range(PTREM, 5),
+                    vec![PTSTREAK],
+                    range(PLOG_EXPORT, 7),
                 ]),
             ),
-            (
-                "Limits",
-                vec![TAB + 5, LIMGROUP, LIMCODEX, LIMAGY, LIMSNIP, LIMCOPY],
-            ),
+            ("Limits", vec![LIMCODEX, LIMAGY, LIMGROUP, LIMSNIP, LIMCOPY]),
             (
                 "Agents",
                 cat(&[vec![AGENT_ON, ADD_ALL], range(AGENT_BTN, 7), vec![ASK_BTN]]),
@@ -1256,7 +1290,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 185);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 186);
     }
 
     #[test]

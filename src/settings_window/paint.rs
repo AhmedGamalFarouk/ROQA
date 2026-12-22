@@ -65,7 +65,8 @@ impl Pal {
             _ => self.off,
         };
         let thumb = if !live && !self.contrast {
-            self.disabled
+            // Light's off track is mid grey: a pale thumb shows on it.
+            if light { self.card } else { self.disabled }
         } else if on && !self.contrast {
             self.on_accent
         } else {

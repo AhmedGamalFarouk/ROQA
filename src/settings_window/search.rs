@@ -348,11 +348,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     ));
                 }
             };
-            for row in card
-                .rows
-                .iter()
-                .filter(|row| row.kind != Kind::Note && !row.title.is_empty())
-            {
+            for row in card.rows.iter().filter(|row| row.kind != Kind::Note) {
                 if matches!(
                     row.id,
                     BACKUP_CANCEL
@@ -401,25 +397,23 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         "prayer history tracker backup export restore"
                     }
                     GUIDE_SHOW => "replay hello guide",
+                    PLOC => "city place prayer",
                     LICENCES => "license third party credits",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     _ => "",
                 };
-                // The hook buttons all read "Add hook": the agent's name (the caption) tells them apart.
-                if (HOTKEY..HOTKEY + 6).contains(&row.id) {
-                    add(
-                        Target::Setting(row.id),
-                        row.title,
-                        &format!("{} {aliases}", row.caption),
-                    );
-                } else if matches!(row.id, AGENT_BTN..=221 | ASK_BTN) {
-                    add(
-                        Target::Setting(row.id),
-                        &format!("{} hook", row.caption),
-                        aliases,
-                    );
-                } else {
-                    add(Target::Setting(row.id), row.title, aliases);
+                let target = Target::Setting(row.id);
+                match row.kind {
+                    // The hook buttons all read "Add hook": the agent's name tells them apart.
+                    _ if matches!(row.id, AGENT_BTN..=221 | ASK_BTN) => {
+                        add(target, &format!("{} hook", row.title), aliases);
+                    }
+                    _ if (HOTKEY..HOTKEY + 6).contains(&row.id) => {
+                        add(target, row.title, &format!("{} {aliases}", row.caption));
+                    }
+                    Kind::Btn(words) if row.title.is_empty() => add(target, words, aliases),
+                    Kind::Btn(words) => add(target, row.title, &format!("{words} {aliases}")),
+                    _ => add(target, row.title, aliases),
                 }
             }
             if page.route == 0 && index == DISPLAYS_CARD {
