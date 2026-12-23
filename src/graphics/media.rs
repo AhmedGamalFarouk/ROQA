@@ -783,7 +783,7 @@ fn media_plan<'a>(
         playing: track.playing,
         dim,
         // The clock is the one line borrowed from the scene's own time.
-        lit_clock: scene.nuqta_home.then(|| scene.time.as_ptr()),
+        lit_clock: scene.nuqta_home.then_some(scene.time.as_ptr()),
         lines: lines
             .into_iter()
             .filter(|line| line.alpha > 0.0 && !line.text.is_empty())

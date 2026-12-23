@@ -23,19 +23,8 @@ pub(super) const SMALL: Size = size(11.0, 2.0, 1.6);
 pub(super) const MEDIUM: Size = size(16.0, 2.5, 2.4);
 /// A page's number.
 pub(super) const LARGE: Size = size(25.0, 3.6, 3.4);
-/// A dock card's number.
-pub(super) const HUGE: Size = size(48.0, 6.2, 6.0);
 
 impl Size {
-    /// Between two sizes, for a number that grows.
-    pub(super) fn to(self, other: Size, part: f32) -> Size {
-        let mix = |from: f32, to: f32| from + (to - from) * part;
-        size(
-            mix(self.height, other.height),
-            mix(self.pen, other.pen),
-            mix(self.gap, other.gap),
-        )
-    }
     fn unit(self) -> f32 {
         (self.height - self.pen) / BOX
     }
@@ -244,8 +233,6 @@ mod tests {
         // The box the design draws "3:27" on, to the nearest DIP.
         assert_eq!(LARGE.width("3:27").round(), 62.0);
         assert_eq!(SMALL.width("3:27").round(), 29.0);
-        assert_eq!(SMALL.to(LARGE, 0.0), SMALL);
-        assert_eq!(SMALL.to(LARGE, 1.0), LARGE);
     }
 
     #[test]

@@ -31,9 +31,6 @@ pub(super) type Weight = (f32, f32);
 pub(super) const PAGE: Weight = (3.0, 10.0);
 /// A load's, in a column.
 pub(super) const LOAD: Weight = (3.0, 7.0);
-/// A line you can drag, at rest and held.
-pub(super) const SLIDER: Weight = (4.0, 14.0);
-pub(super) const HELD: Weight = (4.0, 18.0);
 /// Under a dock reading.
 pub(super) const DOCK: Weight = (2.5, 6.0);
 
@@ -210,12 +207,7 @@ mod tests {
                 let ink = with_alpha(p.ink, 1.0);
                 let lamp = Some(with_alpha(p.accent, 1.0));
                 let mut y = 20.0;
-                for size in [
-                    numerals::HUGE,
-                    numerals::LARGE,
-                    numerals::MEDIUM,
-                    numerals::SMALL,
-                ] {
+                for size in [numerals::LARGE, numerals::MEDIUM, numerals::SMALL] {
                     let text = "0123456789 12:45 5/8 86% 24\u{b0} -3 +2 1.2";
                     let wide = numerals::draw(context, text, size, (20.0, y), 2.0, (ink, lamp))?;
                     assert!((wide - size.width(text) * 2.0).abs() < 0.1);
@@ -229,8 +221,6 @@ mod tests {
                 let width = 352.0;
                 pen(true).track((20.0, y, width), 0.84, PAGE)?;
                 pen(false).track((420.0, y, 176.0), 0.12, LOAD)?;
-                pen(true).track((640.0, y, 284.0), 0.62, HELD)?;
-                pen(false).track((980.0, y, 284.0), 0.62, SLIDER)?;
                 pen(true).track((1310.0, y, 68.0), 0.38, DOCK)?;
                 y += 50.0;
                 pen(true).dots((24.0, y), (24, 344.0 / 23.0), (3.0, 8.0), (3, Some(3)))?;
