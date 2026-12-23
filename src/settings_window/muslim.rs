@@ -207,16 +207,9 @@ pub(super) fn keep_paths<'a>(sounds: &mut Vec<String>, paths: impl IntoIterator<
     }
 }
 
-/// A shift row's caption: today's calculated time, and with a shift the time ROQA shows and reminds at.
+/// Over a shift box: the time ROQA shows and reminds at today, the shift included.
 pub(super) fn shift_note(calculated: i32, shift: i8, clock: impl Fn(i32) -> String) -> String {
-    let from = clock(calculated);
-    match shift {
-        0 => format!("Today at {from}, as calculated."),
-        n => format!(
-            "Calculated {from}. With {n:+} min: {}.",
-            clock(calculated + i32::from(n) * 60)
-        ),
-    }
+    clock(calculated + i32::from(shift) * 60)
 }
 
 impl SettingsWindow {
@@ -237,7 +230,7 @@ impl SettingsWindow {
         }) {
             let (shift, _) = parse_shift(&text(item.h, 4), self.current.prayer_shift[i]);
             let note = self.extras.times.map_or_else(
-                || "Set a location to see the time.".to_owned(),
+                || "No place".to_owned(),
                 |times| shift_note(times[i], shift, crate::prayer_os::clock_label),
             );
             let _ = set_text(item.cap, &note);

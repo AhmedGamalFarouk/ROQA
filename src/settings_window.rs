@@ -2307,6 +2307,7 @@ mod mascot;
 mod muslim;
 mod pictures;
 mod pins;
+mod prayers;
 pub use pins::Pinned;
 mod ramadan;
 mod sohrus;

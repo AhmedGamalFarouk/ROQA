@@ -205,6 +205,13 @@ impl SettingsWindow {
             let paged = plain || matches!(kind, Some(Kind::Edit(_)));
             let ctrl = GetKeyState(i32::from(VK_CONTROL.0)) < 0;
             match key {
+                Some(k) if paged && !plain && (k == VK_UP.0 || k == VK_DOWN.0) => {
+                    let id = self.items.iter().find(|i| i.h == h).map(|i| i.id);
+                    if let Some(id) = id.filter(|&id| prayers::shift_of(id).is_some()) {
+                        self.step_shift(id, k == VK_UP.0)?;
+                        return Ok(true);
+                    }
+                }
                 Some(k) if paged && (k == VK_PRIOR.0 || k == VK_NEXT.0) => {
                     self.scroll_message(scroll::PAGE, if k == VK_PRIOR.0 { -1 } else { 1 })?;
                     return Ok(true);

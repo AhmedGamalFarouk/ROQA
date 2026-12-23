@@ -591,7 +591,6 @@ impl Desktop {
     /// The Settings record rows follow the record.
     pub(super) fn sync_prayer_log(&mut self) {
         let today = prayer_tab::day_number(prayer_os::local_now().ymd);
-        let run = &self.pages.practice.track;
         let mut text = log_text(&self.store.history, self.settings.prayer_track, today);
         if self.store.history_hold {
             text = "The record file couldn't be read. Changes won't be saved this run.".into();
@@ -599,12 +598,23 @@ impl Desktop {
         if self.settings_window.is_none() {
             return;
         }
+        let month = if self.settings.prayer_track || !self.store.history.is_empty() {
+            let clock = self.track_clock();
+            let sunday = self.settings.widgets.week_sunday;
+            let calendar = tracking::Calendar::new(tracking::Zoom::Month, today);
+            let view = calendar.view(&self.store.history, &clock, sunday, false);
+            view.columns.iter().map(|day| day.marks).collect()
+        } else {
+            Vec::new()
+        };
+        let run = &self.pages.practice.track;
         let folder = crate::store::default_path().and_then(|path| Some(path.parent()?.to_owned()));
         let trusted = self.record_trusted();
         let view = crate::settings_window::LogView {
             history: folder.is_some_and(|folder| {
                 crate::store::kept::any(&folder, &self.store.history, trusted)
             }),
+            month,
             text,
             question: run.restore.as_ref().map(|(name, history)| {
                 format!(

@@ -292,6 +292,9 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
         for pick in p.geometry.picks.iter().filter(|x| touches(x.rect, dirty)) {
             pictures::paint(dc, dirty, pick, p, p.theme);
         }
+        if let Some(month) = p.geometry.month.as_ref().filter(|m| touches(m.rect, dirty)) {
+            prayers::paint_month(dc, dirty, month, p);
+        }
         if let Some((line, today, goal)) = p.geometry.water
             && touches(line, dirty)
         {

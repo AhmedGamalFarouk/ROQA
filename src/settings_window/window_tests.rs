@@ -1032,17 +1032,10 @@ fn a_shift_row_shows_the_calculated_and_the_new_time_while_it_is_typed() {
     assert_eq!(cap(&w), muslim::shift_note(sunset, 0, clock));
     set_text(w.h(PSHIFT + 3), "7").unwrap();
     w.shift_notes();
-    assert_eq!(
-        cap(&w),
-        format!(
-            "Calculated {}. With +7 min: {}.",
-            clock(sunset),
-            clock(sunset + 420)
-        )
-    );
+    assert_eq!(cap(&w), clock(sunset + 420));
     assert!(w.take_change().is_none(), "shown before it is applied");
     w.set_times(None).unwrap();
-    assert_eq!(cap(&w), "Set a location to see the time.");
+    assert_eq!(cap(&w), "No place");
 }
 
 #[test]

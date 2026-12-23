@@ -73,6 +73,8 @@ pub struct LogView {
     pub busy: bool,
     /// Removing ROQA's folder would lose prayer history (`kept::any`).
     pub history: bool,
+    /// This month's five marks a day; empty without a record.
+    pub month: Vec<[crate::tracking::Mark; crate::tracking::PRAYERS]>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackupView {
@@ -297,6 +299,7 @@ impl SettingsWindow {
             return Ok(());
         }
         let asks = view.question.is_some() && self.extras.log.question.is_none();
+        let drawn = view.month != self.extras.log.month;
         self.note(PLOG_TEXT, &view.text)?;
         if let Some(item) = self.items.iter().find(|i| i.id == PLOG_KEEP) {
             set_text(item.label, view.question.as_deref().unwrap_or_default())?;
@@ -315,6 +318,9 @@ impl SettingsWindow {
         }
         self.extras.log = view;
         self.show_remove()?;
+        if drawn {
+            self.layout()?;
+        }
         if asks {
             self.focus_extra(PLOG_KEEP)?;
         }

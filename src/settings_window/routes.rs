@@ -668,36 +668,11 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Time adjustments, in minutes",
                 rows: &[
-                    r(
-                        PSHIFT,
-                        Kind::Edit(70),
-                        "Fajr shift",
-                        "Set a location to see the time.",
-                    ),
-                    r(
-                        PSHIFT + 1,
-                        Kind::Edit(70),
-                        "Dhuhr shift",
-                        "Set a location to see the time.",
-                    ),
-                    r(
-                        PSHIFT + 2,
-                        Kind::Edit(70),
-                        "Asr shift",
-                        "Set a location to see the time.",
-                    ),
-                    r(
-                        PSHIFT + 3,
-                        Kind::Edit(70),
-                        "Maghrib shift",
-                        "Set a location to see the time.",
-                    ),
-                    r(
-                        PSHIFT + 4,
-                        Kind::Edit(70),
-                        "Isha shift",
-                        "Set a location to see the time.",
-                    ),
+                    r(PSHIFT, Kind::Edit(70), "Fajr shift", "No place"),
+                    r(PSHIFT + 1, Kind::Edit(70), "Dhuhr shift", "No place"),
+                    r(PSHIFT + 2, Kind::Edit(70), "Asr shift", "No place"),
+                    r(PSHIFT + 3, Kind::Edit(70), "Maghrib shift", "No place"),
+                    r(PSHIFT + 4, Kind::Edit(70), "Isha shift", "No place"),
                 ],
             },
         ],

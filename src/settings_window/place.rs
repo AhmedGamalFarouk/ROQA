@@ -22,6 +22,8 @@ pub(super) struct Geometry {
     pub picks: Vec<pictures::Pick>,
     /// Today's water as drops: the line they sit on, how many are drunk and the goal.
     pub water: Option<(RECT, u8, u8)>,
+    /// This month's prayers as dots.
+    pub month: Option<prayers::Month>,
     /// The dock's pins as pictures.
     pub pins: Vec<pins::PinCell>,
 }
@@ -245,6 +247,22 @@ impl SettingsWindow {
                         y += self.place_strip(strip, (sides, y + px(8), scale), previous)? + px(12);
                     }
                     continue;
+                }
+                if prayers::shift_of(item.id).is_some() {
+                    // The first of them lays all five out.
+                    if item.id == PSHIFT {
+                        let sides = (px(18), width - px(18));
+                        y += self.place_shifts(sides, y + px(8), scale, &mut geometry)? + px(8);
+                    }
+                    continue;
+                }
+                if item.id == PTRACK {
+                    let sides = (px(18), width - px(18));
+                    let days = &self.extras.log.month;
+                    geometry.month = prayers::month(days, sides, y + px(14), scale);
+                    if let Some(month) = &geometry.month {
+                        y = month.rect.bottom + px(8);
+                    }
                 }
                 if item.id == WDRANK {
                     let goal = self.current.water_cfg[0].clamp(1, 30) as u8;

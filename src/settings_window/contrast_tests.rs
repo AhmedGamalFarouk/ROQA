@@ -130,6 +130,30 @@ fn every_page_draws_in_the_lamp_and_paper_themes() {
             height: 900,
         };
         let mut window = SettingsWindow::open(&settings, &[], 1.0, bounds).expect("builds");
+        window
+            .set_times(Some([5, 12, 15, 17, 19].map(|hour| hour * 3600)))
+            .expect("times");
+        // A month with something in each state a day can be in.
+        use crate::tracking::Mark;
+        let month = (0..31)
+            .map(|day| match day {
+                0..20 if day % 7 == 3 => [
+                    Mark::Done,
+                    Mark::Missed,
+                    Mark::Late,
+                    Mark::Done,
+                    Mark::Excused,
+                ],
+                0..20 => [Mark::Done; 5],
+                20 => [Mark::Done, Mark::Done, Mark::Open, Mark::Later, Mark::Later],
+                _ => [Mark::Later; 5],
+            })
+            .collect();
+        let log = LogView {
+            month,
+            ..Default::default()
+        };
+        window.set_prayer_log(log).expect("record");
         pages(&mut window, name, None, &|_, shot, page| {
             assert!(shot.pixels.iter().any(|&b| b != 0), "{name} page {page}");
         });

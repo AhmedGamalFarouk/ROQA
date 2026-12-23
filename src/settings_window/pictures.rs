@@ -79,6 +79,9 @@ pub(super) fn hit(picks: &[Pick], x: i32, y: i32) -> Option<(usize, usize)> {
 
 /// Draws one picture and its name.
 pub(super) fn paint(dc: HDC, dirty: RECT, pick: &Pick, p: &Paint, theme: Theme) {
+    if prayers::shift_of(pick.id).is_some() {
+        return prayers::paint_step(dc, pick, p);
+    }
     let px = |v: i32| (f64::from(v) * p.scale).round() as i32;
     let r = pick.rect;
     // The screen, inset so its ring stays inside the pick.
@@ -207,6 +210,9 @@ pub(super) fn paint(dc: HDC, dirty: RECT, pick: &Pick, p: &Paint, theme: Theme) 
 impl SettingsWindow {
     /// A picture was clicked: the same as picking its row in the list. A greyed list takes nothing.
     pub(super) fn pick_picture(&mut self, id: usize, row: usize) -> Result<()> {
+        if prayers::shift_of(id).is_some() {
+            return self.step_shift(id, row == 1);
+        }
         let combo = self.h(id);
         // SAFETY: a scalar query of our own child.
         if !unsafe { IsWindowEnabled(combo) }.as_bool() {
