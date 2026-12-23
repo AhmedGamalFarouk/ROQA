@@ -148,36 +148,50 @@ pub(super) fn log_page(g: &Page, view: &CalendarView) -> Result<()> {
     )
 }
 
-/// A month cell: a soft bar, full ink on time, lighter late, a low dash missed, a faint outline excused, a faint
-/// stub unrecorded; nothing to come. High contrast has no lighter ink: late and unrecorded are grey, the open window
-/// and an excused prayer are outlines.
+/// A month cell is one dot: full on time, fainter late, lit while its window is open, a ring when nothing was
+/// recorded, a dash when missed, faint when excused and a speck for what is still to come. High contrast has no
+/// accent or lighter ink: late and unrecorded are grey and the open window is a heavy ring.
 fn month_cell(g: &Page, mark: Mark, cell: D2D_RECT_F) -> Result<()> {
-    let pad = ((cell.right - cell.left) * 0.18).max(g.scale);
-    let bar = D2D_RECT_F {
-        left: cell.left + pad,
-        right: cell.right - pad,
-        top: cell.top + 4.0 * g.scale,
-        bottom: cell.bottom - 4.0 * g.scale,
-    };
-    let low = D2D_RECT_F {
-        top: bar.bottom - 3.0 * g.scale,
-        ..bar
-    };
-    let radius = Some(1.5);
-    if g.p.high_contrast.is_some() {
-        match mark {
-            Mark::Open => return g.surface(bar, radius, RAISED, Stand::Hover),
-            Mark::Excused => return g.surface(bar, radius, RAISED, Stand::Disabled),
-            _ => {}
+    let middle = (cell.left + cell.right) / 2.0;
+    let centre = (cell.top + cell.bottom) / 2.0;
+    let across = |wide: f32, high: f32| {
+        let (half, tall) = (wide * g.scale / 2.0, high * g.scale / 2.0);
+        D2D_RECT_F {
+            left: middle - half,
+            top: centre - tall,
+            right: middle + half,
+            bottom: centre + tall,
         }
-    }
+    };
+    let ring = |color: D2D1_COLOR_F, width: f32| -> Result<()> {
+        let radius = (5.0 - width) * g.scale / 2.0;
+        // SAFETY: a brush and a shape on the frame's own device context.
+        unsafe {
+            let brush = g.context.CreateSolidColorBrush(&color, None)?;
+            g.context.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 {
+                        X: middle,
+                        Y: centre,
+                    },
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &brush,
+                width * g.scale,
+                None,
+            );
+        }
+        Ok(())
+    };
     match mark {
-        Mark::Later => Ok(()),
-        Mark::Done => g.fill(bar, radius, g.ink(0.85)),
-        Mark::Late => g.fill(bar, radius, g.quiet(0.45)),
-        Mark::Open => g.fill(bar, radius, g.accent(0.5)),
-        Mark::Missed => g.fill(low, radius, g.ink(0.6)),
-        Mark::Excused => g.fill(bar, radius, g.ink(0.12)),
-        Mark::Unrecorded => g.fill(low, radius, g.quiet(0.18)),
+        Mark::Later => g.fill(across(2.2, 2.2), None, g.ink(SELECTED)),
+        Mark::Done => g.fill(across(5.0, 5.0), None, g.ink(1.0)),
+        Mark::Late => g.fill(across(5.0, 5.0), None, g.quiet(TERTIARY)),
+        Mark::Open if g.p.high_contrast.is_some() => ring(g.ink(1.0), 2.0),
+        Mark::Open => g.fill(across(6.0, 6.0), None, g.accent(1.0)),
+        Mark::Missed => g.fill(across(5.0, 1.75), None, g.ink(STRONG)),
+        Mark::Excused => g.fill(across(3.0, 3.0), None, g.quiet(DISABLED)),
+        Mark::Unrecorded => ring(g.quiet(SECONDARY), 1.25),
     }
 }

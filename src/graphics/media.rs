@@ -977,15 +977,16 @@ fn media_text(
         glyphs::draw(context, badge.glyph, state, color)?;
     }
     if let Some(([track, fill], alpha)) = &plan.bar {
-        // SAFETY: as above.
-        unsafe {
-            draw_track(context, p, track, COVER_FILL * alpha)?;
-            if fill.rect.right > fill.rect.left {
-                let brush = context
-                    .CreateSolidColorBrush(&with_alpha(p.accent, p.ink_alpha(*alpha)), None)?;
-                context.FillRoundedRectangle(fill, &brush);
-            }
-        }
+        // The song is one dot pulled along its length, lit while it moves.
+        let whole = track.rect.right - track.rect.left;
+        let pen = lines::Pen {
+            context,
+            scale,
+            ink: lines::Ink::new(p, plan.playing, *alpha),
+        };
+        let middle = (track.rect.top + track.rect.bottom) / 2.0;
+        let part = (fill.rect.right - fill.rect.left) / whole.max(1.0);
+        pen.track((track.rect.left, middle, whole), part, lines::PAGE)?;
     }
     for line in &plan.lines {
         draw_text(
@@ -1118,12 +1119,16 @@ fn media_text(
         // SAFETY: as above.
         unsafe {
             draw_track(context, p, &bar.track, bar.track_alpha)?;
-            let fill = context
-                .CreateSolidColorBrush(&tint(p.accent_dim(bar.dim, bar.fill_alpha)), None)?;
+            let fill =
+                context.CreateSolidColorBrush(&tint(p.ink_dim(bar.dim, bar.fill_alpha)), None)?;
             context.FillRoundedRectangle(&bar.fill, &fill);
             let (x, y, r) = bar.thumb;
-            let thumb = context
-                .CreateSolidColorBrush(&with_alpha(p.ink, p.ink_alpha(bar.fill_alpha)), None)?;
+            // The head lights while it is held.
+            let head = match bar.readout {
+                Some(_) => with_alpha(p.accent, p.ink_alpha(bar.fill_alpha)),
+                None => with_alpha(p.ink, p.ink_alpha(bar.fill_alpha)),
+            };
+            let thumb = context.CreateSolidColorBrush(&head, None)?;
             let dot = D2D_RECT_F {
                 left: x - r,
                 top: y - r,
