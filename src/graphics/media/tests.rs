@@ -70,9 +70,8 @@ fn track(title: &str, artist: &str, playing: bool) -> View {
     })
 }
 /// The clock's measured width, as `notch_text` passes it.
-fn clock_width(time: &str, progress: f32, dpi: u32) -> f32 {
-    let font = media_clock(motion::smooth(progress), dpi as f32 / 96.0);
-    text_width(time, &font).unwrap()
+fn clock_width(time: &str, dpi: u32) -> f32 {
+    Clock::new(time, 0.0, dpi as f32 / 96.0).unwrap().width
 }
 /// The scene `Desktop` builds from a media view, planned as `notch_text` plans it.
 fn plan<'a>(view: &'a View, time: &'a str, progress: f32, dpi: u32) -> MediaPlan<'a> {
@@ -131,7 +130,7 @@ fn planned<'a>(
         clips: false,
         clips_paused: false,
         low_battery: false,
-        nuqta_home: false,
+        colon: Default::default(),
         tab: Tab::Media,
         rail: None,
         ring: None,
@@ -151,9 +150,11 @@ fn planned<'a>(
         slim: 0.0,
         lyric: None,
         sysbar: None,
+        timer_line: None,
+        sound: None,
         water: None,
     };
-    let clock = clock_width(time, progress, dpi);
+    let clock = clock_width(time, dpi);
     media_plan(&scene, scene.track.unwrap(), &body(dpi, progress), clock)
 }
 
@@ -194,7 +195,7 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
             clips: false,
             clips_paused: false,
             low_battery: false,
-            nuqta_home: false,
+            colon: Default::default(),
             tab: Tab::Media,
             rail: None,
             ring: None,
@@ -214,9 +215,11 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
             slim: 0.0,
             lyric: None,
             sysbar: None,
+            timer_line: None,
+            sound: None,
             water: None,
         };
-        let clock = clock_width("9:50 pm", progress, 96);
+        let clock = clock_width("9:50 pm", 96);
         let plan = media_plan(&scene, scene.track.unwrap(), &body(96, progress), clock);
         (plan.cover, plan.art.is_some(), plan.badge)
     };
@@ -276,15 +279,6 @@ fn collapsed_playing_pill_draws_cover_slot_title_and_clock() {
         [("9:50 pm", rect(139.0, 3.0, 357.0, 27.0), 15.0, 1.0)]
     );
     assert!(plan.pill_meter.is_some());
-    let clock = &plan.lines[0].font;
-    assert_eq!(
-        (clock.weight, clock.designator, clock.align),
-        (
-            DWRITE_FONT_WEIGHT_BOLD,
-            TIME_DESIGNATOR,
-            DWRITE_TEXT_ALIGNMENT_TRAILING
-        )
-    );
     // The pill draws no controls.
     assert!(plan.chips.is_empty());
 }
@@ -308,12 +302,11 @@ fn expanded_panel_places_cover_title_artist_and_clock_above_the_reserved_rows() 
     assert_eq!(
         lines(&plan),
         [
-            ("9:50 pm", rect(152.0, 11.0, 416.0, 35.0), 13.0, STRONG),
+            ("9:50 pm", rect(152.0, 11.0, 416.0, 35.0), 15.0, STRONG),
             ("Song", rect(168.0, 48.0, 416.0, 72.0), 15.0, 1.0),
             ("Artist", rect(168.0, 67.0, 416.0, 87.0), 12.0, SECONDARY),
         ]
     );
-    assert_eq!(plan.lines[0].font.weight, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     assert_eq!(plan.lines[1].font.weight, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     // Text stays above the press row (from 104 DIP).
     assert!(plan.lines.iter().all(|line| line.rect.bottom <= 104.0));
@@ -462,7 +455,7 @@ fn controls_stay_inside_the_panel_body_at_any_scale() {
 
 #[test]
 fn the_travelling_elapsed_label_never_paints_through_a_visible_artist() {
-    let rtl = "اسم فنان طويل جدا ".repeat(12);
+    let rtl = "Ø§Ø³Ù… ÙÙ†Ø§Ù† Ø·ÙˆÙŠÙ„ Ø¬Ø¯Ø§ ".repeat(12);
     let row = Progress {
         elapsed: 83,
         total: 296,
@@ -528,7 +521,7 @@ fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
         clips: false,
         clips_paused: false,
         low_battery: false,
-        nuqta_home: false,
+        colon: Default::default(),
         tab: Tab::Media,
         rail: None,
         ring: None,
@@ -548,11 +541,13 @@ fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
         slim: 0.0,
         lyric: None,
         sysbar: None,
+        timer_line: None,
+        sound: None,
         water: None,
     };
     // The collapsed pill's bars follow the live level: 3 DIP flat to 12 DIP full.
     let closed = scene(0.0);
-    let clock = clock_width("9:50 pm", 0.0, 96);
+    let clock = clock_width("9:50 pm", 96);
     let plan = media_plan(&closed, closed.track.unwrap(), &body(96, 0.0), clock);
     let heights = plan
         .pill_meter
@@ -610,7 +605,7 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
         clips: false,
         clips_paused: false,
         low_battery: false,
-        nuqta_home: false,
+        colon: Default::default(),
         tab: Tab::Media,
         rail: None,
         ring: None,
@@ -630,6 +625,8 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
         slim: 0.0,
         lyric: None,
         sysbar: None,
+        timer_line: None,
+        sound: None,
         water: None,
     };
     let radius = |scene: &NotchScene| volume_bar(scene, &body(96, 1.0)).unwrap().thumb.2;
@@ -734,7 +731,7 @@ fn the_title_column_leaves_the_clocks_row_for_the_margin_and_never_inverts() {
         for dpi in [96, 144, 192] {
             let scale = dpi as f32 / 96.0;
             for progress in [0.5, 0.75, 1.0] {
-                let clock = clock_width(time, progress, dpi);
+                let clock = clock_width(time, dpi);
                 let plan = plan(&song, time, progress, dpi);
                 let title = plan.lines[1].rect;
                 assert!(title.left >= plan.cover.rect.right, "{time} {dpi}");
@@ -870,7 +867,7 @@ fn the_music_pill_puts_the_prayer_before_its_clock_and_drops_the_elapsed_time_wh
             widest,
             shown: 1.0,
         });
-        let clock = clock_width("9:50 pm", progress, 96);
+        let clock = clock_width("9:50 pm", 96);
         let plan = media_plan(&scene, scene.track.unwrap(), &body(96, progress), clock);
         let lines = plan.lines.iter();
         lines
@@ -882,7 +879,7 @@ fn the_music_pill_puts_the_prayer_before_its_clock_and_drops_the_elapsed_time_wh
     };
     let short = drawn("Asr 3:12", "Asr 0:00", 0.0);
     assert_eq!(texts(&short), ["9:50 pm", "1:23", "Asr 3:12"]);
-    let clock_left = short[0].1.right - clock_width("9:50 pm", 0.0, 96);
+    let clock_left = short[0].1.right - clock_width("9:50 pm", 96);
     assert_eq!(short[2].1.right, clock_left - 8.0);
     let long = drawn("Maghrib in 24 min", "Maghrib in 00 min", 0.0);
     assert_eq!(texts(&long), ["9:50 pm", "Maghrib in 24 min"]);

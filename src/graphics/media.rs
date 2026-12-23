@@ -1,8 +1,11 @@
 //! The Media notch: the plain pill and the media track (`media_page`), its plan (cover, text, chips, progress,
 //! volume bar and meter bars) and the Direct2D drawing of it. Moved whole out of `graphics.rs`.
 
-use super::*;
-use crate::theme::Stand;
+use super::{clock::Clock, *};
+use crate::{
+    companion::{flight::Colon, shape::Point},
+    theme::Stand,
+};
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
 /// The closed pill's next prayer: its text now, the widest it gets before the next change of wording, and how far in
@@ -12,47 +15,6 @@ pub struct NextPrayer<'a> {
     pub text: &'a str,
     pub widest: &'a str,
     pub shown: f32,
-}
-
-/// The clock, its colon in `lamp` when one is given: Nuqta has gone home into it.
-fn draw_clock(
-    context: &ID2D1DeviceContext,
-    time: &str,
-    font: &Font,
-    rect: D2D_RECT_F,
-    color: impl Into<TextPaint>,
-    lamp: Option<D2D1_COLOR_F>,
-) -> Result<()> {
-    // ':' in most places, '.' in some.
-    let Some((lamp, at)) = lamp.zip(time.find([':', '.'])) else {
-        return draw_text(context, time, font, rect, color);
-    };
-    let Ok(layout) = text_layout(time, font, rect.right - rect.left, rect.bottom - rect.top) else {
-        return Ok(());
-    };
-    let colon = DWRITE_TEXT_RANGE {
-        startPosition: time[..at].encode_utf16().count() as u32,
-        length: 1,
-    };
-    // SAFETY: context is live between surface BeginDraw/EndDraw; the layout holds the brush for this one draw.
-    unsafe {
-        let brush = context.CreateSolidColorBrush(&lamp, None)?;
-        layout.SetDrawingEffect(&brush, colon)?;
-    }
-    draw_layout(context, &layout, rect, color)
-}
-
-/// The pill clock's font, `open` of the way to the Now page's.
-fn plain_clock(open: f32, scale: f32) -> Font {
-    let size = TITLE + (HERO_L - TITLE) * open;
-    Font {
-        // Text optical size for the small pill clock, Display once it is large.
-        family: if size < 20.0 { TEXT_FONT } else { DISPLAY_FONT },
-        size: size * scale,
-        weight: DWRITE_FONT_WEIGHT_BOLD,
-        designator: TIME_DESIGNATOR,
-        align: DWRITE_TEXT_ALIGNMENT_CENTER,
-    }
 }
 
 fn next_font(scale: f32) -> Font {
@@ -65,23 +27,23 @@ fn next_font(scale: f32) -> Font {
     }
 }
 
-/// `time` as wide as this format gets ("00:00 pm" for "9:41 pm"), so nothing beside it moves each minute.
-fn widest_time(time: &str) -> String {
+/// `time` as wide as this format gets ("44:44 pm" for "9:41 pm"), so nothing beside it moves each minute.
+pub(super) fn widest_time(time: &str) -> String {
     let mut widest: String = time
         .chars()
-        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .map(|c| if c.is_ascii_digit() { '4' } else { c })
         .collect();
     if widest.find(':') == Some(1) {
-        widest.insert(0, '0');
+        widest.insert(0, '4');
     }
     widest
 }
 
 /// The pill's side margins in DIPs, clear of the Keep awake mark or battery bolt at the left and the privacy dots at
 /// the right (`tab_art::draw_awake`, `draw_low`, `draw_privacy`).
-fn pill_margins(privacy: [f32; 4], low: bool) -> (f32, f32) {
+pub(super) fn pill_margins(privacy: [f32; 4], low: bool) -> (f32, f32) {
     let [mic, cam, muted, awake] = privacy;
-    let left = if low || awake > 0.0 { 32.0 } else { 14.0 };
+    let left = if low || awake > 0.0 { 32.0 } else { 16.0 };
     let right = if mic.max(muted) > 0.0 {
         32.0
     } else if cam > 0.0 {
@@ -95,12 +57,13 @@ fn pill_margins(privacy: [f32; 4], low: bool) -> (f32, f32) {
 /// The plain pill's width in DIPs with the next prayer beside its clock, from the widest of both.
 pub fn prayer_pill_width(time: &str, widest: &str, privacy: [f32; 4], low: bool) -> Result<u16> {
     let (left, right) = pill_margins(privacy, low);
-    let clock = text_width(&widest_time(time), &plain_clock(0.0, 1.0))?;
+    let clock = Clock::new(&widest_time(time), 0.0, 1.0)?.width;
     let next = text_width(widest, &next_font(1.0))?;
     Ok((left + clock + 16.0 + next + right).ceil() as u16)
 }
 
-/// The Now page, and the pill every page starts from: the media track or the plain clock, date and status.
+/// The Now page, and the pill every page starts from: the media track or the plain clock, date and status. Returns where
+/// the clock's colon is.
 pub(super) fn media_page(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -109,42 +72,28 @@ pub(super) fn media_page(
     art: Option<&ID2D1Bitmap1>,
     status: Option<Status>,
     p: &Palette,
-) -> Result<()> {
+) -> Result<Option<[Point; 2]>> {
     if let Some(track) = scene.track {
-        let font = media_clock(motion::smooth(scene.progress), scale);
-        let clock = text_width(scene.time, &font)?;
-        let plan = media_plan(scene, track, body, clock);
-        media_text(context, &plan, art, (p, scene.dpi as f32 / 96.0))?;
-        return output_button(context, scene, body, p);
+        let clock = Clock::new(scene.time, 0.0, scale)?;
+        let plan = media_plan(scene, track, body, clock.width);
+        let colon = media_text(context, &plan, art, (p, scale), (&clock, scene.colon))?;
+        output_button(context, scene, body, p)?;
+        return Ok(colon);
     }
     let open = motion::smooth(scene.progress);
-    let clock = plain_clock(open, scale);
-    // A box exactly the clock's width (1 DIP of slack each side), centred in the pill, or at its left end beside the
-    // next prayer, and on the margin open.
-    let width = text_width(scene.time, &clock)? + 2.0 * scale;
+    let clock = Clock::new(scene.time, open, scale)?;
+    // Centred in the pill, or at its left end beside the next prayer, and on the margin open.
+    let width = clock.width;
     let centred = (body.right - body.left - width) / 2.0;
     let low = scene.low_battery;
     let (margin, end) = pill_margins(scene.privacy, low);
     let next = scene.next.filter(|_| scene.sysbar.is_none());
-    let beside = next.map_or(0.0, |next| next.shown);
-    let closed = centred + ((margin - 1.0) * scale - centred) * beside;
-    let left = body.left + closed + ((layout::PAD - 1.0) * scale - closed) * open;
-    let middle = body.top + (15.0 + (layout::BODY_Y + 5.0) * open) * scale;
-    draw_clock(
-        context,
-        scene.time,
-        &clock,
-        D2D_RECT_F {
-            left,
-            top: middle - 24.0 * scale,
-            right: left + width,
-            bottom: middle + 24.0 * scale,
-        },
-        text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
-        scene
-            .nuqta_home
-            .then(|| with_alpha(p.accent, p.ink_alpha(1.0))),
-    )?;
+    let timer = scene.timer_line.map_or(0.0, |(_, shown)| shown);
+    let beside = (next.map_or(0.0, |next| next.shown) + timer).min(1.0);
+    let closed = centred + (margin * scale - centred) * beside;
+    let left = body.left + closed + (layout::PAD * scale - closed) * open;
+    let middle = body.top + (15.0 + (tab_art::FIGURE_MIDDLE - 15.0) * open) * scale;
+    let colon = clock.draw(context, (left, middle), (1.0, 1.0), scene.colon, p)?;
     let fade = (1.0 - open / 0.4).max(0.0);
     if let Some(next) = next.filter(|_| fade > 0.0) {
         draw_text(
@@ -166,8 +115,10 @@ pub(super) fn media_page(
             ),
         )?;
     }
+    closed_line::timer(context, scene, body, fade, p)?;
     if let Some(view) = scene.sysbar {
-        let gap = (text_width(&widest_time(scene.time), &clock)? / scale / 2.0 + 8.0).max(28.0);
+        let widest = Clock::new(&widest_time(scene.time), 0.0, 1.0)?.width;
+        let gap = (widest / 2.0 + 8.0).max(28.0);
         sysbar_wings(
             context,
             (view, scene.next),
@@ -178,7 +129,8 @@ pub(super) fn media_page(
             p,
         )?;
     }
-    tab_art::now_page(context, scene, body, status, p)
+    tab_art::now_page(context, scene, body, status, p)?;
+    Ok(colon)
 }
 
 /// The output button at the volume row's end (`layout::output_button` is the click target): an 18 headphones glyph
@@ -379,8 +331,8 @@ struct MediaPlan<'a> {
     playing: bool,
     /// Glyph opacity, and a factor of the title's: 1 playing, 0.6 paused.
     dim: f32,
-    /// The line whose colon is lit: the clock's, while Nuqta is home in it.
-    lit_clock: Option<*const u8>,
+    /// The line that is the clock's.
+    clock: *const u8,
     lines: Vec<Line<'a>>,
     /// The progress bar's track and filled part, and their opacity.
     bar: Option<([D2D1_ROUNDED_RECT; 2], f32)>,
@@ -538,20 +490,6 @@ fn player_chips<'a>(
 
 /// The media clock at `open` (`smooth(progress)`): the pill's 15 DIP bold clock settles into the tab row's 13 DIP
 /// name, trailing-aligned so it is never trimmed.
-fn media_clock(open: f32, scale: f32) -> Font {
-    Font {
-        family: TEXT_FONT,
-        size: (TITLE - (TITLE - LABEL) * open) * scale,
-        weight: if open < 0.5 {
-            DWRITE_FONT_WEIGHT_BOLD
-        } else {
-            DWRITE_FONT_WEIGHT_SEMI_BOLD
-        },
-        designator: TIME_DESIGNATOR,
-        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-    }
-}
-
 /// Direction B ("Cover accent"; docs/design/roqa-visual-spec.md, "Media notch"). Every element
 /// moves by `smooth(p)` from its pill position to its panel position, in DIPs from the body's left
 /// and top edges (the clock from its right edge). The title column ends before the clock's measured
@@ -666,7 +604,7 @@ fn media_plan<'a>(
         Line {
             strength: at(1.0, STRONG),
             text: scene.time.into(),
-            font: media_clock(open, scale),
+            font: font(TITLE, DWRITE_FONT_WEIGHT_BOLD), // drawn by `Clock`
             rect: row((cover.right, end), at(middle, 23.0), 12.0),
             // A pointed tab's name takes its place.
             alpha: if scene
@@ -784,7 +722,7 @@ fn media_plan<'a>(
         playing: track.playing,
         dim,
         // The clock is the one line borrowed from the scene's own time.
-        lit_clock: scene.nuqta_home.then_some(scene.time.as_ptr()),
+        clock: scene.time.as_ptr(),
         lines: lines
             .into_iter()
             .filter(|line| line.alpha > 0.0 && !line.text.is_empty())
@@ -981,7 +919,8 @@ fn media_text(
     plan: &MediaPlan,
     bitmap: Option<&ID2D1Bitmap1>,
     (p, scale): (&Palette, f32),
-) -> Result<()> {
+    (clock, colon): (&Clock, Colon),
+) -> Result<Option<[Point; 2]>> {
     let state = if plan.playing {
         Glyph::Play
     } else {
@@ -1023,9 +962,17 @@ fn media_text(
         let part = (fill.rect.right - fill.rect.left) / whole.max(1.0);
         pen.track((track.rect.left, middle, whole), part, lines::PAGE)?;
     }
+    let mut place = None;
     for line in &plan.lines {
-        let clock = plan.lit_clock == Some(line.text.as_ptr());
-        draw_clock(
+        if plan.clock == line.text.as_ptr() {
+            let at = (
+                line.rect.right - clock.width,
+                (line.rect.top + line.rect.bottom) / 2.0,
+            );
+            place = clock.draw(context, at, (line.strength, line.alpha), colon, p)?;
+            continue;
+        }
+        draw_text(
             context,
             &line.text,
             &line.font,
@@ -1037,7 +984,6 @@ fn media_text(
                 crate::theme::TextSurface::Body,
                 false,
             ),
-            clock.then(|| with_alpha(p.accent, p.ink_alpha(1.0) * line.alpha)),
         )?;
     }
     if !plan.band.is_empty() {
@@ -1201,7 +1147,7 @@ fn media_text(
             }
         }
     }
-    Ok(())
+    Ok(place)
 }
 
 #[cfg(test)]

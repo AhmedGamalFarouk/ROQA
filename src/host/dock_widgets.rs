@@ -784,16 +784,13 @@ impl Desktop {
         matches!(self.page(), Tab::Prayer | Tab::Media) || self.fitted_dock_widgets()[1]
     }
 
-    /// What the widgets tell the mascot: the next prayer is under 15 minutes away (the adhan mood, whatever page
-    /// shows: open pages hide the eyes), and a glass just met the day's goal (happy once, until `water_peek`). Neither
-    /// opens the notch.
-    pub(super) fn widget_moods(&self, now: Instant) -> (bool, bool) {
+    /// The next prayer is under 15 minutes away, whatever page shows: the mascot looks up. It never opens the notch.
+    pub(super) fn prayer_near(&self) -> bool {
         let prayer = &self.pages.prayer;
-        let near = self.prayer_live()
+        self.prayer_live()
             && prayer.message.is_none()
             && !prayer.next.is_empty()
-            && prayer.secs < SOON_SECS;
-        (near, self.pages.water_peek.is_some_and(|end| now < end))
+            && prayer.secs < SOON_SECS
     }
 
     /// The pointer came up on the dock: a pressed tile springs back, and the dock paints the frames for it.
@@ -827,8 +824,10 @@ impl Desktop {
                             && surface.visible
                             && surface.collapsed(now)
                     });
-                    if peek_wanted(self.water_today(), self.settings.water_cfg[0], resting) {
-                        self.pages.water_peek = Some(now + motion::PEEK_TIME);
+                    if peek_wanted(self.water_today(), self.settings.water_cfg[0], resting)
+                        && let Some(eyes) = &mut self.pages.eyes
+                    {
+                        eyes.wink(now);
                     }
                 }
                 self.sync_water();
@@ -1036,7 +1035,7 @@ fn prayer_text(name: &str, secs: u32, at: &str) -> String {
     }
 }
 
-/// The goal-met peek is for eyes that show: a glass that meets the day's goal while a notch rests, not an open page.
+/// The wink for the day's goal is for eyes that show: a glass that meets the day's goal while a notch rests, not an open page.
 fn peek_wanted(drank: u8, goal: u16, resting: bool) -> bool {
     resting && u16::from(drank) == goal
 }

@@ -88,7 +88,7 @@ pub struct Settings {
     pub lyrics: bool,
     /// The system capsule: CPU, RAM and network beside the clock in the plain pill (`sysbar.rs`).
     pub sysbar: bool,
-    /// The next prayer beside the closed notch's clock (`host::closed_prayer`).
+    /// The next prayer beside the closed notch's clock (`host::closed_pill`).
     pub pill_prayer: bool,
     /// Ask GitHub once per run, 30 s after start, whether a newer signed release exists (`update.rs`).
     pub update_check: bool,

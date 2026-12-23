@@ -168,12 +168,12 @@ fn options(g: &Page, view: &ReadView) -> Result<()> {
             g.choice(at(slot), false, Stand::Rest)?;
             g.text_ink(STRONG, TextSurface::Raised)
         };
-        g.text(
-            text,
-            &g.font(if bit == SHOW_EN { 13.0 } else { 15.0 }, SEMI, MIDDLE),
-            at(slot),
-            ink,
-        )?;
+        if bit == SHOW_EN {
+            g.text(text, &g.font(13.0, SEMI, MIDDLE), at(slot), ink)?;
+        } else {
+            let name = arabic::Size::Name;
+            arabic::draw(g.context, text, at(slot), name, g.scale, ink)?;
+        }
     }
     Ok(())
 }

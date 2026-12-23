@@ -1,6 +1,8 @@
 mod text_ink;
 use text_ink::{TextPaint, text_ink};
 mod card;
+mod clock;
+mod closed_line;
 mod dock_art;
 mod face;
 mod lines;
@@ -11,6 +13,7 @@ mod strip;
 use crate::theme::{ACCENT_WASH, DISABLED, HOVER, RAISED, SECONDARY, SELECTED, STRONG, TERTIARY};
 use crate::{
     audio::{BARS, Level},
+    companion::{flight::Colon, shape::Point},
     dock,
     edge::{ListRow, MIX_PERCENT, TEXT_INSET},
     icons::IconPixels,
@@ -106,6 +109,7 @@ pub(crate) mod stills;
 mod tab_art;
 use ask::wrapped;
 pub use ask::{ask_fits, ask_fits_at};
+pub use closed_line::{SOUND_WIDTH, TimerLine, timer_pill_width};
 pub use glyphs::Glyph;
 #[cfg(test)]
 pub use glyphs::sample;
@@ -308,8 +312,8 @@ pub struct NotchScene<'a> {
     /// The page the open panel shows. Media is the media and clock panel; the others draw their own content.
     pub tab: Tab,
     pub low_battery: bool,
-    /// Nuqta left the screen for a call and is home in the clock: its colon stays lit.
-    pub nuqta_home: bool,
+    /// The clock's colon, and Nuqta's dots on their way between it and the face, in pixels from the window's corner.
+    pub colon: Colon,
     pub rail: Option<RailScene<'a>>,
     /// The keyboard focus ring's control in window pixels (`media::focus_ring`); none without keys.
     pub ring: Option<Bounds>,
@@ -345,6 +349,10 @@ pub struct NotchScene<'a> {
     pub lyric: Option<crate::lyrics::Scene<'a>>,
     /// The system capsule's readings beside the pill's clock (`sysbar.rs`); none while it is not drawn.
     pub sysbar: Option<&'a crate::sysbar::View>,
+    /// A timer beside the closed notch's clock, and how much of it shows.
+    pub timer_line: Option<(&'a TimerLine, f32)>,
+    /// The sound's line over the closed notch, for a moment after its keys pulled it.
+    pub sound: Option<(crate::audio::Level, f32)>,
     /// The Water glass's level and ripple while a notice with the glass shows (the notice's glass draws them).
     pub water: Option<&'a Readings>,
 }
@@ -420,7 +428,6 @@ const BODY: f32 = 12.0;
 const LABEL: f32 = 13.0;
 const TITLE: f32 = 15.0;
 const HERO_S: f32 = 22.0;
-const HERO_L: f32 = 34.0;
 /// The time's digits lead; "pm" and similar designators sit smaller beside them.
 const TIME_DESIGNATOR: f32 = 0.72;
 
@@ -580,8 +587,13 @@ impl Canvas {
         })
     }
     /// Themed notch with concave top ears, a persistent morphing clock and the media track, if any.
-    /// `status` is the one line a plain panel adds when media access failed.
-    pub fn paint_notch(&self, scene: &NotchScene, status: Option<Status>) -> Result<()> {
+    /// `status` is the one line a plain panel adds when media access failed. Returns where the closed clock's colon is.
+    pub fn paint_notch(
+        &self,
+        scene: &NotchScene,
+        status: Option<Status>,
+    ) -> Result<Option<[Point; 2]>> {
+        let colon = Cell::new(None);
         let scale = scene.dpi as f32 / 96.0;
         let shape = layout::notch_shape(scene.progress, scene.track.is_some());
         // The same whole-pixel body that layout::notch_region and notch_hit use.
@@ -645,7 +657,16 @@ impl Canvas {
             });
             let drawn = art.and_then(|art| {
                 tab_art::faded(context, 1.0 - scene.slim, || {
-                    notch_text(context, scene, &body, scale, art.as_ref(), status, &p)?;
+                    colon.set(notch_text(
+                        context,
+                        scene,
+                        &body,
+                        scale,
+                        art.as_ref(),
+                        status,
+                        &p,
+                    )?);
+                    clock::flying_dots(context, scene, rect, &p)?;
                     shot::chip(context, scene, &body, scale, &p, &self.shots)
                 })
             });
@@ -656,8 +677,12 @@ impl Canvas {
                 tab_art::strip_mark(context, scene, &body, scale, &p)?;
             }
             notice_footer::draw(context, scene, &body, &outline, &p)?;
-            media::focus_ring(context, scene, rect, &p)
-        })
+            media::focus_ring(context, scene, rect, &p)?;
+            let dots = colon.get().filter(|_| scene.progress < CLOSED);
+            colon.set(dots.map(|dots| dots.map(|(x, y)| (x - rect.left, y - rect.top))));
+            Ok(())
+        })?;
+        Ok(colon.get())
     }
     /// The volume slider's device list: a panel of rows, the current device marked with an accent dot
     /// and the hovered row lifted.
@@ -1064,20 +1089,45 @@ fn notch_text(
     art: Option<&ID2D1Bitmap1>,
     status: Option<Status>,
     p: &Palette,
-) -> Result<()> {
-    timer_text(context, scene, body, scale, p)?;
-    notice_text(context, scene, body, scale, p)?;
+) -> Result<Option<[Point; 2]>> {
     let glance = notice_footer::glance_body(scene, *body, scale);
     tab_art::draw_privacy(context, scene, &glance, scale, p)?;
-    tab_art::draw_awake(context, scene, &glance, scale, p)?;
-    tab_art::draw_low(context, scene, &glance, scale, p)?;
+    // The sound's line takes the closed notch for a moment.
+    let closed = 1.0 - motion::reveal(scene.progress);
+    let sound = scene.sound.map(|(level, shown)| (level, shown * closed));
+    let mut colon = None;
+    tab_art::faded(context, 1.0 - sound.map_or(0.0, |sound| sound.1), || {
+        colon = notch_page(context, scene, (body, &glance), scale, art, status, p)?;
+        Ok(())
+    })?;
+    if let Some(sound) = sound.filter(|sound| sound.1 > 0.0) {
+        closed_line::sound(context, scene, body, sound, p)?;
+    }
+    Ok(colon)
+}
+
+/// The notch's page, and the pill it opens from.
+fn notch_page(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    (body, glance): (&D2D_RECT_F, &D2D_RECT_F),
+    scale: f32,
+    art: Option<&ID2D1Bitmap1>,
+    status: Option<Status>,
+    p: &Palette,
+) -> Result<Option<[Point; 2]>> {
+    notice_text(context, scene, body, scale, p)?;
+    tab_art::draw_awake(context, scene, glance, scale, p)?;
+    tab_art::draw_low(context, scene, glance, scale, p)?;
+    let mut colon = None;
     if scene.tab == Tab::Media {
-        media_page(context, scene, &glance, scale, art, status, p)?;
+        colon = media_page(context, scene, glance, scale, art, status, p)?;
     } else {
         // Another page: the pill's content fades out as the page fades in.
         let reveal = motion::reveal(scene.progress);
         tab_art::faded(context, 1.0 - reveal, || {
-            media_page(context, scene, &glance, scale, art, status, p)
+            colon = media_page(context, scene, glance, scale, art, status, p)?;
+            Ok(())
         })?;
         if let Some(old) = scene.leaving.filter(|&old| old != Tab::Media) {
             tab_art::faded(context, 1.0 - scene.fx.page, || {
@@ -1090,84 +1140,14 @@ fn notch_text(
         // SAFETY: the page may have left a slide transform on the live context.
         unsafe { context.SetTransform(&Matrix3x2::identity()) };
     }
-    match &scene.rail {
-        Some(handle) => tab_art::rail(context, scene, handle, body, p),
-        None => Ok(()),
+    if let Some(handle) = &scene.rail {
+        tab_art::rail(context, scene, handle, body, p)?;
     }
+    Ok(colon)
 }
 
-/// PROVISIONAL (S5): the plain pill's whole minutes left on the soonest timer, 12 DIP white 85 %, fading out
-/// as the panel opens. The media pill has no room and draws none; the countdown itself is the Timer page's
-/// (`tab_art::page`). Slot: `layout::timer_pill`.
-fn timer_text(
-    context: &ID2D1DeviceContext,
-    scene: &NotchScene,
-    body: &D2D_RECT_F,
-    scale: f32,
-    p: &Palette,
-) -> Result<()> {
-    let reveal = motion::reveal(scene.progress);
-    let Some(view) = scene
-        .timer
-        .filter(|_| scene.track.is_none() && reveal < 1.0)
-    else {
-        return Ok(());
-    };
-    // The breathing ring at the pill's left, in the accent: a function of the wall clock, repainted by the host
-    // only while the pill is on screen.
-    if !view.done && !view.paused {
-        let centre = Vector2 {
-            X: body.left + 21.0 * scale,
-            Y: body.top + 15.0 * scale,
-        };
-        // SAFETY: a brush and an outline on the frame's own device context.
-        unsafe {
-            let brush = context.CreateSolidColorBrush(
-                &with_alpha(p.accent, p.ink_alpha(motion::breath() * (1.0 - reveal))),
-                None,
-            )?;
-            context.DrawEllipse(
-                &D2D1_ELLIPSE {
-                    point: centre,
-                    radiusX: 4.5 * scale,
-                    radiusY: 4.5 * scale,
-                },
-                &brush,
-                2.0 * scale,
-                None,
-            );
-        }
-    }
-    let slot = layout::timer_pill(scene.dpi);
-    let left = body.left + slot.x as f32;
-    let top = body.top + slot.y as f32;
-    let font = Font {
-        family: TEXT_FONT,
-        size: BODY * scale,
-        weight: DWRITE_FONT_WEIGHT_NORMAL,
-        designator: 1.0,
-        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-    };
-    let rect = D2D_RECT_F {
-        left,
-        top,
-        right: left + slot.width as f32,
-        bottom: top + slot.height as f32,
-    };
-    draw_text(
-        context,
-        &view.pill,
-        &font,
-        rect,
-        text_ink(
-            p,
-            STRONG,
-            1.0 - reveal,
-            crate::theme::TextSurface::Body,
-            false,
-        ),
-    )
-}
+/// Below this the notch counts as closed: Nuqta's eyes can leave its clock and come home.
+const CLOSED: f32 = 0.2;
 
 /// PROVISIONAL (B1): the power pill's text in 11 DIP white 85 %, fading in with the panel; it replaces the
 /// plain panel's status line and shows on every page. Slot: `layout::power_notice`.
@@ -1516,7 +1496,7 @@ fn right_to_left(text: &str) -> bool {
 }
 
 /// UTF-16 ranges before the first and after the last digit of a formatted time, such as " pm" in
-/// "9:50 pm" or "오후 " in "오후 10:00". Any script's digits count, so the user-locale format is kept.
+/// "9:50 pm" or "ì˜¤í›„ " in "ì˜¤í›„ 10:00". Any script's digits count, so the user-locale format is kept.
 fn designator_ranges(text: &[u16]) -> Vec<DWRITE_TEXT_RANGE> {
     let mut digits = None::<(usize, usize)>;
     let mut offset = 0;

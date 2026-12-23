@@ -8,14 +8,13 @@ impl Desktop {
     /// The wait until the next reading; `INFINITE` while the capsule is off or not drawn.
     pub(super) fn refresh_sysbar(&mut self) -> u32 {
         let now = Instant::now();
-        let on = self.settings.sysbar;
+        // A timer's line takes the readings' place while it lasts.
+        let timed = || {
+            let view = self.pages.timer_view(&self.timers, now);
+            self.pages.tabs.on(Tab::Timer) && view.is_some_and(|view| !view.done)
+        };
+        let on = self.settings.sysbar && !timed();
         let mut repaint = self.pages.sysbar.switch(on);
-        if repaint {
-            // The pill widens or narrows over `settle` frames.
-            for notch in &mut self.surfaces {
-                notch.live |= notch.visible && notch.kind() == SurfaceKind::Notch;
-            }
-        }
         let drawn =
             on && capsule_drawn(
                 self.pages.track(&self.media).is_some(),

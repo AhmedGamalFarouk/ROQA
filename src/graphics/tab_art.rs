@@ -205,6 +205,8 @@ struct Page<'a> {
 
 /// A page's number: the top of its figures, and the gap before the small word after it.
 const FIGURE_Y: f32 = 60.0;
+/// The middle of a page's number.
+pub(super) const FIGURE_MIDDLE: f32 = FIGURE_Y + numerals::LARGE.height / 2.0;
 const FIGURE_GAP: f32 = 7.0;
 /// The words beside the number, and the line under them: its left edge, its width and its middle.
 const BESIDE_X: f32 = 200.0;

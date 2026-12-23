@@ -1,0 +1,186 @@
+//! What one closed notch says beside its clock, or in place of it: the next prayer (`Settings::pill_prayer`, off by
+//! default), a timer's line, and the sound's line for a moment after its keys pulled it. The prayer's words come from
+//! the Prayer page's own view, so they change with the minute clock and add no timer.
+
+use super::*;
+use crate::{
+    audio::Level,
+    graphics::{NextPrayer, SOUND_WIDTH, TimerLine, prayer_pill_width, timer_pill_width},
+};
+
+/// One of them and how much of it shows. The last one stays while it fades out.
+struct Shown<T> {
+    last: Option<T>,
+    fx: Tween,
+}
+impl<T> Shown<T> {
+    fn new() -> Self {
+        Self {
+            last: None,
+            fx: Tween::rest(0.0),
+        }
+    }
+    /// This frame's. True when it starts to come or go, so the notch needs frames; a hidden notch lands at once.
+    fn set(&mut self, item: Option<T>, visible: bool) -> bool {
+        let to = if item.is_some() { 1.0 } else { 0.0 };
+        self.last = item.or(self.last.take());
+        turn(&mut self.fx, to, visible)
+    }
+    fn at(&self, now: Instant) -> Option<(&T, f32)> {
+        let shown = self.fx.value(now);
+        self.last.as_ref().filter(|_| shown > 0.0).zip(Some(shown))
+    }
+}
+
+/// Eases `fx` to `to`; true when that starts.
+fn turn(fx: &mut Tween, to: f32, visible: bool) -> bool {
+    if fx.target() == to {
+        return false;
+    }
+    if visible {
+        fx.retarget(to, motion::SETTLE_TIME, motion::SETTLE);
+    } else {
+        *fx = Tween::rest(to);
+    }
+    visible
+}
+
+pub(super) struct ClosedPill {
+    /// The prayer's text and its widest form (`prayer_tab::pill_line`).
+    prayer: Shown<[String; 2]>,
+    timer: Shown<TimerLine>,
+    sound: Shown<Level>,
+    /// The plain pill's width in DIPs.
+    width: Tween,
+}
+
+impl ClosedPill {
+    pub(super) fn new() -> Self {
+        Self {
+            prayer: Shown::new(),
+            timer: Shown::new(),
+            sound: Shown::new(),
+            width: Tween::rest(layout::NOTCH.width),
+        }
+    }
+    /// This frame's words, and the plain pill's width for them. True when something starts to move. `free` when nothing
+    /// else has the prayer's place.
+    pub(super) fn step(
+        &mut self,
+        pages: &Pages,
+        (timer, free): (Option<&timer::View>, bool),
+        (time, low, visible): (&str, bool, bool),
+        now: Instant,
+    ) -> Result<bool> {
+        let dots = pages.dots.alpha();
+        let sound = pages.sound.map(|(level, _)| level);
+        let line = timer.and_then(TimerLine::of);
+        let free = free && timer.is_none();
+        let prayer = free.then(|| pages.closed_prayer()).flatten();
+        let width = if sound.is_some() {
+            SOUND_WIDTH
+        } else if let Some(line) = &line {
+            timer_pill_width(time, line, dots, low)?
+        } else if pages.sysbar.on {
+            layout::sysbar_width()
+        } else if let Some([_, widest]) = &prayer {
+            prayer_pill_width(time, widest, dots, low)?.into()
+        } else {
+            layout::NOTCH.width
+        };
+        let moves = [
+            self.prayer.set(prayer, visible),
+            self.timer.set(line, visible),
+            self.sound.set(sound, visible),
+            turn(&mut self.width, width, visible),
+        ];
+        layout::set_pill_width(self.width.value(now));
+        Ok(moves.contains(&true))
+    }
+    pub(super) fn running(&self, now: Instant) -> bool {
+        [&self.prayer.fx, &self.timer.fx, &self.sound.fx, &self.width]
+            .iter()
+            .any(|fx| fx.running(now))
+    }
+    pub(super) fn prayer(&self, now: Instant) -> Option<NextPrayer<'_>> {
+        let ([text, widest], shown) = self.prayer.at(now)?;
+        Some(NextPrayer {
+            text,
+            widest,
+            shown,
+        })
+    }
+    pub(super) fn timer(&self, now: Instant) -> Option<(&TimerLine, f32)> {
+        self.timer.at(now)
+    }
+    pub(super) fn sound(&self, now: Instant) -> Option<(Level, f32)> {
+        self.sound.at(now).map(|(level, shown)| (*level, shown))
+    }
+}
+
+impl Desktop {
+    /// The volume keys, or another app, changed the sound: every closed notch shows its line for a moment, and an open
+    /// one says it in words.
+    pub(super) fn show_sound(&mut self, level: Level) {
+        let now = Instant::now();
+        self.pages.sound = Some((level, now + VOLUME_NOTICE));
+        self.peek_tucked_notches();
+        if self.surfaces.iter().any(Surface::expanded) {
+            let (text, mark) = if level.muted {
+                ("Muted".to_owned(), power::Mark::Muted)
+            } else {
+                (format!("Volume {}%", level.percent), power::Mark::Speaker)
+            };
+            let extra = power::Extra::Peek(mark);
+            self.power.announce(text, now, VOLUME_NOTICE, extra);
+        }
+        self.request_notches(Repaint::Full, |_| true);
+    }
+    /// Ends the sound's line; returns the wait until then.
+    pub(super) fn refresh_sound(&mut self) -> u32 {
+        let Some((_, until)) = self.pages.sound else {
+            return INFINITE;
+        };
+        let now = Instant::now();
+        if now < until {
+            return milliseconds_until(until, now);
+        }
+        self.pages.sound = None;
+        self.request_notches(Repaint::Full, |_| true);
+        INFINITE
+    }
+    /// A closed notch shows a timer that runs, so its seconds must follow.
+    pub(super) fn timer_on_pill(&self, now: Instant) -> bool {
+        self.pages.tabs.on(Tab::Timer)
+            && (self.timers.running() || self.pages.stopwatch.running())
+            && self.pages.track(&self.media).is_none()
+            && self.surfaces.iter().any(|s| {
+                s.visible
+                    && s.kind() == SurfaceKind::Notch
+                    && s.collapsed(now)
+                    && s.slim(now) == 0.0
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_keeps_its_words_while_it_fades_out_and_a_hidden_notch_gets_no_frames() {
+        let later = || Instant::now() + Duration::from_secs(1);
+        let mut next = Shown::new();
+        assert!(!next.set(None, true));
+        assert!(next.at(later()).is_none());
+        assert!(
+            !next.set(Some("Fajr 5:15"), false),
+            "hidden: it lands without frames"
+        );
+        assert_eq!(next.at(Instant::now()), Some((&"Fajr 5:15", 1.0)));
+        assert!(!next.set(Some("Fajr 5:15"), true), "nothing new");
+        assert!(next.set(None, true));
+        assert_eq!(next.last, Some("Fajr 5:15"));
+        assert!(next.at(later()).is_none());
+    }
+}

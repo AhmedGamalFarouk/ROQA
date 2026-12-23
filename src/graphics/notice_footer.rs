@@ -423,11 +423,21 @@ fn adhkar_row(
         top: plate.top + top * scale,
         bottom: plate.top + (top + height) * scale,
     };
+    // The list's own name, or a phrase to say.
+    let names = [
+        crate::prayer_tab::MORNING_LINE,
+        crate::prayer_tab::EVENING_LINE,
+    ];
+    let size = if names.iter().any(|line| line.starts_with(arabic)) {
+        arabic::Size::Name
+    } else {
+        arabic::Size::Notice
+    };
     arabic::draw(
         context,
         arabic,
         line(5.0, 26.0),
-        arabic::Size::Notice,
+        size,
         scale,
         text_ink(
             p,

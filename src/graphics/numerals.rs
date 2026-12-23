@@ -5,6 +5,8 @@ use super::*;
 
 /// The height every figure is drawn on.
 const BOX: f32 = 20.0;
+/// How far down a colon's two dots are, as shares of the height.
+const COLON: [f32; 2] = [0.31, 0.73];
 
 /// How large a number is, in DIPs: its height, the pen and the gap between figures.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +47,16 @@ impl Size {
     pub(super) fn width(self, text: &str) -> f32 {
         let figures: f32 = text.chars().map(|c| self.advance(c) + self.gap).sum();
         (figures - self.gap).max(0.0)
+    }
+}
+
+impl Size {
+    /// The middles of the two dots of the colon in `text`, in DIPs from its top left corner; `None` without one.
+    pub(super) fn colon(self, text: &str) -> Option<[(f32, f32); 2]> {
+        let before = &text[..text.find(':')?];
+        let gap = if before.is_empty() { 0.0 } else { self.gap };
+        let x = self.width(before) + gap + self.dot() / 2.0;
+        Some(COLON.map(|part| (x, self.height * part)))
     }
 }
 
@@ -98,7 +110,7 @@ fn drawing(figure: char) -> Option<(f32, &'static str)> {
 }
 
 /// Draws `text` with its top left corner at (`x`, `y`) in pixels and returns its width in pixels. `lit` colours the
-/// colon's two dots. A character without a figure is left out.
+/// colon's two dots, or the one point. A character without a figure is left out.
 pub(super) fn draw(
     context: &ID2D1RenderTarget,
     text: &str,
@@ -131,7 +143,7 @@ pub(super) fn draw(
             let height = size.height * scale;
             match figure {
                 ':' => {
-                    for part in [0.31, 0.73] {
+                    for part in COLON {
                         dot(left + across / 2.0, y + height * part, across, &colon);
                     }
                 }
@@ -139,7 +151,7 @@ pub(super) fn draw(
                     left + across / 2.0,
                     y + height - across / 2.0,
                     across,
-                    &brush,
+                    &colon,
                 ),
                 _ => {
                     if let Some((_, path)) = drawing(figure) {

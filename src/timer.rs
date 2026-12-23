@@ -93,9 +93,7 @@ pub struct Timers {
 /// What the notch shows and UI Automation says for one paint.
 #[derive(Debug, PartialEq, Eq)]
 pub struct View {
-    /// Collapsed pill: whole minutes left on the soonest timer, so it changes no faster than the clock.
-    pub pill: String,
-    /// Expanded panel: the soonest timer as `m:ss`, plus `+N` for the others.
+    /// The soonest timer as `m:ss`, plus `+N` for the others.
     pub panel: String,
     /// The accessible name part, such as "Timer, 4:32 remaining".
     pub name: String,
@@ -123,7 +121,6 @@ impl View {
     pub fn paused(left: u64, total: u64, label: String, cycle: Option<(u8, u8)>) -> Self {
         let who = if label.is_empty() { "Timer" } else { &label };
         Self {
-            pill: format!("{}m", left.div_ceil(60)),
             panel: clock(left),
             name: format!("{who}, {} remaining", clock(left)),
             done: false,
@@ -395,7 +392,6 @@ impl Timers {
             format!("{which}, {} remaining", clock(*secs))
         }));
         Some(View {
-            pill: format!("{}m", soonest.div_ceil(60)),
             panel: match others {
                 _ if done => "Timer finished".to_owned(),
                 0 => clock(soonest),
@@ -619,13 +615,12 @@ mod tests {
         assert!(timers.start(272, WALL, now));
         let view = timers.view(now).unwrap();
         assert_eq!(
-            (view.pill.as_str(), view.panel.as_str(), view.name.as_str()),
-            ("5m", "4:32", "Timer, 4:32 remaining")
+            (view.panel.as_str(), view.name.as_str()),
+            ("4:32", "Timer, 4:32 remaining")
         );
         assert!(timers.start(3725, WALL, now) && timers.start(45, WALL, now));
         let view = timers.view(now).unwrap();
         assert_eq!(view.panel, "0:45 +2");
-        assert_eq!(view.pill, "1m");
         assert_eq!(
             view.name,
             "Timer 1, 0:45 remaining; Timer 2, 4:32 remaining; Timer 3, 1:02:05 remaining"
@@ -634,8 +629,8 @@ mod tests {
         assert!(finished.start(1, WALL, now) && finished.take_done(now + secs(1)));
         let view = finished.view(now + secs(1)).unwrap();
         assert_eq!(
-            (view.pill.as_str(), view.panel.as_str(), view.name.as_str()),
-            ("0m", "Timer finished", "Timer finished")
+            (view.panel.as_str(), view.name.as_str()),
+            ("Timer finished", "Timer finished")
         );
         assert_eq!(
             (clock(0), clock(59), clock(3600), clock(86_399)),

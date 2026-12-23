@@ -1,5 +1,5 @@
 mod adhkar;
-mod closed_prayer;
+mod closed_pill;
 mod command_center;
 mod copied;
 mod dock_group;
@@ -32,6 +32,7 @@ use crate::{
     catalog_timing::{RESULT_WAIT, milliseconds_until},
     clipboard::{self, Clips},
     clipboard_os, clock,
+    companion::{flight::Colon, shape::Point},
     dock::{self, Button, Buttons, DockItem, Hit},
     dock_menu::{self, Event, Item},
     dock_touch, dock_tuck, edge,
@@ -209,7 +210,7 @@ struct Pages {
     limits_key: Option<(u32, bool, String)>,
     moon: prayer_tab::MoonDay,
     pill_low: bool,
-    /// Mirrors `settings.pill_prayer` (`closed_prayer`).
+    /// Mirrors `settings.pill_prayer` (`closed_pill`).
     pill_prayer: bool,
     /// Mirrors `!settings.clipboard` for the Copied header's Pause/Resume.
     clips_paused: bool,
@@ -221,8 +222,6 @@ struct Pages {
     system: crate::widgets::SystemSample,
     system_opened: Option<Instant>,
     widget_readings: crate::graphics::Readings,
-    /// A glass just met the day's goal: the mascot is happy until then (`widget_moods`).
-    water_peek: Option<Instant>,
     /// The Today page's readings, rebuilt by `refresh_today`.
     today: crate::graphics::Today,
     practice: practice::Practice,
@@ -239,6 +238,8 @@ struct Pages {
     reminders: remind::Reminders,
     lyrics: crate::lyrics::Lyrics,
     sysbar: crate::sysbar::Sysbar,
+    /// The sound's line on the closed notches, and when it ends (`closed_pill`).
+    sound: Option<(audio::Level, Instant)>,
     update: crate::update::Updater,
 }
 impl Pages {
@@ -281,7 +282,6 @@ impl Pages {
             system: Default::default(),
             system_opened: None,
             widget_readings: Default::default(),
-            water_peek: None,
             today: Default::default(),
             practice: practice::Practice::default(),
             pomo: pomo::Pomo::default(),
@@ -292,6 +292,7 @@ impl Pages {
             reminders: remind::Reminders::default(),
             lyrics: crate::lyrics::Lyrics::new(),
             sysbar: crate::sysbar::Sysbar::new(settings.sysbar),
+            sound: None,
             update: crate::update::Updater::new(settings.update_check, Instant::now()),
         };
         pages.set_privacy(settings.privacy, Instant::now());
@@ -409,6 +410,9 @@ struct Surface {
     bars: [i32; audio::BARS],
     /// Notch: the drawn lower edge the mascot hangs from (`layout::notch_corners`).
     corners: Option<[f32; 4]>,
+    /// Notch: how its clock's colon is drawn, Nuqta's dots with it, and where a closed notch last drew it, in pixels.
+    colon: Colon,
+    colon_at: Option<[Point; 2]>,
     /// Notch: when it was last painted.
     drawn: Option<Instant>,
     /// Notch: what this pass has asked to repaint (`Desktop::paint_requested`).
@@ -418,7 +422,8 @@ struct Surface {
     rail_fx: RailFx,
     /// Notch: the Shelf list's row under the pointer.
     row_hover: Option<usize>,
-    next: closed_prayer::ClosedPrayer,
+    /// Notch: what the closed one says beside its clock.
+    closed: closed_pill::ClosedPill,
     /// Notch: the keyboard focus ring while keys mode shows it (`interactions::Ring`).
     ring: Option<Ring>,
     /// Notch: the pointer on the volume bar (hover, and a captured drag).
@@ -560,12 +565,14 @@ impl Surface {
             played: None,
             bars: [0; audio::BARS],
             corners: None,
+            colon: Colon::default(),
+            colon_at: None,
             drawn: None,
             repaint: Repaint::Nothing,
             tab_hover: None,
             rail_fx: RailFx::new(),
             row_hover: None,
-            next: closed_prayer::ClosedPrayer::new(),
+            closed: closed_pill::ClosedPill::new(),
             ring: None,
             grip: Grip::default(),
             volume_fill: Tween::rest(0.0),
@@ -777,13 +784,15 @@ impl Surface {
         layout::set_lyric(pages.lyrics.band.value(now));
         layout::set_output(page == Tab::Media && audio.output().is_some());
         let low = pages.pill_low && power::Raw::read().is_some_and(power::Raw::low);
-        // A timer, a notice or lyrics take the closed pill's prayer's place.
-        let free = timer.is_none()
-            && power.text().is_none()
-            && !shelf.shots.showing()
-            && pages.lyrics.band.target() == 0.0;
-        self.live |= (self.next).set(free.then(|| pages.closed_prayer()).flatten(), self.visible);
-        self.next.size(pages, time, low, now)?;
+        // A notice or lyrics take the closed pill's prayer's place.
+        let free =
+            power.text().is_none() && !shelf.shots.showing() && pages.lyrics.band.target() == 0.0;
+        self.live |= self.closed.step(
+            pages,
+            (timer.as_ref(), free),
+            (time, low, self.visible),
+            now,
+        )?;
         let progress = self.motion.value(now);
         let slim = self.slim(now);
         layout::set_slim(slim);
@@ -1012,14 +1021,14 @@ impl Surface {
                 hover: copied::lit_row(self.ring, self.row_hover, shelf.count(), self.dpi),
                 counts: [shelf.shelf.entries().len(), shelf.clips.items().len()],
             },
-            next: self.next.scene(now),
+            next: self.closed.prayer(now),
             shelf_all: shots::all_scene((&shelf.shelf, &shelf.shots), page, copied, now),
             clips: copied,
             clips_paused: pages.clips_paused,
             tab: page,
             log: pages.practice.track.log.as_ref().map(|log| &log.1),
             low_battery: low,
-            nuqta_home: pages.eyes.is_some() && pages.dots.used().mic,
+            colon: self.colon,
             rail: rail.map(|layout| RailScene {
                 layout,
                 tabs: visible.as_slice(),
@@ -1060,6 +1069,8 @@ impl Surface {
             slim: slim * (1.0 - progress.clamp(0.0, 1.0)),
             lyric: track.and(pages.lyrics.scene(now)),
             sysbar: pages.sysbar.view(),
+            timer_line: self.closed.timer(now),
+            sound: self.closed.sound(now),
             water: (extra.mark() == power::Mark::Glass).then_some(&pages.widget_readings),
         };
         shadow.paint(&scene, self.window.0)?;
@@ -1085,8 +1096,8 @@ impl Surface {
                 tab: Tab::Media,
             }),
         };
-        self.canvas
-            .paint_notch(&scene, status.filter(|_| pages.tabs.on(Tab::Media)))?;
+        let status = status.filter(|_| pages.tabs.on(Tab::Media));
+        self.colon_at = self.canvas.paint_notch(&scene, status)?;
         let presentation = (extra.footer() && notice.is_some() && shown > 0.0)
             .then(|| motion::reveal(progress) == 0.0);
         self.notice_input
@@ -1150,7 +1161,10 @@ impl Surface {
     /// The notch's full-screen strip progress now (0 the pill, 1 the strip); 0 for a dock.
     fn slim(&self, now: Instant) -> f32 {
         match &self.role {
-            Role::Notch { slim, .. } => slim.value(now),
+            // The sound's line needs the whole pill.
+            Role::Notch { slim, .. } => {
+                slim.value(now) * (1.0 - self.closed.sound(now).map_or(0.0, |sound| sound.1))
+            }
             Role::Dock { .. } => 0.0,
         }
     }
@@ -2269,7 +2283,8 @@ impl Desktop {
             self.request_notches(Repaint::Full, |_| true);
         }
         let expanded = self.page() == Tab::Timer && self.surfaces.iter().any(Surface::expanded);
-        if expanded {
+        let closed = self.timer_on_pill(now);
+        if expanded || closed {
             let panel = self
                 .pages
                 .timer_view(&self.timers, now)
@@ -2277,9 +2292,12 @@ impl Desktop {
             if panel.as_deref().unwrap_or("") != self.timer_shown {
                 self.timer_shown = panel.unwrap_or_default();
                 // A running animation paints every frame already.
-                self.request_notches(Repaint::Full, |s| s.expanded() && !s.live);
+                self.request_notches(Repaint::Full, |s| {
+                    !s.live && if s.expanded() { expanded } else { closed }
+                });
             }
         }
+        let expanded = expanded || closed;
         self.timers
             .next_wake(expanded || self.dock_timer_ticks(), now)
             .into_iter()
@@ -2423,33 +2441,6 @@ impl Desktop {
                 },
                 now,
             );
-        }
-    }
-    /// The collapsed pill's timer ring breathes: while a countdown runs and a pill is on screen, closed and not
-    /// already animating, it is repainted every `BREATH_STEP`. Hidden, open, reduced motion or no timer: no wait.
-    #[inline(never)]
-    fn refresh_ring(&mut self) -> u32 {
-        if motion::calm()
-            || !self.pages.tabs.on(Tab::Timer)
-            || !(self.timers.running() || self.pages.stopwatch.running())
-            || self.pages.track(&self.media).is_some()
-        {
-            return INFINITE;
-        }
-        let now = Instant::now();
-        let mut shown = false;
-        for notch in &mut self.surfaces {
-            if notch.kind() == SurfaceKind::Notch && notch.visible && notch.collapsed(now) {
-                shown = true;
-                if !notch.live {
-                    notch.request(Repaint::Full);
-                }
-            }
-        }
-        if shown {
-            motion::BREATH_STEP.as_millis() as u32
-        } else {
-            INFINITE
         }
     }
     /// Steps the dots' fade; returns the wait until its next step (`INFINITE` at rest, the common case).
@@ -2664,15 +2655,14 @@ impl Desktop {
                     || (surface.kind() == SurfaceKind::Notch && self.pages.days_fx.running(now))
                     || (surface.kind() == SurfaceKind::Notch
                         && (self.pages.fast_fx.running(now) || self.pages.practice.running(now)))
-                    || (surface.kind() == SurfaceKind::Notch
-                        && (self.pages.lyrics.running(now) || self.pages.sysbar.fx.running(now)))
+                    || (surface.kind() == SurfaceKind::Notch && self.pages.lyrics.running(now))
                     || (surface.kind() == SurfaceKind::Notch
                         && self.power.extra().mark() == power::Mark::Glass
                         && self.pages.widget_readings.water_running(now))
                     || surface.notice_fx.running(now)
                     || self.shelf.shots.running(now)
                     || surface.rail_fx.running(now)
-                    || surface.next.running(now)
+                    || surface.closed.running(now)
                     || surface.slide.running(now)
                     || surface.group.running(now)
                     || match &surface.role {
@@ -3451,6 +3441,7 @@ impl Desktop {
         for event in events {
             match event {
                 DropEvent::Hover(hwnd, over) => {
+                    self.mascot.offer(over.then_some(hwnd));
                     let shelf = self.pages.tabs.on(Tab::Shelf);
                     if let Some(notch) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd) {
                         notch.set_notch_hover(over);
@@ -4221,20 +4212,7 @@ impl Desktop {
         if self.audio.elsewhere()
             && let Some(level) = self.audio.level()
         {
-            let text = if level.muted {
-                "Muted".to_owned()
-            } else {
-                format!("Volume {}%", level.percent)
-            };
-            self.pill(
-                Some(text),
-                VOLUME_NOTICE,
-                if level.muted {
-                    power::Mark::Muted
-                } else {
-                    power::Mark::Speaker
-                },
-            );
+            self.show_sound(level);
         } else if redraw {
             self.request_notches(Repaint::Full, |_| true);
         } else if volume && shown {
@@ -4272,7 +4250,7 @@ impl Desktop {
             .min(hover_wait)
             .min(self.refresh_levels())
             .min(self.refresh_eyes())
-            .min(self.refresh_ring())
+            .min(self.refresh_sound())
             .min(self.refresh_privacy())
             .min(self.refresh_prayer())
             .min(self.refresh_water())

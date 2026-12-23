@@ -58,8 +58,9 @@ because their wording, count or grading needs a scholarly check first.
 - Google Fonts repository, commit `c29af71b7353b0de06f47579a7d0ed1091d82664`.
 - `fonts/NotoNaskhArabic.ttf` (`67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f`), from `ofl/notonaskharabic` (NotoNaskhArabic[wght].ttf).
 - `fonts/AmiriQuran-Regular.ttf` (`e2a47644762d16bdfb6d33e0d8db8c6ff30beae84150ef5a705316bbd829455c`), from `ofl/amiriquran`.
-- Both use SIL Open Font License 1.1: `fonts/OFL-NotoNaskhArabic.txt` and
-  `fonts/OFL-AmiriQuran.txt`.
+- `fonts/ArefRuqaa-Bold.ttf` (`247071015b7eefd63f94d6e47949c5d10294ed31bd432f809ba9a219d93f91bb`), from `ofl/arefruqaa` at commit `47401edc4eeeb709bd28e357868278170ff9ac1b`. Names and headings only, never a passage.
+- All use SIL Open Font License 1.1: `fonts/OFL-NotoNaskhArabic.txt`,
+  `fonts/OFL-AmiriQuran.txt` and `fonts/OFL-ArefRuqaa.txt`.
 - The fonts are compiled into the binary and loaded into a private DirectWrite
   collection. If they fail to load, the system Arabic face is used.
 

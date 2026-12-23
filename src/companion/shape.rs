@@ -79,15 +79,15 @@ pub enum Body {
         thin: f32,
         home: Option<Outline>,
     },
-    /// Sits on the dock: the foot's x, the line it stands on, how far the toe slides, the foot's half width.
+    /// Sits on the dock: its middle on the line it stands on, how high it is and how far its top leans.
     Sit {
         x: f32,
         floor: f32,
-        toe: f32,
-        width: f32,
+        height: f32,
+        lean: f32,
     },
-    /// In the hand or falling: the belly trails behind the head, and a tail is what is left of the neck.
-    Air { belly: Point, tail: Point },
+    /// In the hand or falling: a drop that hangs from its `tip`.
+    Air { tip: Point },
 }
 
 /// What is left on the notch after the neck snaps, or reaches out to a creature held near it.
@@ -100,8 +100,8 @@ pub struct Drip {
     pub home: Outline,
 }
 
-/// One eye: its size, the share of its height a flat lid covers from above, how far it is open (0 is a closed arc)
-/// and which way that arc bends (-1 up and happy, 0 level, 1 down and asleep).
+/// One eye: its size, the share of its height a flat lid covers from above, how far it is open (0 is a closed line)
+/// and which way that line bends (-1 up and glad, 0 level and asleep, 1 down and praying).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
     pub w: f32,
@@ -112,6 +112,9 @@ pub struct Eye {
     pub bend: f32,
 }
 
+/// One of the two dots on their way between the clock and the face: its middle, and how far across it is.
+pub type Dot = (Point, f32);
+
 /// Everything one frame shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
@@ -121,19 +124,16 @@ pub struct Look {
     pub squash: f32,
     /// The way it moves (cosine, sine) and how much that stretches the head.
     pub rush: (f32, f32, f32),
-    /// 1, and less while it melts into its home.
-    pub grow: f32,
     pub body: Body,
-    pub arms: Option<[(Point, Point); 2]>,
     pub drip: Option<Drip>,
     /// The middle between the eyes, their turn in radians, each eye's distance from the middle, and the eyes.
     pub gaze: Point,
     pub turn: f32,
     pub spread: f32,
     pub eyes: [Eye; 2],
-    /// The eyes' own opacity, how far the edge is lit in their colour (it needs you), and the whole creature's opacity.
-    pub glow: f32,
-    pub lit: f32,
+    /// The clock's dots in place of the eyes, while they fly.
+    pub dots: Option<[Dot; 2]>,
+    /// The whole creature's opacity.
     pub alpha: f32,
     /// Nothing is painted outside this area (left, top, right, bottom).
     pub area: [f32; 4],
@@ -156,6 +156,21 @@ fn cone(p: Point, a: Point, b: Point, ra: f32, rb: f32) -> f32 {
     length((q.0 - d.0 * t, q.1 - d.1 * t)) - mix(ra, rb, t)
 }
 
+/// The distance to an ellipse around the origin with the half axes `a` and `b`, near enough at its edge.
+fn oval((x, y): Point, a: f32, b: f32) -> f32 {
+    let near = length((x / a, y / b));
+    let slope = length((x / (a * a), y / (b * b)));
+    if slope > 1e-6 {
+        near * (near - 1.0) / slope
+    } else {
+        -a.min(b)
+    }
+}
+
+/// How high it sits, and how high it is as it lands: between the two its sides move out and its shoulders come down.
+pub const SITS: f32 = 25.0;
+pub const LANDS: f32 = 15.4;
+
 impl Look {
     fn head(&self, p: Point) -> f32 {
         let (cos, sin, stretch) = self.rush;
@@ -163,13 +178,12 @@ impl Look {
         let v = (p.1 - self.head.1) / (1.0 - self.squash);
         let along = (u * cos + v * sin) / (1.0 + stretch);
         let across = (v * cos - u * sin) * (1.0 + stretch);
-        (length((along, across)) - self.radius * self.grow) * (1.0 - self.squash)
+        (length((along, across)) - self.radius) * (1.0 - self.squash)
     }
 
     /// Signed distance to the creature (its home counts as part of it); negative inside.
     pub fn distance(&self, p: Point) -> f32 {
-        let g = self.grow;
-        let mut d = self.head(p);
+        // The numbers here are fitted to the outlines in `design/two-dots` ("Nuqta"), within half a DIP.
         match self.body {
             Body::Hang {
                 root,
@@ -177,54 +191,49 @@ impl Look {
                 thin,
                 home,
             } => {
-                let neck = cone(p, root, mid, 10.0 * thin.sqrt() * g, 8.5 * thin * g).min(cone(
+                let neck = cone(p, root, mid, 13.9 * thin.sqrt(), 11.4 * thin).min(cone(
                     p,
                     mid,
                     self.head,
-                    8.5 * thin * g,
-                    (8.6 * thin + 1.5) * g,
+                    11.4 * thin,
+                    8.0 * thin + 1.5,
                 ));
-                d = melt(neck, d, 9.0);
-                if let Some(home) = home {
-                    d = melt(d, home.distance(p), 15.0 * g);
-                }
+                let d = melt(neck, self.head(p), mix(9.0, 4.3, thin));
+                home.map_or(d, |home| melt(d, home.distance(p), 9.1))
             }
             Body::Sit {
                 x,
                 floor,
-                toe,
-                width,
+                height,
+                lean,
             } => {
-                let foot = cone(
-                    p,
-                    (x - toe - width + 9.0, floor - 8.5),
-                    (x - toe * 0.4 + width - 8.0, floor - 6.5),
-                    9.5,
-                    7.5,
+                let flat = ((SITS - height) / (SITS - LANDS)).clamp(-0.6, 1.6);
+                let up = floor - p.1;
+                let across = p.0 - x - lean * (up / height).clamp(0.0, 1.2);
+                // The upper half of an oval, carried straight down to the floor and melted with it.
+                let middle = mix(9.8, 4.2, flat);
+                let top = oval(
+                    (across, (up - middle).max(0.0)),
+                    mix(14.9, 20.6, flat.min(1.0)) * (1.0 + self.squash),
+                    height - middle,
                 );
-                let trunk = cone(p, (x - toe * 0.3, floor - 9.0), self.head, 8.5, 8.5);
-                d = melt(melt(d, foot, 13.0), trunk, 8.0);
-                d = self.reach(p, d);
-                return d.max(p.1 - floor - 6.0);
+                melt(top, up + 0.4, mix(7.4, 10.5, flat)).max(-up - 6.0)
             }
-            Body::Air { belly, tail } => {
-                let at = (self.head.0 + belly.0, self.head.1 + belly.1);
-                d = melt(d, length(between(at, p)) - 9.5, 10.0);
-                if length(tail) > 1.0 {
-                    let end = (self.head.0 + tail.0, self.head.1 + tail.1);
-                    d = melt(d, cone(p, self.head, end, 8.0, 2.0), 7.0);
-                }
-                d = self.reach(p, d);
+            Body::Air { tip } => {
+                let far = length(tip).max(1.0);
+                let end = (self.head.0 + tip.0, self.head.1 + tip.1);
+                // A tip nearer than the design's shortest is the same teardrop, drawn in towards the head.
+                let short = (far / 28.4).min(1.0);
+                let from = 13.4 / 28.4_f32.max(far);
+                let belly = (self.head.0 + tip.0 * from, self.head.1 + tip.1 * from);
+                let thick = mix(4.9, 6.9, ((far - 28.4) / 9.0).clamp(0.0, 1.0));
+                melt(
+                    self.head(p),
+                    cone(p, end, belly, 0.3, thick * short),
+                    14.0 * short,
+                )
             }
         }
-        d
-    }
-
-    fn reach(&self, p: Point, d: f32) -> f32 {
-        self.arms.map_or(d, |arms| {
-            let [left, right] = arms.map(|(from, to)| cone(p, from, to, 2.4, 3.5));
-            melt(d, left.min(right), 4.0)
-        })
     }
 
     /// The part of its notch's bottom edge it covers: no edge line runs across it.
@@ -247,10 +256,14 @@ impl Look {
         end(-1.0).zip(end(1.0))
     }
 
-    fn home(&self) -> Option<Outline> {
+    /// How far `p` is from what it grows out of: its notch, or the line it sits on.
+    fn joint(&self, p: Point) -> f32 {
         match self.body {
-            Body::Hang { home, .. } => home,
-            Body::Sit { .. } | Body::Air { .. } => None,
+            Body::Hang {
+                home: Some(home), ..
+            } => home.distance(p),
+            Body::Sit { floor, .. } => floor - p.1,
+            _ => f32::MAX,
         }
     }
 
@@ -281,19 +294,13 @@ impl Look {
             Body::Sit {
                 x,
                 floor,
-                toe,
-                width,
+                height,
+                lean,
             } => {
-                grow((x - toe - width + 9.0, floor - 8.5), 14.0, 14.0);
-                grow((x - toe * 0.4 + width - 8.0, floor - 6.5), 12.0, 12.0);
+                grow((x, floor), 40.0 + lean.abs(), 6.0);
+                grow((x + lean, floor - height), 24.0, 4.0);
             }
-            Body::Air { belly, tail } => {
-                grow((self.head.0 + belly.0, self.head.1 + belly.1), 14.0, 14.0);
-                grow((self.head.0 + tail.0, self.head.1 + tail.1), 6.0, 6.0);
-            }
-        }
-        for (_, hand) in self.arms.into_iter().flatten() {
-            grow(hand, 6.0, 6.0);
+            Body::Air { tip } => grow((self.head.0 + tip.0, self.head.1 + tip.1), 6.0, 6.0),
         }
         let drip = self.drip.map(|drip| {
             let (x, y) = (drip.root.0, drip.home.bottom);
@@ -307,12 +314,22 @@ impl Look {
         [Some(area), drip]
     }
 
+    /// The flying dots, each with the pixels that hold it.
+    fn flying(&self, scale: f32) -> impl Iterator<Item = (Dot, [i32; 4])> {
+        self.dots.into_iter().flatten().filter_map(move |dot| {
+            let ((x, y), across) = dot;
+            let r = across / 2.0 + 1.0;
+            Some((dot, self.pixels([x - r, y - r, x + r, y + r], scale)?))
+        })
+    }
+
     /// The window that holds the whole frame, in pixels from the monitor's corner; `None` when nothing shows.
     pub fn bounds(&self, scale: f32) -> Option<Bounds> {
         let parts = self.boxes().map(|part| self.pixels(part?, scale));
         parts
             .into_iter()
             .flatten()
+            .chain(self.flying(scale).map(|(_, part)| part))
             .reduce(|a, b| {
                 [
                     a[0].min(b[0]),
@@ -343,7 +360,7 @@ impl Look {
     /// How much of the pixel at `p` an eye covers, before the body's own edge; `px` is one pixel in DIPs.
     fn eye(&self, p: Point, px: f32) -> f32 {
         let (x, y) = between(self.gaze, p);
-        if x.abs() > 14.0 || y.abs() > 14.0 {
+        if self.dots.is_some() || x.abs() > 16.0 || y.abs() > 16.0 {
             return 0.0;
         }
         let (sin, cos) = self.turn.sin_cos();
@@ -356,33 +373,36 @@ impl Look {
     }
 }
 
-/// Below this an eye is an arc, not an opening.
+/// Below this an eye is a line, not an opening.
 const SHUT: f32 = 0.22;
 
 impl Eye {
     fn distance(&self, (x, y): Point) -> f32 {
         if self.open <= SHUT {
-            // Half an ellipse, near enough as eight straight pieces at this size; level it is a short bar.
-            let bend = self.bend * 4.0 * (1.0 - self.open / SHUT);
-            let half = mix(2.25, 3.0, self.bend.abs());
+            // Level it is a short dash; bent it is half an oval, near enough as eight straight pieces at this size.
+            let bend = self.bend * (1.0 - self.open / SHUT);
+            let (half, rise) = if bend < 0.0 {
+                (mix(2.4, 3.3, -bend), (-1.7 * bend, 2.7 * bend, 1.35))
+            } else {
+                (mix(2.4, 3.3, bend), (0.4 * bend, 2.25 * bend, 1.25))
+            };
+            let (ends, deep, pen) = rise;
+            let pen = mix(1.2, pen, bend.abs());
             let at = |i: i32| {
                 let (sin, cos) = (std::f32::consts::PI * i as f32 / 8.0).sin_cos();
-                (-half * cos, bend * (0.85 * sin - 0.4))
+                (-half * cos, ends + deep * sin)
             };
             return (0..8)
-                .map(|i| cone((x, y), at(i), at(i + 1), 1.25, 1.25))
+                .map(|i| cone((x, y), at(i), at(i + 1), pen, pen))
                 .fold(f32::MAX, f32::min);
         }
-        let (w, h) = (
-            mix(self.w * 1.32, self.w, self.open),
-            (self.h * self.open).max(1.8),
-        );
+        let (w, h) = (mix(7.2, self.w, self.open), (self.h * self.open).max(2.4));
         let r = w.min(h) / 2.0;
         let (qx, qy) = (x.abs() - w / 2.0 + r, y.abs() - h / 2.0 + r);
         let round = length((qx.max(0.0), qy.max(0.0))) + qx.max(qy).min(0.0) - r;
         if self.top > 0.0 {
-            // A flat lid with soft corners.
-            return -melt(-round, y - h * (self.top - 0.5), 1.8);
+            // A flat lid.
+            return -melt(-round, y - h * (self.top - 0.5), 0.6);
         }
         round
     }
@@ -435,7 +455,6 @@ pub fn raster(look: &Look, scale: f32, skin: &Skin, bounds: Bounds, out: &mut [u
     out.fill(0);
     let px = 1.0 / scale;
     let [body, drip] = look.boxes();
-    let home = look.home();
     if let Some(part) = drip.and_then(|part| look.pixels(part, scale))
         && let Some(drip) = look.drip
     {
@@ -451,10 +470,10 @@ pub fn raster(look: &Look, scale: f32, skin: &Skin, bounds: Bounds, out: &mut [u
             surface(
                 pixel,
                 skin,
-                Some(drip.home),
+                drip.home.distance(p),
                 &field,
                 (p, d, px),
-                (look.alpha, 0.0),
+                look.alpha,
             );
         });
     }
@@ -462,44 +481,47 @@ pub fn raster(look: &Look, scale: f32, skin: &Skin, bounds: Bounds, out: &mut [u
         let field = |p| look.distance(p);
         fill(part, scale, field, |p, d, i| {
             let pixel = &mut out[at(bounds, i)..][..4];
-            let cover = surface(
-                pixel,
-                skin,
-                home,
-                &field,
-                (p, d, px),
-                (look.alpha, look.lit),
-            );
-            let eye = look.eye(p, px) * look.glow;
+            let cover = surface(pixel, skin, look.joint(p), &field, (p, d, px), look.alpha);
+            let eye = look.eye(p, px);
             if eye > 0.0 {
                 blend(pixel, skin.eyes, 1.0, eye * cover);
             }
         });
     }
+    // Over the body, and in the open between it and the clock.
+    for ((middle, across), [left, top, right, bottom]) in look.flying(scale) {
+        for (x, y) in (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))) {
+            let p = ((x as f32 + 0.5) * px, (y as f32 + 0.5) * px);
+            let d = length(between(middle, p)) - across / 2.0;
+            let cover = (0.5 - d / px).clamp(0.0, 1.0) * look.alpha;
+            blend(&mut out[at(bounds, (x, y))..][..4], skin.eyes, 1.0, cover);
+        }
+    }
 }
 
-/// One pixel of the body, `d` DIPs from the edge of `field`; returns how much of the pixel it covers.
+/// One pixel of the body, `d` DIPs from the edge of `field` and `joint` DIPs from its home; returns how much of the pixel
+/// it covers.
 fn surface(
     pixel: &mut [u8],
     skin: &Skin,
-    home: Option<Outline>,
+    joint: f32,
     field: &impl Fn(Point) -> f32,
     (p, d, px): (Point, f32, f32),
-    (alpha, lit): (f32, f32),
+    alpha: f32,
 ) -> f32 {
     let cover = (0.5 - d / px).clamp(0.0, 1.0) * alpha;
-    let away = away(home, p);
+    // 0 where it joins its home, 1 a little away from it.
+    let away = ((joint - 1.0) / 6.0).clamp(0.0, 1.0);
     let line = (0.5 + d / px).min(0.5 + (EDGE - d) / px).clamp(0.0, 1.0) * alpha * away;
     let (light, strength) = skin.edge;
-    blend(pixel, light, strength * (1.0 - lit), line);
-    blend(pixel, skin.eyes, lit, line);
+    blend(pixel, light, strength, line);
     let Some(clear) = skin.glass else {
         let Rgba(r, g, b, solid) = skin.body;
         blend(pixel, (r, g, b), solid, cover);
         return cover;
     };
     // Its home is glass too, and in front of it: behind that it would show as a dark patch.
-    let cover = cover * home.map_or(1.0, |home| (0.5 + home.distance(p) / px).clamp(0.0, 1.0));
+    let cover = cover * (0.5 + joint / px).clamp(0.0, 1.0);
     let Rgba(r, g, b, solid) = skin.body;
     blend(pixel, (r, g, b), mix(clear, solid, away), cover);
     // Light catches the upper left and the lower right of the edge, as on the notch.
@@ -518,11 +540,6 @@ fn surface(
 
 fn at(bounds: Bounds, (x, y): (i32, i32)) -> usize {
     (((y - bounds.y) * bounds.width + x - bounds.x) * 4) as usize
-}
-
-/// 0 where the creature joins its home, 1 a little away from it.
-fn away(home: Option<Outline>, p: Point) -> f32 {
-    home.map_or(1.0, |home| ((home.distance(p) - 1.0) / 6.0).clamp(0.0, 1.0))
 }
 
 /// `color` at `alpha` times `cover` over one premultiplied BGRA pixel.

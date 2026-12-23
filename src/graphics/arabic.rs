@@ -2,7 +2,7 @@
 //! (`cook/design/adhkar-spec.md` section 2), found once. The reader uses Noto Naskh Arabic
 //! (SIL OFL 1.1, bundled in `assets/fonts` and loaded from ROQA's own bytes into a private
 //! collection: nothing is installed system-wide), at one size, wrapped, never trimmed or shrunk: a long passage
-//! scrolls (`layout::dhikr::page`, `wheel`). Always its own right-to-left layout, never mixed with an English line.
+//! scrolls (`layout::dhikr::page`, `wheel`). Names and headings are in Aref Ruqaa, bundled the same way. Always its own right-to-left layout, never mixed with an English line.
 
 use super::*;
 use std::sync::OnceLock;
@@ -54,10 +54,11 @@ fn found() -> Face {
     face(*FOUND.get_or_init(|| probe().unwrap_or(2)))
 }
 
-/// Which use of the system face: the notice's one line.
+/// Which one-line use: the notice's phrase in the system face, or a name in Aref Ruqaa.
 #[derive(Clone, Copy)]
 pub(super) enum Size {
     Notice,
+    Name,
 }
 
 fn layout(
@@ -95,17 +96,24 @@ pub(super) fn draw(
     color: impl Into<TextPaint>,
 ) -> Result<()> {
     let area = (rect.right - rect.left, rect.bottom - rect.top);
-    let built = match size {
-        Size::Notice => layout(text, found().notice, scale, area),
+    let (built, top) = match size {
+        Size::Notice => (layout(text, found().notice, scale, area), rect.top),
+        Size::Name => {
+            let style = name(DWRITE_TEXT_ALIGNMENT_CENTER);
+            let top = rect.top + (area.1 - style.line * scale) / 2.0;
+            let built = block(text, &style, area.0 / scale, scale);
+            (built.map(|(layout, _)| layout), top)
+        }
     };
     match built {
-        Ok(layout) => draw_layout(context, &layout, rect, color),
+        Ok(layout) => draw_layout(context, &layout, D2D_RECT_F { top, ..rect }, color),
         Err(_) => Ok(()),
     }
 }
 
 const VERSE_FONT: &[u8] = include_bytes!("../../assets/fonts/AmiriQuran-Regular.ttf");
 const NASKH: &[u8] = include_bytes!("../../assets/fonts/NotoNaskhArabic.ttf");
+const RUQAA: &[u8] = include_bytes!("../../assets/fonts/ArefRuqaa-Bold.ttf");
 
 thread_local! {
     /// The reader's faces in a collection private to ROQA, built once per thread from the bundled bytes; none
@@ -122,7 +130,7 @@ fn private_fonts() -> Option<IDWriteFontCollection1> {
             let loader = factory.CreateInMemoryFontFileLoader()?;
             factory.RegisterFontFileLoader(&loader)?;
             let builder = factory.CreateFontSetBuilder()?;
-            for bytes in [NASKH, VERSE_FONT] {
+            for bytes in [NASKH, VERSE_FONT, RUQAA] {
                 let file = loader.CreateInMemoryFontFileReference(
                     &factory,
                     bytes.as_ptr().cast(),
@@ -190,6 +198,20 @@ fn arabic(size: f32, line: f32, align: DWRITE_TEXT_ALIGNMENT) -> Style {
         rtl: true,
         align,
         weight: DWRITE_FONT_WEIGHT_NORMAL,
+    }
+}
+
+/// A name or a heading in Aref Ruqaa, the hand of letters and shop signs (`design/two-dots`).
+fn name(align: DWRITE_TEXT_ALIGNMENT) -> Style {
+    let naskh = arabic(17.0, 26.0, align);
+    Style {
+        family: if naskh.private {
+            w!("Aref Ruqaa")
+        } else {
+            naskh.family
+        },
+        weight: DWRITE_FONT_WEIGHT_BOLD,
+        ..naskh
     }
 }
 
@@ -337,7 +359,7 @@ pub(super) fn document(view: &crate::dhikr::ReadView, scale: f32) -> Result<Doc>
             );
             add(&mut doc, text, english, Ink::Note, 4.0, false)?;
         } else {
-            let title = arabic(15.0, 26.0, DWRITE_TEXT_ALIGNMENT_LEADING);
+            let title = name(DWRITE_TEXT_ALIGNMENT_LEADING);
             add(&mut doc, heading, title, Ink::Heading, 10.0, true)?;
             let note = arabic(NOTE, NOTE * 1.9, DWRITE_TEXT_ALIGNMENT_LEADING);
             add(&mut doc, text, note, Ink::Note, 2.0, false)?;
@@ -397,7 +419,7 @@ mod tests {
     #[test]
     fn the_bundled_face_loads_privately_and_sets_the_passage() {
         let fonts = private_fonts().expect("Noto Naskh Arabic loads from ROQA's own bytes");
-        for family in [w!("Noto Naskh Arabic"), w!("Amiri Quran")] {
+        for family in [w!("Noto Naskh Arabic"), w!("Amiri Quran"), w!("Aref Ruqaa")] {
             let (mut at, mut exists) = (0, BOOL(0));
             // SAFETY: a lookup on the private collection with local outputs.
             unsafe { fonts.FindFamilyName(family, &mut at, &mut exists).unwrap() };

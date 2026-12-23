@@ -3,7 +3,6 @@
 //! are well under a millisecond, so they run on the host thread (no worker). Off, hidden, open, a media pill, a
 //! notice or the full-screen strip: no reads, no deadline, no state.
 
-use crate::motion::{self, Tween};
 use std::time::{Duration, Instant};
 use windows::Win32::NetworkManagement::{
     IpHelper::{FreeMibTable, GetIfEntry2, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2},
@@ -40,10 +39,10 @@ pub struct View {
     pub offline: bool,
 }
 
-/// The capsule: its widening (with the switch, `settle`) and, only while drawn, its readings.
+/// The capsule: the switch and, only while drawn, its readings.
 pub struct Sysbar {
-    /// The plain pill's growth to the capsule's width, 0 to 1.
-    pub fx: Tween,
+    /// The plain pill has the capsule's width.
+    pub on: bool,
     live: Live,
 }
 
@@ -60,16 +59,13 @@ struct Live {
 impl Sysbar {
     pub fn new(on: bool) -> Self {
         Self {
-            fx: Tween::rest(if on { 1.0 } else { 0.0 }),
+            on,
             live: Live::default(),
         }
     }
-    /// The switch: the pill widens or narrows once. True when that starts.
+    /// The switch: true when it changed, so the pill widens or narrows.
     pub fn switch(&mut self, on: bool) -> bool {
-        let to = if on { 1.0 } else { 0.0 };
-        let starts = self.fx.target() != to;
-        self.fx.retarget(to, motion::SETTLE_TIME, motion::SETTLE);
-        starts
+        std::mem::replace(&mut self.on, on) != on
     }
     /// The capsule shows (`drawn`) or not: reads when due and returns true when the shown text changed. Not drawn,
     /// it forgets every reading, so the next show starts with a fresh first one.

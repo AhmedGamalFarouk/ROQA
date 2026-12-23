@@ -241,7 +241,7 @@ fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
         clips: false,
         clips_paused: false,
         low_battery: false,
-        nuqta_home: false,
+        colon: Default::default(),
         tab: Tab::Media,
         rail: None,
         ring: None,
@@ -261,6 +261,8 @@ fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
         slim: 0.0,
         lyric: None,
         sysbar: None,
+        timer_line: None,
+        sound: None,
         water: None,
     };
     let tabs = crate::tabs::DEFAULT_ORDER;

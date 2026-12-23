@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     companion::{
         self, Companion, Drop as Dropped, Event, Ledge, Place, Spot, World,
-        shape::{Outline, Point, Skin, length, raster},
+        shape::{Outline, Skin, length, raster},
     },
     mouse_sense, taskbar,
 };
@@ -50,6 +50,8 @@ pub(super) struct Mascot {
     sense: Option<Instant>,
     /// The pointer is on it, as its window's own messages say.
     over: bool,
+    /// The notch a file is held over.
+    offered: Option<HWND>,
     /// Its window failed; it is tried again when the surfaces or the desktop come back.
     failed: Option<usize>,
 }
@@ -96,6 +98,7 @@ impl Mascot {
             due: None,
             sense: None,
             over: false,
+            offered: None,
             failed: None,
         }
     }
@@ -107,6 +110,11 @@ impl Mascot {
         };
         surface.monitor == self.monitor
             && (self.body.loose() || self.over && self.shown && self.body.place() == home)
+    }
+    /// A file came over `notch`, or left.
+    pub(super) fn offer(&mut self, notch: Option<HWND>) {
+        self.offered = notch;
+        self.stir = true;
     }
     pub(super) fn wait(&self) -> u32 {
         self.due
@@ -238,41 +246,56 @@ fn pass_input(window: HWND, on: bool) {
 }
 
 impl Desktop {
-    /// The mascot's mood: picks it from the facts and steps the running show, or starts the idle one whose
-    /// deadline passed. With the setting off it returns at once. Returns the wait until the next step or show.
+    /// The mascot's mood: picks it from the facts and steps the running show. With the setting off it returns at once.
+    /// Returns the wait until the next step.
     #[inline(never)]
     pub(super) fn refresh_eyes(&mut self) -> u32 {
         self.refresh_greeting();
         let now = Instant::now();
         self.agents.prune(now);
-        let (prayer_near, goal) = self.widget_moods(now);
-        let timer = self.pages.tabs.on(Tab::Timer) && self.timers.finished();
+        if self.pages.eyes.is_none() {
+            return INFINITE;
+        }
+        let near = self.prayer_near();
+        let timers = self.pages.tabs.on(Tab::Timer);
+        let timer = timers && self.timers.finished();
+        // A break is not work.
+        let rests =
+            self.timers.tagged_expiry().is_some() && self.pages.pomo.phase != pomo::Phase::Focus;
         let facts = eyes::Facts {
             agent: self.agents.state(now),
-            done: timer || goal,
+            done: timer,
             low: self.power.low_showing(),
-            adhan: self.prayer.adhan_until.is_some_and(|end| now < end) || prayer_near,
+            adhan: self.prayer.adhan_until.is_some_and(|end| now < end),
+            focus: timers && self.timers.running() && !rests,
+            song: self.pages.track(&self.media).is_some_and(|t| t.playing),
+            dawn: self.nearly_dawn(),
         };
         let (quiet, quiet_end) = self.mascot_quiet(now);
         let resting = self.mascot.body.asleep() || !self.mascot.shown;
         let Some(eyes) = &mut self.pages.eyes else {
             return INFINITE;
         };
-        eyes.hush(quiet || facts.adhan, resting, now);
+        eyes.hush(quiet || facts.adhan, resting);
         eyes.set_mood(eyes::mood(facts), now);
         eyes.cheer(timer, now);
+        eyes.soon(near, now);
         eyes.tick(now);
-        let due = [
-            self.agents.deadline(),
-            eyes.due(),
-            self.pages.water_peek,
-            quiet_end,
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|due| *due > now)
-        .min();
+        let due = [self.agents.deadline(), eyes.due(), quiet_end]
+            .into_iter()
+            .flatten()
+            .filter(|due| *due > now)
+            .min();
         due.map_or(INFINITE, |due| milliseconds_until(due, now))
+    }
+    /// The last hour before Fajr; without prayer times, the hour from four.
+    fn nearly_dawn(&self) -> bool {
+        let fajr = |e: &&prayer_tab::Event| e.prayer == crate::prayer::Prayer::Fajr && e.lead == 0;
+        match self.prayer.events.iter().find(fajr) {
+            _ if self.pages.hour > 7 => false,
+            Some(fajr) => (fajr.at - 3600..fajr.at).contains(&prayer_os::local_now().secs),
+            None => self.pages.hour == 4,
+        }
     }
     /// The adhan is on, or a Dhikr or Adhkar page is being read; and when the adhan ends.
     fn mascot_quiet(&self, now: Instant) -> (bool, Option<Instant>) {
@@ -293,7 +316,7 @@ impl Desktop {
     /// it needs the next frame.
     pub(super) fn refresh_mascot(&mut self, now: Instant) -> bool {
         let again = self.step_mascot(now);
-        self.part_notch() || again
+        self.part_notches() || again
     }
     #[inline(never)]
     fn step_mascot(&mut self, now: Instant) -> bool {
@@ -353,8 +376,9 @@ impl Desktop {
         self.mascot.listen(self.wake.0, tripped, now);
         self.mascot.again || self.mascot.stir
     }
-    /// The edge line of the notch it hangs from stops at its neck; true when a notch has to be painted for it.
-    fn part_notch(&mut self) -> bool {
+    /// The edge line of the notch it hangs from stops at its neck, and that notch's clock gives it its two dots and gets
+    /// them back; the other clocks light up while it is home. True when a notch has to be painted for it.
+    fn part_notches(&mut self) -> bool {
         let mascot = &self.mascot;
         let monitor = self.monitors.iter().find(|m| m.device == mascot.monitor);
         let gap = mascot.body.look().filter(|_| mascot.shown);
@@ -364,14 +388,34 @@ impl Desktop {
             if surface.kind() != SurfaceKind::Notch {
                 continue;
             }
+            let here = monitor.filter(|monitor| monitor.device == surface.monitor);
+            let (left, top) = (surface.bounds.x, surface.bounds.y);
             let gap = gap
-                .filter(|(_, monitor)| monitor.device == surface.monitor)
-                .map(|((left, right), monitor)| {
-                    let at =
-                        |x: f32| x * scale(monitor) + (monitor.rect.x - surface.bounds.x) as f32;
-                    (at(left).floor(), at(right).ceil())
+                .filter(|_| here.is_some())
+                .map(|((left_end, right_end), monitor)| {
+                    let at = |x: f32| x * scale(monitor) + (monitor.rect.x - left) as f32;
+                    (at(left_end).floor(), at(right_end).ceil())
                 });
-            if surface.canvas.part_edge(gap) && surface.visible {
+            let colon = match here.filter(|_| mascot.shown) {
+                Some(monitor) => {
+                    let clock = mascot.body.clock();
+                    let k = scale(monitor);
+                    let dots = clock.dots.map(|dots| {
+                        dots.map(|((x, y), across)| {
+                            let x = x * k + (monitor.rect.x - left) as f32;
+                            let y = y * k + (monitor.rect.y - top) as f32;
+                            ((x, y), across * k)
+                        })
+                    });
+                    Colon { dots, ..clock }
+                }
+                None => Colon {
+                    lit: self.pages.eyes.is_some() && !mascot.shown,
+                    ..Colon::default()
+                },
+            };
+            let moved = std::mem::replace(&mut surface.colon, colon) != colon;
+            if (surface.canvas.part_edge(gap) || moved) && surface.visible {
                 (surface.live, painting) = (true, true);
             }
         }
@@ -409,6 +453,8 @@ impl Desktop {
         self.tell_settings(want.as_ref().map(|want| want.0));
         let body = &self.mascot.body;
         let current = (body.place(), self.mascot.monitor.clone());
+        // In a call its eyes go home into the clock and stay lit there.
+        let call = self.pages.dots.used().mic;
         let monitor = self
             .monitors
             .iter()
@@ -419,7 +465,7 @@ impl Desktop {
             self.mascot.let_go();
         }
         if self.mascot.body.away() {
-            let (place, device) = want?;
+            let (place, device) = want.filter(|_| !call)?;
             let along = self.mascot_spot().on(place);
             if self.mascot.monitor != device {
                 (self.mascot.notch, self.mascot.dock) = (None, None);
@@ -432,7 +478,7 @@ impl Desktop {
             {
                 eyes.wake(now);
             }
-        } else if self.mascot.body.settled() && want.as_ref() != Some(&current) {
+        } else if self.mascot.body.settled() && (call || want.as_ref() != Some(&current)) {
             self.mascot.body.leave(now, motion::calm());
             self.mascot.stir = true;
         }
@@ -466,10 +512,7 @@ impl Desktop {
         let full = self.fullscreen.iter().any(|(_, d)| *d == monitor.device);
         // Its surface is about to come back (a new theme, a lost graphics device): it waits for it.
         let waits = self.mascot.body.settled() && self.mascot_surface(place).is_none();
-        // In a call it goes home into the clock (`NotchScene::nuqta_home`).
-        let away = self.hidden
-            || self.pages.dots.used().mic
-            || place == Place::Notch && self.notch_away.is_some();
+        let away = self.hidden || place == Place::Notch && self.notch_away.is_some();
         (!full && !waits && !away).then_some(monitor)
     }
     /// The home it should have, from the settings and the monitors alone.
@@ -497,9 +540,16 @@ impl Desktop {
     fn mascot_world(&mut self, monitor: &Monitor, now: Instant) -> World {
         let k = scale(monitor);
         let (mut notch_out, mut dock_out) = (false, false);
-        let mut popup = false;
+        let (mut popup, mut offered, mut colon) = (false, false, None);
         if let Some(surface) = self.mascot_surface(Place::Notch) {
             notch_out = surface.visible;
+            offered = self.mascot.offered == Some(surface.window.0)
+                && self.mascot.body.place() == Place::Notch;
+            let (left, top) = (surface.bounds.x as f32, surface.bounds.y as f32);
+            colon = surface
+                .colon_at
+                .filter(|_| notch_out)
+                .map(|dots| dots.map(|(x, y)| dips(monitor, x + left, y + top)));
             if let Some([left, right, bottom, radius]) = surface.corners {
                 let at = |x: f32, y: f32| {
                     dips(
@@ -533,6 +583,7 @@ impl Desktop {
             pointer: None,
             notch: self.mascot.notch,
             notch_out,
+            colon,
             dock: self.mascot.dock,
             dock_out,
             size: (rect.width as f32 / k, rect.height as f32 / k),
@@ -554,6 +605,7 @@ impl Desktop {
                 || self.pages.tabs.on(Tab::Timer) && self.timers.finished(),
             calm: motion::calm(),
             ducked: popup && self.mascot.body.place() == Place::Dock,
+            offered,
         }
     }
     fn mascot_event(&mut self, event: Event, monitor: &Monitor, now: Instant) {
@@ -795,6 +847,7 @@ mod tests {
             pointer: None,
             notch: None,
             notch_out: false,
+            colon: None,
             dock: Some(Ledge {
                 left: 60.0,
                 right: 652.0,
@@ -815,6 +868,7 @@ mod tests {
             waiting: false,
             calm: false,
             ducked: false,
+            offered: false,
         };
         mascot.body.arrive(Place::Dock, 0.5, now);
         let mut frames = |mascot: &mut Mascot, world: &World| {

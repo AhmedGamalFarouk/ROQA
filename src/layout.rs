@@ -16,7 +16,8 @@ mod rail;
 pub use rail::*;
 mod room;
 pub use room::{
-    lyric_room, lyric_top, output_shown, set_lyric, set_output, set_sysbar, set_sysbar_width,
+    lyric_room, lyric_top, output_shown, set_lyric, set_output, set_pill_width, set_sysbar_width,
+    sysbar_width,
 };
 mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer, set_notice_tall};
@@ -542,15 +543,6 @@ pub fn meter(dpi: u32) -> (i32, i32) {
 pub fn meter_heights(peaks: [f32; BARS], dpi: u32) -> [i32; BARS] {
     let (dot, full) = meter(dpi);
     peaks.map(|peak| dot + (peak * (full - dot) as f32).round() as i32)
-}
-
-/// The plain pill's minutes slot (slice S5, PROVISIONAL), in DIPs from the body's left and top edges: x, y,
-/// width, height, right of the centred 15 DIP clock; the media pill is full (cover, eyes, clock) and shows none.
-const TIMER_PILL: (f32, f32, f32, f32) = (108.0, 8.0, 30.0, 14.0);
-
-/// The plain pill's minutes slot in pixels from the body's left and top edges.
-pub fn timer_pill(dpi: u32) -> Bounds {
-    scaled_bounds(TIMER_PILL, dpi)
 }
 
 /// The notice's text row in pixels from the body's left and top edges, two lines high for a permission question.

@@ -56,7 +56,7 @@ pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         clips: false,
         clips_paused: false,
         low_battery: false,
-        nuqta_home: false,
+        colon: Default::default(),
         tab,
         rail: None,
         ring: None,
@@ -76,6 +76,8 @@ pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         slim: 0.0,
         lyric: None,
         sysbar: None,
+        timer_line: None,
+        sound: None,
         water: None,
     }
 }
@@ -509,9 +511,16 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             0,
             Some(layout::Part::Row),
         ),
+        (
+            "adhkar-name",
+            adhkar,
+            crate::prayer_tab::MORNING_LINE,
+            0,
+            None,
+        ),
     ] {
-        let mut footer =
-            layout::NoticeFooter::new(body, 80.0, 800, DPI, 4.0, name == "adhkar", buttons);
+        let tall = name.starts_with("adhkar");
+        let mut footer = layout::NoticeFooter::new(body, 80.0, 800, DPI, 4.0, tall, buttons);
         footer.hover = hover;
         let notice = NotchScene {
             notice: Some(text),
@@ -574,7 +583,7 @@ fn status(text: &str) -> Option<Status<'_>> {
 /// The open panel's own text, controls and notice row, without the body behind them.
 fn panel(scene: &NotchScene, status: Option<Status>, p: &Palette) -> Shot {
     offscreen((800, 464), p, |context, body| {
-        notch_text(context, scene, &body, SCALE, None, status, p)
+        notch_text(context, scene, &body, SCALE, None, status, p).map(drop)
     })
 }
 
@@ -732,29 +741,130 @@ fn privacy_dots_read_and_a_muted_microphone_is_a_ring() {
     }
 }
 
-/// The closed clock's colon is the accent only while Nuqta is home in it.
+/// The closed clock's colon is the accent only while Nuqta is home in it, and gone while its dots fly. The clock says
+/// where those dots are.
 #[test]
 fn the_clock_colon_lights_when_nuqta_is_home() {
     let p = Theme::Classic.palette();
-    let pill = |nuqta_home| {
+    let pill = |lit, hidden| {
         let scene = NotchScene {
             progress: 0.0,
-            nuqta_home,
+            colon: Colon {
+                lit,
+                hidden,
+                dots: None,
+            },
             ..scene(Tab::Media)
         };
+        let place = Cell::new(None);
         let shot = offscreen((150, 30), &p, |context, body| {
-            media::media_page(context, &scene, &body, 1.0, None, None, &p)
+            place.set(media::media_page(
+                context, &scene, &body, 1.0, None, None, &p,
+            )?);
+            Ok(())
         });
         let (r, _, b) = p.accent;
         // Antialiased amber: much more red than blue, which no grey text has.
         assert!(r > b);
-        shot.pixels
-            .chunks(4)
-            .filter(|c| i16::from(c[2]) - i16::from(c[0]) > 80)
-            .count()
+        let lamp = shot.pixels.chunks(4);
+        let lamp = lamp.filter(|c| i16::from(c[2]) - i16::from(c[0]) > 80);
+        // The pixels at the two dots.
+        let dots = place.get().unwrap().map(|(x, y)| {
+            let at = (y as usize * 150 + x as usize) * 4;
+            shot.pixels[at + 2]
+        });
+        (lamp.count(), dots)
     };
-    assert_eq!(pill(false), 0);
-    assert!(pill(true) > 0);
+    let (ink, lit, gone) = (pill(false, 0.0), pill(true, 0.0), pill(false, 1.0));
+    assert_eq!((ink.0, gone.0), (0, 0));
+    assert!(lit.0 > 0);
+    assert!(ink.1.iter().chain(&lit.1).all(|&red| red > 150), "{ink:?}");
+    assert!(gone.1.iter().all(|&red| red < 20), "{gone:?}");
+}
+
+/// The closed notch with a timer, and with the sound: the head is where the design has it, lit only while it moves.
+#[test]
+fn the_closed_line_s_head_is_where_its_part_is_and_lit_only_while_it_moves() {
+    const K: f32 = 3.0;
+    let timer = |paused| timer::View {
+        paused,
+        ..timer::View::paused(1122, 1800, String::new(), None)
+    };
+    let watch = timer::View {
+        watch: true,
+        ..timer(false)
+    };
+    let level = |percent, muted| crate::audio::Level { percent, muted };
+    let line = |view: &timer::View| Some(TimerLine::of(view).unwrap());
+    type Case = (
+        &'static str,
+        Option<TimerLine>,
+        Option<crate::audio::Level>,
+        [f32; 4],
+        Option<f32>,
+    );
+    let cases: [Case; 7] = [
+        ("timer", line(&timer(false)), None, [0.0; 4], Some(136.0)),
+        ("timer-paused", line(&timer(true)), None, [0.0; 4], None),
+        (
+            "timer-marks",
+            line(&timer(false)),
+            None,
+            [1.0, 1.0, 0.0, 1.0],
+            None,
+        ),
+        ("stopwatch", line(&watch), None, [0.0; 4], None),
+        ("sound", None, Some(level(62, false)), [0.0; 4], Some(140.0)),
+        (
+            "sound-full",
+            None,
+            Some(level(100, false)),
+            [0.0; 4],
+            Some(197.0),
+        ),
+        ("sound-muted", None, Some(level(62, true)), [0.0; 4], None),
+    ];
+    for theme in [Theme::Classic, Theme::Light] {
+        let p = theme.palette().with_text_contrast(true);
+        for (name, timer, sound, privacy, head) in &cases {
+            let width = match timer {
+                Some(line) => timer_pill_width("3:27 am", line, *privacy, false).unwrap(),
+                None => SOUND_WIDTH,
+            };
+            let scene = NotchScene {
+                time: "3:27 am",
+                progress: 0.0,
+                dpi: (96.0 * K) as u32,
+                timer_line: timer.as_ref().map(|line| (line, 1.0)),
+                sound: sound.map(|level| (level, 1.0)),
+                volume_fill: sound.map_or(0.0, |level| f32::from(level.percent)),
+                privacy: *privacy,
+                ..scene(Tab::Media)
+            };
+            let size = ((width * K) as u32, (30.0 * K) as u32);
+            let shot = offscreen(size, &p, |context, body| {
+                notch_text(context, &scene, &body, K, None, None, &p).map(drop)
+            });
+            shot.still(&format!("closed-{theme:?}-{name}").to_lowercase());
+            let row = 15 * K as u32;
+            let accent: Vec<u32> = (0..size.0)
+                .filter(|&x| furthest_channel(shot.at(x, row), p.accent) < 12)
+                .collect();
+            let Some(head) = head else {
+                let moves = *name == "timer-marks";
+                assert_eq!(!accent.is_empty(), moves, "{theme:?} {name}");
+                continue;
+            };
+            let middle = (accent[0] + accent[accent.len() - 1]) as f32 / 2.0 / K;
+            assert!((middle - head).abs() < 1.5, "{theme:?} {name}: {middle}");
+        }
+    }
+}
+
+fn furthest_channel(a: Rgb, b: Rgb) -> u8 {
+    a.0.abs_diff(b.0)
+        .max(a.1.abs_diff(b.1))
+        .max(a.2.abs_diff(b.2))
 }
 
 /// With Match accent on, a heading takes the accent only where it reads.
@@ -765,6 +875,16 @@ fn reader_headings_read_with_a_dark_windows_accent() {
     let shot = reader(&p.with_text_contrast(true), false);
     shot.still("classic-0067c0-reader");
     assert_reads(&shot, dips(16.0, 210.0, 60.0, 18.0), "Translation");
+    // The Arabic headings, scrolled to the top.
+    let shot = reader_with(&p.with_text_contrast(true), |read| {
+        read.show = crate::dhikr::SHOW_FADL | crate::dhikr::SHOW_SOURCE;
+        read.scroll = reading_extent(read).1[1].unwrap();
+        read.options = true;
+    });
+    shot.still("classic-0067c0-reader-names");
+    let (x, y, w, _) = layout::dhikr::TEXT;
+    let heading = dips(x + w - 70.0, y + 10.0, 60.0, 26.0);
+    assert_reads(&shot, heading, "the virtue's name");
 }
 
 /// The largest change of any channel between two shots.

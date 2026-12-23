@@ -58,19 +58,6 @@ pub fn next_frame(last: Option<std::time::Instant>, now: std::time::Instant) -> 
 pub fn calm() -> bool {
     FAST.load(Relaxed)
 }
-/// How often the collapsed pill's timer ring is repainted while it breathes; the ring is a function of the
-/// wall clock (`breath`), so nothing runs between repaints and none are asked for when it is hidden.
-pub const BREATH_STEP: Duration = Duration::from_millis(250);
-/// The timer ring's opacity: 0.35 to 0.75 over 3.2 s, a steady 0.6 under reduced motion.
-pub fn breath() -> f32 {
-    if calm() {
-        return 0.6;
-    }
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() % 3200);
-    0.55 + 0.2 * (since as f32 / 3200.0 * std::f32::consts::TAU).sin()
-}
 /// A deadline length at the chosen speed (the hover intent).
 pub fn time(duration: Duration) -> Duration {
     paced(FAST.load(Relaxed), duration, SETTLE).0
@@ -144,6 +131,10 @@ pub fn reveal(progress: f32) -> f32 {
 }
 
 impl Curve {
+    /// A bézier curve's value `t` of the way through its time.
+    pub fn at(self, t: f32) -> f32 {
+        self.ease(t, Duration::ZERO)
+    }
     /// `t` is the elapsed fraction of `duration` (both known by the caller).
     fn ease(self, t: f32, duration: Duration) -> f32 {
         match self {
@@ -304,20 +295,6 @@ mod tests {
         assert!(samples(SLIDE, PAGE_TIME)[200] > 0.99);
         let ease = samples(SETTLE, HOVER_IN_TIME);
         assert!(ease.windows(2).all(|pair| pair[1] >= pair[0] - 1e-5) && ease[100] > 0.8);
-    }
-
-    #[test]
-    fn the_ring_breathes_between_a_third_and_three_quarters_opacity() {
-        let range = (0..3200)
-            .step_by(50)
-            .map(|ms| 0.55 + 0.2 * (ms as f32 / 3200.0 * std::f32::consts::TAU).sin());
-        assert!(
-            range
-                .clone()
-                .all(|v| (0.35 - 1e-4..=0.75 + 1e-4).contains(&v))
-        );
-        assert!(range.fold(0.0f32, f32::max) > 0.74);
-        assert!((0.35..=0.75).contains(&breath()));
     }
 
     #[test]

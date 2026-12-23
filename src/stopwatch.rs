@@ -85,7 +85,6 @@ impl Stopwatch {
             .collect::<Vec<_>>()
             .join("   ");
         Some(View {
-            pill: format!("{}m", secs / 60),
             panel: clock(secs),
             name: format!("Stopwatch, {} elapsed", clock(secs)),
             done: false,
@@ -115,7 +114,6 @@ mod tests {
         watch.lap(t0); // not running: ignored
         watch.start(t0);
         assert_eq!(watch.view(at(65)).unwrap().panel, "1:05");
-        assert_eq!(watch.view(at(65)).unwrap().pill, "1m");
         let running = watch.view(at(65));
         assert_eq!(
             controls(running.as_ref()),

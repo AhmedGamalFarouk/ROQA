@@ -173,7 +173,7 @@ const DOCK_MAG: usize = 245;
 const LYRICS: usize = 246;
 /// Notch "System readings" (`sysbar.rs`).
 const SYSBAR: usize = 247;
-/// Notch "Next prayer when closed" (`host::closed_prayer`).
+/// Notch "Next prayer when closed" (`host::closed_pill`).
 const PILLPRAY: usize = 254;
 /// About "Check for updates" (`update.rs`).
 const UPDCHK: usize = 248;

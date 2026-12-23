@@ -28,10 +28,10 @@ pub(super) struct Contact {
     last_visit: Option<Instant>,
 }
 
-pub(super) const PEEK: [Step; 8] = [
+/// An old friend is back: up, and glad.
+const PEEK: [Step; 7] = [
     (0.4, 0.0, false, SQ, 80),
-    (1.0, 0.0, false, Pose::Wink, 230),
-    (1.0, 3.0, false, Pose::Wink, 180),
+    (1.0, 0.0, false, UP, 300),
     (1.0, 0.0, false, ST, 90),
     (1.0, 0.0, true, WV, 150),
     (1.0, 0.0, true, R, 320),
@@ -53,7 +53,7 @@ impl Eyes {
     }
 
     pub(super) fn receptive(&self) -> bool {
-        matches!(self.mood, Mood::Idle | Mood::Happy) && !self.cheered && !self.quiet
+        !matches!(self.mood, Mood::Needs | Mood::Adhan | Mood::Busy) && !self.cheered && !self.quiet
     }
 
     /// First visit of the day or a return after a long absence. Ordinary visits keep the hover cue.
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn familiarity_grows_once_a_stroke_and_stops_at_the_top() {
         let now = Instant::now();
-        let mut eyes = Eyes::new(now, 1);
+        let mut eyes = Eyes::default();
         let mut memory = Memory::default();
         eyes.pet(now, &mut memory);
         eyes.pet(now + Duration::from_secs(1), &mut memory);
@@ -110,15 +110,15 @@ mod tests {
     fn greetings_distinguish_night_familiarity_and_long_returns() {
         let now = Instant::now();
         let mut memory = Memory::default();
-        let mut eyes = Eyes::new(now, 1);
+        let mut eyes = Eyes::default();
         assert!(eyes.visit(now, 42, 23, &mut memory));
         assert_eq!(eyes.run.unwrap().steps, NIGHT);
-        let mut restart = Eyes::new(now, 2);
+        let mut restart = Eyes::default();
         assert!(!restart.visit(now, 42, 12, &mut memory));
         assert!(restart.visit(now + IDLE_AFTER, 42, 12, &mut memory));
         assert_eq!(restart.run.unwrap().steps, PEEK);
         memory.bond = FAMILIAR;
-        let mut next = Eyes::new(now, 3);
+        let mut next = Eyes::default();
         assert!(next.visit(now, 43, 9, &mut memory));
         assert_eq!(next.run.unwrap().steps, PEEK);
     }
@@ -127,7 +127,7 @@ mod tests {
     fn notices_and_timer_cheers_take_priority() {
         let now = Instant::now();
         for mood in [Mood::Adhan, Mood::Busy, Mood::Needs, Mood::Happy] {
-            let mut eyes = Eyes::new(now, 1);
+            let mut eyes = Eyes::default();
             let mut memory = Memory::default();
             eyes.set_mood(mood, now);
             eyes.cheer(mood == Mood::Happy, now);

@@ -6,17 +6,23 @@ use companion::Contact;
 pub use companion::Memory;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mood {
+    /// Nothing to add: two round dots that follow the pointer.
+    #[default]
     Idle,
-    /// Done: an agent, a timer or the water goal. Closed, smiling arcs.
+    /// Done: an agent or a timer. Glad arcs.
     Happy,
-    /// It needs you: an agent asks or the battery is low. Tall eyes and a lit edge.
+    /// An agent asks something. Tall eyes.
     Needs,
-    /// A prayer reminder is active: two level bars, still.
+    /// Time to pray: lowered arcs, still.
     Adhan,
-    /// A coding agent is working: narrowed, reading to one side.
+    /// A coding agent works or a timer runs: one dot above the other, reading along.
     Busy,
+    /// The battery is low or it is nearly dawn: heavy lids.
+    Low,
+    /// A song plays: glad arcs that open when the pointer comes near.
+    Song,
 }
 
 /// Squash and stretch: the shape the eye holds for one step of a show.
@@ -29,10 +35,12 @@ pub enum Pose {
     Bump,
     /// Lids sliding down for a doze.
     Doze,
-    /// The right eye hops, and the body waves with it; the shape is the rest one.
+    /// The right eye hops, and the body with it.
     Wave,
-    /// Left lid stays shut a beat longer.
+    /// The right eye is a dash.
     Wink,
+    /// Both look up.
+    Up,
 }
 
 /// A visit after this long is a return.
@@ -40,14 +48,20 @@ pub const IDLE_AFTER: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Facts {
-    /// A timer or Pomodoro round just finished, or the water goal is met.
+    /// A timer or Pomodoro round just finished.
     pub done: bool,
     /// A low or critical battery notice shows.
     pub low: bool,
-    /// A prayer reminder is active.
+    /// It is time to pray.
     pub adhan: bool,
     /// What the coding agents last reported (`agent::Agents::state`).
     pub agent: Option<agent::State>,
+    /// A countdown or a focus round runs.
+    pub focus: bool,
+    /// A song plays.
+    pub song: bool,
+    /// The last hour before Fajr.
+    pub dawn: bool,
 }
 
 /// Late means 23:00 to 04:59.
@@ -55,7 +69,8 @@ pub fn late(hour: u8) -> bool {
     !(5..23).contains(&hour)
 }
 
-/// The mood the facts call for: a prayer reminder outranks the agents, then a low battery, then something finished.
+/// The mood the facts call for, the first that holds: time to pray, the agents, a low battery, something finished, a
+/// timer, a song, nearly dawn.
 pub fn mood(facts: Facts) -> Mood {
     if facts.adhan {
         return Mood::Adhan;
@@ -64,48 +79,51 @@ pub fn mood(facts: Facts) -> Mood {
         Some(agent::State::Working) => Mood::Busy,
         Some(agent::State::Needs) => Mood::Needs,
         Some(agent::State::Done) => Mood::Happy,
-        None if facts.low => Mood::Needs,
+        None if facts.low => Mood::Low,
         None if facts.done => Mood::Happy,
+        None if facts.focus => Mood::Busy,
+        None if facts.song => Mood::Song,
+        None if facts.dawn => Mood::Low,
         None => Mood::Idle,
     }
 }
 
-/// One open eye in DIPs: size, vertical offset from the face's middle, the share of its height a flat lid cuts off from
-/// above, and how far it is from the middle.
+/// Two open eyes in DIPs: their size, how far under the face's middle, the share of their height a flat lid cuts off
+/// from above, and how much lower the left one is than the middle (the right one is as much higher).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
     pub w: f32,
     pub h: f32,
     pub dy: f32,
     pub top: f32,
-    pub apart: f32,
+    pub tilt: f32,
 }
 
-/// The logo's eye.
-const BASE: (f32, f32) = (5.0, 9.0);
-
-/// The mood's shape with the pose's factors on top: wide and flat at the squash, tall and thin at the stretch. Happy and
-/// prayer eyes are closed, which the body draws.
+/// The mood's shape (`design/two-dots`, "Nuqta") with the pose's factors on top: wide and flat at the squash, tall and
+/// thin at the stretch. Glad, praying and sleeping eyes are closed, which the body draws.
 pub fn eye(mood: Mood, pose: Pose) -> Eye {
-    let (sx, sy, top, apart) = match mood {
-        Mood::Idle | Mood::Happy | Mood::Adhan => (1.0, 1.0, 0.0, 5.5),
-        Mood::Needs => (1.0, 1.5, 0.0, 6.0),
-        Mood::Busy => (1.2, 1.0, 0.39, 5.5),
+    let (w, h, dy, top, tilt) = match mood {
+        Mood::Idle | Mood::Happy | Mood::Song | Mood::Adhan => (6.0, 6.0, 0.0, 0.0, 0.0),
+        Mood::Needs => (6.4, 11.4, -0.4, 0.0, 0.0),
+        Mood::Busy => (6.0, 6.0, 0.0, 0.0, 2.2),
+        Mood::Low => (6.4, 6.4, -0.2, 0.47, 0.0),
     };
-    // Pose factors: width, height, dy and extra top lid.
-    let (px, py, dy, ptop) = match pose {
-        Pose::Rest | Pose::Wave | Pose::Wink => (1.0, 1.0, 0.0, 0.0),
-        Pose::Squash => (1.1, 0.12, 0.0, 0.0),
-        Pose::Stretch => (0.86, 1.14, 0.0, 0.0),
-        Pose::Bump => (1.28, 0.82, 1.0, 0.0),
-        Pose::Doze => (1.15, 0.5, 1.6, 0.2),
+    // Pose factors: width, height, dy, extra top lid and tilt.
+    let (px, py, pdy, ptop, ptilt) = match pose {
+        Pose::Rest | Pose::Wink => (1.0, 1.0, 0.0, 0.0, 0.0),
+        Pose::Squash => (1.1, 0.12, 0.0, 0.0, 0.0),
+        Pose::Stretch => (0.86, 1.14, 0.0, 0.0, 0.0),
+        Pose::Bump => (1.28, 0.82, 1.0, 0.0, 0.0),
+        Pose::Doze => (1.15, 0.5, 1.6, 0.2, 0.0),
+        Pose::Wave => (1.0, 1.0, -1.0, 0.0, 1.0),
+        Pose::Up => (1.0, 1.0, -2.4, 0.0, 0.0),
     };
     Eye {
-        w: BASE.0 * sx * px,
-        h: BASE.1 * sy * py,
-        dy,
+        w: w * px,
+        h: h * py,
+        dy: dy + pdy,
         top: top + ptop,
-        apart,
+        tilt: tilt + ptilt,
     }
 }
 
@@ -118,33 +136,24 @@ const ST: Pose = Pose::Stretch;
 const BP: Pose = Pose::Bump;
 const DZ: Pose = Pose::Doze;
 const WV: Pose = Pose::Wave;
-/// A blink anticipates with a stretch, squashes and overshoots back (U3). The last step of every show is the
-/// resting one: it ends the show.
-const BLINK: [Step; 10] = [
-    (0.3, 0.0, false, R, 60),
-    (0.7, 0.0, false, R, 60),
-    (1.0, 0.0, false, R, 450),
-    (1.0, 0.0, false, ST, 50),
-    (1.0, 0.0, false, SQ, 90),
-    (1.0, 0.0, false, ST, 60),
-    (1.0, 0.0, false, R, 450),
-    (0.7, 0.0, false, R, 60),
-    (0.3, 0.0, false, R, 60),
+const WK: Pose = Pose::Wink;
+const UP: Pose = Pose::Up;
+// The last step of every show is the resting one: it ends the show.
+/// You did something nice.
+const WINK: [Step; 5] = [
+    (1.0, 0.0, false, R, 120),
+    (1.0, 0.0, false, WK, 420),
+    (1.0, 0.0, false, ST, 70),
+    (1.0, 0.0, false, R, 200),
     (0.0, 0.0, false, R, 0),
 ];
-const LOOK: [Step; 11] = [
-    (0.3, 0.0, false, R, 60),
-    (0.7, 0.0, false, R, 60),
-    (1.0, -4.0, false, R, 350),
-    (1.0, 4.0, false, R, 350),
-    (1.0, 0.0, false, ST, 50),
-    (1.0, 0.0, false, SQ, 90),
-    (1.0, 0.0, false, ST, 60),
-    (1.0, 0.0, false, R, 250),
-    (0.6, 0.0, false, R, 60),
-    (0.3, 0.0, false, R, 60),
+/// A prayer is close: it looks up once.
+const GLANCE: [Step; 3] = [
+    (1.0, 0.0, false, UP, 1200),
+    (1.0, 0.0, false, R, 200),
     (0.0, 0.0, false, R, 0),
 ];
+/// A quiet invitation.
 const SMILE: [Step; 7] = [
     (0.3, 0.0, false, R, 60),
     (0.7, 0.0, false, R, 60),
@@ -201,25 +210,18 @@ const CHEER: [Step; 10] = [
     (0.0, 0.0, false, R, 0),
 ];
 
-/// Waking up (start-up, resume): the eyes open from a squash, stretch, smile and fade.
-/// then wave: the right eye hops twice.
-const WAKE: [Step; 11] = [
+/// Waking up (start-up, resume): the eyes open from a squash, stretch, smile and wave once.
+const WAKE: [Step; 9] = [
     (0.4, 0.0, false, SQ, 80),
     (1.0, 0.0, false, SQ, 120),
     (1.0, 0.0, false, ST, 120),
     (1.0, 0.0, false, R, 250),
     (1.0, 0.0, true, WV, 140),
-    (1.0, 0.0, true, R, 140),
-    (1.0, 0.0, true, WV, 140),
-    (1.0, 0.0, true, R, 300),
+    (1.0, 0.0, true, R, 440),
     (0.6, 0.0, true, R, 60),
     (0.3, 0.0, true, R, 60),
     (0.0, 0.0, false, R, 0),
 ];
-
-/// The gap before the next idle show: `MIN_GAP` plus up to `SPREAD_MS` more.
-const MIN_GAP: Duration = Duration::from_secs(40);
-const SPREAD_MS: u32 = 60_000;
 
 /// What the face shows now: the mood's shape (or a smile), the pose, the glow and the look to one side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -237,48 +239,23 @@ struct Run {
     next: Instant,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Eyes {
     mood: Mood,
     run: Option<Run>,
-    next_show: Instant,
-    seed: u32,
+    /// A prayer is close, and it has looked up for it.
+    soon: bool,
     /// The finished timer already got its wave (cleared when it is no longer finished).
     cheered: bool,
     /// The show that runs was started by a mood.
     event: bool,
-    /// Nothing starts while the adhan is on or a page is read; no idle show while it sleeps.
+    /// Nothing starts while the adhan is on or a page is read, and no invitation while it sleeps.
     quiet: bool,
     asleep: bool,
     contact: Contact,
 }
 
-impl Default for Eyes {
-    fn default() -> Self {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |since| since.subsec_nanos());
-        Self::new(Instant::now(), seed)
-    }
-}
-
 impl Eyes {
-    /// Resting, with the first show a random gap after `now`.
-    pub fn new(now: Instant, seed: u32) -> Self {
-        let mut eyes = Self {
-            mood: Mood::Idle,
-            run: None,
-            next_show: now,
-            seed: seed | 1,
-            cheered: false,
-            event: false,
-            quiet: false,
-            asleep: false,
-            contact: Contact::default(),
-        };
-        eyes.next_show = now + eyes.gap();
-        eyes
-    }
     /// The face now: the running show's step, else at rest.
     pub fn scene(&self) -> Frame {
         self.frame().unwrap_or(Frame {
@@ -293,24 +270,11 @@ impl Eyes {
         self.event && self.run.is_some()
     }
     /// The adhan or a reading page began or ended, and the creature fell asleep or woke. Quiet ends a running show.
-    pub fn hush(&mut self, quiet: bool, asleep: bool, now: Instant) {
+    pub fn hush(&mut self, quiet: bool, asleep: bool) {
         if quiet {
             self.run = None;
         }
-        if (self.quiet || self.asleep) && !(quiet || asleep) {
-            self.next_show = now + self.gap();
-        }
         (self.quiet, self.asleep) = (quiet, asleep);
-    }
-    /// xorshift32: cheap, and the shows only need to look unpredictable.
-    fn roll(&mut self) -> u32 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 17;
-        self.seed ^= self.seed << 5;
-        self.seed
-    }
-    fn gap(&mut self) -> Duration {
-        MIN_GAP + Duration::from_millis(u64::from(self.roll() % SPREAD_MS))
     }
     /// `None` at rest, between gestures.
     pub fn frame(&self) -> Option<Frame> {
@@ -339,7 +303,7 @@ impl Eyes {
             return false;
         }
         self.mood = mood;
-        if self.quiet || matches!(mood, Mood::Idle | Mood::Adhan) {
+        if self.quiet || !matches!(mood, Mood::Happy | Mood::Busy | Mood::Needs) {
             return false;
         }
         self.start(&EVENT, now);
@@ -381,6 +345,20 @@ impl Eyes {
         }
     }
 
+    /// Whether a prayer is close: when that begins it looks up, once.
+    pub fn soon(&mut self, soon: bool, now: Instant) {
+        let begins = !std::mem::replace(&mut self.soon, soon) && soon;
+        if begins && self.run.is_none() && !self.quiet && !self.asleep {
+            self.start(&GLANCE, now);
+        }
+    }
+    /// You did something nice: it winks, unless something more important shows.
+    pub fn wink(&mut self, now: Instant) {
+        if !self.quiet && !self.eventful() {
+            self.start(&WINK, now);
+        }
+    }
+
     /// Plays the wake animation now, replacing any show; false in a quiet time.
     pub fn wake(&mut self, now: Instant) -> bool {
         if !self.quiet {
@@ -388,44 +366,24 @@ impl Eyes {
         }
         !self.quiet
     }
-    /// Moves to the step now due, or starts the idle show whose deadline passed; returns whether the frame
-    /// changed.
+    /// Moves to the step now due; returns whether the frame changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let before = self.frame();
-        let Some(mut run) = self.run else {
-            if now >= self.next_show && !self.quiet && !self.asleep {
-                self.next_show = now + self.gap();
-                let shows: [&'static [Step]; 3] = [&BLINK, &LOOK, &SMILE];
-                let pick = if self.mood == Mood::Idle
-                    && !crate::motion::calm()
-                    && self.roll().is_multiple_of(24)
-                {
-                    &companion::PEEK
-                } else {
-                    shows[self.roll() as usize % shows.len()]
-                };
-                self.start(pick, now);
-            }
-            return self.frame() != before;
-        };
-        if now >= run.next {
+        if let Some(run) = &mut self.run
+            && now >= run.next
+        {
             run.at += 1;
-            self.run = if run.at + 1 < run.steps.len() {
+            if run.at + 1 < run.steps.len() {
                 run.next = now + Duration::from_millis(run.steps[run.at].4);
-                Some(run)
             } else {
-                None
-            };
+                self.run = None;
+            }
         }
         self.frame() != before
     }
-    /// The next step's time while a show runs, else the next show's: the only wait the eyes ask for. `None` while
-    /// quiet or asleep.
+    /// The next step's time while a show runs. At rest it keeps still and waits for nothing.
     pub fn due(&self) -> Option<Instant> {
-        match self.run {
-            Some(run) => Some(run.next),
-            None => (!self.quiet && !self.asleep).then_some(self.next_show),
-        }
+        self.run.map(|run| run.next)
     }
 }
 
@@ -434,24 +392,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quiet_stops_and_holds_every_show_and_sleep_only_the_idle_ones() {
+    fn quiet_stops_and_holds_every_show() {
         let now = Instant::now();
-        let mut eyes = Eyes::new(now, 1);
+        let mut eyes = Eyes::default();
         eyes.wake(now);
-        eyes.hush(true, false, now);
+        eyes.hush(true, false);
         assert!(eyes.frame().is_none() && eyes.due().is_none());
         assert!(!eyes.set_mood(Mood::Happy, now) && !eyes.wake(now) && !eyes.poke(now));
-        assert!(!eyes.cheer(true, now) && !eyes.tick(now + IDLE_AFTER));
+        eyes.soon(true, now);
+        eyes.wink(now);
+        assert!(!eyes.cheer(true, now) && eyes.frame().is_none());
         // A timer that ended in the quiet time waves after it.
-        let later = now + IDLE_AFTER;
-        eyes.hush(false, false, later);
-        assert!(eyes.due().unwrap() >= later + MIN_GAP);
-        assert!(eyes.cheer(true, later) && eyes.eventful());
-
-        let mut eyes = Eyes::new(now, 1);
-        eyes.hush(false, true, now);
-        assert!(!eyes.tick(later) && eyes.due().is_none());
+        eyes.hush(false, false);
+        assert!(eyes.cheer(true, now) && eyes.eventful());
+        // Asleep, a mood still shows and an invitation does not.
+        let mut eyes = Eyes::default();
+        eyes.hush(false, true);
+        eyes.dhikr(now);
+        assert!(eyes.frame().is_none());
         assert!(eyes.set_mood(Mood::Needs, now) && eyes.eventful());
+    }
+
+    #[test]
+    fn a_prayer_that_comes_close_gets_one_look_up_and_a_nice_thing_one_wink() {
+        let now = Instant::now();
+        let mut eyes = Eyes::default();
+        eyes.soon(true, now);
+        assert_eq!(eyes.frame().unwrap().pose, Pose::Up);
+        let (_, end) = play(&mut eyes, now);
+        eyes.soon(true, end);
+        assert!(eyes.frame().is_none(), "never twice for the same one");
+        eyes.soon(false, end);
+        eyes.soon(true, end);
+        assert!(eyes.frame().is_some());
+        play(&mut eyes, end);
+        eyes.wink(end);
+        let (frames, _) = play(&mut eyes, end);
+        let winks = frames.iter().filter(|f| f.pose == Pose::Wink).count();
+        assert_eq!(winks, 1);
+        // A question keeps its own show.
+        eyes.set_mood(Mood::Needs, end);
+        let before = eyes.frame();
+        eyes.wink(end);
+        assert_eq!(eyes.frame(), before);
     }
 
     #[test]
@@ -461,6 +444,9 @@ mod tests {
             low: true,
             adhan: true,
             agent: Some(agent::State::Working),
+            focus: true,
+            song: true,
+            dawn: true,
         };
         assert_eq!(mood(all), Mood::Adhan);
         let with = |agent| {
@@ -473,40 +459,53 @@ mod tests {
         assert_eq!(with(Some(agent::State::Working)), Mood::Busy);
         assert_eq!(with(Some(agent::State::Needs)), Mood::Needs);
         assert_eq!(with(Some(agent::State::Done)), Mood::Happy);
-        assert_eq!(with(None), Mood::Needs, "the battery first");
-        let done = Facts {
-            done: true,
-            ..Facts::default()
+        assert_eq!(with(None), Mood::Low, "the battery first");
+        // Then each of the rest over the ones after it.
+        let mut facts = Facts {
+            low: false,
+            adhan: false,
+            agent: None,
+            ..all
         };
-        assert_eq!(mood(done), Mood::Happy);
-        assert_eq!(mood(Facts::default()), Mood::Idle);
+        assert_eq!(mood(facts), Mood::Happy);
+        facts.done = false;
+        assert_eq!(mood(facts), Mood::Busy);
+        facts.focus = false;
+        assert_eq!(mood(facts), Mood::Song);
+        facts.song = false;
+        assert_eq!(mood(facts), Mood::Low, "nearly dawn");
+        facts.dawn = false;
+        assert_eq!(mood(facts), Mood::Idle);
         assert!(late(23) && late(0) && late(4) && !late(5) && !late(22));
     }
 
     #[test]
-    fn a_prayer_reminder_and_leaving_it_show_nothing() {
+    fn a_prayer_a_song_and_dawn_show_nothing() {
         let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 9);
-        assert!(!eyes.set_mood(Mood::Adhan, t0) && !eyes.set_mood(Mood::Idle, t0));
+        let mut eyes = Eyes::default();
+        for mood in [Mood::Adhan, Mood::Song, Mood::Low, Mood::Idle] {
+            assert!(!eyes.set_mood(mood, t0));
+        }
         assert!(eyes.frame().is_none());
     }
 
     #[test]
     fn poses_squash_wide_and_flat_and_stretch_tall() {
         let rest = eye(Mood::Idle, Pose::Rest);
-        assert_eq!((rest.w, rest.h), BASE);
+        assert_eq!((rest.w, rest.h), (6.0, 6.0));
         let squash = eye(Mood::Idle, Pose::Squash);
         assert!(squash.w > rest.w && squash.h < rest.h / 5.0);
         let stretch = eye(Mood::Idle, Pose::Stretch);
         assert!(stretch.w < rest.w && stretch.h > rest.h);
         assert!(eye(Mood::Needs, Pose::Rest).h > rest.h);
-        assert!(eye(Mood::Busy, Pose::Rest).top > 0.0);
+        assert!(eye(Mood::Busy, Pose::Rest).tilt > 0.0);
+        assert!(eye(Mood::Low, Pose::Rest).top > 0.0);
     }
 
     #[test]
     fn stopping_by_squashes_only_shown_eyes() {
         let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 11);
+        let mut eyes = Eyes::default();
         assert!(eyes.poke(t0), "hidden eyes pop in");
         assert_eq!(eyes.frame().unwrap().pose, Pose::Bump);
         eyes.run = None;
@@ -534,7 +533,7 @@ mod tests {
     #[test]
     fn dhikr_smiles_once_and_leaves_other_reactions_alone() {
         let now = Instant::now();
-        let mut eyes = Eyes::new(now, 7);
+        let mut eyes = Eyes::default();
         eyes.dhikr(now);
         let (frames, end) = play(&mut eyes, now);
         assert!(frames.iter().any(|f| f.mood == Mood::Happy));
@@ -551,53 +550,17 @@ mod tests {
     }
 
     #[test]
-    fn at_rest_nothing_is_drawn_and_the_only_wait_is_the_next_show() {
-        let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 7);
-        assert!(eyes.frame().is_none());
-        let due = eyes.due().unwrap();
-        assert!(due >= t0 + MIN_GAP && due < t0 + MIN_GAP + Duration::from_millis(60_000));
-        // Time before the deadline and the same mood start nothing.
-        assert!(!eyes.tick(due - Duration::from_millis(1)));
-        assert!(!eyes.set_mood(Mood::Idle, t0));
-        assert!(eyes.frame().is_none());
-    }
-
-    #[test]
-    fn every_idle_show_fades_in_does_its_trick_fades_out_and_reschedules() {
-        let t0 = Instant::now();
-        let mut kinds = std::collections::HashSet::new();
-        for seed in 1..40 {
-            let mut eyes = Eyes::new(t0, seed);
-            let mut now = eyes.due().unwrap();
-            for _ in 0..3 {
-                assert!(eyes.tick(now), "the show's first frame is painted");
-                let first = eyes.frame().unwrap();
-                assert!(first.alpha > 0.0 && first.alpha < 1.0, "fades in");
-                let (frames, end) = play(&mut eyes, now);
-                assert!(frames.iter().any(|f| f.alpha == 1.0));
-                assert!(frames.len() <= 12, "a handful of paints: {}", frames.len());
-                assert!(end - now < Duration::from_secs(3), "short");
-                assert!(frames.iter().all(|f| f.look.abs() <= 4.0));
-                kinds.insert((
-                    frames.iter().any(|f| f.look != 0.0),
-                    frames.iter().any(|f| f.mood == Mood::Happy),
-                ));
-                assert!(eyes.frame().is_none(), "back to the time");
-                assert!(eyes.due().unwrap() >= end + MIN_GAP - Duration::from_secs(3));
-                now = eyes.due().unwrap();
-            }
-        }
-        assert!(
-            kinds.len() >= 3,
-            "blink, look and smile all occur: {kinds:?}"
-        );
+    fn at_rest_it_keeps_still_and_waits_for_nothing() {
+        let now = Instant::now();
+        let mut eyes = Eyes::default();
+        assert!(eyes.frame().is_none() && eyes.due().is_none());
+        assert!(!eyes.tick(now + IDLE_AFTER) && !eyes.set_mood(Mood::Idle, now));
     }
 
     #[test]
     fn happy_and_needs_you_show_once_and_other_moods_stay_hidden() {
         let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 3);
+        let mut eyes = Eyes::default();
         assert!(eyes.set_mood(Mood::Happy, t0));
         assert_eq!(eyes.frame().unwrap().mood, Mood::Happy);
         let (frames, _) = play(&mut eyes, t0);
@@ -614,7 +577,7 @@ mod tests {
     #[test]
     fn a_finished_timer_waves_once_and_only_while_happy() {
         let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 3);
+        let mut eyes = Eyes::default();
         assert!(
             !eyes.cheer(true, t0),
             "a mood that is not happy keeps its show"
@@ -639,17 +602,14 @@ mod tests {
     }
 
     #[test]
-    fn waking_plays_open_smile_fade_and_keeps_the_idle_gap() {
+    fn waking_plays_open_smile_and_waves_once() {
         let t0 = Instant::now();
-        let mut eyes = Eyes::new(t0, 5);
+        let mut eyes = Eyes::default();
         assert!(eyes.wake(t0));
         let (frames, end) = play(&mut eyes, t0);
         assert!(frames.iter().any(|f| f.pose == Pose::Stretch));
         assert!(frames.iter().any(|f| f.mood == Mood::Happy), "smiles");
         assert!(end - t0 < Duration::from_secs(3) && eyes.frame().is_none());
-        let gap = eyes.due();
-        assert!(eyes.wake(t0));
-        play(&mut eyes, t0);
-        assert_eq!(eyes.due(), gap);
+        assert_eq!(frames.iter().filter(|f| f.pose == Pose::Wave).count(), 1);
     }
 }

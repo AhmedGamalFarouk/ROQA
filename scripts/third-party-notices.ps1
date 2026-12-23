@@ -48,7 +48,7 @@ foreach ($line in $packages) {
     Add-Notice "$name $version ($licence), by $authors" $text
 }
 Add-Notice 'The Rust standard library (MIT OR Apache-2.0)' ((Get-Standard 'MIT') -replace '<year> <copyright holders>', 'The Rust Project contributors')
-foreach ($font in @(@('Amiri', 'OFL-Amiri.txt'), @('Amiri Quran', 'OFL-AmiriQuran.txt'), @('Noto Naskh Arabic', 'OFL-NotoNaskhArabic.txt'))) {
+foreach ($font in @(@('Amiri', 'OFL-Amiri.txt'), @('Amiri Quran', 'OFL-AmiriQuran.txt'), @('Aref Ruqaa', 'OFL-ArefRuqaa.txt'), @('Noto Naskh Arabic', 'OFL-NotoNaskhArabic.txt'))) {
     Add-Notice "The $($font[0]) font (OFL-1.1)" (Read-Text (Join-Path $script:RoqaRoot "assets/fonts/$($font[1])"))
 }
 Add-Notice 'The Seen Arabic adhkar database (MIT)' (Read-Text (Join-Path $script:RoqaRoot 'assets/adhkar/seen-arabic/LICENSE'))

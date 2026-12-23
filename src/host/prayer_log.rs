@@ -212,6 +212,11 @@ impl Desktop {
         self.pending.mark(Instant::now());
         self.track_changed();
         self.pages.practice.marked(prayer);
+        if matches!(state, State::OnTime | State::Late)
+            && let Some(eyes) = &mut self.pages.eyes
+        {
+            eyes.wink(Instant::now());
+        }
         true
     }
 
