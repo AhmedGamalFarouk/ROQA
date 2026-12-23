@@ -881,7 +881,8 @@ Reminder",
     }
     pub(super) fn sync_water(&self) {
         if let Some(window) = &self.settings_window {
-            window.set_water(&water::text(self.water_today(), &self.settings.water_cfg));
+            let today = self.water_today();
+            window.set_water(&water::text(today, &self.settings.water_cfg), today);
         }
     }
     /// Today's and tomorrow's Hijri date (with the adjustment), read once per date.

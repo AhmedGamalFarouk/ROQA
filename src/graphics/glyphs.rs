@@ -1544,6 +1544,14 @@ impl GdiBatch<'_> {
         let _ = super::numerals::wordmark(self.target, at, x_height, (bgr(ink), bgr(dot)));
     }
 
+    /// One of today's glasses as a dot across `rect`: water's blue once drunk, else `rest` (a COLORREF).
+    pub fn water_dot(&self, rect: RECT, palette: &crate::theme::Palette, rest: Option<u32>) {
+        let [r, g, b] = water_colors(palette).0;
+        let drunk = u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r);
+        let fill = rest.unwrap_or(drunk);
+        self.round(rect, (rect.right - rect.left) / 2, fill, fill);
+    }
+
     /// An app's icon across `rect`.
     pub fn picture(&self, rect: RECT, icon: &crate::icons::IconPixels) {
         use windows::Win32::Graphics::{

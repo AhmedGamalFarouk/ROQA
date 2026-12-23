@@ -176,7 +176,15 @@ pub(super) fn draw(note: &NMCUSTOMDRAW, p: &Paint, face: &Face) {
     } else {
         p.pal.side
     };
-    let left = rect.left + px(16);
+    // A small screen beside the words, when there is room for both.
+    let pictured = rect.right - rect.left >= px(240);
+    let screen = RECT {
+        left: rect.left + px(16),
+        top: rect.top + px(14),
+        right: rect.left + px(72),
+        bottom: rect.top + px(52),
+    };
+    let left = rect.left + px(if pictured { 84 } else { 16 });
     let right = rect.right - px(16);
     let line = |y| RECT {
         left,
@@ -191,6 +199,20 @@ pub(super) fn draw(note: &NMCUSTOMDRAW, p: &Paint, face: &Face) {
         batch_gdi(dc, rect, |batch| {
             let outline = if p.pal.contrast { p.pal.text } else { surface };
             batch.round(rect, px(14), swap(surface), swap(outline));
+            if pictured {
+                let wall = swap(if on { 0x9fb0bd } else { p.pal.field });
+                batch.round(screen, px(8), wall, wall);
+                let middle = (screen.left + screen.right) / 2;
+                for (top, high, half) in [(screen.top, 6, 9), (screen.bottom - px(10), 6, 14)] {
+                    let part = RECT {
+                        left: middle - px(half),
+                        top,
+                        right: middle + px(half),
+                        bottom: top + px(high),
+                    };
+                    batch.round(part, px(3), 0, 0);
+                }
+            }
             draw::switch(batch, switch, hwnd, on, true, focused, p);
         });
         let mut name = line(22);

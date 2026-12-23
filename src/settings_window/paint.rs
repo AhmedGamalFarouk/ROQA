@@ -292,6 +292,27 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
         for pick in p.geometry.picks.iter().filter(|x| touches(x.rect, dirty)) {
             pictures::paint(dc, dirty, pick, p, p.theme);
         }
+        if let Some((line, today, goal)) = p.geometry.water
+            && touches(line, dirty)
+        {
+            let px = |v: i32| (f64::from(v) * p.scale).round() as i32;
+            let palette = p.theme.palette();
+            let pitch = ((line.right - line.left) / i32::from(goal)).min(px(24));
+            let side = (pitch - px(4)).min(px(18));
+            batch_gdi(dc, dirty, |b| {
+                for glass in 0..goal {
+                    let left = line.left + pitch * i32::from(glass);
+                    let drop = RECT {
+                        left,
+                        top: line.top,
+                        right: left + side,
+                        bottom: line.top + side,
+                    };
+                    let rest = (glass >= today).then_some(swap(p.pal.field));
+                    b.water_dot(drop, &palette, rest);
+                }
+            });
+        }
         for cell in p.geometry.pins.iter().filter(|x| touches(x.rect, dirty)) {
             pins::paint(dc, dirty, cell, p);
         }

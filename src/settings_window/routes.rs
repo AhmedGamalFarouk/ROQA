@@ -558,6 +558,15 @@ pub(super) const PAGES: &[Page] = &[
         name: "",
         cards: &[
             Card {
+                label: "Today",
+                rows: &[r(
+                    WDRANK,
+                    Kind::Btn("I drank a glass"),
+                    "Glasses today",
+                    "Adds one to today's count.",
+                )],
+            },
+            Card {
                 label: "Reminders",
                 rows: &[
                     r(
@@ -577,15 +586,6 @@ pub(super) const PAGES: &[Page] = &[
                     ),
                     r(WCFG + 4, Kind::Edit(70), water::LABELS[4], "10 to 240"),
                 ],
-            },
-            Card {
-                label: "Today",
-                rows: &[r(
-                    WDRANK,
-                    Kind::Btn("I drank a glass"),
-                    "Glasses today",
-                    "Adds one to today's count.",
-                )],
             },
         ],
     },
@@ -1009,6 +1009,7 @@ pub(super) const PAGES: &[Page] = &[
                 r(HOTKEY + 3, C, "Open hidden icons", "Ctrl+Alt+B"),
                 r(HOTKEY + 4, C, "Mute the microphone", "Ctrl+Alt+M"),
                 r(HOTKEY + 5, C, "Copy text from screen", "Ctrl+Alt+T"),
+                r(LABEL, Kind::Note, "Arrow keys move inside the notch.", ""),
                 r(LABEL, Kind::Note, "Win+number belongs to Windows.", ""),
             ],
         }],
@@ -1242,7 +1243,7 @@ mod tests {
                     vec![PSTART, PSKIP],
                 ]),
             ),
-            ("Water", cat(&[vec![WATER], range(WCFG, 5), vec![WDRANK]])),
+            ("Water", cat(&[vec![WDRANK, WATER], range(WCFG, 5)])),
             ("Weather", vec![DETECT, CITY, UNITS]),
             (
                 "Prayer",

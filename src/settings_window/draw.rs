@@ -106,7 +106,12 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
         (r.top + r.bottom) / 2
     };
     let pill = switch_rect(r.right, mid, p.scale);
+    let id = note.hdr.idFrom;
+    let button = dock_button(id);
+    let keys = hotkey_keys(id);
+    let ink = if live { p.pal.text } else { p.pal.disabled };
     let title = RECT {
+        left: r.left + if button.is_some() { px(30) } else { 0 },
         right: pill.left - px(8),
         bottom: if tall { r.top + px(28) } else { r.bottom },
         ..r
@@ -114,12 +119,82 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
         fill(dc, r, p.pal.card);
-        batch_gdi(dc, r, |b| switch(b, pill, h, on, live, focus_ring(h), p));
+        // The keys' caps stand left of the switch, the last nearest it.
+        let mut caps = Vec::new();
+        let mut right = pill.left - px(14);
+        for key in keys.iter().rev() {
+            let wide = if key.len() > 1 { px(34) } else { px(24) };
+            let cap = RECT {
+                left: right - wide,
+                top: mid - px(12),
+                right,
+                bottom: mid + px(12),
+            };
+            caps.push((cap, *key));
+            right = cap.left - px(4);
+        }
+        batch_gdi(dc, r, |b| {
+            if let Some((_, glyph)) = button {
+                let icon = RECT {
+                    left: r.left,
+                    top: mid - px(9),
+                    right: r.left + px(18),
+                    bottom: mid + px(9),
+                };
+                b.glyph(icon, glyph, swap(ink));
+            }
+            for &(cap, _) in &caps {
+                b.round(cap, px(6), swap(p.pal.field), swap(p.pal.field));
+            }
+            switch(b, pill, h, on, live, focus_ring(h), p);
+        });
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, p.font.into());
-        let ink = if live { p.pal.text } else { p.pal.disabled };
-        write(dc, &text(h, 256), title, ink, DT_LEFT);
+        let words = button.map_or_else(|| text(h, 256), |(name, _)| name.to_owned());
+        write(dc, &words, title, ink, DT_LEFT);
+        SelectObject(dc, p.display_meta.into());
+        for (cap, key) in caps {
+            let flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+            write(dc, key, cap, ink, flags);
+        }
     }
+}
+
+/// A dock button's short name and picture, for its switch; the control keeps its full name.
+fn dock_button(id: usize) -> Option<(&'static str, Glyph)> {
+    let buttons = [
+        ("Start", Glyph::Apps),
+        ("Search", Glyph::Search),
+        ("Task View", Glyph::TaskView),
+        ("Show desktop", Glyph::Notch),
+        ("Command center", Glyph::Sliders),
+        ("Drives and Recycle Bin", Glyph::Drive),
+        ("Hidden icons", Glyph::Chevron),
+        ("Notifications", Glyph::Bell),
+    ];
+    match id {
+        EDGE_VOLUME => Some(("Volume", Glyph::Speaker)),
+        EDGE_BRIGHTNESS => Some(("Brightness", Glyph::Sun)),
+        PMOON => Some(("Moon", Glyph::MoonTheme)),
+        _ if id == TAB + 5 => Some(("AI limits", Glyph::Limits)),
+        _ => buttons.get(id.checked_sub(DBTN)?).copied(),
+    }
+}
+
+/// The keys a shortcut row's switch is for, as caps (`hotkeys.rs` holds the same keys).
+fn hotkey_keys(id: usize) -> &'static [&'static str] {
+    let all: [&[&str]; hotkeys::COUNT] = [
+        &["Ctrl", "Alt", "N"],
+        &["Ctrl", "Alt", "1-9"],
+        &["Ctrl", "Alt", "D"],
+        &["Ctrl", "Alt", "B"],
+        &["Ctrl", "Alt", "M"],
+        &["Ctrl", "Alt", "T"],
+    ];
+    id.checked_sub(HOTKEY)
+        .and_then(|at| all.get(at))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// A reading as its tile pictures it: a value in ROQA's figures and how far along its line is.

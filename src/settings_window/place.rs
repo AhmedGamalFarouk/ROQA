@@ -20,6 +20,8 @@ pub(super) struct Geometry {
     pub brand: Option<RECT>,
     /// The choices drawn as pictures.
     pub picks: Vec<pictures::Pick>,
+    /// Today's water as drops: the line they sit on, how many are drunk and the goal.
+    pub water: Option<(RECT, u8, u8)>,
     /// The dock's pins as pictures.
     pub pins: Vec<pins::PinCell>,
 }
@@ -241,6 +243,43 @@ impl SettingsWindow {
                             .map_or(HWND_TOP, |i| i.h);
                         let sides = (px(18), width - px(18));
                         y += self.place_strip(strip, (sides, y + px(8), scale), previous)? + px(12);
+                    }
+                    continue;
+                }
+                if item.id == WDRANK {
+                    let goal = self.current.water_cfg[0].clamp(1, 30) as u8;
+                    let line = RECT {
+                        left: px(18),
+                        top: y + px(14),
+                        right: width - px(18),
+                        bottom: y + px(32),
+                    };
+                    geometry.water = Some((line, self.water.get(), goal));
+                    y += px(36);
+                }
+                if is_dock_button(item.id) {
+                    // Two across, in their order; the first lays them all out.
+                    if item.id == DBTN {
+                        let half = (width - px(36) - px(24)) / 2;
+                        let all = self.items.iter().filter(|i| is_dock_button(i.id));
+                        for (at, button) in all.enumerate() {
+                            let x = px(18) + (at as i32 % 2) * (half + px(24));
+                            let top = y + at as i32 / 2 * px(44);
+                            // SAFETY: our own live child controls; their order stays the order Tab visits them.
+                            unsafe {
+                                SetWindowPos(
+                                    button.h,
+                                    None,
+                                    x,
+                                    top,
+                                    half,
+                                    px(44),
+                                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+                                )?;
+                            }
+                            button.row.set((top, top + px(44)));
+                        }
+                        y += px(44 * 6);
                     }
                     continue;
                 }

@@ -249,6 +249,8 @@ pub struct SettingsWindow {
     frame: view::Frame,
     move_pin: Option<(usize, usize)>,
     pinned: std::cell::RefCell<Vec<pins::Pinned>>,
+    /// Glasses drunk today, for the drops.
+    water: Cell<u8>,
     show_hidden: Option<usize>,
     /// The work area it opens in: the monitor ROQA is used on.
     work: Bounds,
@@ -478,6 +480,12 @@ use place::Geometry;
 use routes::*;
 
 /// A combo row kept inside `len` items; `CB_ERR` (no selection) becomes the first row.
+/// The dock's buttons and the other things that sit on it, pictured two across.
+fn is_dock_button(id: usize) -> bool {
+    (DBTN..DBTN + 8).contains(&id)
+        || [EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5].contains(&id)
+}
+
 fn clamp_selection(row: isize, len: usize) -> usize {
     (row.max(0) as usize).min(len.saturating_sub(1))
 }
@@ -712,6 +720,7 @@ impl SettingsWindow {
             frame: view::Frame::default(),
             move_pin: None,
             pinned: Default::default(),
+            water: Cell::new(0),
             show_hidden: None,
             devices: Vec::new(),
             monitors: Vec::new(),
@@ -764,7 +773,9 @@ impl SettingsWindow {
     pub fn set_hotkeys(&mut self, notes: &[String; hotkeys::COUNT]) {
         for (i, note) in notes.iter().enumerate() {
             if let Some(item) = self.items.iter().find(|item| item.id == HOTKEY + i) {
-                let _ = set_text(item.cap, note);
+                // The keys are drawn on the row; words are only for a key another app holds.
+                let clash = note.ends_with("another app.");
+                let _ = set_text(item.cap, if clash { note } else { "" });
             }
         }
         let _ = self.layout();
@@ -1723,8 +1734,12 @@ Other hooks stay. A copy of the file is kept.",
         std::mem::take(&mut self.drank)
     }
 
-    /// Today's water progress, the caption of the button's row.
-    pub fn set_water(&self, progress: &str) {
+    /// Today's water progress: the drops above the button's row, and its caption.
+    pub fn set_water(&self, progress: &str, today: u8) {
+        if self.water.replace(today) != today {
+            // SAFETY: a scalar message to our own window.
+            let _ = unsafe { PostMessageW(Some(self.window), RELAYOUT, WPARAM(0), LPARAM(0)) };
+        }
         if let Some(item) = self.items.iter().find(|i| i.id == WDRANK)
             && text(item.cap, 64) != progress
         {
