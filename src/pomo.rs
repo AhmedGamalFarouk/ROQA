@@ -6,7 +6,7 @@ pub type Config = [u16; 4];
 pub const DEFAULT: Config = [25, 5, 15, 4];
 
 pub fn focus_summary([work, rest, ..]: Config) -> String {
-    format!("Focus · {work} min work, {rest} min rest")
+    format!("{work} min work, {rest} min rest")
 }
 
 pub const LABELS: [&str; 4] = [
@@ -151,10 +151,7 @@ mod tests {
 
     #[test]
     fn focus_summary_uses_the_configured_work_and_short_break() {
-        assert_eq!(
-            focus_summary([120, 60, 90, 3]),
-            "Focus · 120 min work, 60 min rest"
-        );
+        assert_eq!(focus_summary([120, 60, 90, 3]), "120 min work, 60 min rest");
     }
 
     #[test]

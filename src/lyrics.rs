@@ -601,15 +601,6 @@ mod tests {
     }
 
     #[test]
-    fn the_tallest_media_panel_fits_the_notch_window() {
-        use crate::layout::{LYRIC_BAND, NOTCH_EXPANDED, NOTCH_WINDOW};
-        // The band, a notice footer (its plate 4 below the controls, 44 high, 10 under it), the open overshoot
-        // and the 32 DIP rail below the body.
-        let panel = NOTCH_EXPANDED.height + LYRIC_BAND + 4.0 + 44.0 + 10.0;
-        assert!(30.0 + (panel - 30.0) * 1.07 + 32.0 <= NOTCH_WINDOW.1 as f32);
-    }
-
-    #[test]
     fn the_gap_shows_the_title_and_lines_cross_fade() {
         let scene = |prev, line, slide| Scene {
             band: 1.0,

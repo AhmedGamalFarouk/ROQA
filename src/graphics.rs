@@ -97,6 +97,7 @@ pub(crate) mod levels;
 mod limit_row;
 mod media;
 mod notice_footer;
+pub use notice_footer::shadow_frame;
 mod shot;
 #[cfg(test)]
 pub(crate) mod stills;
@@ -106,8 +107,8 @@ pub use ask::{ask_fits, ask_fits_at};
 pub use glyphs::Glyph;
 #[cfg(test)]
 pub use glyphs::sample;
-pub use media::COVER_DIPS;
 use media::media_page;
+pub use media::{COVER_DIPS, NextPrayer, prayer_pill_width};
 pub use shot::ShotScene;
 
 #[derive(Clone)]
@@ -180,6 +181,8 @@ fn is_loss(code: HRESULT) -> bool {
 pub struct DockSlot<'a> {
     pub icon: Option<&'a IconPixels>,
     pub mini: Vec<Option<&'a IconPixels>>,
+    /// A routine: this letter on a tile, in place of an icon.
+    pub letter: Option<char>,
     pub running: bool,
     /// A recently closed app: its icon is drawn at half strength.
     pub faded: bool,
@@ -258,7 +261,7 @@ impl Fx {
 pub struct NotchScene<'a> {
     pub time: &'a str,
     pub date: &'a str,
-    /// The Umm al-Qura date under the date line; empty draws nothing.
+    /// The Umm al-Qura date under the date line; empty when it is not known.
     pub hijri: &'a str,
     /// The media session's track, drawn in the wider media notch; `None` draws the plain clock notch.
     pub track: Option<&'a Track>,
@@ -285,14 +288,16 @@ pub struct NotchScene<'a> {
     pub footer: Option<layout::NoticeFooter>,
     /// The screenshot pill on the notice row while it shows (no notice then).
     pub shot: Option<ShotScene<'a>>,
-    /// The file shelf's visible entries (S6, PROVISIONAL); empty draws nothing.
+    /// The Shelf page's rows that show (`list` says where they are in the whole list); empty is the empty state.
     pub shelf: &'a [ShelfSlot<'a>],
+    pub list: ListPlace,
     pub shelf_undo: bool,
-    pub shelf_hover: bool,
     /// The Files view's "Drag all N" chip; `None` hides it.
     pub shelf_all: Option<ShelfAll>,
     /// The Shelf shows its Copied list: `shelf` then holds copied text (an empty list is the empty state).
     pub clips: bool,
+    /// The closed pill's next prayer (`Settings::pill_prayer`); none while it is off or something else has the pill.
+    pub next: Option<NextPrayer<'a>>,
     /// Copying is paused (`settings.clipboard` off): the Copied header reads Resume and the list says so.
     pub clips_paused: bool,
     /// The page the open panel shows. Media is the media and clock panel; the others draw their own content.
@@ -337,10 +342,32 @@ pub struct NotchScene<'a> {
     pub water: Option<&'a Readings>,
 }
 
-/// The tab handle: its geometry, the cell under the pointer and the shown tabs in order.
+/// The Now page's press row: its text, the clock time at its right and the tab it opens (Media for a media status,
+/// which opens nothing).
+#[derive(Clone, Copy)]
+pub struct Status<'a> {
+    pub text: &'a str,
+    pub time: &'a str,
+    pub tab: Tab,
+}
+
+/// The shown list's place: its first row, the pointed or focused row among those showing, and how many files and
+/// copied texts there are.
+#[derive(Clone, Copy, Default)]
+pub struct ListPlace {
+    pub top: usize,
+    pub hover: Option<usize>,
+    pub counts: [usize; 2],
+}
+
+/// The tab row: its geometry, the shown tabs in order and what the pointer or the keyboard is on.
 pub struct RailScene<'a> {
     pub layout: layout::Rail,
     pub tabs: &'a [Tab],
+    /// The tab whose disc is lit or fading, and how much (0 to 1).
+    pub hover: Option<(usize, f32)>,
+    /// The tab whose name shows at the right in place of the page's own line.
+    pub pointed: Option<usize>,
     /// The sliding indicator's fractional tab position, its arrival pop (0 to 1, overshoots), the fading
     /// press squash (0 to 1).
     pub ind: f32,
@@ -348,14 +375,10 @@ pub struct RailScene<'a> {
     pub press: f32,
 }
 
-/// One shelf entry and whether
-/// the last activation found the target gone.
+/// One row of the Shelf's shown list and whether the last activation found the target gone.
 pub struct ShelfSlot<'a> {
-    /// The file name shown under the icon; empty for the add and more slots.
     pub name: &'a str,
     pub missing: bool,
-    pub more: bool,
-    pub add: bool,
     /// A kept screenshot's thumbnail, drawn in place of the file glyph.
     pub thumb: Option<&'a IconPixels>,
 }
@@ -391,7 +414,6 @@ const LABEL: f32 = 13.0;
 const TITLE: f32 = 15.0;
 const HERO_S: f32 = 22.0;
 const HERO_M: f32 = 24.0;
-const TIMER: f32 = 30.0;
 const HERO_L: f32 = 34.0;
 /// The time's digits lead; "pm" and similar designators sit smaller beside them.
 const TIME_DESIGNATOR: f32 = 0.72;
@@ -535,12 +557,8 @@ impl Canvas {
     /// Shadow is composed on a separate, input-transparent window.
     pub fn paint_notch_shadow(&self, scene: &NotchScene) -> Result<()> {
         let scale = scene.dpi as f32 / 96.0;
-        let shape = layout::notch_shape(scene.progress, scene.track.is_some());
-        let pixels = layout::notch_body(self.width as i32, scene.dpi, shape).with_tabs(
-            scene.dpi,
-            scene.progress,
-            scene.rail.as_ref().map(|r| r.layout),
-        );
+        let (open, shape) = shadow_frame(scene);
+        let pixels = layout::notch_body(self.width as i32, scene.dpi, shape);
         let p = self.palette;
         self.draw(|context, rect| {
             let body = D2D_RECT_F {
@@ -549,7 +567,6 @@ impl Canvas {
                 right: rect.left + (pixels.left + pixels.width) as f32,
                 bottom: rect.top + pixels.height as f32,
             };
-            let open = notice_footer::shadow_strength(scene);
             if open > 0.0 && p.shadow > 0.0 {
                 notch_shadow(context, &body, shape.radius * scale, scale, open * p.shadow)?;
             }
@@ -558,7 +575,7 @@ impl Canvas {
     }
     /// Themed notch with concave top ears, a persistent morphing clock and the media track, if any.
     /// `status` is the one line a plain panel adds when media access failed.
-    pub fn paint_notch(&self, scene: &NotchScene, status: Option<&str>) -> Result<()> {
+    pub fn paint_notch(&self, scene: &NotchScene, status: Option<Status>) -> Result<()> {
         let scale = scene.dpi as f32 / 96.0;
         let shape = layout::notch_shape(scene.progress, scene.track.is_some());
         // The same whole-pixel body that layout::notch_region and notch_hit use.
@@ -566,29 +583,8 @@ impl Canvas {
         let p = self.palette;
         self.draw(|context, rect| {
             let radius = layout::notch_radius(pixels, shape, scene.dpi);
-            let rail = scene.rail.as_ref().and_then(|handle| {
-                layout::rail_bounds(
-                    self.width as i32,
-                    scene.dpi,
-                    scene.progress,
-                    scene.track.is_some(),
-                    handle.layout,
-                )
-            });
-            let panel = pixels.with_tabs(
-                scene.dpi,
-                scene.progress,
-                scene.rail.as_ref().map(|r| r.layout),
-            );
-            let surface = notch_surface::NotchSurface::new(panel, radius);
-            // Content keeps its original coordinates and clip above the tabs.
-            let body = surface_rect(
-                rect,
-                Bounds {
-                    height: pixels.height,
-                    ..surface.bounds
-                },
-            );
+            let surface = notch_surface::NotchSurface::new(pixels, radius);
+            let body = surface_rect(rect, surface.bounds);
             // SAFETY: the draw context owns a live factory for this frame.
             let factory = unsafe { context.GetFactory()? };
             let outline = surface.outline(&factory, rect)?;
@@ -654,10 +650,6 @@ impl Canvas {
                 tab_art::strip_mark(context, scene, &body, scale, &p)?;
             }
             notice_footer::draw(context, scene, &body, &outline, &p)?;
-            // Tabs occupy the bottom of the same panel, outside the page clip.
-            if let (Some(handle), Some(hang)) = (&scene.rail, rail) {
-                tab_art::rail(context, scene, handle, hang, rect, &p)?;
-            }
             media::focus_ring(context, scene, rect, &p)
         })
     }
@@ -1055,17 +1047,16 @@ fn draw_shadow(
     Ok(())
 }
 
-/// One bold clock morphs from the pill into the panel, never crossfading, so the time stays readable:
-/// it grows from 15 to 30 DIP and moves from the pill's middle to the panel's time row. Only the date
-/// fades in, settling 6 DIP downward once the body has opened. A media track draws `media_plan`
-/// instead.
+/// One bold clock morphs from the pill into the panel, never crossfading, so the time stays readable: it grows from 15
+/// to 34 DIP and moves from the pill to the Now page's first row. A media track draws `media_plan` instead. The tab row
+/// lies over every page and stays put.
 fn notch_text(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     body: &D2D_RECT_F,
     scale: f32,
     art: Option<&ID2D1Bitmap1>,
-    status: Option<&str>,
+    status: Option<Status>,
     p: &Palette,
 ) -> Result<()> {
     timer_text(context, scene, body, scale, p)?;
@@ -1093,7 +1084,10 @@ fn notch_text(
         // SAFETY: the page may have left a slide transform on the live context.
         unsafe { context.SetTransform(&Matrix3x2::identity()) };
     }
-    Ok(())
+    match &scene.rail {
+        Some(handle) => tab_art::rail(context, scene, handle, body, p),
+        None => Ok(()),
+    }
 }
 
 /// PROVISIONAL (S5): the plain pill's whole minutes left on the soonest timer, 12 DIP white 85 %, fading out
@@ -1980,6 +1974,18 @@ fn draw_slot(
                     glyphs::draw(context, mini, Glyph::Apps, with_alpha(p.glyph, 1.0))?;
                 }
             }
+        } else if let Some(letter) = slot.letter {
+            let brush = context.CreateSolidColorBrush(&tint(p.track(HOVER)), None)?;
+            context.FillRoundedRectangle(&rounded(frame, size * 0.3), &brush);
+            let font = Font {
+                family: TEXT_FONT,
+                size: size * 0.5,
+                weight: DWRITE_FONT_WEIGHT_BOLD,
+                designator: 1.0,
+                align: DWRITE_TEXT_ALIGNMENT_CENTER,
+            };
+            let ink = with_alpha(p.glyph, 1.0);
+            draw_text(context, letter.encode_utf8(&mut [0; 4]), &font, frame, ink)?;
         } else if let Some(pixels) = slot.icon {
             dock_art::app_icon(context, frame, pixels, slot.faded, p)?;
         } else {

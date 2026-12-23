@@ -4,9 +4,10 @@
 use super::*;
 use std::cell::OnceCell;
 use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1Morphology, D2D1_BITMAP_PROPERTIES, D2D1_MORPHOLOGY_MODE_DILATE,
-    D2D1_MORPHOLOGY_PROP_HEIGHT, D2D1_MORPHOLOGY_PROP_MODE, D2D1_MORPHOLOGY_PROP_WIDTH,
-    D2D1_PROPERTY_TYPE_ENUM, D2D1_PROPERTY_TYPE_UINT32, ID2D1CommandList,
+    CLSID_D2D1Morphology, CLSID_D2D1TableTransfer, D2D1_BITMAP_PROPERTIES,
+    D2D1_MORPHOLOGY_MODE_DILATE, D2D1_MORPHOLOGY_PROP_HEIGHT, D2D1_MORPHOLOGY_PROP_MODE,
+    D2D1_MORPHOLOGY_PROP_WIDTH, D2D1_PROPERTY_TYPE_BLOB, D2D1_PROPERTY_TYPE_ENUM,
+    D2D1_PROPERTY_TYPE_UINT32, D2D1_TABLETRANSFER_PROP_ALPHA_TABLE, ID2D1CommandList,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 mod capture;
@@ -42,6 +43,10 @@ pub(crate) struct Backdrop {
     feed: OnceCell<Option<live::Feed>>,
     texture: RefCell<Option<(ID2D1Brush, u32, u32)>>,
     foreground: Cell<Option<(ID2D1Image, ID2D1CommandList)>>,
+    /// Settings "Improve text contrast": labels get help over bright glass.
+    helps: bool,
+    /// `glass_glare` of the picture in `texture`; 0 while there is none.
+    glare: Cell<f32>,
 }
 
 impl Backdrop {
@@ -52,7 +57,19 @@ impl Backdrop {
             feed: OnceCell::new(),
             texture: RefCell::default(),
             foreground: Cell::default(),
+            helps: palette.improves_text(),
+            glare: Cell::default(),
         }
+    }
+    pub(super) fn glare(&self) -> f32 {
+        self.glare.get()
+    }
+    fn see(&self, frame: Option<&IconPixels>) {
+        self.glare.set(
+            frame
+                .filter(|_| self.helps)
+                .map_or(0.0, |frame| crate::theme::glass_glare(&frame.pixels)),
+        );
     }
     pub(crate) fn ready(&self) -> bool {
         self.feed
@@ -82,6 +99,24 @@ impl Backdrop {
         unsafe {
             context.SetTarget(&target);
             ink.Close()?;
+            let glare = self.glare.get();
+            let ink: ID2D1Image = if glare > 0.0 {
+                let firm = context.CreateEffect(&CLSID_D2D1TableTransfer)?;
+                firm.SetInput(0, &ink, true);
+                let table: Vec<u8> = (0..=20)
+                    .flat_map(|step| {
+                        crate::theme::glare_ink(step as f32 / 20.0, glare).to_le_bytes()
+                    })
+                    .collect();
+                firm.SetValue(
+                    D2D1_TABLETRANSFER_PROP_ALPHA_TABLE.0 as u32,
+                    D2D1_PROPERTY_TYPE_BLOB,
+                    &table,
+                )?;
+                firm.GetOutput()?
+            } else {
+                ink.into()
+            };
             // Spread the silhouette by one physical pixel before softening it. This
             // gives narrow strokes an edge even in front of a white document.
             let spread = context.CreateEffect(&CLSID_D2D1Morphology)?;
@@ -102,7 +137,7 @@ impl Backdrop {
                 context,
                 &spread.GetOutput()?,
                 0.8,
-                crate::theme::GLASS_SHADOW,
+                crate::theme::glare_shadow(glare),
             )?;
             context.DrawImage(
                 &ink,
@@ -146,6 +181,7 @@ impl Backdrop {
         };
         let mut texture = self.texture.borrow_mut();
         if let Some(frame) = feed.take(lens) {
+            self.see(frame.as_ref());
             *texture = frame
                 .as_ref()
                 .map(|pixels| upload_light(target, pixels))

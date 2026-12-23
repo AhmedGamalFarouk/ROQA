@@ -1019,6 +1019,33 @@ fn the_tab_strip_and_the_drop_down_hand_the_keyboard_to_each_other() {
 }
 
 #[test]
+fn a_shift_row_shows_the_calculated_and_the_new_time_while_it_is_typed() {
+    let cap = |w: &SettingsWindow| {
+        let row = w.items.iter().find(|i| i.id == PSHIFT + 3);
+        text(row.unwrap().cap, 128)
+    };
+    let mut w = sample(1400, 900);
+    let clock = crate::prayer_os::clock_label;
+    let sunset = 17 * 3600;
+    w.set_times(Some([5 * 3600, 12 * 3600, 15 * 3600, sunset, 19 * 3600]))
+        .unwrap();
+    assert_eq!(cap(&w), muslim::shift_note(sunset, 0, clock));
+    set_text(w.h(PSHIFT + 3), "7").unwrap();
+    w.shift_notes();
+    assert_eq!(
+        cap(&w),
+        format!(
+            "Calculated {}. With +7 min: {}.",
+            clock(sunset),
+            clock(sunset + 420)
+        )
+    );
+    assert!(w.take_change().is_none(), "shown before it is applied");
+    w.set_times(None).unwrap();
+    assert_eq!(cap(&w), "Set a location to see the time.");
+}
+
+#[test]
 fn a_corrected_number_says_which_box_and_the_value_used() {
     let mut w = sample(1400, 900);
     let say = |w: &mut SettingsWindow, id: usize, typed: &str| {
@@ -1489,6 +1516,8 @@ fn the_import_review_names_each_setting_as_its_row_does() {
         ("shelfcap", SHELF),
         ("theme", THEME),
         ("dockstyle", DOCKSTYLE),
+        ("docksize", DOCK_SIZE),
+        ("middleclick", MIDDLE_CLICK),
         ("mascotdock", MASCOT_HOME),
         ("city", CITY),
         ("units", UNITS),

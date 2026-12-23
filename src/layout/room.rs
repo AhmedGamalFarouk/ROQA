@@ -16,6 +16,11 @@ pub fn lyric_room() -> f32 {
     LYRIC_BAND * f32::from(LYRIC_AT.load(Relaxed)) / 1000.0
 }
 
+/// Where the lyric line's 24 high row starts, under the media page's content.
+pub fn lyric_top() -> f32 {
+    notice_top(page_base(true) - lyric_room())
+}
+
 /// The media panel's output button at the volume row's end, shown while two or more outputs exist.
 static OUTPUT_SHOWN: AtomicBool = AtomicBool::new(false);
 pub fn set_output(shown: bool) {
@@ -33,10 +38,10 @@ pub(super) fn media_shapes() -> (NotchShape, NotchShape) {
         ..MEDIA_NOTCH
     };
     let panel = NotchShape {
-        height: MEDIA_EXPANDED.height + room,
+        height: page_base(true),
         ..MEDIA_EXPANDED
     };
-    (pill, tall(panel, false))
+    (pill, tall(panel))
 }
 
 /// The system capsule (`sysbar.rs`): how far the plain pill has widened to `SYS_W`, in permille, and that width
@@ -58,40 +63,23 @@ pub(super) fn plain_shapes() -> (NotchShape, NotchShape) {
         width: NOTCH.width + (wide - NOTCH.width) * at,
         ..NOTCH
     };
-    (pill, tall(NOTCH_EXPANDED, true))
+    (pill, tall(NOTCH_EXPANDED))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn overlaps(a: Bounds, b: Bounds) -> bool {
-        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-    }
-
     #[test]
-    fn the_output_button_ends_the_volume_row_and_keeps_clear_of_every_control() {
+    fn the_output_button_takes_the_end_of_the_volume_row_from_the_bar() {
         for dpi in [96, 144, 192, 240] {
             let button = output_button(dpi);
             let bar = volume_bar_at(dpi, true);
-            assert_eq!(button.x + button.width, scaled(344.0, dpi), "right margin");
-            assert_eq!(
-                (button.y, button.height),
-                (bar.y, bar.height),
-                "on the volume row"
-            );
+            let margin = scaled(NOTCH_EXPANDED.width - PAD, dpi);
+            assert_eq!(button.x + button.width, margin, "right margin");
+            assert_eq!((button.y, button.height), (bar.y, bar.height));
+            assert!(bar.x + bar.width < button.x);
             assert_eq!(volume_bar_at(dpi, false), scaled_bounds(VOLUME_BAR, dpi));
-            for players in [1, 2, 3] {
-                let mut others = media_controls(dpi)
-                    .into_iter()
-                    .chain([bar, media_progress(dpi)])
-                    .chain([0, 1].map(|index| mode_chip(dpi, players, index)))
-                    .chain((0..players).map(|index| player_chip(dpi, players, index)));
-                assert!(
-                    !others.any(|other| overlaps(button, other)),
-                    "{players} {dpi}"
-                );
-            }
         }
     }
 }

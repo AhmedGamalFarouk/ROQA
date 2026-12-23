@@ -354,7 +354,7 @@ impl Desktop {
             // popup sends no move, so read the real pointer: on the notch it stays open, elsewhere the grace runs.
             if matches!(&surface.role, Role::Notch { linger, engaged: false, .. } if linger.released(held))
                 && surface.motion.target() > 0.0
-                && surface.pointer_on_notch(&self.pages, media)
+                && surface.pointer_on_notch(media)
             {
                 let _ = surface.track_pointer();
                 surface.set_notch_hover(true);
@@ -410,7 +410,7 @@ impl Desktop {
 
 impl Surface {
     /// The real pointer is on this notch's shape now, unoccluded.
-    fn pointer_on_notch(&self, pages: &Pages, media: bool) -> bool {
+    fn pointer_on_notch(&self, media: bool) -> bool {
         let mut at = POINT::default();
         let mut bounds = Default::default();
         // SAFETY: local output buffers and this surface's live HWND; no input is synthesized.
@@ -424,14 +424,12 @@ impl Surface {
         }
         let now = Instant::now();
         layout::set_slim(self.slim(now));
-        let rail = self.tab_rail(pages, media, now);
         let (x, y) = (at.x - bounds.left, at.y - bounds.top);
         layout::notch_hit(
             self.bounds.width,
             self.dpi,
             self.motion.value(now),
             media,
-            rail,
             x,
             y,
         )
@@ -501,7 +499,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keyboard_focus_keeps_its_rail_cell_open_when_the_page_changes() {
+    fn keyboard_focus_keeps_its_tab_lit_when_the_page_changes() {
         let body = Ring::Body(Bounds {
             x: 0,
             y: 0,
@@ -618,6 +616,7 @@ mod tests {
         use crate::window_model::Identity;
         let item = |id: &str| dock::DockItem {
             members: Vec::new(),
+            letter: None,
             identity: Identity::Application(id.into()),
             executable: None,
             windows: Vec::new(),
@@ -668,7 +667,7 @@ pub(super) enum Ring {
 }
 
 impl Ring {
-    /// The rail cell that opens as on hover: the keyboard's cell while it has one, none while it is in the page,
+    /// The tab that lights as on hover: the keyboard's cell while it has one, none while it is in the page,
     /// the pointer's `hover` otherwise.
     pub(super) fn open_cell(ring: Option<Ring>, hover: Option<usize>) -> Option<usize> {
         match ring {
@@ -687,9 +686,13 @@ impl Ring {
     ) -> Option<Bounds> {
         match self {
             Ring::Rail(index) => {
-                let rail = rail?;
-                layout::rail_bounds(width, dpi, progress, media, rail)
-                    .map(|hang| layout::rail_item(hang, dpi, rail, index))
+                rail.filter(|_| motion::reveal(progress) > 0.0)?;
+                let body = layout::notch_body(width, dpi, layout::notch_shape(progress, media));
+                let cell = layout::scaled_bounds(layout::rail_cell(index), dpi);
+                Some(Bounds {
+                    x: cell.x + body.left,
+                    ..cell
+                })
             }
             Ring::Body(control) => (motion::reveal(progress) >= 1.0).then(|| {
                 let body = layout::notch_body(width, dpi, layout::notch_shape(progress, media));
@@ -775,7 +778,7 @@ impl Desktop {
         }
     }
     /// Draws the ring where the focus is, after clamping it to what the page shows now (the pointer may have
-    /// changed the page): the rail cell opens as on hover.
+    /// changed the page): the tab lights as on hover.
     fn show_focus(&mut self) {
         let Some(notch) = self.keys_notch() else {
             return;
@@ -876,6 +879,22 @@ impl Desktop {
             && self.reading_key(notch, vk, at.map(|at| targets[at].0))
         {
             return true;
+        }
+        // A longer Shelf list scrolls under the focus at its first and last row in view.
+        let edge = match key {
+            Key::Down | Key::Tab => Some((layout::ROWS_SHOWN - 1, 1)),
+            Key::Up | Key::BackTab => Some((0, -1)),
+            _ => None,
+        };
+        if let Some((slot, by)) = edge
+            && self.page() == Tab::Shelf
+            && let Some(at) = at
+        {
+            let (count, top) = (self.shelf.count(), self.shelf.top());
+            let on_edge = targets[at].0 == layout::list_row(slot, count, self.surfaces[notch].dpi);
+            if on_edge && self.scroll_list(by) && self.shelf.top() != top {
+                return true;
+            }
         }
         let focus = at.map_or(Focus::Rail(active), Focus::Page);
         let slider = at.is_some_and(|at| targets[at].1);

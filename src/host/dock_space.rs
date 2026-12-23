@@ -1,7 +1,7 @@
 use super::{Desktop, TOPOLOGY_RETRIES, TOPOLOGY_RETRY, milliseconds_until};
 use crate::{
     dock::Buttons,
-    layout::{Bounds, DockStyle, SurfaceKind, placement_styled},
+    layout::{Bounds, DockStyle, SurfaceKind, dock_dpi, placement_styled},
     native_window::{self, NativeWindow},
     topology::{self, Monitor},
 };
@@ -43,11 +43,11 @@ impl Reservation {
         })
     }
 
-    fn place(&mut self, monitor: &Monitor, style: DockStyle) -> Result<()> {
+    fn place(&mut self, monitor: &Monitor, style: DockStyle, size: u16) -> Result<()> {
         let screen = monitor.rect;
         let dock = placement_styled(
             monitor.dock_room(style),
-            monitor.dpi,
+            dock_dpi(monitor.dpi, size),
             SurfaceKind::Dock,
             0,
             style,
@@ -201,16 +201,16 @@ impl Desktop {
                 .dock_reservations
                 .iter()
                 .position(|bar| bar.device == monitor.device);
-            let style = self.settings.dock_style;
+            let (style, size) = (self.settings.dock_style, self.settings.dock_size);
             let result = if let Some(index) = existing {
-                let result = self.dock_reservations[index].place(monitor, style);
+                let result = self.dock_reservations[index].place(monitor, style, size);
                 if result.is_err() {
                     self.dock_reservations.remove(index);
                 }
                 result
             } else {
                 Reservation::new(monitor).and_then(|mut bar| {
-                    bar.place(monitor, style)?;
+                    bar.place(monitor, style, size)?;
                     self.dock_reservations.push(bar);
                     Ok(())
                 })

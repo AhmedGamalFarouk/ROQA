@@ -937,8 +937,6 @@ pub struct View {
     pub cond: String,
     /// The report is `TILE_STALE` old or more: the hero dims and the range hides.
     pub stale: bool,
-    /// `cond` says when rain starts (`rain_from`), so it takes the primary ink.
-    pub rain: bool,
     pub hours: Vec<Cell>,
     pub days: Vec<DayCell>,
     pub footer: String,
@@ -1004,7 +1002,7 @@ pub fn view(
         // Offline: the report's age is what matters, not when the read failed.
         footer.push_str(" · offline");
         if let Some(age) = &age {
-            let _ = write!(footer, ", updated {age}");
+            let _ = write!(footer, ", {age}");
         }
     } else if let Some(at) = feed.failed_at.filter(|_| feed.last_fail.is_some()) {
         let since = now.saturating_duration_since(at).as_secs();
@@ -1029,10 +1027,9 @@ pub fn view(
         },
         cond: match &age {
             Some(age) if stale => format!("From {age}"),
-            _ => rain.clone().unwrap_or_else(|| icon.label().to_owned()),
+            _ => rain.unwrap_or_else(|| icon.label().to_owned()),
         },
         stale,
-        rain: rain.is_some(),
         hours: ahead(report, wall, offset_min)
             .iter()
             .map(|h| Cell {
@@ -1829,12 +1826,12 @@ mod tests {
             view(&feed, true, false, (at, 0, 0, Instant::now()), &pm)
         };
         let fresh = page(0, &forecast);
-        assert_eq!((fresh.cond.as_str(), fresh.rain), ("Rain from 3 pm", true));
+        assert_eq!(fresh.cond, "Rain from 3 pm");
         let stale = page(TILE_STALE, &forecast);
-        assert!(!stale.rain && stale.cond.starts_with("From "));
+        assert!(stale.cond.starts_with("From "));
         forecast.hours[2].code = 0;
         let dry = page(0, &forecast);
-        assert_eq!((dry.cond.as_str(), dry.rain), ("Clear", false));
+        assert_eq!(dry.cond, "Clear");
     }
 
     #[test]
@@ -1882,10 +1879,7 @@ mod tests {
             let now = t0 + Duration::from_secs(23 * 60);
             view(&feed, true, false, (wall, 0, 0, now), &label).footer
         };
-        assert_eq!(
-            footer(Fail::Network),
-            "Open-Meteo · offline, updated 9 h ago"
-        );
+        assert_eq!(footer(Fail::Network), "Open-Meteo · offline, 9 h ago");
         assert_eq!(footer(Fail::Data), "Open-Meteo · failed, 23 min ago");
     }
 

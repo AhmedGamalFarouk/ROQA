@@ -124,7 +124,8 @@ fn planned<'a>(
         shot: None,
         shelf: &[],
         shelf_undo: false,
-        shelf_hover: false,
+        list: ListPlace::default(),
+        next: None,
         shelf_all: None,
         clips: false,
         clips_paused: false,
@@ -184,7 +185,8 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
             shot: None,
             shelf: &[],
             shelf_undo: false,
-            shelf_hover: false,
+            list: ListPlace::default(),
+            next: None,
             shelf_all: None,
             clips: false,
             clips_paused: false,
@@ -218,16 +220,16 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
     // The art takes exactly the no-art slot; nothing else moves.
     assert_eq!(cover, plan(&song, "9:50 pm", 0.0, 96).cover);
     assert!(drawn);
-    // An 11 badge 4 past the cover's corner (99, 5)-(119, 25), with a centred 6 glyph.
+    // An 11 badge 4 past the cover's corner (119, 5)-(139, 25), with a centred 6 glyph.
     let badge = badge.unwrap();
-    assert_eq!(badge.circle.rect, rect(112.0, 18.0, 123.0, 29.0));
+    assert_eq!(badge.circle.rect, rect(132.0, 18.0, 143.0, 29.0));
     assert_eq!(badge.circle.radiusX, 5.5);
-    assert_eq!(badge.glyph, rect(115.0, 21.0, 121.0, 27.0));
+    assert_eq!(badge.glyph, rect(135.0, 21.0, 141.0, 27.0));
     assert_eq!(badge.alpha, 1.0);
     let (cover, drawn, badge) = planned(1.0);
-    // The panel cover, 80 at (16, 24), has no badge: its play/pause control shows the state.
+    // The panel cover, 88 at (24, 52), has no badge: its play/pause control shows the state.
     let left = body(96, 1.0).left;
-    assert_eq!(cover.rect, rect(left + 16.0, 24.0, left + 96.0, 104.0));
+    assert_eq!(cover.rect, rect(left + 24.0, 52.0, left + 112.0, 140.0));
     assert!(drawn && badge.is_none());
     assert!(plan(&song, "9:50 pm", 0.0, 96).badge.is_none());
 }
@@ -258,16 +260,16 @@ fn no_player_views_draw_the_plain_clock_pill() {
 fn collapsed_playing_pill_draws_cover_slot_title_and_clock() {
     let song = track("Song", "Artist", true);
     let plan = plan(&song, "9:50 pm", 0.0, 96);
-    // 262 x 30 body centred in the 440 DIP window: x 89..351.
-    assert_eq!(plan.cover.rect, rect(99.0, 5.0, 119.0, 25.0));
+    // 262 x 30 body centred in the 480 DIP window: x 109..371.
+    assert_eq!(plan.cover.rect, rect(119.0, 5.0, 139.0, 25.0));
     assert_eq!(plan.cover.radiusX, 5.0);
-    assert_eq!(plan.glyph, rect(104.0, 10.0, 114.0, 20.0));
+    assert_eq!(plan.glyph, rect(124.0, 10.0, 134.0, 20.0));
     assert!(plan.playing);
     assert_eq!(plan.dim, 1.0);
     // No title in the pill (and no elapsed time without a duration): the clock and the level bars.
     assert_eq!(
         lines(&plan),
-        [("9:50 pm", rect(119.0, 3.0, 337.0, 27.0), 15.0, 1.0)]
+        [("9:50 pm", rect(139.0, 3.0, 357.0, 27.0), 15.0, 1.0)]
     );
     assert!(plan.pill_meter.is_some());
     let clock = &plan.lines[0].font;
@@ -295,24 +297,22 @@ fn paused_and_pending_metadata_draw_the_plain_clock_shape() {
 fn expanded_panel_places_cover_title_artist_and_clock_above_the_reserved_rows() {
     let song = track("Song", "Artist", true);
     let plan = plan(&song, "9:50 pm", 1.0, 96);
-    // 360 x 128 body at x 40..400: cover 80 at (16, 24), title column from 108.
-    assert_eq!(plan.cover.rect, rect(56.0, 24.0, 136.0, 104.0));
-    assert_eq!(plan.cover.radiusX, 14.0);
-    assert_eq!(plan.glyph, rect(84.0, 52.0, 108.0, 76.0));
-    let title_end = 384.0 - clock_width("9:50 pm", 1.0, 96) - 6.0;
+    // 400 x 164 body at x 40..440: cover 88 at (24, 52), title column from 128; the clock is up in the tab row.
+    assert_eq!(plan.cover.rect, rect(64.0, 52.0, 152.0, 140.0));
+    assert_eq!(plan.cover.radiusX, 16.0);
+    assert_eq!(plan.glyph, rect(96.0, 84.0, 120.0, 108.0));
     assert_eq!(
         lines(&plan),
         [
-            ("9:50 pm", rect(136.0, 7.0, 384.0, 31.0), 12.0, SECONDARY),
-            ("Song", rect(148.0, 18.0, title_end, 42.0), 15.0, 1.0),
-            // The artist lane ends before the visualizer slot.
-            ("Artist", rect(148.0, 40.0, 344.0, 60.0), 12.0, SECONDARY),
+            ("9:50 pm", rect(152.0, 11.0, 416.0, 35.0), 13.0, STRONG),
+            ("Song", rect(168.0, 48.0, 416.0, 72.0), 15.0, 1.0),
+            ("Artist", rect(168.0, 67.0, 416.0, 87.0), 12.0, SECONDARY),
         ]
     );
-    assert_eq!(plan.lines[0].font.weight, DWRITE_FONT_WEIGHT_NORMAL);
+    assert_eq!(plan.lines[0].font.weight, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     assert_eq!(plan.lines[1].font.weight, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    // Text stays above the progress, controls and volume rows (from 63 DIP).
-    assert!(plan.lines.iter().all(|line| line.rect.bottom <= 63.0));
+    // Text stays above the press row (from 104 DIP).
+    assert!(plan.lines.iter().all(|line| line.rect.bottom <= 104.0));
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn expanded_panel_draws_previous_play_pause_and_next_in_the_controls_row() {
         track.controls = [false, true, true];
     }
     let panel = plan(&song, "9:50 pm", 1.0, 96);
-    // Body x 40..400; controls at 108, 146 and 200 DIP from its left, 84..112 from its top.
+    // Body x 40..440; controls at 128, 172 and 232 DIP from its left, 104..140 from its top.
     let drawn: Vec<_> = panel
         .chips
         .iter()
@@ -332,30 +332,30 @@ fn expanded_panel_draws_previous_play_pause_and_next_in_the_controls_row() {
         drawn,
         [
             (
-                rect(148.0, 84.0, 180.0, 112.0),
-                rect(154.0, 88.0, 174.0, 108.0),
+                rect(168.0, 104.0, 204.0, 140.0),
+                rect(178.0, 114.0, 194.0, 130.0),
                 Glyph::Previous,
                 false,
                 DISABLED
             ),
             (
-                rect(186.0, 84.0, 234.0, 112.0),
-                rect(200.0, 88.0, 220.0, 108.0),
+                rect(212.0, 104.0, 264.0, 140.0),
+                rect(228.0, 112.0, 248.0, 132.0),
                 Glyph::TransportPause,
                 true,
                 1.0
             ),
             (
-                rect(240.0, 84.0, 272.0, 112.0),
-                rect(246.0, 88.0, 266.0, 108.0),
+                rect(272.0, 104.0, 308.0, 140.0),
+                rect(282.0, 114.0, 298.0, 130.0),
                 Glyph::Next,
                 false,
                 1.0
             ),
             // Mute, disabled here: the scene has no audio endpoint.
             (
-                rect(284.0, 88.0, 308.0, 108.0),
-                rect(287.0, 89.0, 305.0, 107.0),
+                rect(316.0, 104.0, 346.0, 140.0),
+                rect(322.0, 113.0, 340.0, 131.0),
                 Glyph::Speaker,
                 false,
                 DISABLED
@@ -368,7 +368,7 @@ fn expanded_panel_draws_previous_play_pause_and_next_in_the_controls_row() {
     let reveal = motion::reveal(0.6);
     assert!(reveal > 0.0 && reveal < 1.0);
     let body = body(96, 0.6);
-    assert_eq!(opening.chips[1].rect.left, body.left + 146.0);
+    assert_eq!(opening.chips[1].rect.left, body.left + 172.0);
     assert_eq!(opening.chips[1].alpha, reveal);
     assert_eq!(opening.chips[0].alpha, reveal * DISABLED);
 }
@@ -411,22 +411,22 @@ fn the_panel_draws_elapsed_bar_and_total_between_the_text_and_the_controls() {
         filled: 41,
     };
     let panel = played(&song, "9:50 pm", 1.0, 96, Some(row));
-    // Body x 40..400: elapsed from 108, bar 148..304 centred on y 71, total trailing at 344.
+    // Body x 40..440: elapsed from 128, bar 162..338 centred on y 94, total trailing at the margin.
     let ([track, fill], alpha) = panel.bar.expect("a bar");
-    assert_eq!(track.rect, rect(188.0, 68.0, 344.0, 74.0));
-    assert_eq!(fill.rect, rect(188.0, 68.0, 229.0, 74.0));
-    assert_eq!((track.radiusX, alpha), (3.0, 1.0));
+    assert_eq!(track.rect, rect(202.0, 92.0, 378.0, 96.0));
+    assert_eq!(fill.rect, rect(202.0, 92.0, 243.0, 96.0));
+    assert_eq!((track.radiusX, alpha), (2.0, 1.0));
     assert_eq!(
         lines(&panel)[3..],
         [
-            ("1:23", rect(148.0, 63.0, 184.0, 79.0), CAPTION, SECONDARY),
-            ("-3:33", rect(348.0, 63.0, 384.0, 79.0), CAPTION, SECONDARY),
+            ("1:23", rect(168.0, 86.0, 200.0, 102.0), CAPTION, SECONDARY),
+            ("-3:33", rect(380.0, 86.0, 416.0, 102.0), CAPTION, SECONDARY),
         ]
     );
     let total = &panel.lines[4].font;
     assert_eq!(total.align, DWRITE_TEXT_ALIGNMENT_TRAILING);
     // Above the controls row and inside the body at every scale.
-    assert!(panel.chips.iter().all(|chip| chip.rect.top >= 79.0));
+    assert!(panel.chips.iter().all(|chip| chip.rect.top >= 102.0));
     for dpi in [144, 192] {
         let panel = played(&song, "9:50 pm", 1.0, dpi, Some(row));
         let body = body(dpi, 1.0);
@@ -517,7 +517,8 @@ fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
         shot: None,
         shelf: &[],
         shelf_undo: false,
-        shelf_hover: false,
+        list: ListPlace::default(),
+        next: None,
         shelf_all: None,
         clips: false,
         clips_paused: false,
@@ -596,7 +597,8 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
         shot: None,
         shelf: &[],
         shelf_undo: false,
-        shelf_hover: false,
+        list: ListPlace::default(),
+        next: None,
         shelf_all: None,
         clips: false,
         clips_paused: false,
@@ -645,10 +647,10 @@ fn volume_row_fills_to_the_shown_percent_and_dims_while_muted_or_unavailable() {
     let level = |percent, muted| Some(Level { percent, muted });
     let panel = volume(&song, "9:50 pm", 1.0, 96, level(40, false));
     let bar = panel.volume.unwrap();
-    // Bar x 312..384 in the body at 40; 4 DIP thick, centred in 88..108; the thumb sits on the fill end.
-    assert_eq!(bar.track.rect, rect(312.0, 96.0, 384.0, 100.0));
-    assert_eq!(bar.fill.rect, rect(312.0, 96.0, 312.0 + 29.0, 100.0));
-    assert_eq!(bar.thumb, (341.0, 98.0, 4.5));
+    // Bar x 306..376 in the body at 40; 4 DIP thick, centred in 104..140; the thumb sits on the fill end.
+    assert_eq!(bar.track.rect, rect(346.0, 120.0, 416.0, 124.0));
+    assert_eq!(bar.fill.rect, rect(346.0, 120.0, 346.0 + 28.0, 124.0));
+    assert_eq!(bar.thumb, (374.0, 122.0, 4.5));
     assert!(bar.readout.is_none());
     assert_eq!((bar.track_alpha, bar.fill_alpha), (VOLUME_TRACK, 1.0));
     assert_eq!(
@@ -661,7 +663,7 @@ fn volume_row_fills_to_the_shown_percent_and_dims_while_muted_or_unavailable() {
     assert_eq!(muted.volume.unwrap().fill_alpha, MUTED_FILL);
     let unavailable = volume(&song, "9:50 pm", 1.0, 96, None);
     let bar = unavailable.volume.unwrap();
-    assert_eq!((bar.fill.rect.right, bar.fill_alpha), (312.0, DISABLED));
+    assert_eq!((bar.fill.rect.right, bar.fill_alpha), (346.0, DISABLED));
     // The row is not drawn while collapsed.
     assert!(
         volume(&song, "9:50 pm", 0.0, 96, level(40, false))
@@ -695,11 +697,11 @@ fn media_rows_scale_and_stay_inside_the_body_at_100_150_and_200_percent() {
             let open = motion::smooth(progress);
             let plan = plan(&song, "9:50 pm", progress, dpi);
             let (clock, title) = (plan.lines[0].rect, plan.lines[1].rect);
-            assert_eq!(clock.right, body.right - (14.0 + 2.0 * open) * scale);
-            assert_eq!(title.left, body.left + (38.0 + 70.0 * open) * scale);
+            assert_eq!(clock.right, body.right - (14.0 + 10.0 * open) * scale);
+            assert_eq!(title.left, body.left + (38.0 + 90.0 * open) * scale);
             assert_eq!(plan.lines[1].font.size, (12.0 + 3.0 * open) * scale);
             let cover = plan.cover.rect;
-            assert_eq!(cover.right - cover.left, (20.0 + 60.0 * open) * scale);
+            assert_eq!(cover.right - cover.left, (20.0 + 68.0 * open) * scale);
             for item in plan.lines.iter().map(|l| l.rect).chain([cover]) {
                 assert!(item.left >= body.left && item.right <= body.right, "{dpi}");
                 assert!(item.top >= body.top && item.bottom <= body.bottom, "{dpi}");
@@ -709,7 +711,7 @@ fn media_rows_scale_and_stay_inside_the_body_at_100_150_and_200_percent() {
 }
 
 #[test]
-fn the_title_column_ends_before_the_measured_clock_and_never_inverts() {
+fn the_title_column_leaves_the_clocks_row_for_the_margin_and_never_inverts() {
     let song = track("Song", "", true);
     // English, Korean, German, Tamil and Malayalam afternoon formats, then one no locale has.
     let long = "9:50 ante meridiem ante meridiem ante meridiem ante meridiem";
@@ -729,18 +731,20 @@ fn the_title_column_ends_before_the_measured_clock_and_never_inverts() {
                 let title = plan.lines[1].rect;
                 assert!(title.left >= plan.cover.rect.right, "{time} {dpi}");
                 assert!(title.right >= title.left, "{time} {dpi} {progress}");
-                let gap = (8.0 - 2.0 * motion::smooth(progress)) * scale;
+                // Beside the clock in the pill, under it in the panel.
+                let (beside, margin) = (
+                    plan.lines[0].rect.right - clock - 8.0 * scale,
+                    body(dpi, progress).right - 24.0 * scale,
+                );
+                let end = beside + (margin - beside) * motion::smooth(progress);
                 if time != long {
                     // Real formats leave a title column.
                     assert!(title.right - title.left > 40.0 * scale, "{time} {dpi}");
-                    assert_eq!(title.right, plan.lines[0].rect.right - clock - gap);
+                    assert!((title.right - end).abs() < 0.01, "{time} {dpi}");
                 }
             }
         }
     }
-    // A clock wider than the row leaves an empty, not inverted, title column.
-    let plan = plan(&song, long, 0.5, 96);
-    assert_eq!(plan.lines[1].rect.right, plan.lines[1].rect.left);
 }
 
 fn metrics(text: &str, align: DWRITE_TEXT_ALIGNMENT, width: f32) -> (DWRITE_TEXT_METRICS, bool) {
@@ -836,4 +840,64 @@ fn reading_direction_follows_the_first_letter() {
     assert!(!right_to_left("Song - \u{623}\u{63a}\u{646}\u{64a}\u{629}"));
     assert!(!right_to_left("\u{661}\u{662}"));
     assert!(!right_to_left(""));
+}
+
+/// The closed music pill with the next prayer before its clock; the elapsed time stays only while both fit.
+#[test]
+fn the_music_pill_puts_the_prayer_before_its_clock_and_drops_the_elapsed_time_when_full() {
+    let song = track("Song", "Artist", true);
+    let drawn = |text: &'static str, widest: &'static str, progress| {
+        let mut scene = NotchScene {
+            time: "9:50 pm",
+            ..super::contrast_tests::scene(Tab::Media)
+        };
+        (scene.track, scene.progress, scene.dpi) = (song.shown(), progress, 96);
+        scene.played = Some(Progress {
+            elapsed: 83,
+            total: 296,
+            filled: 41,
+        });
+        scene.next = Some(NextPrayer {
+            text,
+            widest,
+            shown: 1.0,
+        });
+        let clock = clock_width("9:50 pm", progress, 96);
+        let plan = media_plan(&scene, scene.track.unwrap(), &body(96, progress), clock);
+        let lines = plan.lines.iter();
+        lines
+            .map(|line| (line.text.to_string(), line.rect))
+            .collect::<Vec<_>>()
+    };
+    let texts = |lines: &[(String, D2D_RECT_F)]| -> Vec<String> {
+        lines.iter().map(|(text, _)| text.clone()).collect()
+    };
+    let short = drawn("Asr 3:12", "Asr 0:00", 0.0);
+    assert_eq!(texts(&short), ["9:50 pm", "1:23", "Asr 3:12"]);
+    let clock_left = short[0].1.right - clock_width("9:50 pm", 0.0, 96);
+    assert_eq!(short[2].1.right, clock_left - 8.0);
+    let long = drawn("Maghrib in 24 min", "Maghrib in 00 min", 0.0);
+    assert_eq!(texts(&long), ["9:50 pm", "Maghrib in 24 min"]);
+    let open = drawn("Asr 3:12", "Asr 0:00", 1.0);
+    assert!(
+        !texts(&open).contains(&"Asr 3:12".to_owned()),
+        "closed only"
+    );
+}
+
+/// The plain pill holds the clock and the widest line with the same room either side, whatever the minutes say.
+#[test]
+fn the_prayer_pill_is_one_width_while_the_minutes_count_down() {
+    let quiet = [0.0; 4];
+    let width = |time, widest| prayer_pill_width(time, widest, quiet, false).unwrap();
+    assert_eq!(
+        width("9:51", "Asr in 00 min"),
+        width("9:48", "Asr in 00 min")
+    );
+    assert!(width("9:50", "Maghrib in 00 min") > width("9:50", "Fajr 0:00"));
+    let marked = prayer_pill_width("9:50", "Fajr 0:00", [1.0, 1.0, 0.0, 1.0], true).unwrap();
+    assert!(
+        marked > width("9:50", "Fajr 0:00"),
+        "dots and marks add room"
+    );
 }

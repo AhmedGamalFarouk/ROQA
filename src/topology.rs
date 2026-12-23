@@ -60,6 +60,21 @@ pub fn diff(current: &[Monitor], next: &[Monitor]) -> (Vec<String>, Vec<Monitor>
     (release, place)
 }
 
+/// The display called `device` and the one after it from left to right (after the last comes the first); `None` with
+/// nowhere else to go.
+pub fn next_display<'a>(
+    monitors: &'a [Monitor],
+    device: &str,
+) -> Option<(&'a Monitor, &'a Monitor)> {
+    let mut order: Vec<_> = monitors.iter().collect();
+    sort::by(&mut order, |a, b| {
+        (a.rect.x, a.rect.y).cmp(&(b.rect.x, b.rect.y))
+    });
+    let at = order.iter().position(|m| m.device == device)?;
+    let next = order[(at + 1) % order.len()];
+    (order.len() > 1).then_some((order[at], next))
+}
+
 /// A window that spans a whole monitor, borders included, hides the shell UI on it when Windows
 /// also reports a full-screen app. With an auto-hidden taskbar, a maximized window can span the
 /// monitor without being full screen; even an exact match needs a report for that window.
@@ -169,7 +184,7 @@ mod tests {
         let primary = monitor("primary", 0, 0, 96);
         let secondary = monitor("secondary", 1920, 0, 192);
         let mut narrowed = secondary.clone();
-        narrowed.work.width = 1024;
+        narrowed.work.width = 800;
         let old_dpi = crate::layout::notch_dpi(secondary.work, secondary.dpi, 2.25);
         let (release, place) = diff(&[primary.clone(), secondary], &[primary, narrowed.clone()]);
         assert_eq!(release, ["secondary"]);
@@ -177,13 +192,9 @@ mod tests {
         let new_dpi = crate::layout::notch_dpi(narrowed.work, narrowed.dpi, 2.25);
         assert!(new_dpi < old_dpi);
         let notch = placement(narrowed.work, new_dpi, SurfaceKind::Notch, 0);
-        let rail = crate::layout::Rail {
-            count: 7,
-            active: 6,
-            expansion: [0.0; 7],
-        };
-        let rail = crate::layout::rail_bounds(notch.width, new_dpi, 1.0, true, rail).unwrap();
-        assert!(rail.x >= 0 && rail.x + rail.width <= notch.width);
+        // The last tab still lands inside the narrowed window.
+        let last = crate::layout::scaled_bounds(crate::layout::rail_cell(6), new_dpi);
+        assert!(notch.x >= narrowed.work.x && last.x + last.width <= notch.width);
     }
 
     #[test]
@@ -235,6 +246,23 @@ mod tests {
             diff(&unplugged, &current),
             (vec![], vec![current[1].clone()])
         );
+    }
+
+    #[test]
+    fn the_next_display_is_the_one_to_the_right_and_wraps() {
+        let all = [
+            monitor("A", 0, 0, 96),
+            monitor("B", 1920, 0, 144),
+            monitor("C", -1920, 0, 96),
+        ];
+        let next =
+            |device| next_display(&all, device).map(|(from, to)| (&*from.device, &*to.device));
+        assert_eq!(next("C"), Some(("C", "A")));
+        assert_eq!(next("A"), Some(("A", "B")));
+        assert_eq!(next("B"), Some(("B", "C")));
+        // Unplugged since, or the only one left.
+        assert_eq!(next("D"), None);
+        assert_eq!(next_display(&all[..1], "A"), None);
     }
 
     #[test]

@@ -32,6 +32,8 @@ pub struct Target {
     pub name: String,
     /// A file that must still be a plain one on a fixed or removable drive, looked at on the worker.
     pub check: Option<String>,
+    /// Asks Windows for administrator rights first.
+    pub admin: bool,
 }
 
 impl Target {
@@ -197,7 +199,9 @@ pub fn failures() -> Vec<String> {
 fn shell(target: &Target) -> bool {
     target.check.as_deref().is_none_or(is_local_file)
         && match Sta::enter() {
-            Ok(_sta) => crate::dock::shell(&target.file, target.parameters.as_deref()),
+            Ok(_sta) => {
+                crate::dock::shell(&target.file, target.parameters.as_deref(), target.admin)
+            }
             Err(error) => {
                 eprintln!("Shell launch COM initialization: {error}");
                 false

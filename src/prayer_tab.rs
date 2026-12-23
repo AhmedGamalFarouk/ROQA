@@ -472,6 +472,25 @@ pub fn countdown(secs_left: u32) -> String {
     format!("in {}", parts.join(" "))
 }
 
+/// The closed notch's line (`Settings::pill_prayer`): "Fajr 5:15", or "Asr in 24 min" within the last hour. Beside it
+/// its widest form, so the pill keeps one width while the minutes count down.
+pub fn pill_line(view: &View) -> Option<[String; 2]> {
+    if view.message.is_some() || view.next.is_empty() {
+        return None;
+    }
+    let soon = view.secs.div_ceil(60) < 60;
+    let tail = if soon { &view.left } else { &view.at };
+    let widest = if soon {
+        "in 00 min".to_owned()
+    } else {
+        tail.replace(|c: char| c.is_ascii_digit(), "0")
+    };
+    Some([
+        format!("{} {tail}", view.next),
+        format!("{} {widest}", view.next),
+    ])
+}
+
 /// The message while the first location lookup runs (the dock card captions it `Loading...`).
 pub const FINDING: &str = "Finding your location…";
 
@@ -1218,6 +1237,31 @@ mod tests {
         assert_eq!(countdown(59), "in 1 min");
         assert_eq!(countdown(3 * 3600), "in 3 h");
         assert_eq!(countdown(61), "in 2 min");
+    }
+
+    #[test]
+    fn the_closed_notch_says_the_time_then_counts_down_the_last_hour_at_one_width() {
+        let line = |secs| {
+            pill_line(&View {
+                next: "Asr".into(),
+                left: countdown(secs),
+                secs,
+                at: "3:12".into(),
+                ..View::default()
+            })
+        };
+        let said = |text: &str, widest: &str| Some([text.to_owned(), widest.to_owned()]);
+        assert_eq!(line(2 * 3600), said("Asr 3:12", "Asr 0:00"));
+        assert_eq!(line(3600), said("Asr 3:12", "Asr 0:00"));
+        assert_eq!(line(59 * 60), said("Asr in 59 min", "Asr in 00 min"));
+        assert_eq!(line(30), said("Asr in 1 min", "Asr in 00 min"));
+        assert_eq!(pill_line(&View::default()), None);
+        let finding = View {
+            message: Some(FINDING),
+            next: "Asr".into(),
+            ..View::default()
+        };
+        assert_eq!(pill_line(&finding), None);
     }
 
     #[test]

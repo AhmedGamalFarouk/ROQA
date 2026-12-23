@@ -30,6 +30,8 @@ pub struct Store {
     /// Pinned apps (AUMID or executable path), in display order.
     pub pins: Vec<String>,
     pub folders: Vec<String>,
+    /// The routines (`Routine::to_line`); each has its `routine:<id>` among the pins.
+    pub routines: Vec<String>,
     /// Apps hidden from the dock (same keys as pins).
     pub hidden: Vec<String>,
     /// File-shelf references, in display order.
@@ -341,6 +343,7 @@ fn parse(text: &str) -> Option<Store> {
             Some(("guideseen", value)) => store.guide_seen = value == "1",
             Some(("pin", value)) if !value.is_empty() => store.pins.push(value.into()),
             Some(("folder", value)) if !value.is_empty() => store.folders.push(value.into()),
+            Some(("routine", value)) if !value.is_empty() => store.routines.push(value.into()),
             Some(("hide", value)) if !value.is_empty() => store.hidden.push(value.into()),
             Some(("shelf", value)) if !value.is_empty() => store.shelf.push(value.into()),
             Some(("timer", value)) => store.timers.extend(value.parse().map(|expiry| (expiry, 0))),
@@ -445,6 +448,7 @@ impl Store {
         for (key, list) in [
             ("pin", &self.pins),
             ("folder", &self.folders),
+            ("routine", &self.routines),
             ("hide", &self.hidden),
             ("shelf", &self.shelf),
         ] {
@@ -907,6 +911,7 @@ mod tests {
         Store {
             guide_seen: true,
             folders: vec!["Together\tapp:One\tapp:Two".into()],
+            routines: vec!["1\tNight\tvolume:20".into()],
             pins: vec![
                 "Microsoft.Edge_8wekyb3d8bbwe!App".into(),
                 r"C:\Apps\a=b.exe".into(),
@@ -1345,6 +1350,7 @@ mod tests {
             Some(Store {
                 guide_seen: false,
                 folders: Vec::new(),
+                routines: Vec::new(),
                 hidden: Vec::new(),
                 pins: vec!["a".into()],
                 shelf: vec!["b".into()],

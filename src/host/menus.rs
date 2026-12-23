@@ -3,6 +3,7 @@
 //! One `impl Desktop` block moved out of `host.rs` unchanged; the methods are `pub(super)` so the host reaches them.
 
 use super::*;
+use crate::dock_menu::RoutineRow;
 
 /// How long the tray's "Hide notch" row keeps the notch away (it covers browser tabs).
 const NOTCH_AWAY: Duration = Duration::from_secs(30);
@@ -231,15 +232,18 @@ impl Desktop {
         self.hover_spot = Some((hwnd.0 as usize, hit, Some(Instant::now())));
         self.show_hover_popup(hwnd, hit);
     }
+    /// Where a popup over `hit` on a dock goes: the middle's screen x, the dock's bounds, and its monitor's own DPI
+    /// (a resized dock keeps its menus readable) and work area.
+    pub(super) fn popup_spot(&self, hwnd: HWND, hit: Hit) -> Option<(i32, Bounds, u32, Bounds)> {
+        let dock = self.dock_at(hwnd)?;
+        let monitor = self.monitors.iter().find(|m| m.device == dock.monitor)?;
+        Some((dock.center_x(hit), dock.bounds, monitor.dpi, monitor.work))
+    }
     /// The moon's popup over its dock button: today's phase, lit share and Hijri date, then the next full moon,
     /// new moon and Hijri month.
     pub(super) fn show_moon_popup(&mut self, hwnd: HWND) {
-        let Some((buttons, bounds, dpi, work)) = self.dock_at(hwnd).and_then(|dock| {
-            self.monitors
-                .iter()
-                .find(|monitor| monitor.device == dock.monitor)
-                .map(|monitor| (dock.dock_buttons, dock.bounds, dock.dpi, monitor.work))
-        }) else {
+        let hit = Hit::Button(Button::Moon);
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, hit) else {
             return;
         };
         let (day, moon) = (&self.pages.moon, self.pages.moon.moon);
@@ -258,8 +262,6 @@ impl Desktop {
         let items = std::iter::once(Item::Moon(moon.pct, moon.right))
             .chain(std::iter::repeat_n(Item::Pair, titles.len() - 1))
             .collect();
-        let hit = Hit::Button(Button::Moon);
-        let (left, width) = dock::span(buttons, bounds.width, dpi, hit);
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
@@ -272,7 +274,7 @@ impl Desktop {
             app: "Moon".into(),
             titles,
             icons: Vec::new(),
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to: None,
         };
@@ -297,21 +299,10 @@ impl Desktop {
     }
     /// True when the menu opened and holds the foreground.
     fn status_menu(&mut self, hwnd: HWND, button: Button, return_to: Option<WindowKey>) -> bool {
-        let Some(dock) = self.dock_at(hwnd).filter(|dock| dock.visible) else {
+        if !self.dock_at(hwnd).is_some_and(|dock| dock.visible) {
             return false;
-        };
-        let (bounds, dpi, monitor, buttons) = (
-            dock.bounds,
-            dock.dpi,
-            dock.monitor.clone(),
-            dock.dock_buttons,
-        );
-        let Some(work) = self
-            .monitors
-            .iter()
-            .find(|m| m.device == monitor)
-            .map(|m| m.work)
-        else {
+        }
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, Hit::Button(button)) else {
             return false;
         };
         let (items, titles) = match button {
@@ -331,7 +322,6 @@ impl Desktop {
         if items.is_empty() {
             return false;
         }
-        let (left, width) = dock::span(buttons, bounds.width, dpi, Hit::Button(button));
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
@@ -349,7 +339,7 @@ impl Desktop {
             .into(),
             titles,
             icons: Vec::new(),
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to,
         };
@@ -388,25 +378,14 @@ impl Desktop {
     fn open_places_menu(&mut self, hwnd: HWND, places: Vec<crate::places::Place>) {
         self.dismiss_preview();
         self.close_menu();
-        let Some(dock) = self.dock_at(hwnd).filter(|dock| dock.visible) else {
+        if !self.dock_at(hwnd).is_some_and(|dock| dock.visible) {
             return;
-        };
-        let (bounds, dpi, monitor, buttons) = (
-            dock.bounds,
-            dock.dpi,
-            dock.monitor.clone(),
-            dock.dock_buttons,
-        );
+        }
         let return_to = dock::foreground_key();
-        let Some(work) = self
-            .monitors
-            .iter()
-            .find(|m| m.device == monitor)
-            .map(|m| m.work)
-        else {
+        let hit = Hit::Button(Button::Places);
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, hit) else {
             return;
         };
-        let (left, width) = dock::span(buttons, bounds.width, dpi, Hit::Button(Button::Places));
         let (items, titles) = crate::places::rows(&places);
         let spec = dock_menu::Spec {
             dock: hwnd,
@@ -420,7 +399,7 @@ impl Desktop {
             app: "Places".into(),
             titles,
             icons: Vec::new(),
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to,
         };
@@ -476,10 +455,46 @@ impl Desktop {
             None => self.run_pin(answer.slot, Some(&answer.folder)),
         }
     }
-    /// Files dropped on a dock slot open with that app: its program is started with the paths. A group of apps,
-    /// a folder and an app with no program path (a packaged one) are told so instead. A program on a network share is
-    /// not looked at here: `launch` starts it on a worker. Folders dropped anywhere else on the
-    /// dock (a gap, a button, a pinned folder) are pinned, each a stack.
+    /// The program of dock slot `slot` that opens files dropped on it: none for a group of apps, a folder and an app
+    /// with no program path (a packaged one). One on a network share is not looked at here: `launch` starts it on a
+    /// worker.
+    fn slot_program(&self, slot: usize) -> Option<&str> {
+        let item = self.dock_items.get(slot)?;
+        let path = match &item.identity {
+            _ if !item.members.is_empty() => None,
+            Identity::Executable(path) => Some(path.as_str()),
+            _ => item.executable.as_deref(),
+        }?;
+        let file = std::path::Path::new(path);
+        (file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && (shelf_os::is_network(path) || file.is_file()))
+        .then_some(path)
+    }
+    /// The gap among the pinned apps where programs dropped at screen column `x` are pinned (the end, off the
+    /// icons), or `None` on the middle of an app that opens them instead.
+    fn pin_gap(&self, hwnd: HWND, x: i32) -> Option<usize> {
+        let dock = self.dock_at(hwnd)?;
+        let pinned = self
+            .dock_items
+            .iter()
+            .take_while(|item| dock::pinned_as(item, &self.pins).is_some())
+            .count();
+        let (buttons, width, dpi) = (dock.dock_buttons, dock.bounds.width, dock.dpi);
+        let x = x - dock.bounds.x;
+        let hit = dock::hit_at(buttons, x, width, dpi, self.dock_slots());
+        let Some(slot) = hit.and_then(Hit::slot) else {
+            return Some(pinned);
+        };
+        match dock::gap_at(buttons, x, width, dpi, slot) {
+            None if self.slot_program(slot).is_some() => None,
+            gap => Some(gap.unwrap_or(pinned).min(pinned)),
+        }
+    }
+    /// Files dropped on a dock slot open with that app: its program is started with the paths; an app that cannot
+    /// is told so instead. Programs and shortcuts dropped beside an icon, and those and folders dropped anywhere else
+    /// on the dock (a gap, a button, a pinned folder), are pinned; a folder is a stack.
     pub(super) fn drop_on_dock(&mut self, hwnd: HWND, x: i32, paths: &[String]) {
         let Some(dock) = self.dock_at(hwnd) else {
             return;
@@ -491,21 +506,25 @@ impl Desktop {
             dock.dpi,
             self.dock_slots(),
         );
-        let item = hit
-            .and_then(Hit::slot)
-            .and_then(|slot| self.dock_items.get(slot));
-        let program = item
-            .filter(|item| item.members.is_empty())
-            .and_then(|item| match &item.identity {
-                Identity::Executable(path) => Some(path.as_str()),
-                _ => item.executable.as_deref(),
-            })
-            .filter(|path| {
-                std::path::Path::new(path)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                    && (shelf_os::is_network(path) || std::path::Path::new(path).is_file())
+        if paths.iter().all(|path| crate::pins::is_program(path))
+            && let Some(gap) = self.pin_gap(hwnd, x)
+        {
+            let next = self.dock_items.get(gap);
+            let before = next.and_then(|item| dock::pinned_as(item, &self.pins));
+            let mut full = false;
+            self.change_pins(|pins| {
+                paths.iter().fold(false, |added, path| {
+                    let new = crate::pins::dropped(path, pins)
+                        .map(|identity| pins.insert(identity, before.as_ref()));
+                    full |= new == Some(Err(crate::pins::PinError::Full));
+                    new == Some(Ok(())) || added
+                })
             });
+            self.say_pins_full(full);
+            return;
+        }
+        let slot = hit.and_then(Hit::slot);
+        let program = slot.and_then(|slot| self.slot_program(slot));
         let quoted: Vec<_> = paths.iter().map(|path| quote_path(path)).collect();
         if let Some(program) = program {
             launch::open(
@@ -533,15 +552,22 @@ impl Desktop {
                 })
             });
             self.say_pins_full(full);
-        } else if item.is_some() {
+        } else if slot.is_some() {
             self.show_notice(CANNOT_OPEN_FILES.into(), Instant::now());
         }
     }
     /// A file drag moved over a dock (`x` is the screen column) or left it: the slot under it starts or restarts
-    /// the raise delay; `refresh_raise` fires it.
-    pub(super) fn drag_over_dock(&mut self, hwnd: HWND, x: Option<i32>) {
+    /// the raise delay; `refresh_raise` fires it. With `programs`, a gap they would be pinned into is marked instead.
+    pub(super) fn drag_over_dock(&mut self, hwnd: HWND, x: Option<i32>, programs: bool) {
         let slots = self.dock_slots();
-        let spot = x.and_then(|x| {
+        let gap = x.filter(|_| programs).and_then(|x| self.pin_gap(hwnd, x));
+        if let Some(dock) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd)
+            && dock.pin_mark != gap
+        {
+            dock.pin_mark = gap;
+            dock.live = true;
+        }
+        let spot = x.filter(|_| gap.is_none()).and_then(|x| {
             let dock = self.dock_at(hwnd)?;
             match dock::hit_at(
                 dock.dock_buttons,
@@ -705,28 +731,16 @@ impl Desktop {
     ) {
         self.dismiss_preview();
         self.close_menu();
-        let Some(dock) = self.dock_at(hwnd).filter(|dock| dock.visible) else {
+        if !self.dock_at(hwnd).is_some_and(|dock| dock.visible) {
             return;
-        };
-        let (bounds, dpi, monitor, buttons) = (
-            dock.bounds,
-            dock.dpi,
-            dock.monitor.clone(),
-            dock.dock_buttons,
-        );
-        let Some(work) = self
-            .monitors
-            .iter()
-            .find(|m| m.device == monitor)
-            .map(|m| m.work)
-        else {
+        }
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, Hit::Slot(slot)) else {
             return;
         };
         if files.is_empty() {
             Self::open_target(launch::Target::new(folder));
             return;
         }
-        let (left, width) = dock::span(buttons, bounds.width, dpi, Hit::Slot(slot));
         // Rows draw now; each file's icon is asked of the icon worker and fills in as it arrives.
         let size = self.icon_size().unwrap_or(40);
         let name = std::path::Path::new(folder).file_name().map_or_else(
@@ -754,7 +768,7 @@ impl Desktop {
                 .iter()
                 .map(|file| self.stack_icon(file, size))
                 .collect(),
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to: dock::foreground_key(),
         };
@@ -803,6 +817,9 @@ impl Desktop {
         }
         if let Some(answer) = crate::places::answer() {
             self.stack_ready(answer);
+        }
+        for (menu, jump) in crate::jump::answers() {
+            self.jump_ready(menu, jump);
         }
         self.network_answers();
         if quick::changed() {
@@ -860,12 +877,21 @@ impl Desktop {
             (_, None) => {}
         }
     }
-    /// Middle-click on a dock slot launches a new instance when the app can be launched.
-    pub(super) fn middle_click_slot(&mut self, slot: usize) {
-        if let Some(item) = self.dock_items.get(slot)
-            && let Some(launch) = crate::pins::launch_target(&item.identity)
-        {
-            self.run_dock_action(dock::Action::Launch(launch));
+    /// Middle-click on a dock slot does what the owner chose (`dock::middle_click`).
+    pub(super) fn middle_click_slot(&mut self, hwnd: HWND, slot: usize) {
+        let click = self
+            .dock_items
+            .get(slot)
+            .and_then(|item| dock::middle_click(item, self.settings.middle_click));
+        match click {
+            Some(dock::Middle::Launch(target)) => {
+                self.run_dock_action(dock::Action::Launch(target));
+            }
+            Some(dock::Middle::Close(key)) => dock::close(&[key]),
+            Some(dock::Middle::List) => {
+                self.preview.toggle((hwnd.0 as usize, slot), Instant::now());
+            }
+            None => {}
         }
     }
     /// Right-click on a dock slot opens its menu above it (a gap has none). It needs the
@@ -896,15 +922,7 @@ impl Desktop {
         return_to: Option<WindowKey>,
     ) -> bool {
         self.hover_popup = None;
-        let Some(dock) = self.dock_at(hwnd) else {
-            return false;
-        };
-        let Some(work) = self
-            .monitors
-            .iter()
-            .find(|m| m.device == dock.monitor)
-            .map(|m| m.work)
-        else {
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, Hit::Slot(slot)) else {
             return false;
         };
         let spec = dock_menu::Spec {
@@ -917,24 +935,21 @@ impl Desktop {
                 &self.pins,
                 !self.group_choices(&item.identity).is_empty(),
             ),
-            dock_bounds: dock.bounds,
+            dock_bounds: bounds,
             work,
-            dpi: dock.dpi,
-            app: crate::pins::display_name(&item.identity),
+            dpi,
+            app: self.pins.label(&item.identity),
             titles: Vec::new(),
             icons: Vec::new(),
-            x: dock::slot_center_x(
-                dock.bounds.x,
-                dock.dock_buttons,
-                dock.bounds.width,
-                slot,
-                dock.dpi,
-            ),
+            x,
             below: None,
             return_to,
         };
         match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
             Ok(menu) if take_foreground(menu.hwnd()) => {
+                if menu.items().contains(&Item::NewInstance) {
+                    crate::jump::ask(menu.hwnd().0 as isize, &menu.identity);
+                }
                 self.menu = Some(menu);
                 return true;
             }
@@ -942,6 +957,26 @@ impl Desktop {
             Err(error) => eprintln!("Dock menu: {error}"),
         }
         false
+    }
+    /// The app's jump list arrived: its rows join the menu that asked, if that one is still open.
+    fn jump_ready(&mut self, asked: isize, jump: crate::jump::Jump) {
+        let open = |menu: &dock_menu::Menu| menu.hwnd().0 as isize == asked;
+        if !self.menu.as_ref().is_some_and(open) {
+            return;
+        }
+        self.stack = jump.files.iter().map(|(_, path)| path.into()).collect();
+        let icons = match self.icon_size() {
+            Some(size) => (self.stack.clone().iter())
+                .map(|file| self.stack_icon(file, size))
+                .collect(),
+            None => Vec::new(),
+        };
+        if let Some(menu) = &mut self.menu
+            && let Err(error) = menu.add_jump(jump, icons)
+        {
+            eprintln!("Jump list: {error}");
+            self.close_menu();
+        }
     }
     /// The pin `identity` stands for when it joins a folder: its pin, else itself.
     fn group_source(&self, identity: &Identity) -> Identity {
@@ -1001,11 +1036,14 @@ impl Desktop {
         else {
             return false;
         };
-        let Some(work) = self
+        let Some((work, dpi)) = self
             .monitors
             .iter()
             .find(|m| m.device == surface.monitor)
-            .map(|m| m.work)
+            .map(|m| match surface.kind() {
+                SurfaceKind::Dock => (m.work, m.dpi),
+                SurfaceKind::Notch => (m.work, surface.dpi),
+            })
         else {
             return false;
         };
@@ -1024,6 +1062,9 @@ impl Desktop {
             .any(|i| matches!(i, Item::PrayerMark(_) | Item::PrayerLog));
         let title = shelf_target.clone().filter(|_| prayer);
         let shelf_target = shelf_target.filter(|_| !prayer);
+        if surface.kind() == SurfaceKind::Dock {
+            items.insert(0, Item::Routine(RoutineRow::New));
+        }
         // The dock offers its Downloads stack until it is pinned.
         if surface.kind() == SurfaceKind::Dock
             && let Some(path) = crate::places::downloads()
@@ -1043,7 +1084,7 @@ impl Desktop {
             items,
             dock_bounds: surface.bounds,
             work,
-            dpi: surface.dpi,
+            dpi,
             app: title.unwrap_or_else(|| if shelf_menu { "Shelf" } else { "ROQA" }.into()),
             titles: Vec::new(),
             icons: Vec::new(),
@@ -1073,17 +1114,15 @@ impl Desktop {
         let live = self.pages.track(&self.media).is_some();
         let progress = surface.motion.value(Instant::now());
         let (width, dpi, hwnd) = (surface.bounds.width, surface.dpi, surface.window.0);
+        let clips = &self.shelf.clips;
         let Some(text) = (self.page() == Tab::Shelf)
-            .then(|| layout::shelf_at(width, dpi, progress, live, false, x, y))
-            .flatten()
-            .and_then(|slot| self.shelf.clips.absolute(slot))
-            .and_then(|at| {
-                self.shelf
-                    .clips
-                    .items()
-                    .get(at)
-                    .map(|clip| clip.text.clone())
+            .then(|| {
+                let count = clips.items().len();
+                layout::list_at(width, dpi, progress, live, count, (x, y))
             })
+            .flatten()
+            .and_then(|slot| clips.visible().get(slot))
+            .map(|clip| clip.text.clone())
         else {
             return false;
         };
@@ -1165,7 +1204,12 @@ impl Desktop {
         let (dock, toggles) = (menu.dock(), toggled_by(menu.items()));
         match menu.message(message) {
             Event::Ignored => false,
-            Event::Consumed | Event::Level(..) | Event::Mute(_) => true,
+            Event::Consumed | Event::Mute(_) => true,
+            // The only sliders in a menu that is not a hover popup are a routine's.
+            Event::Level(_, percent) => {
+                self.set_routine_level(percent);
+                true
+            }
             // A right press on the dock opens the next menu on its release: this one keeps the foreground until
             // then (`hand_over_menu`), or the window it returns to (always-on-top) can rise over the dock and
             // take that release.
@@ -1201,17 +1245,17 @@ impl Desktop {
             return;
         };
         if item == Item::Rename {
-            let name = self
-                .pins
-                .folder(&menu.identity)
-                .map(|folder| folder.name.clone());
-            if let Some(name) = name {
+            let name = self.pins.given_name(&menu.identity);
+            if let Some(name) = name.map(str::to_owned) {
                 if let Err(error) = menu.rename(&name) {
                     eprintln!("Folder name: {error}");
                 }
                 self.menu = Some(menu);
             }
             return;
+        }
+        if let Item::Routine(row) = item {
+            return self.press_routine_row(menu, row);
         }
         if item == Item::ShowQr {
             if let Identity::Executable(text) = &menu.identity {
@@ -1257,6 +1301,9 @@ impl Desktop {
         let name = (item == Item::SaveName).then(|| menu.edited_name());
         if let Some(name) = name {
             self.change_pins(|pins| pins.rename(&menu.identity, &name));
+            if menu.slot == dock_menu::APP {
+                return self.show_routine_page(menu, None); // a new routine goes on to its steps
+            }
             dock::restore_foreground(menu.hwnd(), menu.return_to);
             return;
         }
@@ -1270,8 +1317,16 @@ impl Desktop {
             dock::restore_foreground(menu.hwnd(), menu.return_to);
             return;
         }
-        // A new instance and Explorer take the foreground themselves.
-        if !matches!(item, Item::NewInstance | Item::OpenFileLocation) {
+        // What these start takes the foreground itself.
+        if !matches!(
+            item,
+            Item::NewInstance
+                | Item::OpenFileLocation
+                | Item::File(_)
+                | Item::Task(_)
+                | Item::RunAdmin
+        ) || (menu.slot == dock_menu::APP)
+        {
             dock::restore_foreground(menu.hwnd(), menu.return_to);
         }
         if menu.slot == dock_menu::APP {
@@ -1329,7 +1384,7 @@ impl Desktop {
                 }
                 Item::UndoShelf => self.undo_shelf_removal(),
                 Item::PrayerMark(_) | Item::PrayerLog => self.prayer_menu(item),
-                _ => {}
+                _ => self.window_action(item),
             }
             return;
         }
@@ -1376,13 +1431,51 @@ impl Desktop {
                 let identity = dock::pinned_as(&target, &self.pins).unwrap_or(target.identity);
                 self.change_pins(|pins| pins.ungroup(&identity));
             }
-            Item::Close(key) => dock::close(&[key]),
+            Item::Close(_)
+            | Item::OnTop(_)
+            | Item::OffTop(_)
+            | Item::Minimize(_)
+            | Item::Maximize(_)
+            | Item::Restore(_)
+            | Item::MoveOn(_) => self.window_action(item),
             Item::CloseAll => dock::close(&menu.windows),
-            Item::OnTop(key) => dock::set_on_top(key, true),
-            Item::OffTop(key) => dock::set_on_top(key, false),
             Item::NewInstance => {
                 if let Some(launch) = crate::pins::launch_target(&target.identity) {
                     self.run_dock_action(dock::Action::Launch(launch));
+                }
+            }
+            Item::File(index) => {
+                if let Some((_, path)) = menu.jump.files.get(index) {
+                    let target = match &menu.jump.program {
+                        Some(program) => launch::Target {
+                            parameters: Some(quote_path(path)),
+                            ..launch::Target::new(program)
+                        },
+                        // shortcut: a packaged app's file opens in its default app; IApplicationActivationManager
+                        // could name the app if people miss that.
+                        None => launch::Target::new(path),
+                    };
+                    Self::open_target(launch::Target {
+                        check: Some(path.clone()),
+                        ..target
+                    });
+                }
+            }
+            Item::Task(index) => {
+                if let Some(task) = menu.jump.tasks.get(index) {
+                    Self::open_target(launch::Target {
+                        parameters: Some(task.arguments.clone()),
+                        admin: task.admin,
+                        ..launch::Target::new(&task.program)
+                    });
+                }
+            }
+            Item::RunAdmin => {
+                if let Some(program) = &menu.jump.program {
+                    Self::open_target(launch::Target {
+                        admin: true,
+                        ..launch::Target::new(program)
+                    });
                 }
             }
             Item::OpenFileLocation => match dock_menu::file_location(&target.identity) {
@@ -1409,7 +1502,6 @@ impl Desktop {
             | Item::WindowsLink(_)
             | Item::Place(_)
             | Item::Eject(_)
-            | Item::File(_)
             | Item::PinDownloads
             | Item::RemoveShelf
             | Item::ShowQr
@@ -1418,6 +1510,7 @@ impl Desktop {
             | Item::PrayerLog
             | Item::Group
             | Item::GroupTarget(_)
+            | Item::Routine(_)
             | Item::Rename
             | Item::SaveName
             | Item::Member(_)
@@ -1448,6 +1541,63 @@ impl Desktop {
             | Item::Tile(_)
             | Item::Device(..) => {}
         }
+    }
+    /// A menu row that acts on one window.
+    fn window_action(&mut self, item: Item) {
+        match item {
+            Item::Close(key) => dock::close(&[key]),
+            Item::OnTop(key) => dock::set_on_top(key, true),
+            Item::OffTop(key) => dock::set_on_top(key, false),
+            Item::Minimize(key) => self.run_dock_action(dock::Action::Minimize(key)),
+            Item::Maximize(key) => self.run_dock_action(dock::Action::Maximize(key)),
+            Item::Restore(key) => self.run_dock_action(dock::Action::Restore(key)),
+            Item::MoveOn(key) => {
+                // The displays as they are now: one unplugged since the menu opened is no destination.
+                let done = crate::native_window::foreground_monitor(key)
+                    .and_then(|device| crate::topology::next_display(&self.monitors, &device))
+                    .is_some_and(|(from, to)| dock::move_to(key, from, to));
+                if !done {
+                    self.show_notice("Windows couldn't move this window.".into(), Instant::now());
+                }
+            }
+            _ => {}
+        }
+    }
+    /// Right-click on a window in a preview: its own menu, above the dock at the pointer.
+    pub(super) fn open_window_menu(&mut self, hwnd: HWND, slot: usize, asked: preview::Asked) {
+        let (old, return_to) = self.hand_over_menu();
+        let opened =
+            self.popup_spot(hwnd, Hit::Slot(slot))
+                .is_some_and(|(_, dock_bounds, dpi, work)| {
+                    let spec = dock_menu::Spec {
+                        dock: hwnd,
+                        slot: dock_menu::APP,
+                        windows: Vec::new(),
+                        identity: Identity::Unavailable(0),
+                        items: dock_menu::preview_items(asked.window),
+                        dock_bounds,
+                        work,
+                        dpi,
+                        app: asked.title.clone(),
+                        titles: vec![asked.title],
+                        icons: Vec::new(),
+                        x: asked.x,
+                        below: None,
+                        return_to,
+                    };
+                    match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
+                        Ok(menu) if take_foreground(menu.hwnd()) => {
+                            self.menu = Some(menu);
+                            return true;
+                        }
+                        Ok(_) => {
+                            eprintln!("Window menu: Windows kept another app in front; not opened")
+                        }
+                        Err(error) => eprintln!("Window menu: {error}"),
+                    }
+                    false
+                });
+        hand_back(old, return_to, opened);
     }
     /// Ends the open menu once it no longer describes the dock (its slot changed, or a full-screen app hid
     /// the dock), and repaints it when its highlight moved. Nothing open costs one check.

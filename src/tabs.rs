@@ -149,10 +149,6 @@ impl Visible {
     pub fn contains(&self, tab: Tab) -> bool {
         self.position(tab).is_some()
     }
-    /// With one tab left there is nothing to switch to, so the handle is not drawn at all.
-    pub fn handle(&self) -> bool {
-        self.len >= 2
-    }
 }
 
 /// The tab to show: the user's pick during this open, else Media while a session exists, else the last
@@ -205,6 +201,14 @@ impl Tabs {
     }
 }
 
+/// What the Now page's row says (`glance`) and the tab a click on it opens.
+pub struct Glance {
+    pub text: String,
+    /// The clock time it speaks of; empty without one.
+    pub time: String,
+    pub tab: Tab,
+}
+
 /// The plain Media page's line under the eyes (`cook/design/lumabar-redesign.md`, `idle-page.md`): the next thing that matters,
 /// from a tab that is on, and the tab a click opens. `None` keeps "Nothing playing". Built from views the host
 /// already holds; nothing is fetched for it.
@@ -214,27 +218,30 @@ pub fn glance(
     prayer: &crate::prayer_tab::View,
     weather: &crate::weather::View,
     reminder: Option<(u64, String)>,
-) -> Option<(String, Tab)> {
+) -> Option<Glance> {
     if let Some(view) = timer.filter(|view| tabs.on(Tab::Timer) && !view.done && !view.watch) {
-        return Some((
-            format!("Timer, {} min left", view.left.div_ceil(60)),
-            Tab::Timer,
-        ));
+        return Some(Glance {
+            text: format!("Timer, {} min left", view.left.div_ceil(60)),
+            time: String::new(),
+            tab: Tab::Timer,
+        });
     }
     // The next reminder within the hour, by its clock time only: its words never show (shared screens).
     if tabs.on(Tab::Timer)
         && let Some((_, time)) = reminder.filter(|(left, _)| *left <= 3600)
     {
-        return Some((format!("Reminder at {time}"), Tab::Timer));
+        return Some(Glance {
+            text: "Reminder".into(),
+            time,
+            tab: Tab::Timer,
+        });
     }
     if tabs.on(Tab::Prayer) && prayer.message.is_none() && !prayer.next.is_empty() {
-        let row = prayer.rows.iter().find(|row| row.name == prayer.next);
-        let text = match row {
-            // An hour or more away ("in 2 h 10 min"): the clock time reads better.
-            Some(row) if prayer.left.contains(" h") => format!("{} at {}", prayer.next, row.time),
-            _ => format!("{} {}", prayer.next, prayer.left),
-        };
-        return Some((text, Tab::Prayer));
+        return Some(Glance {
+            text: format!("{} {}", prayer.next, prayer.left),
+            time: prayer.at.clone(),
+            tab: Tab::Prayer,
+        });
     }
     let ready = tabs.on(Tab::Weather) && weather.message.is_none() && !weather.temp.is_empty();
     ready.then(|| {
@@ -243,7 +250,11 @@ pub fn glance(
         } else {
             format!("{}, {}", weather.temp, weather.cond.to_lowercase())
         };
-        (text, Tab::Weather)
+        Glance {
+            text,
+            time: String::new(),
+            tab: Tab::Weather,
+        }
     })
 }
 
@@ -308,7 +319,6 @@ mod tests {
             assert!(!move_page(&mut order, flags, Tab::Shelf, false));
             assert!(!move_page(&mut order, flags, Tab::Shelf, true));
             assert_eq!(order, DEFAULT_ORDER);
-            assert!(!Visible::ordered(flags, order).handle());
         }
         let mut order = DEFAULT_ORDER;
         assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Media, false));
@@ -340,15 +350,10 @@ mod tests {
 
     #[test]
     fn the_glance_says_the_next_thing_from_a_tab_that_is_on() {
-        let mut prayer = crate::prayer_tab::View {
+        let prayer = crate::prayer_tab::View {
             next: "Maghrib".into(),
             left: "in 12 min".into(),
-            rows: vec![crate::prayer_tab::Row {
-                name: "Maghrib",
-                time: "5:01 pm".into(),
-                current: false,
-                mark: None,
-            }],
+            at: "5:01".into(),
             ..Default::default()
         };
         let weather = crate::weather::View {
@@ -358,17 +363,18 @@ mod tests {
         };
         let timer = crate::timer::View::paused(1050, 1500, String::new(), None);
         let all = Tabs::new(Tab::DEFAULT, Tab::Media);
-        let text = |tabs: &Tabs, timer, prayer: &_| glance(tabs, timer, prayer, &weather, None);
+        let said = |glance: Option<Glance>| glance.map(|said| (said.text, said.time, said.tab));
+        let line = |text: &str, time: &str, tab| Some((text.to_owned(), time.to_owned(), tab));
+        let text =
+            |tabs: &Tabs, timer, prayer: &_| said(glance(tabs, timer, prayer, &weather, None));
         assert_eq!(
             text(&all, Some(&timer), &prayer),
-            Some(("Timer, 18 min left".into(), Tab::Timer))
+            line("Timer, 18 min left", "", Tab::Timer)
         );
         assert_eq!(
             text(&all, None, &prayer),
-            Some(("Maghrib in 12 min".into(), Tab::Prayer))
+            line("Maghrib in 12 min", "5:01", Tab::Prayer)
         );
-        prayer.left = "in 2 h 10 min".into();
-        assert_eq!(text(&all, None, &prayer).unwrap().0, "Maghrib at 5:01 pm");
         // A switched-off tab never speaks; with none left the page keeps "Nothing playing".
         let mut flags = Tab::DEFAULT;
         flags[Tab::Timer.index()] = false;
@@ -376,7 +382,7 @@ mod tests {
         let quiet = Tabs::new(flags, Tab::Media);
         assert_eq!(
             text(&quiet, Some(&timer), &prayer),
-            Some(("29°, clear".into(), Tab::Weather))
+            line("29°, clear", "", Tab::Weather)
         );
         let stale = crate::weather::View {
             stale: true,
@@ -385,25 +391,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            glance(&quiet, None, &prayer, &stale, None),
-            Some((weather.temp.clone(), Tab::Weather))
+            said(glance(&quiet, None, &prayer, &stale, None)),
+            line(&weather.temp, "", Tab::Weather)
         );
         flags[Tab::Weather.index()] = false;
         assert_eq!(text(&Tabs::new(flags, Tab::Media), None, &prayer), None);
         // A reminder within the hour comes after a running timer and before prayer, by time only.
         let soon = |left| Some((left, "11:30".to_string()));
-        let with = |tabs: &Tabs, timer, left| glance(tabs, timer, &prayer, &weather, soon(left));
-        let reminder = Some(("Reminder at 11:30".into(), Tab::Timer));
+        let with =
+            |tabs: &Tabs, timer, left| said(glance(tabs, timer, &prayer, &weather, soon(left)));
+        let reminder = line("Reminder", "11:30", Tab::Timer);
         assert_eq!(
             with(&all, Some(&timer), 600).unwrap().0,
             "Timer, 18 min left"
         );
         assert_eq!(with(&all, None, 3600), reminder);
-        assert_eq!(with(&all, None, 3601).unwrap().1, Tab::Prayer);
+        assert_eq!(with(&all, None, 3601).unwrap().2, Tab::Prayer);
         let mut flags = Tab::DEFAULT;
         flags[Tab::Timer.index()] = false;
         assert_eq!(
-            with(&Tabs::new(flags, Tab::Media), None, 60).unwrap().1,
+            with(&Tabs::new(flags, Tab::Media), None, 60).unwrap().2,
             Tab::Prayer
         );
     }
@@ -450,15 +457,6 @@ mod tests {
             assert_eq!(Tab::from_key(tab.key()), Some(tab));
         }
         assert_eq!(Tab::from_key("nope"), None);
-    }
-
-    #[test]
-    fn the_handle_needs_two_tabs() {
-        assert!(Visible::new(Tab::DEFAULT).handle());
-        assert!(Visible::new([true, true, false, false, false, false, false, false]).handle());
-        assert!(!Visible::new([false; 8]).handle());
-        // Prayer counts like any other tab.
-        assert!(Visible::new([true, false, true, false, false, false, false, false]).handle());
     }
 
     #[test]

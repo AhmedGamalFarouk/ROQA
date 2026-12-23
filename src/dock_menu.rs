@@ -12,34 +12,36 @@ use crate::{
     native_window::{self, NativeWindow},
     picker_font::PickerFont,
     pins::{self, Pins},
+    routine::{Output, Step},
     theme::Palette,
     window_model::{Identity, WindowKey},
 };
 mod card;
 mod command;
 pub(crate) mod levels;
+mod name_box;
 pub use command::REFUSED;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HANDLE, HWND, LPARAM, POINT},
-        Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH},
-        UI::Controls::EM_SETLIMITTEXT,
-        UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus},
+        Foundation::{HWND, LPARAM, POINT},
+        Graphics::Gdi::{DeleteObject, HBRUSH},
+        UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_RETURN},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, ES_AUTOHSCROLL, GetCursorPos, GetWindowTextW, MSG, RemovePropW,
-            SendMessageW, SetPropW, WINDOW_STYLE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-            WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFONT, WS_CHILD,
-            WS_VISIBLE, WindowFromPoint,
+            DestroyWindow, GetCursorPos, MSG, RemovePropW, WM_KEYDOWN, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+            WM_RBUTTONUP, WindowFromPoint,
         },
     },
-    core::{HSTRING, Result, w},
+    core::{Result, w},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     OpenFolder,
+    /// A routine's menu and pages (`host/routines.rs`).
+    Routine(RoutineRow),
     Group,
     GroupTarget(usize),
     Rename,
@@ -107,6 +109,9 @@ pub enum Item {
     /// An output device row of the volume popup (an index into the host's list) and whether it is the default.
     Device(usize, bool),
     NewInstance,
+    /// One of the app's own tasks (an index into `Menu::jump`); its name is in `Spec::titles`.
+    Task(usize),
+    RunAdmin,
     /// Select the app's executable in File Explorer.
     OpenFileLocation,
     Close(WindowKey),
@@ -114,6 +119,11 @@ pub enum Item {
     /// Keep the one window above the others, or let it go (which one is offered follows its state).
     OnTop(WindowKey),
     OffTop(WindowKey),
+    Minimize(WindowKey),
+    Maximize(WindowKey),
+    Restore(WindowKey),
+    /// To the display on the right, or round to the first (`topology::next_display`).
+    MoveOn(WindowKey),
     Pin,
     Unpin,
     /// Hide a running, unpinned app from the dock (Settings lists it to bring back).
@@ -131,7 +141,8 @@ pub enum Item {
     Place(usize),
     /// The Eject row under a USB drive's Place row (the same index); its text is in `Spec::titles`.
     Eject(usize),
-    /// A row of a folder stack (an index into the host's list of files); its text is in `Spec::titles`.
+    /// A row of a folder stack, or a recent file in an app's menu (an index into the host's list of files); its text is
+    /// in `Spec::titles`.
     File(usize),
     /// Pin the Downloads folder to the dock (offered in the app menu until it is pinned).
     PinDownloads,
@@ -140,6 +151,33 @@ pub enum Item {
     PrayerMark(u8),
     /// Open the prayer calendar on that prayer's day.
     PrayerLog,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutineRow {
+    /// In the dock's own menu: makes one.
+    New,
+    Run,
+    Edit,
+    Remove,
+    /// A page's title or remark: it does nothing.
+    Head,
+    /// A step and what it is set to, "label\tvalue" in `Spec::titles`: opens its page.
+    Step(Step),
+    /// The top of a step's page: back to the steps.
+    Back(Step),
+    /// A choice on a step's page (`host/routines.rs` knows which) and whether it is the one set.
+    Pick(Step, usize, bool),
+}
+impl RoutineRow {
+    fn label(self) -> &'static str {
+        match self {
+            Self::New => "New routine",
+            Self::Run => "Run",
+            Self::Edit => "Edit steps",
+            Self::Remove => "Remove routine",
+            Self::Head | Self::Step(_) | Self::Back(_) | Self::Pick(..) => "Routine",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetAction {
@@ -234,6 +272,7 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::OpenFolder => "Open together",
+            Item::Routine(row) => row.label(),
             Item::Group => "Add to folder",
             Item::GroupTarget(_) => "New folder",
             Item::Rename => "Rename",
@@ -266,12 +305,18 @@ impl Item {
             | Item::Level(..)
             | Item::LevelState(_)
             | Item::Device(..) => "",
+            Item::Task(_) => "Task",
+            Item::RunAdmin => "Run as administrator",
             Item::NewInstance => "New instance",
             Item::OpenFileLocation => "Open file location",
             Item::Close(_) => "Close window",
             Item::CloseAll => "Close all windows",
             Item::OnTop(_) => "Keep on top",
             Item::OffTop(_) => "Stop keeping on top",
+            Item::Minimize(_) => "Minimize",
+            Item::Maximize(_) => "Maximize",
+            Item::Restore(_) => "Restore",
+            Item::MoveOn(_) => "Move to next display",
             Item::Pin => "Pin to dock",
             Item::Unpin => "Unpin from dock",
             Item::Hide => "Hide from dock",
@@ -303,12 +348,55 @@ pub fn file_location(identity: &Identity) -> Option<String> {
     .then_some(path)
 }
 
+/// What can be done to one window right now, except Close.
+fn window_items(key: WindowKey) -> Vec<Item> {
+    let mut list = vec![if dock::is_on_top(key) {
+        Item::OffTop(key)
+    } else {
+        Item::OnTop(key)
+    }];
+    list.extend(state_items(
+        key,
+        dock::window_state(key).unwrap_or_default(),
+    ));
+    list
+}
+
+fn state_items(key: WindowKey, state: dock::WindowState) -> Vec<Item> {
+    let restore = state.minimized || state.maximized;
+    [
+        (state.can_minimize && !state.minimized, Item::Minimize(key)),
+        (state.can_maximize && !restore, Item::Maximize(key)),
+        (restore, Item::Restore(key)),
+        (state.can_move, Item::MoveOn(key)),
+    ]
+    .into_iter()
+    .filter_map(|(offered, item)| offered.then_some(item))
+    .collect()
+}
+
+/// The menu of one window in a preview: its title, what can be done to it, and Close last.
+pub fn preview_items(key: WindowKey) -> Vec<Item> {
+    let mut list = vec![Item::Label];
+    list.extend(window_items(key));
+    list.push(Item::Close(key));
+    list
+}
+
 /// The actions that apply to a dock slot, setup first and Close last so a slip never closes a window: New instance
 /// when the app can be launched, Keep on top, Pin or Unpin, Add to folder (only with `groupable`, a folder it can
 /// join), Remove from folder, Hide, then Close window while it has windows (a pinned app that is not running has none).
 pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
     if !item.members.is_empty() {
         return vec![Item::OpenFolder, Item::Rename, Item::Dissolve];
+    }
+    if matches!(item.identity, Identity::Routine(_)) {
+        return vec![
+            Item::Routine(RoutineRow::Run),
+            Item::Routine(RoutineRow::Edit),
+            Item::Rename,
+            Item::Routine(RoutineRow::Remove),
+        ];
     }
     let launchable = pins::launch_target(&item.identity).is_some();
     let pin = dock::pinned_as(item, pins);
@@ -323,11 +411,7 @@ pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
         }
     }
     if let [key] = item.windows.as_slice() {
-        list.push(if dock::is_on_top(*key) {
-            Item::OffTop(*key)
-        } else {
-            Item::OnTop(*key)
-        });
+        list.extend(window_items(*key));
     }
     match &pin {
         Some(_) => list.push(Item::Unpin),
@@ -351,9 +435,22 @@ pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
     list
 }
 
+/// A row of the app's jump list; they come before the menu's own actions.
+fn is_jump(item: Item) -> bool {
+    matches!(item, Item::File(_) | Item::Task(_) | Item::RunAdmin)
+}
+
+fn jump_rows(jump: &crate::jump::Jump) -> Vec<Item> {
+    (0..jump.files.len())
+        .map(Item::File)
+        .chain((0..jump.tasks.len()).map(Item::Task))
+        .chain(jump.program.is_some().then_some(Item::RunAdmin))
+        .collect()
+}
+
 /// Whether a menu opened for `identity` with `shown` actions still describes `now`, the dock's item in
 /// that slot. False once the slot holds another app or its actions changed (its last window closed, a pin
-/// changed), which ends the menu.
+/// changed), which ends the menu. The rows `Menu::add_jump` put above them say nothing about the slot.
 pub fn describes(
     identity: &Identity,
     shown: &[Item],
@@ -361,6 +458,7 @@ pub fn describes(
     now: Option<&DockItem>,
     pins: &Pins,
 ) -> bool {
+    let shown = &shown[shown.iter().take_while(|item| is_jump(**item)).count()..];
     now.and_then(|tile| {
         if tile.identity == *identity
             && (tile.members.is_empty() || !shown.contains(&Item::RemoveMember))
@@ -375,9 +473,13 @@ pub fn describes(
     .is_some_and(|now| {
         now.identity == *identity
             && (shown.contains(&Item::SaveName)
-                || shown
-                    .iter()
-                    .any(|item| matches!(item, Item::GroupTarget(_)))
+                || shown.iter().any(|item| {
+                    matches!(
+                        item,
+                        Item::GroupTarget(_)
+                            | Item::Routine(RoutineRow::Head | RoutineRow::Back(_))
+                    )
+                })
                 || (now.windows == windows
                     && shown == items(now, pins, shown.contains(&Item::Group))))
     })
@@ -511,6 +613,10 @@ impl WeekSlide {
 
 pub struct Menu {
     pub targets: Vec<Identity>,
+    /// The sound outputs a routine's page lists.
+    pub outputs: Vec<Output>,
+    /// What `add_jump` added.
+    pub jump: crate::jump::Jump,
     canvas: Canvas,
     window: NativeWindow,
     dock: HWND,
@@ -765,6 +871,8 @@ impl Menu {
         let glass = glass_of(&spec.items);
         let mut menu = Self {
             targets: Vec::new(),
+            outputs: Vec::new(),
+            jump: crate::jump::Jump::default(),
             canvas,
             window,
             dock: spec.dock,
@@ -844,12 +952,44 @@ impl Menu {
         self.drawn = None;
         self.paint()
     }
+    /// Puts the app's recent files, tasks and Run as administrator above its own actions. The menu stands on the dock
+    /// and grows upward, so no row under the pointer moves. A menu that shows something else by now stays as it is.
+    pub fn add_jump(
+        &mut self,
+        jump: crate::jump::Jump,
+        icons: Vec<Option<Arc<IconPixels>>>,
+    ) -> Result<()> {
+        let mut rows = jump_rows(&jump);
+        if rows.is_empty() || self.items.first() != Some(&Item::NewInstance) {
+            return Ok(());
+        }
+        let added = rows.len();
+        let titles = jump
+            .files
+            .iter()
+            .map(|(name, _)| name)
+            .chain(jump.tasks.iter().map(|task| &task.title))
+            .cloned()
+            .collect();
+        rows.extend_from_slice(&self.items);
+        let (selected, armed) = (self.selected, self.armed);
+        self.jump = jump;
+        self.relist(rows, titles, icons)?;
+        self.armed = armed.map(|(index, item)| (index + added, item));
+        self.selected = selected.map(|index| index + added);
+        self.drawn = None;
+        self.paint()
+    }
     pub fn relist(
         &mut self,
         items: Vec<Item>,
         titles: Vec<String>,
         icons: Vec<Option<Arc<IconPixels>>>,
     ) -> Result<()> {
+        if let Some(edit) = self.edit.take() {
+            // SAFETY: this window's own child, taken so nothing uses it again.
+            let _ = unsafe { DestroyWindow(edit) };
+        }
         self.items = items;
         self.titles = titles;
         self.icons = icons;
@@ -964,76 +1104,6 @@ impl Menu {
                 || GetCursorPos(&mut point).is_ok() && WindowFromPoint(point) == self.window.0
         }
     }
-    pub fn rename(&mut self, name: &str) -> Result<()> {
-        self.relist(vec![Item::Label, Item::SaveName], Vec::new(), Vec::new())?;
-        let (_, panel) = list_layout(self.dpi, 2);
-        let row = row_rect(self.dpi, panel, 0);
-        let text = HSTRING::from(name);
-        self.edit_font = Some(PickerFont::create(self.dpi, 1.0)?);
-        // SAFETY: the edit is a standard child of this live owned window; Windows copies its title.
-        unsafe {
-            let rgb = |color: (u8, u8, u8)| {
-                u32::from(color.0) | (u32::from(color.1) << 8) | (u32::from(color.2) << 16)
-            };
-            let background = rgb((
-                self.palette.body.0,
-                self.palette.body.1,
-                self.palette.body.2,
-            ));
-            let brush = CreateSolidBrush(COLORREF(background));
-            self.edit_brush = Some(brush);
-            SetPropW(self.window.0, w!("ROQA.EditBrush"), Some(HANDLE(brush.0)))?;
-            SetPropW(
-                self.window.0,
-                w!("ROQA.EditInk"),
-                Some(HANDLE(rgb(self.palette.ink) as usize as *mut _)),
-            )?;
-            SetPropW(
-                self.window.0,
-                w!("ROQA.EditFill"),
-                Some(HANDLE(background as usize as *mut _)),
-            )?;
-            let edit = CreateWindowExW(
-                Default::default(),
-                w!("EDIT"),
-                &text,
-                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                row.x + dock::px(10, self.dpi),
-                row.y + dock::px(6, self.dpi),
-                row.width - dock::px(20, self.dpi),
-                row.height - dock::px(10, self.dpi),
-                Some(self.window.0),
-                None,
-                None,
-                None,
-            )?;
-            if let Some(font) = &self.edit_font {
-                SendMessageW(
-                    edit,
-                    WM_SETFONT,
-                    Some(windows::Win32::Foundation::WPARAM(font.handle.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
-            SendMessageW(
-                edit,
-                EM_SETLIMITTEXT,
-                Some(windows::Win32::Foundation::WPARAM(40)),
-                Some(LPARAM(0)),
-            );
-            let _ = SetFocus(Some(edit));
-            self.edit = Some(edit);
-        }
-        Ok(())
-    }
-    pub fn edited_name(&self) -> String {
-        let mut text = [0u16; 81];
-        let length = self.edit.map_or(0, |edit| {
-            // SAFETY: this owned child outlives the call and the output buffer is bounded.
-            unsafe { GetWindowTextW(edit, &mut text) }
-        }) as usize;
-        String::from_utf16_lossy(&text[..length])
-    }
     /// Repaints only when the highlighted row changed.
     pub fn update_rows(&mut self, items: Vec<Item>, titles: Vec<String>) -> Result<()> {
         if self.items == items && self.titles == titles {
@@ -1103,6 +1173,12 @@ impl Menu {
             self.wake = false;
             self.water.start_ripple((0.6, 1.0));
         }
+        if let Some(name) = self.typed_name()
+            && self.titles.first() != Some(&name)
+        {
+            self.titles = vec![name];
+            self.drawn = None;
+        }
         if self.drawn == Some(self.selected) && !self.running(now) && !self.canvas.glass_ready() {
             return Ok(());
         }
@@ -1145,6 +1221,9 @@ impl Menu {
                     (Item::Pair, text) if cards.is_none() => {
                         text.split_once('\t').map_or(text, |(label, _)| label)
                     }
+                    (Item::Routine(RoutineRow::Step(_)), text) => {
+                        text.split_once('\t').map_or(text, |(label, _)| label)
+                    }
                     (_, text) => text,
                 },
                 card: cards.is_some().then_some(self.items[index]),
@@ -1158,7 +1237,14 @@ impl Menu {
                     Item::CalendarWeek(today, ..) => Some(today),
                     _ => None,
                 },
-                current: matches!(self.items[index], Item::Device(_, true)),
+                current: matches!(
+                    self.items[index],
+                    Item::Device(_, true) | Item::Routine(RoutineRow::Pick(_, _, true))
+                ),
+                detail: matches!(self.items[index], Item::Routine(RoutineRow::Step(_)))
+                    .then(|| self.titles.get(index)?.split_once('\t'))
+                    .flatten()
+                    .map(|(_, value)| value),
                 icon: self.icons.get(index).and_then(|icon| icon.as_deref()),
                 room: matches!(self.items[index], Item::File(_)),
                 level: match self.items[index] {
@@ -1221,7 +1307,12 @@ impl Menu {
     /// other ROQA window.
     pub fn message(&mut self, message: &MSG) -> Event {
         if self.edit == Some(message.hwnd) {
-            return Event::Ignored;
+            let enter = message.message == WM_KEYDOWN && message.wParam.0 == VK_RETURN.0 as usize;
+            return if enter {
+                Event::Choose(Item::SaveName)
+            } else {
+                Event::Ignored
+            };
         }
         if message.hwnd != self.window.0 {
             let press = matches!(
@@ -1356,6 +1447,7 @@ impl Menu {
                         && !matches!(
                             self.items[row],
                             Item::Label
+                                | Item::Routine(RoutineRow::Head)
                                 | Item::LevelState(_)
                                 | Item::Battery
                                 | Item::Limit(_)
@@ -1626,6 +1718,7 @@ mod tests {
     fn dock_item(identity: Identity, windows: &[usize]) -> DockItem {
         DockItem {
             members: Vec::new(),
+            letter: None,
             executable: match &identity {
                 Identity::Executable(path) => Some(path.clone()),
                 _ => None,
@@ -1794,6 +1887,43 @@ mod tests {
     }
 
     #[test]
+    fn a_window_offers_only_what_its_state_allows() {
+        let key = key_of(1);
+        let normal = dock::WindowState {
+            can_minimize: true,
+            can_maximize: true,
+            can_move: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            state_items(key, normal),
+            [Item::Minimize(key), Item::Maximize(key), Item::MoveOn(key)]
+        );
+        let maximized = dock::WindowState {
+            maximized: true,
+            ..normal
+        };
+        assert_eq!(
+            state_items(key, maximized),
+            [Item::Minimize(key), Item::Restore(key), Item::MoveOn(key)]
+        );
+        let minimized = dock::WindowState {
+            minimized: true,
+            ..normal
+        };
+        assert_eq!(
+            state_items(key, minimized),
+            [Item::Restore(key), Item::MoveOn(key)]
+        );
+        // A fixed dialog on the only display.
+        assert_eq!(state_items(key, dock::WindowState::default()), []);
+        assert_eq!(
+            preview_items(key),
+            [Item::Label, Item::OnTop(key), Item::Close(key)]
+        );
+    }
+
+    #[test]
     fn file_location_only_for_absolute_local_looking_exes() {
         let yes = |identity: Identity| file_location(&identity).is_some();
         assert!(yes(exe(r"C:\Tools\Edit.EXE")));
@@ -1823,6 +1953,20 @@ mod tests {
             items(&folder, &pins, true),
             [Item::OpenFolder, Item::Rename, Item::Dissolve]
         );
+        // A routine's page stays while its slot does, whatever its rows say.
+        let mut routine = Pins::default();
+        let night = routine.add_routine().unwrap();
+        let tile = DockItem::idle(night.clone());
+        let own = items(&tile, &routine, true);
+        assert_eq!(own[0], Item::Routine(RoutineRow::Run));
+        let page = [
+            Item::Routine(RoutineRow::Back(Step::Volume)),
+            Item::Level(4, false),
+        ];
+        for shown in [&own[..], &page[..]] {
+            assert!(describes(&night, shown, &[], Some(&tile), &routine));
+            assert!(!describes(&night, shown, &[], Some(&member), &routine));
+        }
         let shown = items(&member, &pins, true);
         assert!(shown.contains(&Item::RemoveMember));
         assert!(describes(
@@ -2172,6 +2316,27 @@ mod tests {
         ));
         assert!(describes(&app, &shown, &[key_of(1)], Some(&same), &pins));
         assert!(!describes(&app, &shown, &[key_of(1)], None, &pins));
+        // The app's jump list above the actions neither ends the menu nor keeps it.
+        let mut listed = jump_rows(&crate::jump::Jump {
+            files: vec![("a.txt".into(), r"c:\a.txt".into())],
+            tasks: vec![crate::jump::Task {
+                title: "New window".into(),
+                program: r"c:\app.exe".into(),
+                arguments: "--new".into(),
+                admin: false,
+            }],
+            program: Some(r"c:\app.exe".into()),
+        });
+        assert_eq!(listed, [Item::File(0), Item::Task(0), Item::RunAdmin]);
+        listed.extend_from_slice(&shown);
+        assert!(describes(&app, &listed, &[key_of(1)], Some(&same), &pins));
+        assert!(!describes(
+            &app,
+            &listed,
+            &[key_of(1)],
+            Some(&replaced),
+            &pins
+        ));
         let other = dock_item(exe(r"c:\other.exe"), &[1]);
         assert!(!describes(&app, &shown, &[key_of(1)], Some(&other), &pins));
         let closed = dock_item(app.clone(), &[]);

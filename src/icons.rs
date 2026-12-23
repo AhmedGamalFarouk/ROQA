@@ -456,7 +456,7 @@ pub fn sources(identity: &Identity, executable: Option<&str>) -> Vec<String> {
     match identity {
         Identity::Application(id) => sources.push(format!("shell:AppsFolder\\{id}")),
         Identity::Executable(path) => sources.push(path.clone()),
-        Identity::Unavailable(_) => {}
+        Identity::Routine(_) | Identity::Unavailable(_) => {}
     }
     if let Some(path) = executable
         && !sources.iter().any(|source| source == path)

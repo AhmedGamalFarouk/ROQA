@@ -2,7 +2,9 @@
 //! and set to auto-hide, so its reserved space goes back to apps. Explorer show events re-hide the exact taskbar.
 //! ROQA restores the owner's auto-hide choice when it quits, signs out or turns the switch off. If ROQA crashes
 //! or is killed, the watcher (`--taskbar <pid> <state>`) restores it after the process exits; without a watcher
-//! nothing is hidden. A power cut takes both, so the owner's choice also waits in a small file until it is back.
+//! nothing is hidden. A power cut takes both, and Explorer may be down when either puts it back, so the owner's
+//! choice also waits in a small file until Windows confirms it: the watcher tries again, then the next start does.
+//! `scripts/recovery.ps1` exercises each of these on the real desktop.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -96,15 +98,20 @@ fn is_taskbar_class(class: &[u16]) -> bool {
         .any(|name| class == unsafe { name.as_wide() })
 }
 
-pub(crate) fn is_taskbar(window: HWND) -> bool {
+fn has_taskbar_class(window: HWND) -> bool {
     let mut class = [0u16; 32];
     // SAFETY: writes only into the supplied buffer; an invalid window returns zero.
     let length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
-    is_taskbar_class(&class[..length]) && explorer_window(window)
+    is_taskbar_class(&class[..length])
+}
+
+pub(crate) fn is_taskbar(window: HWND) -> bool {
+    has_taskbar_class(window) && explorer_window(window)
 }
 
 pub(crate) fn shown(window: HWND) {
-    if !hidden() || !is_taskbar(window) {
+    // By class only, as `show_all`: a restarted Explorer shows its taskbar before it has a shell window to compare.
+    if !hidden() || !has_taskbar_class(window) {
         return;
     }
     // SAFETY: visibility query and asynchronous hide work on foreign windows without waiting on Explorer.
@@ -157,19 +164,32 @@ pub fn hide_again() {
     }
 }
 
-/// Puts the owner's taskbar back as it was; safe to call twice, and from the sign-out message.
-pub fn restore() {
-    if HIDDEN.swap(false, Relaxed) {
-        put_back(SAVED.load(Relaxed));
+/// Puts the owner's taskbar back as it was; safe to call twice, and from the sign-out message. False when Windows
+/// did not take it (Explorer is down).
+pub fn restore() -> bool {
+    !HIDDEN.swap(false, Relaxed) || put_back(SAVED.load(Relaxed))
+}
+
+/// Puts back what an earlier run could not: its mark is still there. Called once at start, before anything hides.
+pub fn recover() {
+    if let Some(mark) = mark().filter(|mark| mark.exists()) {
+        put_back(original(Some(&mark), appbar(ABM_GETSTATE, 0)));
     }
 }
 
-fn put_back(state: u32) {
+/// The mark goes only once Explorer is up and reports `state`; until then this returns false.
+fn put_back(state: u32) -> bool {
     appbar(ABM_SETSTATE, state);
     show_all(true);
-    if let Some(mark) = mark() {
+    // SAFETY: scalar window queries; without a taskbar or a shell window Explorer is not up to hear the state.
+    let up = unsafe {
+        FindWindowExW(None, None, TRAY_CLASSES[0], None).is_ok() && !GetShellWindow().is_invalid()
+    };
+    let back = up && appbar(ABM_GETSTATE, 0) == state;
+    if back && let Some(mark) = mark() {
         let _ = std::fs::remove_file(mark);
     }
+    back
 }
 
 /// Starts the watcher: this exe with `--taskbar <pid> <state>`, inheriting no handle. It is parented to Explorer
@@ -301,9 +321,11 @@ impl Taskbar {
 
 impl Drop for Taskbar {
     fn drop(&mut self) {
-        restore();
-        // SAFETY: the watcher's own process handle, closed by its owner after this.
-        let _ = unsafe { TerminateProcess(self.watcher.0, 0) };
+        // Not back yet: the watcher stays, and tries again once ROQA has ended.
+        if restore() {
+            // SAFETY: the watcher's own process handle, closed by its owner after this.
+            let _ = unsafe { TerminateProcess(self.watcher.0, 0) };
+        }
     }
 }
 
@@ -328,7 +350,17 @@ pub fn watch(pid: &str, state: &str) -> windows::core::Result<()> {
             let _ = CloseHandle(process);
         }
     }
-    put_back(state);
+    // Explorer can be down or starting. shortcut: two minutes of tries, then the mark waits for ROQA's next start.
+    for _ in 0..240 {
+        if put_back(state) {
+            break;
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the watcher process has no UI thread or message loop to hear a new taskbar on"
+        )]
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
     Ok(())
 }
 

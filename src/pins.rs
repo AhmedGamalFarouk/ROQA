@@ -3,6 +3,7 @@
 //! A pin is just an `Identity` (AUMID, or lowercased exe path as the fallback). Its display name and launch
 //! target are derived from it, so the store keeps one string per pin: `app:<aumid>` or `exe:<path>`.
 
+use crate::routine::Routine;
 use crate::store::Store;
 use crate::window_model::Identity;
 
@@ -18,8 +19,8 @@ pub enum PinError {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-/// Pins, folders, and the apps hidden from the dock.
-pub struct Pins(Vec<Identity>, Vec<Folder>, Vec<Identity>);
+/// Pins, folders, the apps hidden from the dock, and the routines (each has its own pin).
+pub struct Pins(Vec<Identity>, Vec<Folder>, Vec<Identity>, Vec<Routine>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
@@ -35,14 +36,21 @@ fn normalize(identity: &Identity) -> Option<Identity> {
         Identity::Executable(path) if valid(path) => {
             Some(Identity::Executable(path.to_lowercase()))
         }
+        Identity::Routine(_) => Some(identity.clone()),
         _ => None,
     }
 }
 
-fn encode(identity: &Identity) -> Option<String> {
+/// `normalize` for what may join a folder: an app, never a routine.
+fn app_key(identity: &Identity) -> Option<Identity> {
+    normalize(identity).filter(|key| !matches!(key, Identity::Routine(_)))
+}
+
+pub(crate) fn encode(identity: &Identity) -> Option<String> {
     match identity {
         Identity::Application(id) => Some(format!("app:{id}")),
         Identity::Executable(path) => Some(format!("exe:{path}")),
+        Identity::Routine(id) => Some(format!("routine:{id}")),
         Identity::Unavailable(_) => None,
     }
 }
@@ -51,6 +59,7 @@ pub(crate) fn decode(text: &str) -> Option<Identity> {
     let identity = match text.split_once(':')? {
         ("app", id) => Identity::Application(id.into()),
         ("exe", path) => Identity::Executable(path.into()),
+        ("routine", id) => Identity::Routine(id.parse().ok()?),
         _ => return None,
     };
     normalize(&identity)
@@ -60,9 +69,21 @@ impl Pins {
     /// Loads the store's pin strings; unknown, duplicate and over-cap entries are dropped, order is kept.
     pub fn from_store(store: &Store) -> Self {
         let mut pins = Pins::default();
-        for identity in store.pins.iter().filter_map(|text| decode(text)) {
-            let _ = pins.add(identity);
+        for line in store.routines.iter().take(MAX_PINS) {
+            if let Some(routine) = Routine::from_line(line)
+                && pins.3.iter().all(|other| other.id != routine.id)
+            {
+                pins.3.push(routine);
+            }
         }
+        // A routine and its pin come and go together.
+        for identity in store.pins.iter().filter_map(|text| decode(text)) {
+            if !matches!(identity, Identity::Routine(_)) || pins.routine(&identity).is_some() {
+                let _ = pins.add(identity);
+            }
+        }
+        let Pins(list, _, _, routines) = &mut pins;
+        routines.retain(|routine| list.contains(&Identity::Routine(routine.id)));
         for line in store.folders.iter().take(MAX_PINS / 2) {
             let mut parts = line.split('\t');
             let name = parts.next().unwrap_or_default();
@@ -106,6 +127,7 @@ impl Pins {
             })
             .collect();
         store.hidden = self.2.iter().filter_map(encode).collect();
+        store.routines = self.3.iter().map(Routine::to_line).collect();
     }
 
     pub fn items(&self) -> &[Identity] {
@@ -128,6 +150,21 @@ impl Pins {
         }
         self.0.push(key);
         Ok(self.0.len() - 1)
+    }
+
+    /// Adds a pin in front of pin `before` (at the end without one), and shows the app again if it was hidden.
+    pub fn insert(
+        &mut self,
+        identity: Identity,
+        before: Option<&Identity>,
+    ) -> Result<(), PinError> {
+        let last = self.add(identity)?;
+        let added = self.0[last].clone();
+        self.2.retain(|hidden| *hidden != added);
+        if let Some(at) = before.and_then(|pin| self.position(pin)) {
+            self.move_to(last, at);
+        }
+        Ok(())
     }
 
     pub fn hidden(&self) -> &[Identity] {
@@ -162,9 +199,58 @@ impl Pins {
 
     pub fn remove(&mut self, identity: &Identity) -> bool {
         self.ungroup(identity);
+        self.3
+            .retain(|routine| Identity::Routine(routine.id) != *identity);
         self.position(identity)
             .map(|at| self.0.remove(at))
             .is_some()
+    }
+
+    pub fn routine(&self, identity: &Identity) -> Option<&Routine> {
+        self.3
+            .iter()
+            .find(|routine| Identity::Routine(routine.id) == *identity)
+    }
+
+    /// Pins a new routine without steps at the end; `None` when the dock is full.
+    pub fn add_routine(&mut self) -> Option<Identity> {
+        let id = (1..).find(|id| self.routine(&Identity::Routine(*id)).is_none())?;
+        let identity = Identity::Routine(id);
+        self.add(identity.clone()).ok()?;
+        self.3.push(Routine::new(id));
+        Some(identity)
+    }
+
+    /// Changes the routine `identity` stands for; false when there is none or nothing changed.
+    pub fn edit_routine(&mut self, identity: &Identity, edit: impl FnOnce(&mut Routine)) -> bool {
+        let Some(routine) = self
+            .3
+            .iter_mut()
+            .find(|routine| Identity::Routine(routine.id) == *identity)
+        else {
+            return false;
+        };
+        let before = routine.clone();
+        edit(routine);
+        *routine != before
+    }
+
+    /// Whether a routine opens this app.
+    pub fn in_routine(&self, identity: &Identity) -> bool {
+        self.3.iter().any(|routine| routine.apps.contains(identity))
+    }
+
+    /// The name the user gave this pin: its routine's, or its folder's.
+    pub fn given_name(&self, identity: &Identity) -> Option<&str> {
+        let routine = self.routine(identity).map(|routine| &routine.name);
+        let name = routine.or_else(|| self.folder(identity).map(|folder| &folder.name))?;
+        Some(name)
+    }
+
+    /// `display_name`, or the routine's own.
+    pub fn label(&self, identity: &Identity) -> String {
+        self.routine(identity)
+            .map_or_else(|| display_name(identity), |routine| routine.name.clone())
     }
 
     pub fn folder(&self, identity: &Identity) -> Option<&Folder> {
@@ -178,7 +264,7 @@ impl Pins {
 
     /// Whether grouping would fail only because both pins together no longer fit (`MAX_PINS`).
     pub fn group_full(&self, source: &Identity, target: &Identity) -> bool {
-        let (Some(source), Some(target)) = (normalize(source), normalize(target)) else {
+        let (Some(source), Some(target)) = (app_key(source), app_key(target)) else {
             return false;
         };
         source != target
@@ -190,7 +276,7 @@ impl Pins {
 
     /// Whether `group` would join the two: usable and different pins, room for both, not already together.
     pub fn can_group(&self, source: &Identity, target: &Identity) -> bool {
-        let (Some(source), Some(target)) = (normalize(source), normalize(target)) else {
+        let (Some(source), Some(target)) = (app_key(source), app_key(target)) else {
             return false;
         };
         source != target
@@ -239,7 +325,7 @@ impl Pins {
         changed
     }
 
-    /// Rewrites a pin (in the list, its folder and the hidden apps) to the identity its running windows now
+    /// Rewrites a pin (in the list, its folder, the hidden apps and the routines) to the identity its running windows now
     /// have: an exe pin to its app ID, so the next update that moves the exe cannot blank it, or an app pin
     /// the shell cannot start to its exe. Where `to` is already there, `from` just goes. Returns whether
     /// anything changed.
@@ -250,7 +336,8 @@ impl Pins {
         let mut changed = false;
         let lists = [&mut self.0, &mut self.2]
             .into_iter()
-            .chain(self.1.iter_mut().map(|folder| &mut folder.members));
+            .chain(self.1.iter_mut().map(|folder| &mut folder.members))
+            .chain(self.3.iter_mut().map(|routine| &mut routine.apps));
         for list in lists {
             if let Some(at) = list.iter().position(|identity| *identity == from) {
                 if list.contains(&to) {
@@ -265,7 +352,11 @@ impl Pins {
         changed
     }
 
+    /// Names the routine, or the folder that holds the pin.
     pub fn rename(&mut self, identity: &Identity, name: &str) -> bool {
+        if self.routine(identity).is_some() {
+            return self.edit_routine(identity, |routine| routine.rename(name));
+        }
         let Some(folder) = self
             .1
             .iter_mut()
@@ -316,17 +407,64 @@ impl Pins {
 }
 
 fn folder_name(name: &str) -> String {
+    clean_name(name, "Together")
+}
+
+/// A name the user typed, cut to what a row and the store can hold; `empty` when nothing is left.
+pub(crate) fn clean_name(name: &str, empty: &str) -> String {
     let name: String = name
         .trim()
         .chars()
         .filter(|character| !character.is_control())
         .take(40)
         .collect();
-    if name.is_empty() {
-        "Together".into()
-    } else {
-        name
-    }
+    if name.is_empty() { empty.into() } else { name }
+}
+
+fn has_extension(path: &str, extension: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+}
+
+/// Whether a dropped file is one the dock can pin: a program, or a shortcut.
+pub fn is_program(path: &str) -> bool {
+    has_extension(path, "exe") || has_extension(path, "lnk")
+}
+
+/// What pinning a dropped program or shortcut adds: the app itself, so its windows join the pin. A shortcut that is
+/// more than its program (it has arguments, or an installer owns it) is pinned as the file it is. `None` when the
+/// app is pinned already, under its app ID or its exe.
+pub fn dropped(path: &str, pins: &Pins) -> Option<Identity> {
+    // A share is not looked at here (it may stall the host).
+    let link = (has_extension(path, "lnk") && !crate::shelf_os::is_network(path))
+        .then(|| crate::jump::shortcut(path));
+    let (id, exe) = match link {
+        Some((id, target, arguments)) => (
+            id,
+            target.filter(|target| {
+                has_extension(target, "exe")
+                    && arguments.is_none()
+                    && !target.to_lowercase().contains(r"\windows\installer\")
+            }),
+        ),
+        None => (None, Some(path.to_owned())),
+    };
+    let twin = exe.as_deref().is_some_and(|exe| {
+        pins.items().iter().any(|pin| match pin {
+            Identity::Executable(pinned) => id.is_some() && pinned.eq_ignore_ascii_case(exe),
+            Identity::Application(_) => {
+                id.is_none()
+                    && crate::jump::program(pin).is_some_and(|own| own.eq_ignore_ascii_case(exe))
+            }
+            Identity::Routine(_) | Identity::Unavailable(_) => false,
+        })
+    });
+    let identity = id.map_or_else(
+        || Identity::Executable(exe.unwrap_or_else(|| path.to_owned())),
+        Identity::Application,
+    );
+    (!twin && pins.position(&identity).is_none()).then_some(identity)
 }
 
 /// Shared presentation name for dock labels and folder rows. Missing shell metadata never exposes an AUMID.
@@ -363,7 +501,9 @@ pub fn display_name(identity: &Identity) -> String {
     let name = match identity {
         Identity::Executable(path) => {
             let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
-            file.strip_suffix(".exe").unwrap_or(file)
+            file.strip_suffix(".exe")
+                .or_else(|| file.strip_suffix(".lnk"))
+                .unwrap_or(file)
         }
         _ => "",
     };
@@ -376,7 +516,7 @@ pub fn launch_target(identity: &Identity) -> Option<String> {
         Identity::Application(id) => Some(format!(r"shell:AppsFolder\{id}")),
         // A relative path would resolve against the search path or the working directory; only absolute ones launch.
         Identity::Executable(path) => std::path::Path::new(&path).is_absolute().then_some(path),
-        Identity::Unavailable(_) => None,
+        Identity::Routine(_) | Identity::Unavailable(_) => None,
     }
 }
 
@@ -400,6 +540,72 @@ mod tests {
         assert!(pins.remove(&app("C")));
         assert!(!pins.has_folders());
         assert_eq!(pins.items().len(), 2);
+    }
+
+    fn restart(pins: &Pins) -> Pins {
+        let mut store = Store::default();
+        pins.write_to(&mut store);
+        Pins::from_store(&store)
+    }
+
+    #[test]
+    fn a_routine_is_a_pin_that_survives_restart_rename_and_moves_and_goes_with_it() {
+        let mut pins = Pins::default();
+        pins.add(app("A")).unwrap();
+        let (one, two) = (pins.add_routine().unwrap(), pins.add_routine().unwrap());
+        assert_eq!(pins.items(), [app("A"), one.clone(), two.clone()]);
+        let steps = crate::routine::sample(1);
+        assert!(pins.edit_routine(&one, |routine| *routine = steps.clone()));
+        assert!(!pins.edit_routine(&one, |_| {}), "nothing changed");
+        assert!(pins.rename(&one, " Night ") && pins.move_to(2, 0));
+        pins = restart(&pins);
+        assert_eq!(pins.items(), [two.clone(), app("A"), one.clone()]);
+        assert_eq!(
+            (pins.given_name(&one), pins.label(&two)),
+            (Some("Night"), "Routine".into())
+        );
+        assert_eq!(pins.routine(&one).unwrap().apps, steps.apps);
+        // The app's new identity is followed here too, pinned or not.
+        assert!(pins.in_routine(&steps.apps[1]));
+        assert!(pins.upgrade(&steps.apps[1], &app("Notes")));
+        assert_eq!(pins.routine(&one).unwrap().apps[1], app("Notes"));
+        assert!(pins.remove(&one) && pins.routine(&one).is_none());
+        assert_eq!(restart(&pins).items(), [two, app("A")]);
+        assert_eq!(pins.add_routine(), Some(one), "its number is free again");
+        assert!(pins.routine(&Identity::Routine(1)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_routine_joins_no_folder_and_none_fits_a_full_dock() {
+        let mut pins = Pins::default();
+        let routine = pins.add_routine().unwrap();
+        pins.add(app("A")).unwrap();
+        for (source, target) in [(&routine, &app("A")), (&app("A"), &routine)] {
+            assert!(!pins.can_group(source, target) && !pins.group(source, target));
+        }
+        for n in 0..MAX_PINS - 2 {
+            pins.add(app(&format!("X{n}"))).unwrap();
+        }
+        let before = pins.clone();
+        assert!(pins.add_routine().is_none() && !pins.group_full(&routine, &app("A")));
+        assert_eq!(pins, before);
+    }
+
+    #[test]
+    fn a_routine_without_its_pin_or_a_pin_without_its_routine_is_dropped() {
+        let store = Store {
+            pins: ["app:A", "routine:1", "routine:2", "routine:x"]
+                .map(String::from)
+                .to_vec(),
+            routines: ["2\tNight", "2\tTwice", "3\tUnpinned", "junk"]
+                .map(String::from)
+                .to_vec(),
+            ..Store::default()
+        };
+        let pins = Pins::from_store(&store);
+        assert_eq!(pins.items(), [app("A"), Identity::Routine(2)]);
+        assert_eq!(pins.3.len(), 1);
+        assert_eq!(pins.label(&Identity::Routine(2)), "Night");
     }
 
     #[test]
@@ -486,6 +692,29 @@ mod tests {
         }
         assert_eq!(pins.add(app("one-too-many")), Err(PinError::Full));
         assert_eq!(pins.items().len(), MAX_PINS);
+    }
+
+    #[test]
+    fn insert_pins_before_another_pin_or_its_folder_and_shows_a_hidden_app() {
+        let mut pins = Pins::default();
+        for name in ["A", "B", "C"] {
+            pins.add(app(name)).unwrap();
+        }
+        assert!(pins.group(&app("C"), &app("B")));
+        assert!(pins.hide(exe(r"c:\new.exe")));
+        assert_eq!(pins.insert(exe(r"C:\New.exe"), Some(&app("C"))), Ok(()));
+        assert_eq!(pins.insert(app("End"), None), Ok(()));
+        let new = exe(r"c:\new.exe");
+        assert_eq!(
+            pins.items(),
+            [app("A"), new.clone(), app("B"), app("C"), app("End")]
+        );
+        assert!(pins.hidden().is_empty());
+        // A second drop changes nothing, and the order survives a restart.
+        assert_eq!(pins.insert(new, Some(&app("A"))), Err(PinError::Duplicate));
+        let mut store = Store::default();
+        pins.write_to(&mut store);
+        assert_eq!(Pins::from_store(&store), pins);
     }
 
     #[test]

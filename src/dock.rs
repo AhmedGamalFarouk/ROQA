@@ -2,7 +2,7 @@ use crate::pins::{self, Pins};
 use crate::sort;
 use crate::window_model::{Identity, WindowKey, WindowModel};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{ERROR_CANCELLED, HWND, LPARAM, WPARAM},
     Globalization::{
         GetLocaleInfoW, GetUserDefaultUILanguage, LOCALE_IREADINGLAYOUT, LOCALE_RETURN_NUMBER,
     },
@@ -16,13 +16,16 @@ use windows::Win32::{
         WindowsAndMessaging::{
             GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
             HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-            SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WM_CLOSE,
-            WS_EX_TOPMOST,
+            SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos,
+            ShowWindowAsync, WM_CLOSE, WS_EX_TOPMOST,
         },
     },
 };
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::{HSTRING, PCWSTR, w};
+
+mod arrange;
+pub use arrange::{WindowState, move_to, window_state};
 
 /// Dock geometry in DIPs. Slots are the app groups, in `items` order.
 pub const SLOT_DIPS: i32 = 56;
@@ -110,8 +113,29 @@ pub struct DockItem {
     pub active: bool,
     pub badge: Badge,
     pub members: Vec<DockItem>,
+    /// A routine's icon: the letter it shows.
+    pub letter: Option<char>,
     /// A recently closed app, kept faded at the end until it opens again (`with_recent`); never stored.
     pub recent: bool,
+}
+
+impl DockItem {
+    /// An app or routine with no window.
+    pub fn idle(identity: Identity) -> Self {
+        Self {
+            executable: match &identity {
+                Identity::Executable(path) => Some(path.clone()),
+                _ => None,
+            },
+            identity,
+            windows: Vec::new(),
+            active: false,
+            badge: Badge::None,
+            recent: false,
+            members: Vec::new(),
+            letter: None,
+        }
+    }
 }
 
 /// How many recently closed apps the dock keeps.
@@ -190,6 +214,7 @@ pub fn items(model: &WindowModel, desktop_only: bool) -> Vec<DockItem> {
                 badge,
                 recent: false,
                 members: Vec::new(),
+                letter: None,
             }),
         }
     }
@@ -222,16 +247,8 @@ pub fn items_with_pins(model: &WindowModel, pins: &Pins, desktop_only: bool) -> 
             found
                 .and_then(|at| running[at].take())
                 .unwrap_or_else(|| DockItem {
-                    identity: pin.clone(),
-                    executable: match pin {
-                        Identity::Executable(path) => Some(path.clone()),
-                        _ => None,
-                    },
-                    windows: Vec::new(),
-                    active: false,
-                    badge: Badge::None,
-                    recent: false,
-                    members: Vec::new(),
+                    letter: pins.routine(pin).map(|routine| routine.letter()),
+                    ..DockItem::idle(pin.clone())
                 }),
         );
     }
@@ -828,9 +845,9 @@ fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
     }
 }
 
-/// The centre of dock slot `slot` for a dock `width_px` wide whose left edge is `dock_x`.
-pub fn slot_center_x(dock_x: i32, buttons: Buttons, width_px: i32, slot: usize, dpi: u32) -> i32 {
-    let (left, width) = span(buttons, width_px, dpi, Hit::Slot(slot));
+/// The centre of slot or button `hit` for a dock `width_px` wide whose left edge is `dock_x`.
+pub fn center_x(dock_x: i32, buttons: Buttons, width_px: i32, hit: Hit, dpi: u32) -> i32 {
+    let (left, width) = span(buttons, width_px, dpi, hit);
     dock_x + left + width / 2
 }
 
@@ -910,6 +927,21 @@ const DRAG_DIPS: i32 = 6;
 
 pub fn folder_drop(offset: i32, width: i32, dpi: u32) -> bool {
     (offset - width / 2).abs() <= px(14, dpi)
+}
+
+/// The gap (0 before the first slot) a program dropped at window `x_px` over `slot` is pinned into: the nearer side of
+/// the icon, or `None` on its middle, where the app opens the file instead.
+pub fn gap_at(buttons: Buttons, x_px: i32, width_px: i32, dpi: u32, slot: usize) -> Option<usize> {
+    let (left, cell) = span(buttons, width_px, dpi, Hit::Slot(slot));
+    let offset = x_px - left;
+    (!folder_drop(offset, cell, dpi))
+        .then(|| slot + usize::from((offset > cell / 2) != buttons.rtl))
+}
+
+/// Window x of `gap`, the edge its next slot starts at.
+pub fn gap_x(buttons: Buttons, width_px: i32, dpi: u32, gap: usize) -> i32 {
+    let (left, cell) = span(buttons, width_px, dpi, Hit::Slot(gap));
+    if buttons.rtl { left + cell } else { left }
 }
 
 /// A folder tile's 2x2 grid cell (left, top, side as fractions of the tile): a 0.13 inset, 0.08 gutter.
@@ -1054,6 +1086,9 @@ pub fn pinned_as(item: &DockItem, pins: &Pins) -> Option<Identity> {
 pub enum Action {
     Activate(WindowKey),
     Minimize(WindowKey),
+    Maximize(WindowKey),
+    /// From minimized or from maximized, back to what it was before.
+    Restore(WindowKey),
     /// Shell target of a pinned app with no window; `launch` runs it (`perform` only handles window actions).
     Launch(String),
 }
@@ -1099,6 +1134,46 @@ pub fn lists_windows(item: &DockItem, foreground: Option<WindowKey>) -> bool {
         && foreground.is_some_and(|key| item.windows.contains(&key))
 }
 
+/// The setting for a middle-click on an app.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MiddleClick {
+    #[default]
+    New,
+    Close,
+    Nothing,
+}
+impl MiddleClick {
+    pub const ALL: [Self; 3] = [Self::New, Self::Close, Self::Nothing];
+    pub fn key(self) -> &'static str {
+        ["new", "close", "nothing"][self as usize]
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+    pub fn label(self) -> &'static str {
+        ["Open a new window", "Close the window", "Do nothing"][self as usize]
+    }
+}
+
+/// What one middle-click does.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Middle {
+    Launch(String),
+    Close(WindowKey),
+    /// Several windows could be meant: their list opens, each with its own close button.
+    List,
+}
+
+/// A middle-click on `item`. Close never guesses between windows and never launches an app that has none.
+pub fn middle_click(item: &DockItem, choice: MiddleClick) -> Option<Middle> {
+    match (choice, item.windows.as_slice()) {
+        (MiddleClick::New, _) => pins::launch_target(&item.identity).map(Middle::Launch),
+        (MiddleClick::Close, [key]) if item.members.is_empty() => Some(Middle::Close(*key)),
+        (MiddleClick::Close, [_, _, ..]) if item.members.is_empty() => Some(Middle::List),
+        _ => None,
+    }
+}
+
 /// The one notice for an open whose launches of `names` (dock names, in order) failed; `None` when none failed.
 pub fn launch_failure(names: &[String]) -> Option<String> {
     let first = names.first()?;
@@ -1133,11 +1208,14 @@ pub fn wheel_target(
 /// Brings `key` forward on a wheel turn. Windows does not count a wheel turn as input that may switch the
 /// foreground, so one empty mouse input (no move, no button) is injected first, as a click would have been.
 pub fn activate_on_wheel(key: WindowKey) -> bool {
-    let nothing = INPUT {
+    empty_input() && perform(Action::Activate(key))
+}
+
+fn empty_input() -> bool {
+    send_events(&[INPUT {
         r#type: INPUT_MOUSE,
         ..Default::default()
-    };
-    send_events(&[nothing]) && perform(Action::Activate(key))
+    }])
 }
 
 pub fn foreground_key() -> Option<WindowKey> {
@@ -1190,17 +1268,26 @@ pub fn launch(target: &str) {
 
 /// The shell call itself, only for a short-lived worker: it has no message loop, so the call must finish its launch
 /// before the thread ends (`SEE_MASK_NOASYNC`). No UI on failure (a missing target would open an error box); false
-/// means it did not start.
+/// means it did not start. A user who says no to the administrator prompt chose that, so it is no failure.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one shell call, made on a worker (`launch`, `removal`)"
 )]
-pub fn shell(target: &str, parameters: Option<&str>) -> bool {
+pub fn shell(target: &str, parameters: Option<&str>, admin: bool) -> bool {
     let file = HSTRING::from(target);
     let parameters = parameters.map(HSTRING::from);
+    let owner = if admin {
+        // Windows shows the prompt in front only for the window in front; else it waits in the hidden taskbar.
+        // SAFETY: a scalar foreground query.
+        unsafe { GetForegroundWindow() }
+    } else {
+        HWND::default()
+    };
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        hwnd: owner,
+        lpVerb: if admin { w!("runas") } else { PCWSTR::null() },
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: parameters
             .as_ref()
@@ -1209,7 +1296,14 @@ pub fn shell(target: &str, parameters: Option<&str>) -> bool {
         ..Default::default()
     };
     // SAFETY: `info`, `file` and `parameters` outlive the call; no process handle is requested, so nothing is left to close.
-    unsafe { ShellExecuteExW(&mut info).is_ok() }
+    started(unsafe { ShellExecuteExW(&mut info) })
+}
+
+fn started(result: windows::core::Result<()>) -> bool {
+    result.map_or_else(
+        |error| error.code() == ERROR_CANCELLED.to_hresult(),
+        |()| true,
+    )
 }
 
 /// Taps `keys` together (down in order, up in reverse) with one `SendInput`, on the user's click only. No
@@ -1253,16 +1347,16 @@ fn send_events(events: &[INPUT]) -> bool {
 
 /// Asks each window to close (`WM_CLOSE`, posted: an app may refuse or prompt, and ROQA never waits).
 pub fn close(windows: &[WindowKey]) {
+    // A middle-click, like a wheel turn, does not count as input that may switch windows.
+    empty_input();
     for key in windows.iter().filter(|&&key| valid_target(key)) {
-        // SAFETY: a scalar post to a revalidated foreign HWND.
-        let _ = unsafe {
-            PostMessageW(
-                Some(HWND(key.handle as *mut _)),
-                WM_CLOSE,
-                WPARAM(0),
-                LPARAM(0),
-            )
-        };
+        let window = HWND(key.handle as *mut _);
+        // SAFETY: scalar requests to a revalidated foreign HWND.
+        unsafe {
+            // Active first (a minimized one stays minimized): its question about unsaved work would open behind others.
+            let _ = SetForegroundWindow(window);
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
     }
 }
 
@@ -1308,14 +1402,20 @@ pub fn action_failure(action: Action) -> Option<&'static str> {
         }
         Action::Activate(_) => (perform(action), "Can't switch. Try the Windows taskbar."),
         Action::Minimize(_) => (perform(action), "Windows couldn't minimize this window."),
+        Action::Maximize(_) => (perform(action), "Windows couldn't maximize this window."),
+        Action::Restore(_) => (perform(action), "Windows couldn't restore this window."),
     };
     (!succeeded).then_some(message)
 }
 
 /// Returns false when the target is gone or Windows refused foreground; never forces focus.
 pub fn perform(action: Action) -> bool {
-    let (Action::Activate(key) | Action::Minimize(key)) = action else {
-        return false; // Launch goes through `launch`.
+    let key = match action {
+        Action::Activate(key)
+        | Action::Minimize(key)
+        | Action::Maximize(key)
+        | Action::Restore(key) => key,
+        Action::Launch(_) => return false, // It goes through `launch`.
     };
     if !valid_target(key) {
         return false;
@@ -1325,6 +1425,14 @@ pub fn perform(action: Action) -> bool {
     unsafe {
         match action {
             Action::Minimize(_) => ShowWindowAsync(window, SW_MINIMIZE).as_bool(),
+            Action::Maximize(_) => {
+                ShowWindowAsync(window, SW_MAXIMIZE).as_bool()
+                    && SetForegroundWindow(window).as_bool()
+            }
+            Action::Restore(_) => {
+                ShowWindowAsync(window, SW_RESTORE).as_bool()
+                    && SetForegroundWindow(window).as_bool()
+            }
             Action::Activate(_) => {
                 if IsIconic(window).as_bool() {
                     let _ = ShowWindowAsync(window, SW_RESTORE);

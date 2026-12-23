@@ -195,9 +195,18 @@ pub struct Placement {
     pub dpi: u32,
 }
 
+/// A right-click on a window in a preview, at screen `x`.
+pub struct Asked {
+    pub window: WindowKey,
+    pub title: String,
+    pub x: i32,
+}
+
 pub struct Popup {
     identity: Identity,
     view: group::Panel,
+    palette: Palette,
+    at: Placement,
 }
 
 impl Popup {
@@ -222,16 +231,30 @@ impl Popup {
         Ok(Self {
             identity: item.identity.clone(),
             view,
+            palette,
+            at,
         })
     }
 
-    pub fn refresh(&mut self, item: Option<&dock::DockItem>) -> bool {
+    /// Follows the app's windows while shown: one that closed or opened fits the panel again, a new title is drawn.
+    /// False when nothing is left to show.
+    pub fn refresh(&mut self, item: Option<&dock::DockItem>, model: &WindowModel) -> bool {
         let Some(item) =
             item.filter(|item| item.identity == self.identity && item.members.is_empty())
         else {
             return false;
         };
-        self.view.refresh(&item.windows)
+        let live = item.windows.iter().filter(|&&key| dock::valid_target(key));
+        if self.view.shows(live) {
+            self.view.retitle(model);
+            return true;
+        }
+        let Ok(mut next) = Self::show(item, model, self.palette, self.at) else {
+            return false;
+        };
+        next.view.scroll_to(self.view.offset);
+        *self = next;
+        true
     }
 
     pub fn under_pointer(&self) -> bool {
@@ -241,6 +264,11 @@ impl Popup {
     /// The message of an activation Windows refused since the last call.
     pub fn take_failure(&mut self) -> Option<&'static str> {
         self.view.failure.take()
+    }
+
+    /// The window whose menu a right-click asked for since the last call.
+    pub fn take_asked(&mut self) -> Option<Asked> {
+        self.view.asked.take()
     }
 
     pub fn message(&mut self, message: &MSG) -> bool {

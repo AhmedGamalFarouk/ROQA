@@ -1,59 +1,18 @@
-//! Hover and keyboard focus share the same moving highlight.
+//! The tab row's state: the disc under the pointed or focused tab, the underline and the press.
 use super::*;
 
-/// One critically damped response transfers space between tabs. Sampling the
-/// current velocity as well as the width keeps a quick reversal continuous.
-#[derive(Clone, Copy, Default)]
-struct Hover {
-    start: Option<Instant>,
-    target: Option<usize>,
-    // Expansion and expansion per second, sampled when the target changed.
-    from: [(f32, f32); 7],
-}
-
-impl Hover {
-    fn running(&self, now: Instant) -> bool {
-        self.start
-            .is_some_and(|start| now.saturating_duration_since(start) < motion::HOVER_IN_TIME)
-    }
-
-    fn sample(&self, now: Instant) -> [(f32, f32); 7] {
-        let goal = |i| f32::from(self.target == Some(i));
-        let Some(start) = self.start.filter(|_| self.running(now)) else {
-            return std::array::from_fn(|i| (goal(i), 0.));
-        };
-        // 90% travel in 108 ms, less than 0.1 DIP left when the clock stops.
-        const RATE: f32 = 36.;
-        let t = now.saturating_duration_since(start).as_secs_f32();
-        let decay = (-RATE * t).exp();
-        std::array::from_fn(|i| {
-            let (value, velocity) = self.from[i];
-            let delta = value - goal(i);
-            let slope = velocity + RATE * delta;
-            (
-                goal(i) + (delta + slope * t) * decay,
-                (velocity - RATE * slope * t) * decay,
-            )
-        })
-    }
-
-    fn aim(&mut self, target: Option<usize>, now: Instant) {
-        if self.target != target {
-            self.from = self.sample(now);
-            self.start = (!motion::calm()).then_some(now);
-            self.target = target;
-        }
-    }
-}
-
-/// Dot expansion and the sliding indicator share the existing frame clock. Reduced motion lands instantly.
+/// The disc and the sliding underline share the existing frame clock. Reduced motion lands instantly.
 #[derive(Clone, Copy)]
 pub(super) struct RailFx {
     pub(super) ind: Tween,
     pub(super) pop: Tween,
-    hover: Hover,
+    /// The disc's fade and the tab it lies under; it jumps between tabs and never travels.
+    disc: Tween,
+    disc_at: usize,
+    /// The tab the pointer or the keyboard is on.
+    on: Option<usize>,
     pub(super) press: Tween,
-    /// The wash behind the Media page's glance line while the pointer is on it (`tabs::glance`).
+    /// The pointer is on the Now page's row, the output button, or the Timer page's Focus.
     pub(super) line: Tween,
     pub(super) active: usize,
     /// The slot the button went down on: a release selects only the slot it started on.
@@ -65,7 +24,9 @@ impl RailFx {
         Self {
             ind: Tween::rest(0.0),
             pop: Tween::rest(1.0),
-            hover: Hover::default(),
+            disc: Tween::rest(0.0),
+            disc_at: 0,
+            on: None,
             press: Tween::rest(0.0),
             line: Tween::rest(0.0),
             active: 0,
@@ -73,22 +34,31 @@ impl RailFx {
         }
     }
     pub(super) fn running(&self, now: Instant) -> bool {
-        self.hover.running(now)
-            || [self.ind, self.pop, self.press, self.line]
-                .iter()
-                .any(|tween| tween.running(now))
+        [self.ind, self.pop, self.disc, self.press, self.line]
+            .iter()
+            .any(|tween| tween.running(now))
     }
 
-    pub(super) fn expansion(&self, now: Instant) -> [f32; 7] {
-        self.hover.sample(now).map(|(width, _)| width.clamp(0., 1.))
+    /// The tab the disc is under and how much of it shows.
+    pub(super) fn hover(&self, now: Instant) -> Option<(usize, f32)> {
+        let shown = self.disc.value(now);
+        (shown > 0.0).then_some((self.disc_at, shown))
     }
 
-    pub(super) fn aim(&mut self, hover: Option<usize>) {
-        self.hover.aim(hover, Instant::now());
+    pub(super) fn aim(&mut self, on: Option<usize>) {
+        if on.is_some() != self.on.is_some() {
+            let (to, time) = match on {
+                Some(_) => (1.0, motion::HOVER_IN_TIME),
+                None => (0.0, motion::HOVER_OUT_TIME),
+            };
+            Self::go(&mut self.disc, to, time, motion::SETTLE);
+        }
+        self.disc_at = on.unwrap_or(self.disc_at);
+        self.on = on;
     }
     /// A hidden notch gets no frames: everything is at rest at once.
     pub(super) fn settle(&mut self) {
-        self.hover = Hover::default();
+        (self.disc, self.on) = (Tween::rest(0.0), None);
         self.press = Tween::rest(0.0);
         self.down = None;
     }
@@ -106,6 +76,43 @@ impl RailFx {
 }
 
 impl Desktop {
+    /// The pointer moved over notch `notch`: its tab, Shelf row, or the control with a wash of its own (the Now page's
+    /// glance or output button, the idle Timer page's Focus) lights.
+    pub(super) fn hover_page(&mut self, notch: usize, at: (i32, i32), progress: f32) {
+        let surface = &self.surfaces[notch];
+        let (width, dpi) = (surface.bounds.width, surface.dpi);
+        let live = self.pages.track(&self.media).is_some();
+        let tab = (self.pages.rail(live))
+            .and_then(|rail| layout::rail_tab_at(width, dpi, progress, live, rail, at));
+        let page = self.page();
+        let line = match page {
+            Tab::Media if live => layout::output_at(width, dpi, progress, at.0, at.1),
+            Tab::Media => {
+                self.media.view().status().is_none() && layout::glance_at(width, dpi, progress, at)
+            }
+            Tab::Timer => {
+                let view = self.pages.timer_view(&self.timers, Instant::now());
+                let controls = timer::controls(view.as_ref());
+                let buttons = (controls.len(), false);
+                view.is_none_or(|view| view.done)
+                    && layout::page_button_at(width, dpi, progress, live, buttons, at)
+                        .is_some_and(|button| controls[button] == timer::Ctl::Focus)
+            }
+            _ => false,
+        };
+        let count = self.shelf.count();
+        let row = (page == Tab::Shelf && count > 0)
+            .then(|| layout::list_at(width, dpi, progress, live, count, at))
+            .flatten();
+        let surface = &mut self.surfaces[notch];
+        surface.set_line_hover(line);
+        if (tab, row) != (surface.tab_hover, surface.row_hover) {
+            surface.row_hover = row;
+            surface.set_tab_hover(tab);
+            surface.request(Repaint::Full);
+        }
+    }
+
     pub(super) fn rail_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
         match message.message {
@@ -120,7 +127,7 @@ impl Desktop {
         }
         let media = self.pages.track(&self.media).is_some();
         let now = Instant::now();
-        let slot = surface.tab_rail(&self.pages, media, now).and_then(|rail| {
+        let slot = self.pages.rail(media).and_then(|rail| {
             layout::rail_tab_at(
                 surface.bounds.width,
                 surface.dpi,
@@ -169,39 +176,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_rail_has_no_phantom_hover() {
-        let fx = RailFx::new();
-        assert_eq!(fx.expansion(Instant::now()), [0.; 7]);
-    }
-
-    #[test]
-    fn switching_tabs_transfers_the_width_without_a_pulse() {
-        let mut fx = RailFx::new();
-        fx.hover.target = Some(1);
-        let start = Instant::now();
-        fx.hover.aim(Some(2), start);
-        for ms in (0..=360).step_by(8) {
-            let now = start + Duration::from_millis(ms);
-            let sum: f32 = fx.expansion(now).into_iter().sum();
-            assert!((sum - 1.).abs() < 0.001, "width changed at {ms} ms, {sum}");
-        }
-    }
-
-    #[test]
-    fn a_fast_reversal_preserves_velocity_and_settles_on_the_last_tab() {
-        let mut hover = Hover::default();
-        let start = Instant::now();
-        hover.aim(Some(4), start);
-        let turn = start + Duration::from_millis(46);
-        let before = hover.sample(turn);
-        hover.aim(Some(1), turn);
-        let after = hover.sample(turn);
-        assert!((before[4].0 - after[4].0).abs() < 1e-5);
-        assert!((before[4].1 - after[4].1).abs() < 1e-5);
-        assert_eq!(hover.sample(turn + motion::HOVER_IN_TIME)[1], (1., 0.));
-    }
-
-    #[test]
     fn a_release_selects_only_the_slot_the_press_started_on() {
         let mut fx = RailFx::new();
         fx.down = Some(2);
@@ -216,34 +190,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_hovered_tab_aims_open() {
+    fn the_disc_jumps_with_the_pointer_and_a_hidden_row_rests_without_it() {
         let mut fx = RailFx::new();
-        fx.active = 3;
-        for hover in [None, Some(0), Some(3), Some(6)] {
-            fx.aim(hover);
-            for index in 0..7 {
-                let open = hover == Some(index);
-                assert_eq!(
-                    fx.expansion(Instant::now() + Duration::from_secs(1))[index],
-                    f32::from(open),
-                    "{hover:?}"
-                );
-            }
+        let later = || Instant::now() + Duration::from_secs(1);
+        assert_eq!(fx.hover(later()), None, "no phantom hover");
+        for on in [0, 3, 6] {
+            fx.aim(Some(on));
+            assert_eq!(fx.hover(later()), Some((on, 1.0)));
         }
-    }
-
-    #[test]
-    fn a_hidden_rail_rests_closed_with_no_press() {
-        let mut fx = RailFx::new();
+        fx.aim(None);
+        assert_eq!(fx.hover(later()), None);
         (fx.active, fx.down) = (5, Some(1));
         fx.aim(Some(1));
         fx.settle();
-        assert_eq!(fx.down, None);
-        for index in 0..7 {
-            assert_eq!(
-                fx.expansion(Instant::now() + Duration::from_secs(1))[index],
-                0.0
-            );
-        }
+        assert_eq!((fx.down, fx.hover(Instant::now())), (None, None));
+        fx.aim(Some(1));
+        assert_eq!(fx.hover(later()), Some((1, 1.0)), "it lights again");
     }
 }

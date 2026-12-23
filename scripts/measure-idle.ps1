@@ -5,12 +5,15 @@
 # -SampleSeconds lengthens the sample (for example 900 for the 15-minute static gate); default 30 keeps the M1 sample length.
 # While sampling the harness holds SetThreadExecutionState(ES_CONTINUOUS|ES_DISPLAY_REQUIRED|ES_SYSTEM_REQUIRED), cleared in finally, so a sample may outlast the display-off timeout (power settings are never changed); if the call fails the old timeout refusal applies.
 # The idle scenario passes --diagnostics to ROQA and records the counters' start and end values and delta (paints, wakes). A user-input abort writes <scenario>-<build>-r<N>.aborted.json (Status ABORTED, elapsed seconds) instead of nothing.
+# -Theme and -AllMonitors change ROQA's test profile: another theme, and every monitor instead of the test one (scripts/baseline.ps1 runs the set).
+# The --taskbar watcher is Explorer's child, so it is outside the measured tree; the record says whether the profile hides the taskbar.
 # -DryRun validates arguments and prints the plan without launching, building or reading counters.
 param(
     [switch]$SkipBuild, [switch]$DryRun, [string]$EvidenceDirectory = 'artifacts/m1', [string]$Executable = '',
     [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedSha256 = '', [string]$Competitor = '',
     [ValidateSet('idle', 'start-warm', 'start-cold', 'churn', 'media')][string]$Scenario = 'idle',
-    [string]$Note = '', [ValidateRange(1, 99)][int]$Repetition = 1, [ValidateRange(1, 86400)][int]$SampleSeconds = 30
+    [string]$Note = '', [ValidateRange(1, 99)][int]$Repetition = 1, [ValidateRange(1, 86400)][int]$SampleSeconds = 30,
+    [ValidateSet('', 'classic', 'light', 'midnight', 'ember', 'moss', 'frosted-tint', 'liquid-glass')][string]$Theme = '', [switch]$AllMonitors
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -189,6 +192,10 @@ if (!$Competitor) {
     . "$PSScriptRoot/monitor.ps1"
     $realLocalAppData = $env:LOCALAPPDATA
     $env:LOCALAPPDATA = New-TestProfile (Join-Path $evidence 'profile')
+    $store = Join-Path $env:LOCALAPPDATA 'ROQA/store.roqa'
+    $lines = @(Get-Content -LiteralPath $store | Where-Object { $_ -ne 'end' -and !($Theme -and $_ -match '^theme=') -and !($AllMonitors -and $_ -match '^off=') }) + @(if ($Theme) { "theme=$Theme" }) + 'end'
+    [IO.File]::WriteAllLines($store, $lines, (New-Object Text.UTF8Encoding $false))
+    $profileUsed = [ordered]@{ Theme = "$($lines -match '^theme=')"; Screens = $(if ($AllMonitors) { [Windows.Forms.Screen]::AllScreens.Count } else { 1 }); Taskbar = "$($lines -match '^hidetaskbar=')" }
 }
 try { $measuredHost = if ($Competitor) { Start-Process -FilePath $executable -PassThru } else { Start-Process @launchArguments } }
 finally { if (!$Competitor) { $env:LOCALAPPDATA = $realLocalAppData } }
@@ -240,6 +247,7 @@ try {
         Build = $label
         Repetition = $Repetition
         Note = $Note
+        Profile = if ($Competitor) { $null } else { $profileUsed }
         Competitor = if ($Competitor) { [ordered]@{ Name = $Competitor; Executable = $executable; PinnedSha256 = $ExpectedSha256.ToUpperInvariant() } } else { $null }
         BinarySha256 = $binarySha
         Method = "Scope is the launched process plus descendants (one Win32_Process read); $(if ($isStart) { 'counters run from process creation, so every *Start value is 0 by construction' } else { 'five-second settle plus one WMI read (SettleSeconds, about 10 s; M1 used 5 s)' }); $SampleSeconds-second wait; System.Diagnostics.Process counters summed over the tree; QueryProcessCycleTime; GetGuiResources; per-thread WMI context switches read just outside the CPU window; sampler cycles recorded; holds SetThreadExecutionState (display and system required) so no display-off or screen-saver timeout falls inside the run, and refuses to run into one if that call fails; $(if ($inputGuard) { 'stops on any user input (GetLastInputInfo) from launch to the final read' } else { 'user input is expected (churn or media stimulus) and does not stop the run' }); no working-set trimming"

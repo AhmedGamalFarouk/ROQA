@@ -99,8 +99,10 @@ pub enum Glyph {
     Sliders,
     /// The dock's Calendar tile: a box with a rule and ticks.
     Calendar,
-    /// The Weather page's hours/days switch: a sun with leading rays and a chevron to later days.
-    Ahead,
+    /// The Shelf's Undo: an arrow turning back.
+    Undo,
+    /// A copied text: three lines.
+    Text,
     /// The dock's Water tile: an empty glass (`glass_fill` raises the water in it).
     Glass,
     /// The dock's System tile: a gauge with its hub.
@@ -116,7 +118,7 @@ pub enum Glyph {
     /// The media panel's output button.
     Headphones,
 }
-const ALL: [Glyph; 69] = [
+const ALL: [Glyph; 70] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -177,7 +179,8 @@ const ALL: [Glyph; 69] = [
     Glyph::MoonTheme,
     Glyph::Sliders,
     Glyph::Calendar,
-    Glyph::Ahead,
+    Glyph::Undo,
+    Glyph::Text,
     Glyph::Glass,
     Glyph::Gauge,
     Glyph::Refresh,
@@ -331,9 +334,8 @@ impl Glyph {
             Glyph::Calendar => {
                 "M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 10h18"
             }
-            Glyph::Ahead => {
-                "M5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0zM8.5 3.5v1.5M8.5 19v1.5M1.5 12h1.5M4.26 7.76l-1.06 -1.06M4.26 16.24l-1.06 1.06M16 7l5 5l-5 5"
-            }
+            Glyph::Undo => "M3 7v6h6M3 13a9 9 0 1 1 3 6",
+            Glyph::Text => "M4 6h16M4 12h16M4 18h10",
             Glyph::Gauge => {
                 "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1zM15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"
             }
@@ -801,19 +803,7 @@ pub(super) fn draw(
 ) -> Result<()> {
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is local.
     let brush = unsafe { context.CreateSolidColorBrush(&color, None)? };
-    draw_with_brush(context, &brush, square, glyph, color, true)
-}
-
-/// Keep a cached, fixed-size glyph on its fractional animation path.
-pub(super) fn moving(
-    context: &ID2D1RenderTarget,
-    square: D2D_RECT_F,
-    glyph: Glyph,
-    color: D2D1_COLOR_F,
-) -> Result<()> {
-    // SAFETY: the frame owns both the target and the short-lived brush.
-    let brush = unsafe { context.CreateSolidColorBrush(&color, None)? };
-    draw_with_brush(context, &brush, square, glyph, color, false)
+    draw_with_brush(context, &brush, square, glyph, color)
 }
 
 fn draw_with_brush(
@@ -822,10 +812,9 @@ fn draw_with_brush(
     square: D2D_RECT_F,
     glyph: Glyph,
     color: D2D1_COLOR_F,
-    snap: bool,
 ) -> Result<()> {
     let (width, height) = (square.right - square.left, square.bottom - square.top);
-    let (side, left, top) = if !snap || glyph.is_transport() {
+    let (side, left, top) = if glyph.is_transport() {
         (width, square.left, square.top)
     } else {
         let side = width.round().max(1.0);
@@ -1445,7 +1434,8 @@ pub struct GdiBatch<'a> {
     target: &'a ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
     origin: (f32, f32),
-    glass_labels: Cell<bool>,
+    /// Labels on glass carry their own shadow; the value is the glass's glare.
+    glass_labels: Cell<Option<f32>>,
 }
 
 impl GdiBatch<'_> {
@@ -1480,7 +1470,7 @@ impl GdiBatch<'_> {
         self.text_rgba(rect, text, &caption_font(size), ink);
     }
 
-    fn text_rgba(&self, rect: RECT, text: &str, font: &Font, ink: crate::theme::Rgba) {
+    fn text_rgba(&self, rect: RECT, text: &str, font: &Font, mut ink: crate::theme::Rgba) {
         let width = (rect.right - rect.left) as f32;
         let height = (rect.bottom - rect.top) as f32;
         if width <= 0.0 || height <= 0.0 {
@@ -1495,9 +1485,11 @@ impl GdiBatch<'_> {
                 X: rect.left as f32 - self.origin.0,
                 Y: rect.top as f32 - self.origin.1,
             };
-            if self.glass_labels.get() {
+            if let Some(glare) = self.glass_labels.get() {
+                ink.3 = crate::theme::glare_ink(ink.3, glare);
                 // Preview windows use a DC target without the composition shadow effect.
-                self.brush.SetColor(&rgba(0, 0, 0, ink.3 * 0.48));
+                self.brush
+                    .SetColor(&rgba(0, 0, 0, ink.3 * (0.48 + 0.3 * glare)));
                 for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
                     self.target.DrawTextLayout(
                         Vector2 {
@@ -1582,8 +1574,6 @@ impl GdiBatch<'_> {
         palette: &Palette,
         backdrop: Option<&Backdrop>,
     ) {
-        self.glass_labels
-            .set(palette.sheen.is_some() && backdrop.is_some());
         let shape = self.rounded(rect, radius as f32);
         let width = rim_width as f32;
         let half = width / 2.0;
@@ -1620,6 +1610,7 @@ impl GdiBatch<'_> {
                 .ok()
                 .flatten()
             });
+            self.glass_labels.set(backdrop.map(Backdrop::glare));
             glass.paint(&shape.rect, light.as_ref(), width, &paint);
             return;
         }
@@ -1650,7 +1641,7 @@ impl GdiBatch<'_> {
             right: left + side,
             bottom: top + side,
         };
-        let _ = draw_with_brush(self.target, &self.brush, square, glyph, bgr(ink), true);
+        let _ = draw_with_brush(self.target, &self.brush, square, glyph, bgr(ink));
     }
 }
 
@@ -1670,7 +1661,7 @@ pub fn batch_gdi(
             target,
             brush,
             origin: (rect.left as f32, rect.top as f32),
-            glass_labels: Cell::new(false),
+            glass_labels: Cell::default(),
         };
         f(&batch);
         Ok(())

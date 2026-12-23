@@ -27,6 +27,12 @@ pub enum Method {
     Qatar,
     /// Tehran (Institute of Geophysics): 17.7 / 14, Maghrib at 4.5 degrees.
     Tehran,
+    /// JAKIM (Malaysia): 18 / 18.
+    Malaysia,
+    /// Muis (Singapore): 20 / 18.
+    Singapore,
+    /// Kemenag (Indonesia): 20 / 18.
+    Indonesia,
 }
 
 enum Isha {
@@ -36,7 +42,7 @@ enum Isha {
 
 impl Method {
     /// Stored by key, so new methods only ever append.
-    pub const ALL: [Method; 9] = [
+    pub const ALL: [Method; 12] = [
         Method::Egyptian,
         Method::Mwl,
         Method::UmmAlQura,
@@ -46,11 +52,25 @@ impl Method {
         Method::Kuwait,
         Method::Qatar,
         Method::Tehran,
+        Method::Malaysia,
+        Method::Singapore,
+        Method::Indonesia,
     ];
     /// The store value and the Settings list text.
     pub fn key(self) -> &'static str {
         [
-            "egypt", "mwl", "uaq", "isna", "karachi", "diyanet", "kuwait", "qatar", "tehran",
+            "egypt",
+            "mwl",
+            "uaq",
+            "isna",
+            "karachi",
+            "diyanet",
+            "kuwait",
+            "qatar",
+            "tehran",
+            "malaysia",
+            "singapore",
+            "indonesia",
         ][self as usize]
     }
     pub fn label(self) -> &'static str {
@@ -64,6 +84,9 @@ impl Method {
             "Kuwait",
             "Qatar",
             "Tehran (Geophysics)",
+            "JAKIM (Malaysia)",
+            "Muis (Singapore)",
+            "Kemenag (Indonesia)",
         ][self as usize]
     }
     pub fn from_key(key: &str) -> Option<Method> {
@@ -81,12 +104,18 @@ impl Method {
             Method::Kuwait => (18.0, Isha::Angle(17.5)),
             Method::Qatar => (18.0, Isha::After(90.0)),
             Method::Tehran => (17.7, Isha::Angle(14.0)),
+            Method::Malaysia => (18.0, Isha::Angle(18.0)),
+            Method::Singapore | Method::Indonesia => (20.0, Isha::Angle(18.0)),
         }
     }
-    /// Minutes the authority adds to its computed times, in `Prayer` order: Diyanet's published table (temkin).
+    /// Minutes the authority adds to its computed times, in `Prayer` order: its margin of caution, as its published
+    /// table has it (`tests/prayer-times.csv`).
     fn minutes(self) -> [f64; 6] {
         match self {
             Method::Diyanet => [0.0, -7.0, 5.0, 4.0, 7.0, 0.0],
+            Method::Malaysia => [2.0, 0.0, 2.0, 1.0, 1.0, 1.0],
+            Method::Singapore => [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+            Method::Indonesia => [3.0, -3.0, 3.0, 2.0, 3.0, 2.0],
             _ => [0.0; 6],
         }
     }
@@ -231,12 +260,12 @@ fn day(p: &Params, jd0: f64) -> Option<Times> {
         .unwrap_or(sunset);
     let add = p.method.minutes().map(|minutes| minutes / 60.0);
     let hours = [
-        fajr,
-        (sunrise + add[1]).max(fajr),
+        fajr + add[0],
+        (sunrise + add[1]).max(fajr + add[0]),
         dhuhr + add[2],
         event(asr_alt, 1.0) + add[3],
-        (maghrib + add[4]).min(isha), // at high latitudes it can land past the capped Isha
-        isha,
+        (maghrib + add[4]).min(isha + add[5]), // at high latitudes it can land past the capped Isha
+        isha + add[5],
     ];
     Some(std::array::from_fn(|i| {
         let secs = (hours[i] * 3600.0).round() as i32;
@@ -325,6 +354,23 @@ fn next_prayer(p: &Params, ymd: Ymd, now_secs: i32) -> Option<Next> {
     })
 }
 
+/// Today's five daily prayers without the user's shifts, as the clock will show them: what the Settings rows count from.
+pub fn unshifted(p: &Params, ymd: Ymd) -> Option<[i32; 5]> {
+    let plain = Params {
+        shift: [0; 6],
+        ..*p
+    };
+    let mut clock = [0; 5];
+    for e in timeline(&plain, ymd)?.iter().filter(|e| e.day == 0) {
+        match e.prayer {
+            Prayer::Fajr => clock[0] = e.clock,
+            Prayer::Sunrise => {}
+            other => clock[other as usize - 1] = e.clock,
+        }
+    }
+    Some(clock)
+}
+
 /// Tests: a zone that never changes its offset, and a timeline from (seconds, prayer) with the day each second is on.
 #[cfg(test)]
 pub fn fixed(_: i64, now: i32) -> i32 {
@@ -376,9 +422,9 @@ mod tests {
 
     // Reference values below come from the Aladhan API (https://api.aladhan.com/v1/timings/<DD-MM-YYYY>
     // ?latitude=..&longitude=..&method=..&school=..&timezonestring=..&latitudeAdjustmentMethod=3), fetched
-    // 2026-11-12. It is an independent calculator with the same published angles, not an official timetable:
-    // the official Egyptian, Umm al-Qura and London Central Mosque tables were NOT retrieved (UNVERIFIED
-    // against them; official tables sometimes add a few minutes of caution).
+    // 2026-11-12. It is an independent calculator with the same published angles, not an official timetable; those
+    // are in `official_timetables_agree`. No official table was found for the League, ISNA, Karachi, Kuwait, Qatar
+    // or Tehran.
 
     #[test]
     fn a_shift_adds_its_minutes_to_that_prayer_only_and_moves_the_next_prayer() {
@@ -460,6 +506,23 @@ mod tests {
         // On its own date it is already past: after it comes Sunrise.
         let next = next_prayer(&early, NOV12, 10).unwrap();
         assert_eq!(next.prayer, Prayer::Sunrise);
+    }
+
+    /// The Settings rows, the page's labels and the reminders are one calculation.
+    #[test]
+    fn a_settings_row_says_the_time_the_page_and_the_reminder_use() {
+        let shift = [-7, 0, 5, 0, 12, -3];
+        let shifted = Params { shift, ..CAIRO };
+        let rows = unshifted(&shifted, NOV12).unwrap();
+        let five = [0, 2, 3, 4, 5]; // no Sunrise
+        for e in timeline(&shifted, NOV12).unwrap() {
+            if let Some(row) = five.iter().position(|&i| i == e.prayer as usize)
+                && e.day == 0
+            {
+                let shown = rows[row] + i32::from(shift[e.prayer as usize]) * 60;
+                assert_eq!((shown, shown), (e.clock, e.at), "{:?}", e.prayer);
+            }
+        }
     }
 
     #[test]
@@ -758,6 +821,35 @@ mod tests {
         }
     }
 
+    /// Every time within two minutes of the authority's own table, across the year.
+    #[test]
+    fn official_timetables_agree() {
+        let mut days = 0;
+        for row in include_str!("../tests/prayer-times.csv").lines() {
+            if row.starts_with('#') {
+                continue;
+            }
+            let cell: Vec<&str> = row.split(',').collect();
+            let number = |text: &str| text.parse::<i32>().unwrap();
+            let date: Vec<i32> = cell[5].split('-').map(number).collect();
+            let place = Params {
+                lat: cell[2].parse().unwrap(),
+                lon: cell[3].parse().unwrap(),
+                utc_offset_min: number(cell[4]),
+                method: Method::from_key(cell[1]).unwrap(),
+                ..CAIRO
+            };
+            let got = times(&place, (date[0], date[1] as u32, date[2] as u32)).unwrap();
+            for (i, want) in cell[6..].iter().enumerate() {
+                let (h, m) = want.split_once(':').unwrap();
+                let off = (got[i] - hm(number(h), number(m))) / 60;
+                assert!(off.abs() <= 2, "{row}: {:?} {off} min off", Prayer::ALL[i]);
+            }
+            days += 1;
+        }
+        assert!(days > 90, "{days} days read");
+    }
+
     #[test]
     fn each_time_is_a_whole_minute_on_the_safe_side() {
         // Cairo, 22 Dec 2026: the sun sets at 16:59:49, so a fast broken at 16:59 is broken early.
@@ -841,7 +933,7 @@ mod tests {
         for m in Method::ALL {
             assert_eq!(Method::from_key(m.key()), Some(m));
         }
-        assert_eq!(Method::ALL.len(), 9);
+        assert_eq!(Method::ALL.len(), 12);
         assert_eq!(Method::from_key("nope"), None); // the store then keeps the default, Egyptian
     }
 }

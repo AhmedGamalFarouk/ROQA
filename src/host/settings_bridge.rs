@@ -202,7 +202,7 @@ impl Desktop {
                     .pins
                     .items()
                     .iter()
-                    .map(crate::pins::display_name)
+                    .map(|pin| self.pins.label(pin))
                     .collect::<Vec<_>>(),
                 selected,
             );
@@ -369,14 +369,16 @@ impl Desktop {
             || (self.settings.dock_reserve
                 && (old.dock != self.settings.dock
                     || old.dock_style != self.settings.dock_style
+                    || old.dock_size != self.settings.dock_size
                     || old.off_monitors != self.settings.off_monitors
                     || old.hide_taskbar != self.settings.hide_taskbar))
         {
             self.request_topology();
         }
-        // A new theme, pill size or accent mode is fixed when a surface is created, so they rebuild the surfaces.
+        // A new theme, pill or dock size, or accent mode is fixed when a surface is created, so they rebuild the surfaces.
         let restyle = old.theme != self.settings.theme
             || old.notch_size != self.settings.notch_size
+            || old.dock_size != self.settings.dock_size
             || old.match_accent != self.settings.match_accent
             || old.text_contrast != self.settings.text_contrast;
         if self.settings.open_click && !old.open_click {
@@ -455,6 +457,7 @@ impl Desktop {
             self.refresh_widget_popup(Button::Calendar);
         }
         self.pages.pill_low = self.settings.widgets.pill_low;
+        self.pages.pill_prayer = self.settings.pill_prayer;
         if old.pomo_cfg != self.settings.pomo_cfg {
             self.pages.focus_summary = crate::pomo::focus_summary(self.settings.pomo_cfg);
         }

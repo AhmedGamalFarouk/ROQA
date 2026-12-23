@@ -251,6 +251,7 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Dock layout",
                 rows: &[
                     r(DOCKSTYLE, Kind::Combo(170), "Dock style", ""),
+                    r(DOCK_SIZE, Kind::Combo(120), "Dock size", ""),
                     r(DOCK_LEFT, C, "Icons at the start", "For a full-width dock."),
                     r(DOCK_MAG, C, "Magnify icons under the pointer", ""),
                     r(
@@ -277,6 +278,12 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Windows",
                 rows: &[
                     r(DESKTOP, C, "Show only windows on this desktop", ""),
+                    r(
+                        MIDDLE_CLICK,
+                        Kind::Combo(170),
+                        "Middle-click on an app",
+                        "With several windows open, Close shows their list.",
+                    ),
                     r(
                         HIDE_TASKBAR,
                         C,
@@ -417,6 +424,12 @@ pub(super) const PAGES: &[Page] = &[
                         C,
                         "System readings",
                         "Reads every 2 seconds while shown.",
+                    ),
+                    r(
+                        PILLPRAY,
+                        C,
+                        "Next prayer when closed",
+                        "Sits beside the clock. Needs a place.",
                     ),
                     r(PRIVACY, C, "Privacy indicator", ""),
                     r(NOTIFS, C, "Show Windows notifications", ""),
@@ -645,32 +658,37 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
-                label: "Time adjustments",
+                label: "Time adjustments, in minutes",
                 rows: &[
-                    r(PSHIFT, Kind::Edit(70), "Fajr shift", "Minutes, -30 to 30."),
+                    r(
+                        PSHIFT,
+                        Kind::Edit(70),
+                        "Fajr shift",
+                        "Set a location to see the time.",
+                    ),
                     r(
                         PSHIFT + 1,
                         Kind::Edit(70),
                         "Dhuhr shift",
-                        "Minutes, -30 to 30.",
+                        "Set a location to see the time.",
                     ),
                     r(
                         PSHIFT + 2,
                         Kind::Edit(70),
                         "Asr shift",
-                        "Minutes, -30 to 30.",
+                        "Set a location to see the time.",
                     ),
                     r(
                         PSHIFT + 3,
                         Kind::Edit(70),
                         "Maghrib shift",
-                        "Minutes, -30 to 30.",
+                        "Set a location to see the time.",
                     ),
                     r(
                         PSHIFT + 4,
                         Kind::Edit(70),
                         "Isha shift",
-                        "Minutes, -30 to 30.",
+                        "Set a location to see the time.",
                     ),
                 ],
             },
@@ -1173,12 +1191,14 @@ mod tests {
                 cat(&[
                     vec![
                         DOCKSTYLE,
+                        DOCK_SIZE,
                         DOCK_LEFT,
                         DOCK_MAG,
                         DOCK_BADGES,
                         DOCK_HIDE,
                         DOCK_RESERVE,
                         DESKTOP,
+                        MIDDLE_CLICK,
                         HIDE_TASKBAR,
                     ],
                     range(DBTN, 8),
@@ -1200,6 +1220,7 @@ mod tests {
                         EYES,
                         MASCOT_HOME,
                         SYSBAR,
+                        PILLPRAY,
                         PRIVACY,
                         NOTIFS,
                         LYRICS,
@@ -1291,7 +1312,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 187);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 190);
     }
 
     #[test]

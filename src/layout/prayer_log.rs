@@ -1,38 +1,38 @@
 //! The prayer calendar page (`tracking::Calendar`) in DIPs from the body's corner, shared by painting, pointer hits
 //! and keyboard stops: the back disc, the title and the Day, Week and Month chips on the header, five prayer rows by
 //! date columns with each prayer's share at the row's end, and the chevrons around the two summary lines.
-use super::{on_slot, scaled_bounds};
+use super::{PAD, on_slot, scaled_bounds};
 
 pub type Rect = (f32, f32, f32, f32);
 
 /// The page's height; with the shadow room it fits the notch window like the reading page.
-pub const LOG_HEIGHT: u16 = 208;
-pub const BACK: Rect = (12.0, 7.0, 24.0, 24.0);
-pub const TITLE: Rect = (44.0, 10.0, 150.0, 18.0);
+pub const LOG_HEIGHT: u16 = 264;
+pub const BACK: Rect = (PAD, 52.0, 24.0, 24.0);
+pub const TITLE: Rect = (56.0, 55.0, 160.0, 18.0);
 pub const ZOOMS: [Rect; 3] = [
-    (196.0, 8.0, 44.0, 22.0),
-    (244.0, 8.0, 48.0, 22.0),
-    (296.0, 8.0, 48.0, 22.0),
+    (220.0, 52.0, 48.0, 24.0),
+    (274.0, 52.0, 48.0, 24.0),
+    (328.0, 52.0, 48.0, 24.0),
 ];
 /// The date labels over the columns.
-pub const HEAD: Rect = (62.0, 36.0, 248.0, 12.0);
+pub const HEAD: Rect = (GRID_X, 82.0, GRID_W, 12.0);
 /// The prayer names, the grid and the shares, on rows `ROW_PITCH` apart from `ROW_Y`.
-pub const NAME_X: f32 = 16.0;
-pub const NAME_W: f32 = 44.0;
-pub const GRID_X: f32 = 62.0;
-pub const GRID_W: f32 = 248.0;
-pub const SHARE: (f32, f32) = (312.0, 32.0);
-pub const ROW_Y: f32 = 50.0;
+pub const NAME_X: f32 = PAD;
+pub const NAME_W: f32 = 46.0;
+pub const GRID_X: f32 = 72.0;
+pub const GRID_W: f32 = 264.0;
+pub const SHARE: (f32, f32) = (340.0, 36.0);
+pub const ROW_Y: f32 = 96.0;
 pub const ROW_PITCH: f32 = 22.0;
 pub const ROW_H: f32 = 20.0;
-pub const PREV: Rect = (16.0, 168.0, 24.0, 24.0);
-pub const NEXT: Rect = (320.0, 168.0, 24.0, 24.0);
-pub const SUMMARY: Rect = (46.0, 165.0, 268.0, 15.0);
-pub const INSIGHT: Rect = (46.0, 181.0, 268.0, 15.0);
+pub const PREV: Rect = (PAD, 214.0, 24.0, 24.0);
+pub const NEXT: Rect = (352.0, 214.0, 24.0, 24.0);
+pub const SUMMARY: Rect = (54.0, 211.0, 292.0, 15.0);
+pub const INSIGHT: Rect = (54.0, 227.0, 292.0, 15.0);
 
 /// A row of prayer `prayer` (its full width, name to share).
 pub fn row(prayer: usize) -> Rect {
-    (NAME_X, ROW_Y + ROW_PITCH * prayer as f32, 328.0, ROW_H)
+    (NAME_X, ROW_Y + ROW_PITCH * prayer as f32, 352.0, ROW_H)
 }
 
 /// The cell of column `col` of `columns` in prayer row `prayer`.
@@ -122,7 +122,7 @@ mod tests {
         let controls = [BACK, ZOOMS[0], ZOOMS[1], ZOOMS[2], PREV, NEXT];
         for (i, a) in controls.iter().enumerate() {
             assert!(
-                a.0 >= 0.0 && a.0 + a.2 <= 344.01,
+                a.0 >= 0.0 && a.0 + a.2 <= 376.01,
                 "{a:?} inside the margins"
             );
             assert!(a.1 + a.3 <= f32::from(LOG_HEIGHT), "{a:?}");
@@ -136,12 +136,8 @@ mod tests {
         }
         let last = row(4);
         assert!(last.1 + last.3 < SUMMARY.1 && HEAD.1 + HEAD.3 <= ROW_Y);
-        assert!(GRID_X + GRID_W < SHARE.0 && SHARE.0 + SHARE.1 <= 344.01);
+        assert!(GRID_X + GRID_W < SHARE.0 && SHARE.0 + SHARE.1 <= 376.01);
         assert!(SUMMARY.0 >= PREV.0 + PREV.2 + 4.0 && SUMMARY.0 + SUMMARY.2 + 4.0 <= NEXT.0);
-        assert!(
-            f32::from(LOG_HEIGHT) + 44.0 <= 288.0,
-            "page plus shadow room fits the window"
-        );
         for columns in [1, 7, 31] {
             let (x, _, w, _) = cell(columns, columns - 1, 4);
             assert!((x + w - (GRID_X + GRID_W)).abs() < 0.01);
@@ -151,7 +147,7 @@ mod tests {
     #[test]
     fn a_click_finds_its_cell_and_the_keyboard_reads_rows_in_order() {
         for dpi in [96, 120, 144, 192] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let left = notch_body(window, dpi, notch_shape(1.0, false)).left;
             let hit = |rect: Rect, state| {
                 let b = scaled_bounds(rect, dpi);

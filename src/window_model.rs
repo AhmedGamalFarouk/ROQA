@@ -5,6 +5,8 @@ pub enum Identity {
     /// Explicit AppUserModelID: packaged apps and apps that group themselves on the taskbar.
     Application(String),
     Executable(String),
+    /// One of the user's routines, by its number (`routine.rs`): only ever a pin, never a window's.
+    Routine(u32),
     Unavailable(u32),
 }
 

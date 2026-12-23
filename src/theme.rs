@@ -12,6 +12,43 @@ pub const GLASS_PEAK: u8 = 210;
 /// Only the foreground casts this shadow. Open glass keeps its full transmission.
 pub const GLASS_SHADOW: f32 = 0.69;
 
+/// How much help labels need over a glass picture (BGRA), 0 to 1. The brightest quarter of it decides, because a
+/// label can sit on any part; colours count by luminance, so a vivid blue stays clear.
+pub fn glass_glare(pixels: &[u8]) -> f32 {
+    let mut seen = [0u32; 256];
+    let mut count = 0;
+    for pixel in pixels.as_chunks::<4>().0.iter().step_by(13) {
+        let [b, g, r, _] = pixel.map(u32::from);
+        seen[((r * 54 + g * 183 + b * 19) / 256) as usize] += 1;
+        count += 1;
+    }
+    let mut left = count / 4;
+    let level = (0..256)
+        .rev()
+        .find(|&level| {
+            let reached = seen[level] > left;
+            left = left.saturating_sub(seen[level]);
+            reached
+        })
+        .unwrap_or(0);
+    ((level as f32 - 40.0) / 110.0).clamp(0.0, 1.0)
+}
+
+/// The label shadow under `glare`: up to nearly black on the brightest glass.
+pub fn glare_shadow(glare: f32) -> f32 {
+    GLASS_SHADOW + (0.98 - GLASS_SHADOW) * glare
+}
+
+/// Ink strength under `glare`. Faint text firms up; surfaces (0.26 and under) and full ink stay as they are.
+pub fn glare_ink(alpha: f32, glare: f32) -> f32 {
+    const FROM: f32 = 0.3;
+    if alpha <= FROM {
+        return alpha;
+    }
+    let firm = FROM + (1.0 - FROM) * (1.0 - ((1.0 - alpha) / (1.0 - FROM)).powi(4));
+    alpha + (firm - alpha) * glare
+}
+
 /// The one ROQA accent, Lamp, on every dark surface; Light takes the deeper `LAMP_LIGHT` (5:1 on its body).
 const LAMP: Rgb = (255, 180, 84);
 const LAMP_LIGHT: Rgb = (154, 82, 0);
@@ -390,21 +427,6 @@ impl Palette {
             .as_ref()
             .map_or(self.accent, |text| text.accent_text)
     }
-    pub fn rail_selected_ink(&self) -> Rgb {
-        if let Some(text) = self.text.as_ref() {
-            return text.selected;
-        }
-        let Rgba(r, g, b, _) = self.body;
-        let fill = over(self.accent, self.ink_alpha(ACCENT_WASH), (r, g, b));
-        self.contrasting_ink(
-            fill,
-            if self.high_contrast.is_some() {
-                self.on_ink
-            } else {
-                self.accent
-            },
-        )
-    }
 
     fn contrasting_ink(&self, fill: Rgb, preferred: Rgb) -> Rgb {
         if contrast(preferred, fill) >= 4.5 {
@@ -564,7 +586,6 @@ pub enum TextSurface {
     AccentWash,
     Quick,
     Stacked,
-    Rail,
     Primary,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -577,9 +598,8 @@ struct TextRole {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TextPalette {
-    roles: [TextRole; 11],
+    roles: [TextRole; 10],
     accent: Rgb,
-    selected: Rgb,
     accent_text: Rgb,
 }
 
@@ -599,7 +619,6 @@ impl Palette {
             TextSurface::AccentWash,
             TextSurface::Quick,
             TextSurface::Stacked,
-            TextSurface::Rail,
             TextSurface::Primary,
         ]
         .map(|surface| {
@@ -638,15 +657,16 @@ impl Palette {
             }
         });
         let accent = readable_ink(self.on_ink, &[self.accent]);
-        let selected = readable_ink(self.accent, &self.text_fills(TextSurface::Rail));
         let accent_text = readable_ink(self.accent, &self.text_fills(TextSurface::Body));
         self.text = Some(TextPalette {
             roles,
             accent,
-            selected,
             accent_text,
         });
         self
+    }
+    pub fn improves_text(&self) -> bool {
+        self.text.is_some()
     }
     fn text_fills(&self, surface: TextSurface) -> [Rgb; 6] {
         let mut fills = [(0, 0, 0); 6];
@@ -678,7 +698,6 @@ impl Palette {
                     TextSurface::Quick if self.sheen.is_some() => over(self.ink, 0.26, body),
                     TextSurface::Quick => over(self.ink, self.ink_alpha(0.35), body),
                     TextSurface::Stacked => tone(SELECTED, tone(RAISED, body)),
-                    TextSurface::Rail => tone(HOVER, (self.body.0, self.body.1, self.body.2)),
                     TextSurface::Primary => match index {
                         0 => self.accent,
                         1 => over(self.on_ink, HOVER, self.accent),
@@ -875,7 +894,6 @@ mod tests {
                     TextSurface::AccentWash,
                     TextSurface::Quick,
                     TextSurface::Stacked,
-                    TextSurface::Rail,
                     TextSurface::Primary,
                 ] {
                     for alpha in [TERTIARY, SECONDARY, STRONG, 1.0] {
@@ -959,9 +977,6 @@ mod tests {
                 Palette::contrast((255, 255, 255), (0, 0, 0), (255, 255, 255), (128, 128, 128)),
             ]);
         for palette in palettes {
-            let Rgba(r, g, b, _) = palette.body;
-            let wash = over(palette.accent, palette.ink_alpha(ACCENT_WASH), (r, g, b));
-            assert!(contrast(palette.rail_selected_ink(), wash) >= 4.5);
             assert!(contrast(palette.ink_on_accent(), palette.accent) >= 4.5);
         }
     }
@@ -1211,6 +1226,37 @@ mod tests {
             if let Some((top, bottom)) = p.rim {
                 assert!(top > bottom && bottom > 0.0 && top <= 1.0);
             }
+        }
+    }
+
+    #[test]
+    fn glare_helps_only_over_bright_glass_and_never_touches_surfaces() {
+        let glass = |bright: usize, [r, g, b]: [u8; 3]| -> Vec<u8> {
+            (0..5200)
+                .flat_map(|i| {
+                    if i < bright {
+                        [b, g, r, 255]
+                    } else {
+                        [14, 14, 14, 255]
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(glass_glare(&[]), 0.0);
+        assert_eq!(glass_glare(&glass(0, [0; 3])), 0.0, "dark");
+        assert_eq!(glass_glare(&glass(5200, [14, 14, 210])), 0.0, "vivid blue");
+        assert_eq!(glass_glare(&glass(260, [210; 3])), 0.0, "a bright speck");
+        assert_eq!(glass_glare(&glass(2000, [210; 3])), 1.0, "a bright part");
+        assert_eq!(glare_shadow(0.0), GLASS_SHADOW);
+        for alpha in [0.0, RAISED, HOVER, SELECTED, 0.26, TERTIARY, SECONDARY, 1.0] {
+            assert_eq!(glare_ink(alpha, 0.0), alpha);
+            let firm = glare_ink(alpha, 1.0);
+            let same = alpha <= 0.26 || alpha == 1.0;
+            assert!(if same {
+                firm == alpha
+            } else {
+                firm > alpha && firm < 1.0
+            });
         }
     }
 

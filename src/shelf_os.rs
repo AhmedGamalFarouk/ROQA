@@ -55,8 +55,9 @@ pub enum DropEvent {
     Files(Vec<String>),
     /// Files dropped on a dock at this screen column: the app under it opens them.
     Dock(HWND, i32, Vec<String>),
-    /// A file drag is over a dock at this screen column, or (`None`) has left it or dropped.
-    DockOver(HWND, Option<i32>),
+    /// A file drag is over a dock at this screen column, or (`None`) has left it or dropped; whether it carries
+    /// only programs and shortcuts, which can be pinned.
+    DockOver(HWND, Option<i32>, bool),
     /// A file drag reached a tucked surface's edge strip (it gets no mouse moves during a drag): show the surface.
     Edge(HWND),
     /// A screenshot from the pill (its id, `shot_os`) dropped on the notch: the Shelf keeps it.
@@ -139,6 +140,8 @@ struct DropTarget {
     accepts: Cell<bool>,
     /// The screen column last reported over a dock, so a drag resting still adds no events.
     column: Cell<i32>,
+    /// The drag now over a dock carries only what can be pinned.
+    programs: Cell<bool>,
     /// The drag now over the notch is a screenshot from the pill (copied, not linked).
     shot: Cell<bool>,
 }
@@ -163,7 +166,7 @@ impl DropTarget {
         self.column.set(x);
         self.drops
             .borrow_mut()
-            .push(DropEvent::DockOver(self.hwnd, Some(x)));
+            .push(DropEvent::DockOver(self.hwnd, Some(x), self.programs.get()));
     }
 }
 
@@ -203,6 +206,9 @@ impl IDropTarget_Impl for DropTarget_Impl {
                 .push(DropEvent::Hover(self.hwnd, true));
         }
         if files && self.dock {
+            let paths = data.as_ref().map(dropped_files).unwrap_or_default();
+            let programs = paths.iter().all(|path| crate::pins::is_program(path));
+            self.programs.set(!paths.is_empty() && programs);
             self.over(point.x);
         }
         answer(effect, files, shot);
@@ -225,7 +231,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
             if self.dock {
                 self.drops
                     .borrow_mut()
-                    .push(DropEvent::DockOver(self.hwnd, None));
+                    .push(DropEvent::DockOver(self.hwnd, None, false));
             } else {
                 self.drops
                     .borrow_mut()
@@ -256,7 +262,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
         if accepted && self.dock {
             self.drops
                 .borrow_mut()
-                .push(DropEvent::DockOver(self.hwnd, None));
+                .push(DropEvent::DockOver(self.hwnd, None, false));
         }
         answer(effect, !files.is_empty(), false);
         if self.dock {
@@ -295,6 +301,7 @@ fn register_as(hwnd: HWND, drops: &Drops, dock: bool, edge: bool) -> Result<()> 
         edge,
         accepts: Cell::new(false),
         column: Cell::new(i32::MIN),
+        programs: Cell::new(false),
         shot: Cell::new(false),
     }
     .into();

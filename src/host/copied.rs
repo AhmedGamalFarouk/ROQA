@@ -38,7 +38,7 @@ impl Desktop {
         }
         self.request_notches(Repaint::Full, Surface::expanded);
     }
-    /// A click on the Copied list: Pause, Clear, a remove cross, "More" or a clip, which goes back on the clipboard.
+    /// A click on the Copied list: Pause, Clear, a remove cross or a clip, which goes back on the clipboard.
     pub(super) fn click_clips(&mut self, notch: usize, (x, y): (i32, i32)) -> bool {
         let surface = &self.surfaces[notch];
         let (width, dpi, hwnd) = (surface.bounds.width, surface.dpi, surface.window.0);
@@ -77,14 +77,27 @@ impl Desktop {
                     self.show_notice("Only the start was kept.".into(), Instant::now());
                 }
             }
-            _ => self.change_clips(|clips| {
-                clips.next_page();
-                true
-            }),
+            _ => {}
         }
         true
     }
-    /// The Copied list's clip, its remove cross or the pager at a window point.
+    /// The Shelf page's list moves by `by` rows. False when every row already shows (or another page does); at an end a
+    /// longer list just stays, so the wheel never leaves the page by surprise.
+    pub(super) fn scroll_list(&mut self, by: i32) -> bool {
+        if self.page() != Tab::Shelf || self.shelf.count() <= layout::ROWS_SHOWN {
+            return false;
+        }
+        let moved = if self.shelf.copied {
+            self.shelf.clips.scroll(by)
+        } else {
+            self.shelf.shelf.scroll(by)
+        };
+        if moved {
+            self.request_notches(Repaint::Full, Surface::expanded);
+        }
+        true
+    }
+    /// The Copied list's clip or its remove cross at a window point.
     pub(super) fn clip_at(&self, notch: usize, (x, y): (i32, i32)) -> Option<Pressed> {
         if !self.shelf.copied {
             return None;
@@ -93,15 +106,16 @@ impl Desktop {
         let (width, dpi) = (surface.bounds.width, surface.dpi);
         let progress = surface.motion.value(Instant::now());
         let live = self.pages.track(&self.media).is_some();
+        let clips = &self.shelf.clips;
         clip_pressed(
-            &self.shelf.clips,
-            layout::shelf_remove_at(width, dpi, progress, false, x, y),
-            layout::shelf_at(width, dpi, progress, live, false, x, y),
+            clips,
+            layout::list_remove_at(width, dpi, progress, live, false, (x, y)),
+            layout::list_at(width, dpi, progress, live, clips.items().len(), (x, y)),
         )
     }
 }
 
-/// What the slot under a point holds: the clip whose cross is in slot `cross`, else the clip or the pager in `slot`.
+/// What the slot under a point holds: the clip whose cross is in slot `cross`, else the clip in `slot`.
 fn clip_pressed(clips: &Clips, cross: Option<usize>, slot: Option<usize>) -> Option<Pressed> {
     let clip = |slot: Option<usize>, remove| {
         let clip = clips.visible().get(slot?)?;
@@ -110,14 +124,38 @@ fn clip_pressed(clips: &Clips, cross: Option<usize>, slot: Option<usize>) -> Opt
             remove,
         })
     };
-    clip(cross, true).or_else(|| clip(slot, false)).or_else(|| {
-        (slot == Some(clipboard::VISIBLE - 1) && clips.has_more()).then_some(Pressed::More)
-    })
+    clip(cross, true).or_else(|| clip(slot, false))
+}
+
+/// The list row that is filled and shows its tools: the keyboard's while the ring is in the page, else the pointer's.
+pub(super) fn lit_row(
+    ring: Option<Ring>,
+    pointed: Option<usize>,
+    count: usize,
+    dpi: u32,
+) -> Option<usize> {
+    match ring {
+        Some(Ring::Body(at)) => {
+            (0..layout::ROWS_SHOWN).find(|&slot| layout::list_row(slot, count, dpi) == at)
+        }
+        Some(Ring::Rail(_)) => None,
+        None => pointed,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keyboard_lights_its_own_row_and_the_pointer_lights_one_without_it() {
+        let row = |slot| Some(Ring::Body(layout::list_row(slot, 12, 96)));
+        assert_eq!(lit_row(row(2), Some(4), 12, 96), Some(2));
+        assert_eq!(lit_row(Some(Ring::Rail(0)), Some(4), 12, 96), None);
+        assert_eq!(lit_row(None, Some(4), 12, 96), Some(4));
+        let tool = Some(Ring::Body(layout::shelf_action(96, false)));
+        assert_eq!(lit_row(tool, Some(4), 12, 96), None);
+    }
 
     #[test]
     fn a_copy_that_arrives_mid_click_leaves_the_other_clips_alone() {
@@ -142,8 +180,6 @@ mod tests {
             clip_pressed(&clips, Some(1), Some(1)) == pressed,
             "the press follows its clip"
         );
-        let pager = clipboard::VISIBLE - 1;
-        assert!(clip_pressed(&clips, None, Some(pager)) == Some(Pressed::More));
         assert!(clip_pressed(&Clips::default(), Some(0), Some(0)).is_none());
     }
 }

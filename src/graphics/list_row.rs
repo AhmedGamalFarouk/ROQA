@@ -121,5 +121,20 @@ pub(super) fn draw(
         });
     }
     let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Hover, false);
+    if let Some(detail) = row.detail {
+        // The name keeps under half the row, the value the rest.
+        let middle = cell.left + (cell.right - cell.left) * 0.45;
+        let value = D2D_RECT_F {
+            left: middle,
+            ..text
+        };
+        text.right = middle;
+        let trailing = Font {
+            align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+            ..font
+        };
+        let quiet = text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Hover, false);
+        draw_text(context, detail, &trailing, value, quiet)?;
+    }
     draw_text(context, row.name, &font, text, ink)
 }

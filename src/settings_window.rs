@@ -9,7 +9,7 @@ use crate::{
         ACTION, CLOSE, DIALOG_STYLE, RELAYOUT, SCROLL, WHEEL, control, corner, dialog_proc,
         empty_dialog, home, wide,
     },
-    dock::{foreground_key, restore_foreground},
+    dock::{MiddleClick, foreground_key, restore_foreground},
     graphics::{GdiBatch, Glyph, batch_gdi},
     hotkeys,
     layout::{Bounds, DockStyle},
@@ -19,7 +19,7 @@ use crate::{
     prayer::Method,
     prayer_os,
     prayer_tab::{self, IMSAKS, LEADS, SILENT, SUHOORS},
-    settings::{MAX_OFF, MAX_PATH, MAX_SHIFT, NOTCH_SIZES, Settings, parse_timer},
+    settings::{DOCK_SIZES, MAX_OFF, MAX_PATH, MAX_SHIFT, NOTCH_SIZES, Settings, parse_timer},
     theme::Theme,
     topology::Monitor,
     water,
@@ -159,12 +159,16 @@ const NWAIT: usize = 244;
 const NGRACE: usize = 249;
 const TEXT_CONTRAST: usize = 250;
 const DOCK_RESERVE: usize = 251;
+const DOCK_SIZE: usize = 252;
+const MIDDLE_CLICK: usize = 253;
 /// Dock "Magnify icons under the pointer".
 const DOCK_MAG: usize = 245;
 /// Notch "Synced lyrics" (`lyrics.rs`).
 const LYRICS: usize = 246;
 /// Notch "System readings" (`sysbar.rs`).
 const SYSBAR: usize = 247;
+/// Notch "Next prayer when closed" (`host::closed_prayer`).
+const PILLPRAY: usize = 254;
 /// About "Check for updates" (`update.rs`).
 const UPDCHK: usize = 248;
 /// The six shortcut switches (`hotkeys::KEYS` order).
@@ -530,6 +534,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         NOTIFS => &mut s.notifications,
         LYRICS => &mut s.lyrics,
         SYSBAR => &mut s.sysbar,
+        PILLPRAY => &mut s.pill_prayer,
         UPDCHK => &mut s.update_check,
         DETECT => &mut s.detect,
         PRAYER => &mut s.prayer_remind,
@@ -611,6 +616,7 @@ fn fill_combo(h: HWND, id: usize) {
     let rows: &[&str] = match id {
         THEME => return Theme::ALL.iter().for_each(|t| add_row(h, t.label())),
         DOCKSTYLE => return DockStyle::ALL.iter().for_each(|s| add_row(h, s.label())),
+        MIDDLE_CLICK => return MiddleClick::ALL.iter().for_each(|m| add_row(h, m.label())),
         UNITS => return Units::ALL.iter().for_each(|u| add_row(h, u.label())),
         PMETHOD => return Method::ALL.iter().for_each(|m| add_row(h, m.label())),
         PLEAD => &LEAD_ROWS,
@@ -630,6 +636,7 @@ fn fill_combo(h: HWND, id: usize) {
                 .iter()
                 .for_each(|d| add_row(h, &format!("Drive {}", *d as char)));
         }
+        DOCK_SIZE => &["Small", "Standard", "Large", "Extra large"],
         NSIZE => &["Auto", "115%", "130%", "150%"],
         NOPEN | GROUP_OPEN => &["Hover", "Click"],
         NWAIT => &["None", "Short", "Medium", "Long"],
@@ -1468,6 +1475,7 @@ Other hooks stay. A copy of the file is kept.",
                     let row = match item.id {
                         THEME => row_of(&Theme::ALL, &settings.theme),
                         DOCKSTYLE => row_of(&DockStyle::ALL, &settings.dock_style),
+                        MIDDLE_CLICK => row_of(&MiddleClick::ALL, &settings.middle_click),
                         UNITS => row_of(&Units::ALL, &settings.units),
                         PMETHOD => row_of(&Method::ALL, &settings.prayer_method),
                         PLEAD => row_of(&LEADS, &settings.prayer_lead),
@@ -1487,6 +1495,7 @@ Other hooks stay. A copy of the file is kept.",
                         WEEK1 => usize::from(settings.widgets.week_sunday),
                         LOWAT => row_of(&LOW_ROWS, &settings.widgets.low_at),
                         DISKD => disk_row(settings.widgets.disk_drive),
+                        DOCK_SIZE => row_of(&DOCK_SIZES, &settings.dock_size),
                         NSIZE => row_of(&NOTCH_SIZES, &settings.notch_size),
                         NOPEN => usize::from(settings.open_click),
                         NWAIT => usize::from(settings.open_wait),
@@ -1600,6 +1609,7 @@ Other hooks stay. A copy of the file is kept.",
                         DISKD => disk_pick(&mut next.widgets.disk_drive, row),
                         THEME => pick(&Theme::ALL, &mut next.theme, row),
                         DOCKSTYLE => pick(&DockStyle::ALL, &mut next.dock_style, row),
+                        MIDDLE_CLICK => pick(&MiddleClick::ALL, &mut next.middle_click, row),
                         UNITS => pick(&Units::ALL, &mut next.units, row),
                         PMETHOD => pick(&Method::ALL, &mut next.prayer_method, row),
                         PLEAD => pick(&LEADS, &mut next.prayer_lead, row),
@@ -1614,6 +1624,7 @@ Other hooks stay. A copy of the file is kept.",
                         IMSAK => pick(&IMSAKS, &mut next.imsak, row),
                         SUHOOR => pick(&SUHOORS, &mut next.suhoor, row),
                         ISOUND => self.pick_isound(&mut next.iftar_sound, row),
+                        DOCK_SIZE => pick(&DOCK_SIZES, &mut next.dock_size, row),
                         NSIZE => pick(&NOTCH_SIZES, &mut next.notch_size, row),
                         NOPEN => next.open_click = row.map_or(next.open_click, |r| r == 1),
                         NWAIT => next.open_wait = row.map_or(next.open_wait, |r| r as u8),
@@ -1914,6 +1925,7 @@ Other hooks stay. A copy of the file is kept.",
                     (MASCOT_HOME, _) if notification == CBN_SELENDOK => self.call_mascot(),
                     (PIN, _) if notification == CBN_SELCHANGE => self.pin_buttons(),
                     (_, Some(Kind::Combo(_))) if notification == CBN_SELCHANGE => self.commit()?,
+                    (PSHIFT..=174, _) if notification == EN_CHANGE => self.shift_notes(),
                     (_, Some(Kind::Edit(_))) if notification == EN_KILLFOCUS => self.commit()?,
                     _ => {}
                 }

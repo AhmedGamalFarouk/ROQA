@@ -101,15 +101,16 @@ impl Levels {
 impl Desktop {
     /// The popup over a Volume or Brightness button: opens at once and reads what it shows.
     pub(super) fn show_levels_popup(&mut self, hwnd: HWND, button: Button) {
-        let Some((buttons, bounds, dpi, work, home)) = self.dock_at(hwnd).and_then(|dock| {
+        let hit = Hit::Button(button);
+        let Some((x, bounds, dpi, work, home)) = self.dock_at(hwnd).and_then(|dock| {
             self.monitors
                 .iter()
                 .find(|monitor| monitor.device == dock.monitor)
                 .map(|monitor| {
                     (
-                        dock.dock_buttons,
+                        dock.center_x(hit),
                         dock.bounds,
-                        dock.dpi,
+                        monitor.dpi,
                         monitor.work,
                         monitor.device.clone(),
                     )
@@ -162,8 +163,6 @@ impl Desktop {
         }
         self.fetch_icons(&mut levels);
         let (items, titles, icons) = levels.rows(&self.audio);
-        let hit = Hit::Button(button);
-        let (left, width) = dock::span(buttons, bounds.width, dpi, hit);
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
@@ -181,7 +180,7 @@ impl Desktop {
             .into(),
             titles,
             icons,
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to: None,
         };
@@ -317,7 +316,7 @@ impl Desktop {
     }
 
     /// The brightness worker, started on first need.
-    fn brightness_worker(&mut self) -> Option<&Brightness> {
+    pub(super) fn brightness_worker(&mut self) -> Option<&Brightness> {
         if self.brightness.is_none() {
             // SAFETY: reads this thread's ID; no pointers.
             self.brightness = Brightness::start(unsafe { GetCurrentThreadId() });
@@ -346,6 +345,7 @@ impl Desktop {
         while let Some(reading) = self.brightness.as_ref().and_then(Brightness::poll) {
             readings.push(reading);
         }
+        self.routine_readings(&readings);
         let Some(mut levels) = self.levels.take() else {
             return INFINITE;
         };

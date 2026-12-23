@@ -2,7 +2,7 @@
 //! the host applies a change live through `surface_diff`. No launch-at-login: PLAN forbids startup registration.
 
 use crate::{
-    dock::{Button, Buttons},
+    dock::{Button, Buttons, MiddleClick},
     hotkeys,
     layout::{DockStyle, SurfaceKind},
     pomo,
@@ -23,6 +23,8 @@ const MAX_DEVICE: usize = 64;
 pub const MAX_PATH: usize = 512;
 /// The notch sizes in percent of the designed pill (0 is auto, the designed size; 100 would be the same).
 pub const NOTCH_SIZES: [u16; 4] = [0, 115, 130, 150];
+/// The dock's sizes in percent of its design; its menus and previews keep their own size.
+pub const DOCK_SIZES: [u16; 4] = [85, 100, 120, 140];
 /// The fine-tune of each daily prayer, in minutes either way.
 pub const MAX_SHIFT: i8 = 30;
 
@@ -44,6 +46,10 @@ pub struct Settings {
     pub dark_theme: Theme,
     /// Floating (default) or attached to the bottom edge.
     pub dock_style: DockStyle,
+    /// The whole dock's size, one of `DOCK_SIZES` percent.
+    pub dock_size: u16,
+    /// What a middle-click on a dock app does.
+    pub middle_click: MiddleClick,
     /// Keep maximized and snapped windows above the dock.
     pub dock_reserve: bool,
     /// Show notification indicators inferred from window titles.
@@ -82,6 +88,8 @@ pub struct Settings {
     pub lyrics: bool,
     /// The system capsule: CPU, RAM and network beside the clock in the plain pill (`sysbar.rs`).
     pub sysbar: bool,
+    /// The next prayer beside the closed notch's clock (`host::closed_prayer`).
+    pub pill_prayer: bool,
     /// Ask GitHub once per run, 30 s after start, whether a newer signed release exists (`update.rs`).
     pub update_check: bool,
     /// The weather city as typed (empty is none), the opt-in device location (it wins over the city while
@@ -208,6 +216,8 @@ impl Default for Settings {
             theme: Theme::Classic,
             dark_theme: Theme::Classic,
             dock_style: DockStyle::Floating,
+            dock_size: 100,
+            middle_click: MiddleClick::New,
             dock_reserve: false,
             dock_badges: false,
             dock_buttons: Buttons::default(),
@@ -230,6 +240,7 @@ impl Default for Settings {
             notifications: true,
             lyrics: false,
             sysbar: false,
+            pill_prayer: false,
             update_check: true,
             city: String::new(),
             detect: false,
@@ -372,6 +383,9 @@ impl Settings {
         if !NOTCH_SIZES.contains(&self.notch_size) {
             self.notch_size = 0;
         }
+        if !DOCK_SIZES.contains(&self.dock_size) {
+            self.dock_size = 100;
+        }
         water::clamp(&mut self.water_cfg);
         pomo::clamp(&mut self.pomo_cfg);
         for minutes in &mut self.prayer_shift {
@@ -501,6 +515,7 @@ impl Settings {
             "notifs" => flag(value).map(|v| self.notifications = v).is_some(),
             "lyrics" => flag(value).map(|v| self.lyrics = v).is_some(),
             "sysbar" => flag(value).map(|v| self.sysbar = v).is_some(),
+            "pillpray" => flag(value).map(|v| self.pill_prayer = v).is_some(),
             "updchk" => flag(value).map(|v| self.update_check = v).is_some(),
             "detect" => flag(value).map(|v| self.detect = v).is_some(),
             "premind" => flag(value).map(|v| self.prayer_remind = v).is_some(),
@@ -679,6 +694,10 @@ impl Settings {
             "dockstyle" => DockStyle::from_key(value)
                 .map(|v| self.dock_style = v)
                 .is_some(),
+            "middleclick" => MiddleClick::from_key(value)
+                .map(|v| self.middle_click = v)
+                .is_some(),
+            "docksize" => value.parse().map(|v| self.dock_size = v).is_ok(),
             "diag" if !value.is_empty() => {
                 self.diagnostics = Some(value.to_owned());
                 true
@@ -745,12 +764,13 @@ impl Settings {
             u8::from(self.download_pill)
         ));
         out.push_str(&format!(
-            "dockbadge={}\nclipcopy={}\nnotifs={}\nlyrics={}\nsysbar={}\nupdchk={}\n",
+            "dockbadge={}\nclipcopy={}\nnotifs={}\nlyrics={}\nsysbar={}\npillpray={}\nupdchk={}\n",
             u8::from(self.dock_badges),
             u8::from(self.clipboard),
             u8::from(self.notifications),
             u8::from(self.lyrics),
             u8::from(self.sysbar),
+            u8::from(self.pill_prayer),
             u8::from(self.update_check)
         ));
         let one_line = |v: &&String| !v.contains(['\n', '\r']);
@@ -767,7 +787,7 @@ impl Settings {
             u8::from(self.edge_brightness)
         ));
         out.push_str(&format!(
-            "eyes={}\nmascotdock={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\ndockreserve={}\n",
+            "eyes={}\nmascotdock={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\ndocksize={}\nmiddleclick={}\ndockreserve={}\n",
             u8::from(self.eyes),
             u8::from(self.mascot_dock),
             u8::from(self.agent_status),
@@ -775,6 +795,8 @@ impl Settings {
             u8::from(self.detect),
             self.units.key(),
             self.dock_style.key(),
+            self.dock_size,
+            self.middle_click.key(),
             u8::from(self.dock_reserve)
         ));
         out.push_str(&format!(
@@ -1256,6 +1278,7 @@ mod tests {
             limits_agy: true,
             limits_group: 9,
             notch_size: 120,
+            dock_size: 1000,
             prayer_shift: [-99, 0, 99, 5, -5],
             water_cfg: [0, 5, 30, 0, 1],
             pomo_cfg: [0, 99, 0, 99],
@@ -1266,6 +1289,7 @@ mod tests {
             (wild.notch_size, wild.prayer_shift),
             (0, [-30, 0, 30, 5, -5])
         );
+        assert_eq!(wild.dock_size, 100);
         assert_eq!(wild.water_cfg, [1, 50, 23, 24, 10]);
         assert_eq!(wild.pomo_cfg, [1, 60, 1, 12]);
         assert_eq!(
@@ -1672,6 +1696,8 @@ mod tests {
             theme: Theme::Light,
             dark_theme: Theme::Liquid,
             dock_style: DockStyle::Attached,
+            dock_size: 140,
+            middle_click: MiddleClick::Close,
             dock_badges: true,
             dock_buttons: Buttons::of([false, false, true, false, false, true, false, true]),
             desktop_only: true,
@@ -1708,6 +1734,7 @@ mod tests {
             notifications: false,
             lyrics: true,
             sysbar: true,
+            pill_prayer: true,
             update_check: false,
             city: "Cairo".into(),
             detect: true,

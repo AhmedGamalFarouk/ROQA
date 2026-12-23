@@ -102,6 +102,8 @@ pub(super) struct Extras {
     /// The prayer record rows, and whether Clear asks its question in place.
     pub log: LogView,
     pub clearing: bool,
+    /// Today's calculated prayer times (`prayer::unshifted`), for the shift rows; none without a place.
+    pub times: Option<[i32; 5]>,
     /// Why the mascot is not where it lives; empty at home.
     pub mascot: &'static str,
 }

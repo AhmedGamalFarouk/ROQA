@@ -25,8 +25,6 @@ pub(super) enum Pressed {
     Chip(Tab, Action),
     /// A clip of the Copied list by its text, on its remove cross or on the rest of it.
     Clip { text: String, remove: bool },
-    /// The Copied list's pager.
-    More,
     /// A waiting reminder's cancel.
     Reminder((u64, String)),
 }
@@ -662,10 +660,11 @@ impl Desktop {
         let live = self.pages.track(&self.media).is_some();
         let page = self.page();
         if page == Tab::Weather
-            && layout::days_button_at(width, dpi, progress, live, (x, y))
-            && self.pages.toggle_days()
+            && let Some(half) = layout::days_switch_at(width, dpi, progress, live, (x, y))
         {
-            self.request_notches(Repaint::Full, |_| true);
+            if self.pages.set_days(half == 1) {
+                self.request_notches(Repaint::Full, |_| true);
+            }
             return true;
         }
         // Today: the `+1` capsule adds a glass, as the Water popup's button does.
@@ -742,16 +741,15 @@ impl Desktop {
             _ => (0, false),
         };
         let idle = view.as_ref().is_none_or(|view| view.done);
-        // The plain Media page's glance line opens the tab it speaks for (hidden under a notice or a media status).
+        // The plain Media page's glance opens the tab it speaks for (a media status takes its row).
         if page == Tab::Media
             && self.pages.tabs.on(Tab::Media)
             && !live
-            && (self.power.text().is_none() || self.power.extra().footer())
             && self.media.view().status().is_none()
             && layout::glance_at(width, dpi, progress, (x, y))
         {
-            if let Some((_, tab)) = self.pages.glance(view.as_ref()) {
-                self.select_tab(tab);
+            if let Some(glance) = self.pages.glance(view.as_ref()) {
+                self.select_tab(glance.tab);
             }
             return true;
         }
@@ -822,7 +820,7 @@ impl Desktop {
                 self.start_file_picker();
                 return true;
             }
-            if let Some(index) = layout::shelf_remove_at(width, dpi, progress, false, x, y)
+            if let Some(index) = layout::list_remove_at(width, dpi, progress, live, false, (x, y))
                 && let Some(entry) = self
                     .shelf
                     .shelf
@@ -833,8 +831,7 @@ impl Desktop {
                 self.remove_shelf_entry(&path);
                 return true;
             }
-            if self.surfaces[notch].hovered
-                && let Some(index) = layout::shelf_remove_at(width, dpi, progress, true, x, y)
+            if let Some(index) = layout::list_remove_at(width, dpi, progress, live, true, (x, y))
                 && let Some(entry) = self
                     .shelf
                     .shelf
@@ -864,7 +861,7 @@ impl Desktop {
         let players = self.pages.track(&self.media).map_or(0, |t| t.players.len());
         if let Some(player) = layout::player_at(width, dpi, progress, players, x, y) {
             self.media.choose(player);
-        } else if let Some(mode) = layout::mode_at(width, dpi, progress, players, x, y) {
+        } else if let Some(mode) = layout::mode_at(width, dpi, progress, x, y) {
             self.media.mode(mode);
         } else if layout::output_at(width, dpi, progress, x, y) {
             self.show_output_popup(notch);
@@ -918,6 +915,15 @@ impl Desktop {
                 .collect();
         }
         match (page, track) {
+            (Tab::Media, None) => {
+                let view = self.pages.timer_view(&self.timers, Instant::now());
+                if self.pages.tabs.on(Tab::Media)
+                    && self.media.view().status().is_none()
+                    && self.pages.glance(view.as_ref()).is_some()
+                {
+                    stops.push(at(layout::GLANCE));
+                }
+            }
             (Tab::Media, Some(track)) => {
                 let players = track.players.len();
                 stops.push(at(layout::MEDIA_COVER));
@@ -930,12 +936,12 @@ impl Desktop {
                 if players >= 2 {
                     all.extend((0..players).map(|i| (layout::player_chip(dpi, players, i), false)));
                 }
-                all.extend((0..2).map(|i| (layout::mode_chip(dpi, players, i), false)));
+                all.extend((0..2).map(|i| (layout::mode_chip(dpi, i), false)));
                 return all;
             }
             (Tab::Weather, _) => {
                 if self.pages.weather.message.is_none() {
-                    stops.push(layout::days_button(dpi));
+                    stops.extend((0..2).map(|half| layout::days_switch(dpi, half)));
                 }
             }
             (Tab::Prayer, _) => {
@@ -963,27 +969,21 @@ impl Desktop {
             }
             (Tab::Shelf, _) => {
                 stops.extend((0..2).map(|i| layout::shelf_switch(dpi, i)));
-                let (count, more) = if self.shelf.copied {
+                if self.shelf.copied {
                     if !self.shelf.clips.is_empty() {
                         stops.push(layout::copied_button(dpi, false));
                     }
                     stops.push(layout::copied_button(dpi, true));
-                    (
-                        self.shelf.clips.visible().len(),
-                        self.shelf.clips.has_more(),
-                    )
                 } else {
                     stops.push(layout::shelf_action(dpi, false));
                     if self.shelf.shelf.is_empty() {
                         stops.push(layout::shelf_zone(dpi));
                     }
-                    let files = &self.shelf.shelf;
-                    (files.visible().len(), files.overflow())
-                };
-                stops.extend((0..count).map(|i| layout::shelf_slot(false, i, dpi)));
-                if more {
-                    stops.push(layout::shelf_slot(false, crate::shelf::VISIBLE - 1, dpi));
                 }
+                let count = self.shelf.count();
+                stops.extend(
+                    (0..count.min(layout::ROWS_SHOWN)).map(|i| layout::list_row(i, count, dpi)),
+                );
                 if self.shelf.removed.is_some() && !self.shelf.copied {
                     stops.push(layout::shelf_action(dpi, true));
                 }
@@ -1029,26 +1029,33 @@ impl Desktop {
 }
 
 impl Pages {
-    fn fast_tick_visible(&self) -> bool {
+    pub(super) fn fast_tick_visible(&self) -> bool {
         self.practice.track.log.is_none()
             && self.prayer.fast.as_ref().is_some_and(|f| f.tick.is_some())
     }
 
-    /// The plain Media page's glance line and the tab its click opens (`tabs::glance`), with the next waiting
-    /// reminder as (seconds until due, clock time); the paint and the click both read this.
-    pub(super) fn glance(&self, view: Option<&timer::View>) -> Option<(String, Tab)> {
+    /// The closed notch's prayer line (`prayer_tab::pill_line`), with the setting on and the times known.
+    pub(super) fn closed_prayer(&self) -> Option<[String; 2]> {
+        self.pill_prayer
+            .then(|| prayer_tab::pill_line(&self.prayer))
+            .flatten()
+    }
+
+    /// The plain Media page's glance (`tabs::glance`), with the next waiting reminder as (seconds until due, clock time); the paint and the click both read this.
+    pub(super) fn glance(&self, view: Option<&timer::View>) -> Option<crate::tabs::Glance> {
         let reminder = self.reminders.wait_secs(timer::wall_now()).map(|left| {
             let day = i64::from(prayer_os::local_now().secs);
             (left, prayer_os::time_label((day + left as i64) as i32))
         });
         crate::tabs::glance(&self.tabs, view, &self.prayer, &self.weather, reminder)
     }
-    /// The Weather tile's switch: flips its hours and days, unless the page shows a message instead of data.
-    pub(super) fn toggle_days(&mut self) -> bool {
-        if self.weather.message.is_some() {
+    /// The Weather page's switch: shows its hours or its days, unless the page shows a message instead of data. True
+    /// when that changes what shows.
+    pub(super) fn set_days(&mut self, days: bool) -> bool {
+        let to = if days { 1.0 } else { 0.0 };
+        if self.weather.message.is_some() || self.days_fx.target() == to {
             return false;
         }
-        let to = 1.0 - self.days_fx.target();
         self.days_fx.retarget(to, motion::PAGE_TIME, motion::SLIDE);
         true
     }
@@ -1144,19 +1151,20 @@ mod tests {
     }
 
     #[test]
-    fn the_weather_tile_switches_only_with_data_and_keeps_its_choice() {
+    fn the_weather_page_switches_only_with_data_and_keeps_its_choice() {
         let mut pages = Pages::new(&Settings::default(), Tab::Weather);
         pages.weather.message = Some("Loading the weather.");
-        assert!(!pages.toggle_days(), "no tile to switch");
+        assert!(!pages.set_days(true), "nothing to switch");
         assert_eq!(pages.days_fx.target(), 0.0);
         pages.weather.message = None;
-        assert!(pages.toggle_days());
+        assert!(pages.set_days(true));
+        assert!(!pages.set_days(true), "the half that shows does nothing");
         assert_eq!(pages.days_fx.target(), 1.0);
         let landed = Instant::now() + motion::PAGE_TIME;
         assert!(!pages.days_fx.running(landed), "no frames at rest");
         assert!(pages.tabs.select(Tab::Shelf, true));
         assert_eq!(pages.days_fx.target(), 1.0, "a tab switch keeps days");
-        assert!(pages.toggle_days());
+        assert!(pages.set_days(false));
         assert_eq!(pages.days_fx.target(), 0.0);
     }
 }

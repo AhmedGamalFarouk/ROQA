@@ -55,7 +55,7 @@ impl Desktop {
         let media = self.pages.track(&self.media).is_some();
         let on_all = take_all(&self.shelf.shelf, self.page(), self.shelf.copied).is_some()
             && layout::on_slot(
-                layout::shelf_take_all(surface.dpi, true),
+                layout::shelf_take_all(surface.dpi),
                 surface.bounds.width,
                 surface.dpi,
                 surface.motion.value(now),

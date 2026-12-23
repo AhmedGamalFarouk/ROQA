@@ -429,11 +429,13 @@ impl Desktop {
         items: Vec<Item>,
         titles: Vec<String>,
     ) {
-        let Some((buttons, bounds, dpi, work)) = self.dock_at(hwnd).and_then(|dock| {
+        let hit = Hit::Button(button);
+        let Some((buttons, own, dpi, work)) = self.dock_at(hwnd).and_then(|dock| {
+            let own = (dock.bounds, dock.center_x(hit));
             self.monitors
                 .iter()
                 .find(|monitor| monitor.device == dock.monitor)
-                .map(|monitor| (dock.dock_buttons, dock.bounds, dock.dpi, monitor.work))
+                .map(|monitor| (dock.dock_buttons, own, monitor.dpi, monitor.work))
         }) else {
             return;
         };
@@ -442,9 +444,7 @@ impl Desktop {
         if !buttons.on(button) && anchor.is_none() {
             return;
         }
-        let hit = Hit::Button(button);
-        let (left, width) = dock::span(buttons, bounds.width, dpi, hit);
-        let (dock_bounds, x) = anchor.unwrap_or((bounds, bounds.x + left + width / 2));
+        let (dock_bounds, x) = anchor.unwrap_or(own);
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,

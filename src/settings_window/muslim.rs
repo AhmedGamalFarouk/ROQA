@@ -207,6 +207,44 @@ pub(super) fn keep_paths<'a>(sounds: &mut Vec<String>, paths: impl IntoIterator<
     }
 }
 
+/// A shift row's caption: today's calculated time, and with a shift the time ROQA shows and reminds at.
+pub(super) fn shift_note(calculated: i32, shift: i8, clock: impl Fn(i32) -> String) -> String {
+    let from = clock(calculated);
+    match shift {
+        0 => format!("Today at {from}, as calculated."),
+        n => format!(
+            "Calculated {from}. With {n:+} min: {}.",
+            clock(calculated + i32::from(n) * 60)
+        ),
+    }
+}
+
+impl SettingsWindow {
+    /// The host's times for today, whenever the date, place or method moves them.
+    pub fn set_times(&mut self, times: Option<[i32; 5]>) -> Result<()> {
+        if self.extras.times == times {
+            return Ok(());
+        }
+        self.extras.times = times;
+        self.shift_notes();
+        self.layout()
+    }
+    /// Follows the box while it is typed in, so the new time shows before it is applied.
+    pub(super) fn shift_notes(&self) {
+        for (i, item) in (0..5).filter_map(|i| {
+            let item = self.items.iter().find(|item| item.id == PSHIFT + i)?;
+            Some((i, item))
+        }) {
+            let (shift, _) = parse_shift(&text(item.h, 4), self.current.prayer_shift[i]);
+            let note = self.extras.times.map_or_else(
+                || "Set a location to see the time.".to_owned(),
+                |times| shift_note(times[i], shift, crate::prayer_os::clock_label),
+            );
+            let _ = set_text(item.cap, &note);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

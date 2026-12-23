@@ -379,6 +379,7 @@ fn closed_apps_stay_faded_until_they_open_again() {
         active: false,
         badge: Badge::Count(2),
         members: Vec::new(),
+        letter: None,
         recent: false,
     };
     let pins = pins_of(&[Identity::Executable("c:\\pinned.exe".into())]);
@@ -634,6 +635,7 @@ fn failed_launches_merge_into_one_named_line() {
 fn a_click_on_an_app_in_front_with_several_windows_lists_them() {
     let item = |handles: &[usize]| DockItem {
         members: Vec::new(),
+        letter: None,
         identity: Identity::Unavailable(0),
         executable: None,
         windows: handles.iter().map(|h| key(*h)).collect(),
@@ -651,6 +653,33 @@ fn a_click_on_an_app_in_front_with_several_windows_lists_them() {
     let mut folder = item(&[1, 2]);
     folder.members = vec![item(&[1, 2])];
     assert!(!lists_windows(&folder, Some(key(1))));
+}
+
+#[test]
+fn a_middle_click_closes_only_a_lone_window_and_lists_several() {
+    let item = |windows: &[usize]| DockItem {
+        identity: Identity::Executable(r"c:\programs\ardia\ardia.exe".into()),
+        windows: windows.iter().map(|&handle| key(handle)).collect(),
+        members: Vec::new(),
+        letter: None,
+        executable: None,
+        active: false,
+        badge: Badge::None,
+        recent: false,
+    };
+    let launch = Some(Middle::Launch(r"c:\programs\ardia\ardia.exe".into()));
+    for windows in [&[][..], &[1], &[1, 2]] {
+        assert_eq!(middle_click(&item(windows), MiddleClick::New), launch);
+        assert_eq!(middle_click(&item(windows), MiddleClick::Nothing), None);
+    }
+    let close = |windows| middle_click(&item(windows), MiddleClick::Close);
+    assert_eq!(close(&[]), None);
+    assert_eq!(close(&[1]), Some(Middle::Close(key(1))));
+    assert_eq!(close(&[1, 2]), Some(Middle::List));
+    // A folder's windows belong to several apps.
+    let mut folder = item(&[1]);
+    folder.members = vec![item(&[1])];
+    assert_eq!(middle_click(&folder, MiddleClick::Close), None);
 }
 
 #[test]
@@ -744,6 +773,7 @@ fn title_indicators_and_group_badges() {
 fn click_activates_cycles_and_minimizes_like_a_taskbar() {
     let item = |handles: &[usize]| DockItem {
         members: Vec::new(),
+        letter: None,
         identity: Identity::Unavailable(0),
         executable: None,
         windows: handles.iter().map(|h| key(*h)).collect(),
@@ -873,6 +903,7 @@ fn a_drag_released_off_the_app_lane_has_no_drop() {
 fn plain_item(id: &str) -> DockItem {
     DockItem {
         members: Vec::new(),
+        letter: None,
         identity: Identity::Application(id.into()),
         executable: None,
         windows: Vec::new(),
@@ -993,6 +1024,7 @@ fn drag_shift_opens_the_gap_at_either_end_and_in_a_one_icon_dock() {
 fn pin_toggle_target_follows_the_claiming_pin() {
     let running = |identity, exe: &str| DockItem {
         members: Vec::new(),
+        letter: None,
         identity,
         executable: Some(exe.into()),
         windows: vec![key(1)],
@@ -1016,6 +1048,7 @@ fn pin_toggle_target_follows_the_claiming_pin() {
     // A pin-only item and an unpinnable one.
     let gone = DockItem {
         members: Vec::new(),
+        letter: None,
         identity: Identity::Application("Gone".into()),
         executable: None,
         windows: vec![],
@@ -1114,6 +1147,28 @@ fn widgets_fit_in_order_and_hit_the_same_cells_in_both_directions() {
                 }
                 assert_eq!(visible_slots(fitted, width, dpi, 1), 1);
             }
+        }
+    }
+}
+
+#[test]
+fn a_program_is_pinned_beside_an_icon_and_opened_on_its_middle() {
+    for rtl in [false, true] {
+        for dpi in [96, 120, 192] {
+            let buttons = Buttons {
+                rtl,
+                ..Buttons::default()
+            };
+            let width = width_px(buttons, 3, dpi);
+            let (left, cell) = span(buttons, width, dpi, Hit::Slot(1));
+            let gap = |x| gap_at(buttons, x, width, dpi, 1);
+            assert_eq!(gap(left + cell / 2), None);
+            let (first, last) = if rtl { (2, 1) } else { (1, 2) };
+            assert_eq!(gap(left + 1), Some(first));
+            assert_eq!(gap(left + cell - 1), Some(last));
+            // The mark sits on that side of the icon.
+            assert_eq!(gap_x(buttons, width, dpi, first), left);
+            assert_eq!(gap_x(buttons, width, dpi, last), left + cell);
         }
     }
 }
@@ -1267,8 +1322,11 @@ fn slot_centres_and_drops_follow_the_lead_buttons() {
     let b = Buttons::of([true, true, false, false, false, false, false, false]);
     // pad 8 + two buttons 104 + room 4 = 116; slot 1 centre = 116 + 56 + 28.
     let width = width_px(b, 6, 96);
-    assert_eq!(slot_center_x(1000, b, width, 1, 96), 1000 + 116 + 56 + 28);
-    assert_eq!(slot_center_x(1000, N, 0, 0, 96), 1000 + 8 + 28);
+    assert_eq!(
+        center_x(1000, b, width, Hit::Slot(1), 96),
+        1000 + 116 + 56 + 28
+    );
+    assert_eq!(center_x(1000, N, 0, Hit::Slot(0), 96), 1000 + 8 + 28);
     assert_eq!(drop_index(b, 116 + 56, width, 96, 6, 3), Some(1));
     assert_eq!(drop_index(b, 0, width, 96, 6, 3), Some(0));
     // A wide bar centres its slots: a drop reads the same shifted columns the icons are drawn in.
@@ -1334,8 +1392,8 @@ fn a_mirrored_dock_is_the_exact_mirror_of_the_left_to_right_one() {
             let flipped = separators(ltr, width, dpi).map(|x| x.map(|x| width - x));
             assert_eq!(separators(rtl, width, dpi), flipped);
             assert_eq!(
-                slot_center_x(0, rtl, width, 1, dpi),
-                width - slot_center_x(0, ltr, width, 1, dpi)
+                center_x(0, rtl, width, Hit::Slot(1), dpi),
+                width - center_x(0, ltr, width, Hit::Slot(1), dpi)
             );
         }
     }
@@ -1440,4 +1498,12 @@ fn keep_on_top_never_waits_for_a_window_that_hangs() {
     app.join().unwrap();
     host.join().unwrap();
     assert!(answered.is_ok(), "the host waited for the hung window");
+}
+
+#[test]
+fn saying_no_to_the_administrator_prompt_is_no_failure() {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_FILE_NOT_FOUND};
+    assert!(started(Ok(())));
+    assert!(started(Err(ERROR_CANCELLED.into())));
+    assert!(!started(Err(ERROR_FILE_NOT_FOUND.into())));
 }

@@ -383,7 +383,7 @@ impl Desktop {
 
 impl Desktop {
     /// Applies `theme` as the settings window would; the rebuilt surfaces close this popup.
-    fn use_theme(&mut self, theme: crate::theme::Theme, catalog: &mut Catalog) {
+    pub(super) fn use_theme(&mut self, theme: crate::theme::Theme, catalog: &mut Catalog) {
         let next = Settings {
             theme,
             ..self.settings.clone()
@@ -395,7 +395,7 @@ impl Desktop {
             let _ = window.set_theme(self.settings.theme);
         }
     }
-    fn set_awake(&mut self, awake: Awake) {
+    pub(super) fn set_awake(&mut self, awake: Awake) {
         self.keep_awake = awake;
         crate::system_os::keep_awake(awake.on());
         if self.pages.dots.set_awake(awake.on(), Instant::now()) {

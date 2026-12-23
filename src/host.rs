@@ -1,4 +1,5 @@
 mod adhkar;
+mod closed_prayer;
 mod command_center;
 mod copied;
 mod dock_group;
@@ -16,6 +17,7 @@ mod practice;
 mod prayer_log;
 mod preferences;
 mod rail;
+mod routines;
 mod screen_text;
 mod settings_bridge;
 mod shots;
@@ -35,8 +37,8 @@ use crate::{
     dock_touch, dock_tuck, edge,
     eyes::{self, Eyes},
     graphics::{
-        COVER_DIPS, Canvas, DockScene, DockSlot, Fx, Graphics, Grip, NotchScene, RailScene,
-        ShelfSlot,
+        COVER_DIPS, Canvas, DockScene, DockSlot, Fx, Graphics, Grip, ListPlace, NotchScene,
+        RailScene, ShelfSlot, Status,
     },
     hotkeys,
     icons::{self, IconPixels, IconService},
@@ -130,7 +132,7 @@ impl Drop for Apartment {
 }
 
 struct NotchShadow {
-    painted: Cell<Option<(f32, bool, f32, bool)>>,
+    painted: Cell<Option<(f32, layout::NotchShape)>>,
     canvas: Canvas,
     window: NativeWindow,
 }
@@ -145,21 +147,7 @@ impl NotchShadow {
         })
     }
     fn paint(&self, scene: &NotchScene, notch: HWND) -> Result<()> {
-        let notice = if scene.extra.footer() {
-            scene.fx.notice
-        } else {
-            0.0
-        };
-        let frame = if motion::smooth(scene.progress) == 0.0 && notice == 0.0 {
-            (0.0, false, 0.0, false)
-        } else {
-            (
-                scene.progress,
-                scene.track.is_some(),
-                notice,
-                scene.rail.is_some(),
-            )
-        };
+        let frame = crate::graphics::shadow_frame(scene);
         if self.painted.get() == Some(frame) {
             return Ok(());
         }
@@ -221,6 +209,8 @@ struct Pages {
     limits_key: Option<(u32, bool, String)>,
     moon: prayer_tab::MoonDay,
     pill_low: bool,
+    /// Mirrors `settings.pill_prayer` (`closed_prayer`).
+    pill_prayer: bool,
     /// Mirrors `!settings.clipboard` for the Copied header's Pause/Resume.
     clips_paused: bool,
     /// A day in the displayed month, or today.
@@ -284,6 +274,7 @@ impl Pages {
                 &|utc| prayer_os::offset_at(utc, 0),
             ),
             pill_low: settings.widgets.pill_low,
+            pill_prayer: settings.pill_prayer,
             clips_paused: !settings.clipboard,
             month: None,
             day: None,
@@ -378,14 +369,13 @@ impl Pages {
         }
         self.tabs.active(media_live).unwrap_or(Tab::Media)
     }
-    /// The handle's layout; `None` with fewer than two tabs.
+    /// The tab row's layout; `None` with every tab off.
     fn rail(&self, media_live: bool) -> Option<layout::Rail> {
         let visible = self.tabs.visible();
         let active = visible.position(self.page(media_live))?;
-        visible.handle().then_some(layout::Rail {
+        Some(layout::Rail {
             count: visible.as_slice().len(),
             active,
-            expansion: [0.0; 7],
         })
     }
     fn touch(&mut self) {
@@ -426,6 +416,9 @@ struct Surface {
     /// Notch: the tab cell under the pointer (a position in the visible tabs), for its hover wash.
     tab_hover: Option<usize>,
     rail_fx: RailFx,
+    /// Notch: the Shelf list's row under the pointer.
+    row_hover: Option<usize>,
+    next: closed_prayer::ClosedPrayer,
     /// Notch: the keyboard focus ring while keys mode shows it (`interactions::Ring`).
     ring: Option<Ring>,
     /// Notch: the pointer on the volume bar (hover, and a captured drag).
@@ -452,6 +445,8 @@ struct Surface {
     /// Dock: floating or attached to the bottom edge, and which taskbar buttons it shows.
     dock_style: DockStyle,
     dock_buttons: Buttons,
+    /// Dock: the gap a program dragged over it would be pinned into (`dock::gap_at`).
+    pin_mark: Option<usize>,
     /// Dock: how open its Group button is (the rings spread and turn Lamp).
     group: Tween,
     /// Notch: shown over a full-screen app for a prayer alert only; hidden again once it has retracted.
@@ -569,6 +564,8 @@ impl Surface {
             repaint: Repaint::Nothing,
             tab_hover: None,
             rail_fx: RailFx::new(),
+            row_hover: None,
+            next: closed_prayer::ClosedPrayer::new(),
             ring: None,
             grip: Grip::default(),
             volume_fill: Tween::rest(0.0),
@@ -586,6 +583,7 @@ impl Surface {
             overlay: false,
             dock_style,
             dock_buttons,
+            pin_mark: None,
             group: Tween::rest(0.0),
         })
     }
@@ -679,7 +677,7 @@ impl Surface {
             self.live = true;
         }
     }
-    /// The pointer is on a rail dot (or left it): that dot opens.
+    /// The pointer is on a tab (or left it): its disc shows, and its name at the row's end.
     fn set_tab_hover(&mut self, tab: Option<usize>) {
         if tab == self.tab_hover {
             return;
@@ -700,12 +698,6 @@ impl Surface {
             self.live = true;
         }
     }
-    fn tab_rail(&self, pages: &Pages, media: bool, now: Instant) -> Option<layout::Rail> {
-        pages.rail(media).map(|mut rail| {
-            rail.expansion = self.rail_fx.expansion(now);
-            rail
-        })
-    }
     fn leave(&mut self) {
         self.notice_input.grace.consumed = false;
         self.pressed = None;
@@ -718,6 +710,7 @@ impl Surface {
                 self.set_notch_hover(false);
                 self.set_tab_hover(None);
                 self.set_line_hover(false);
+                self.row_hover = None;
             }
         }
     }
@@ -773,11 +766,24 @@ impl Surface {
         } else if pages.practice.track.log.is_some() {
             layout::prayer_log::LOG_HEIGHT
         } else {
-            layout::reminders_height(reminders.len())
+            match page {
+                Tab::Dhikr => layout::THREE_ROWS,
+                Tab::Prayer if pages.fast_tick_visible() => layout::THREE_ROWS,
+                Tab::Media if track.is_some_and(|t| t.players.len() >= 2) => layout::THREE_ROWS,
+                Tab::Shelf => layout::list_height(shelf.count()),
+                _ => layout::reminders_height(reminders.len()),
+            }
         });
         layout::set_lyric(pages.lyrics.band.value(now));
         layout::set_output(page == Tab::Media && audio.output().is_some());
-        layout::set_sysbar(pages.sysbar.fx.value(now));
+        let low = pages.pill_low && power::Raw::read().is_some_and(power::Raw::low);
+        // A timer, a notice or lyrics take the closed pill's prayer's place.
+        let free = timer.is_none()
+            && power.text().is_none()
+            && !shelf.shots.showing()
+            && pages.lyrics.band.target() == 0.0;
+        self.live |= (self.next).set(free.then(|| pages.closed_prayer()).flatten(), self.visible);
+        self.next.size(pages, time, low, now)?;
         let progress = self.motion.value(now);
         let slim = self.slim(now);
         layout::set_slim(slim);
@@ -845,14 +851,12 @@ impl Surface {
             extra.mark() == power::Mark::Beads && notice.is_some_and(|text| text.contains('\n')),
         );
         layout::set_notice_footer(
-            page,
             track.is_some(),
             (notice.is_some() && extra.footer()).then(|| pages.widget_readings.buttons(extra, now)),
         );
         // The plain panel makes room for the notice's row as it eases in, and gives it back as it leaves.
         if power.text().is_some() {
             layout::set_notice_ask(matches!(power.extra(), power::Extra::Ask(_)));
-            layout::set_notice_below_dash(page == Tab::Prayer);
             layout::set_notice_shot(false);
         } else if shot_on {
             layout::set_notice_ask(false);
@@ -892,7 +896,7 @@ impl Surface {
             _ => [0.0; audio::BARS],
         };
         self.bars = layout::meter_heights(peaks, self.dpi);
-        let rail = self.tab_rail(pages, track.is_some(), now);
+        let rail = pages.rail(track.is_some());
         let next = motion::next_frame(self.drawn.replace(now), now);
         let slim_next = self.slim(next);
         let Role::Notch { shadow, area, .. } = &mut self.role else {
@@ -904,7 +908,6 @@ impl Surface {
             let at = rail.active as f32;
             if self.rail_fx.active != rail.active {
                 self.rail_fx.active = rail.active;
-                self.rail_fx.aim(Ring::open_cell(self.ring, self.tab_hover));
                 self.live = true;
             }
             let fx = &mut self.rail_fx;
@@ -933,11 +936,10 @@ impl Surface {
             self.dpi,
             self.motion.value(next),
             media_on,
-            rail,
         ));
         layout::set_slim(slim);
         layout::set_notice_shown(if notice.is_some() { shown } else { 0.0 });
-        let rows = layout::notch_rows(self.bounds, self.dpi, progress, media_on, rail);
+        let rows = layout::notch_rows(self.bounds, self.dpi, progress, media_on);
         if *area != rows {
             self.window.set_notch_region(&rows)?;
             *area = rows;
@@ -956,19 +958,14 @@ impl Surface {
         } else {
             Vec::new()
         };
-        let mut slots: Vec<ShelfSlot> = if copied {
-            let clip = |name, more| ShelfSlot {
-                name,
-                missing: false,
-                more,
-                add: false,
-                thumb: None,
-            };
-            let more = shelf.clips.has_more().then(|| clip("", true));
+        let slots: Vec<ShelfSlot> = if copied {
             previews
                 .iter()
-                .map(|text| clip(text, false))
-                .chain(more)
+                .map(|name| ShelfSlot {
+                    name,
+                    missing: false,
+                    thumb: None,
+                })
                 .collect()
         } else if shelf_on {
             shelf
@@ -978,23 +975,12 @@ impl Surface {
                 .map(|entry| ShelfSlot {
                     name: &entry.name,
                     missing: entry.check == Check::Missing,
-                    more: false,
-                    add: false,
                     thumb: entry.shot.as_ref().map(|kept| &kept.0.thumb),
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        if shelf_on && !copied && (shelf.shelf.overflow() || shelf.shelf.is_empty()) {
-            slots.push(ShelfSlot {
-                name: "",
-                missing: false,
-                more: shelf.shelf.overflow(),
-                add: shelf.shelf.is_empty(),
-                thumb: None,
-            });
-        }
         let dhikr = drawing(Tab::Dhikr).then(|| crate::dhikr::View {
             entry: pages.practice.entry(&pages.prayer),
             ..pages.practice.view(now)
@@ -1020,16 +1006,23 @@ impl Surface {
             shot: shots::scene(&shelf.shots, shot_on, now),
             shelf: &slots,
             shelf_undo: shelf.removed.is_some() && !copied,
-            shelf_hover: self.hovered,
+            list: ListPlace {
+                top: shelf.top(),
+                hover: copied::lit_row(self.ring, self.row_hover, shelf.count(), self.dpi),
+                counts: [shelf.shelf.entries().len(), shelf.clips.items().len()],
+            },
+            next: self.next.scene(now),
             shelf_all: shots::all_scene((&shelf.shelf, &shelf.shots), page, copied, now),
             clips: copied,
             clips_paused: pages.clips_paused,
             tab: page,
             log: pages.practice.track.log.as_ref().map(|log| &log.1),
-            low_battery: pages.pill_low && power::Raw::read().is_some_and(power::Raw::low),
+            low_battery: low,
             rail: rail.map(|layout| RailScene {
                 layout,
                 tabs: visible.as_slice(),
+                hover: self.rail_fx.hover(now),
+                pointed: Ring::open_cell(self.ring, self.tab_hover),
                 ind: self.rail_fx.ind.value(now),
                 pop: self.rail_fx.pop.value(now),
                 press: self.rail_fx.press.value(now),
@@ -1073,13 +1066,23 @@ impl Surface {
             && status.is_none()
             && drawing(Tab::Media)
             && pages.tabs.on(Tab::Media)
-            && (notice.is_none() || extra.footer())
         {
             pages.glance(timer.as_ref())
         } else {
             None
         };
-        let status = status.or(glance.as_ref().map(|(text, _)| text.as_str()));
+        let status = match &glance {
+            Some(glance) => Some(Status {
+                text: &glance.text,
+                time: &glance.time,
+                tab: glance.tab,
+            }),
+            None => status.map(|text| Status {
+                text,
+                time: "",
+                tab: Tab::Media,
+            }),
+        };
         self.canvas
             .paint_notch(&scene, status.filter(|_| pages.tabs.on(Tab::Media)))?;
         let presentation = (extra.footer() && notice.is_some() && shown > 0.0)
@@ -1248,6 +1251,7 @@ impl Surface {
                     } else {
                         icon.iter().map(Option::as_deref).collect()
                     },
+                    letter: item.letter,
                     running: !item.windows.is_empty(),
                     windows: item.windows.len(),
                     active: item.active,
@@ -1259,23 +1263,19 @@ impl Surface {
                 }
             })
             .collect();
-        // Reduced motion: no sliding, a Lamp capsule on the edge where the icon would land.
+        // A Lamp capsule on the edge where a dragged program would be pinned, or, with reduced motion (nothing
+        // slides), where the held icon would land.
+        let (buttons, width) = (self.dock_buttons, self.bounds.width);
         let marker = drag
             .filter(|drag| calm && drag.group.is_none() && drag.gap.target() != drag.from as f32)
-            .map(|drag| {
-                let slot = drag.gap.target() as usize;
-                let (left, cell) = dock::span(
-                    self.dock_buttons,
-                    self.bounds.width,
-                    self.dpi,
-                    Hit::Slot(slot),
-                );
-                (if (slot > drag.from) != rtl {
-                    left + cell
-                } else {
-                    left
-                }) as f32
-            });
+            .map(|drag| drag.gap.target() as usize)
+            .map(|slot| slot + usize::from(drag.is_some_and(|drag| slot > drag.from)))
+            .or(self.pin_mark)
+            .filter(|gap| {
+                let shown = dock::visible_slots(buttons, width, self.dpi, count);
+                count > 0 && (buttons.first..=buttons.first + shown).contains(gap)
+            })
+            .map(|gap| dock::gap_x(buttons, width, self.dpi, gap) as f32);
         // Only the window rows from the content's top down are visible and take input: a region clips
         // the rest.
         let slide = dock::slide_offset(self.slide.value(now), self.bounds.height);
@@ -1305,6 +1305,11 @@ impl Surface {
             magnify: pointer.is_some() && drag.is_none(),
             group: self.group.value(now),
         })
+    }
+    /// Screen x of the middle of a dock slot or button.
+    fn center_x(&self, hit: Hit) -> i32 {
+        let bounds = self.bounds;
+        dock::center_x(bounds.x, self.dock_buttons, bounds.width, hit, self.dpi)
     }
     /// The slot or button under the pointer; none off the bar (a captured release reports places far off it).
     fn dock_hit(&self, lparam: LPARAM, slots: usize) -> Option<Hit> {
@@ -1364,6 +1369,7 @@ const SWIPE_PAUSE: Duration = Duration::from_millis(600);
 /// Transient topology reads are retried this often, at most `TOPOLOGY_RETRIES` times per change.
 const TOPOLOGY_RETRY: Duration = Duration::from_millis(250);
 const TOPOLOGY_RETRIES: u32 = 8;
+const TIMER_STARTED: &str = "Timer started.";
 /// Retry once if a foreground window covers its monitor before the shell confirms full screen.
 /// Otherwise recheck on shell events, catalog changes and monitor changes.
 const FULLSCREEN_POLL: Duration = Duration::from_secs(2);
@@ -1511,6 +1517,23 @@ struct ShelfView {
     copied: bool,
     /// The screenshot pill's stack (memory only).
     shots: crate::shots::Shots,
+}
+impl ShelfView {
+    /// How long the list that shows is, and its first row in view.
+    fn count(&self) -> usize {
+        if self.copied {
+            self.clips.items().len()
+        } else {
+            self.shelf.entries().len()
+        }
+    }
+    fn top(&self) -> usize {
+        if self.copied {
+            self.clips.top()
+        } else {
+            self.shelf.top()
+        }
+    }
 }
 
 /// As `edit_pins`, only a real persisted change marks the store dirty.
@@ -1677,6 +1700,8 @@ struct Desktop {
     swallow_up: Option<(HWND, Button)>,
     /// The left press on a dock that a click needs its release to match (`dock::Press`).
     press: Option<dock::Press>,
+    /// The same for the middle button.
+    middle_press: Option<dock::Press>,
     /// Which widget tiles show, built once per wake or message (`visible_dock_widgets`; it builds the Timer chip).
     shown_widgets: std::cell::Cell<Option<([bool; 6], bool)>>,
     /// The Group button's open strip (`dock_group.rs`).
@@ -1691,6 +1716,8 @@ struct Desktop {
     /// The open volume or brightness popup's state, and the brightness worker it shares (`host/levels.rs`).
     levels: Option<levels::Levels>,
     center: command_center::Center,
+    /// What the last routine run still waits for (`host/routines.rs`).
+    running: routines::Running,
     brightness: Option<crate::brightness::Brightness>,
     /// The tabs and the mascot (features tabs-eyes).
     pages: Pages,
@@ -1901,6 +1928,7 @@ impl Desktop {
             pending_popup: None,
             swallow_up: None,
             press: None,
+            middle_press: None,
             shown_widgets: Default::default(),
             group_strip: None,
             wheel: [0; 3],
@@ -1908,6 +1936,7 @@ impl Desktop {
             swipe_until: Instant::now(),
             levels: None,
             center: Default::default(),
+            running: Default::default(),
             brightness: None,
             recent: Vec::new(),
             pages,
@@ -2012,7 +2041,7 @@ impl Desktop {
         let dpi = match kind {
             // The notch's effective DPI: monitor DPI times the Windows text-size factor.
             SurfaceKind::Notch => layout::notch_dpi(monitor.work, monitor.dpi, self.text_factor),
-            SurfaceKind::Dock => monitor.dpi,
+            SurfaceKind::Dock => layout::dock_dpi(monitor.dpi, self.settings.dock_size),
         };
         let mut surface = Surface::create(
             &self.graphics,
@@ -2537,7 +2566,7 @@ impl Desktop {
                 || self
                     .popup
                     .as_mut()
-                    .is_some_and(|popup| !popup.refresh(item))
+                    .is_some_and(|popup| !popup.refresh(item, model))
             {
                 self.popup = None;
                 self.preview.dismiss();
@@ -2546,25 +2575,14 @@ impl Desktop {
         if self.preview.take_due(now).is_some() {
             let shown = hovered.and_then(|(index, slot, item)| {
                 let dock = &self.surfaces[index];
-                let work = self
-                    .monitors
-                    .iter()
-                    .find(|m| m.device == dock.monitor)?
-                    .work;
+                let monitor = self.monitors.iter().find(|m| m.device == dock.monitor)?;
                 let theme = self.palette;
-                let slot_x = dock::slot_center_x(
-                    dock.bounds.x,
-                    dock.dock_buttons,
-                    dock.bounds.width,
-                    slot,
-                    dock.dpi,
-                );
                 let at = preview::Placement {
                     owner: dock.window.0,
-                    slot_x,
+                    slot_x: dock.center_x(Hit::Slot(slot)),
                     dock: dock.bounds,
-                    work,
-                    dpi: dock.dpi,
+                    work: monitor.work,
+                    dpi: monitor.dpi,
                 };
                 preview::Popup::show(item, model, theme, at)
                     .inspect_err(|error| eprintln!("Preview: {error}"))
@@ -2652,6 +2670,7 @@ impl Desktop {
                     || surface.notice_fx.running(now)
                     || self.shelf.shots.running(now)
                     || surface.rail_fx.running(now)
+                    || surface.next.running(now)
                     || surface.slide.running(now)
                     || surface.group.running(now)
                     || match &surface.role {
@@ -2852,7 +2871,7 @@ impl Desktop {
         }
         self.write_timers(now);
         self.request_notches(Repaint::Full, |_| true);
-        "Timer started.".to_owned()
+        TIMER_STARTED.to_owned()
     }
     fn effective_accent(&self) -> Option<crate::theme::Rgb> {
         if self.settings.match_accent {
@@ -2957,7 +2976,9 @@ impl Desktop {
         if self.dock_generation != Some(model.generation) {
             // A pin follows the identity its app's windows now group under, from here on.
             for (pin, to) in crate::window_model::pin_upgrades(&model.windows) {
-                if self.pins.position(&pin).is_some() || self.pins.hides(&pin, None) {
+                let pins = &self.pins;
+                if pins.position(&pin).is_some() || pins.hides(&pin, None) || pins.in_routine(&pin)
+                {
                     self.change_pins(|pins| pins.upgrade(&pin, &to));
                 }
             }
@@ -3080,6 +3101,10 @@ impl Desktop {
         // one (still reading) must leave the first answer standing, and an accepted one supersedes it in `places::start`.
         match hit {
             Some(Hit::Slot(slot)) => {
+                let pin = self.dock_items.get(slot).map(|item| item.identity.clone());
+                if pin.is_some_and(|pin| self.run_routine(&pin)) {
+                    return Ok(());
+                }
                 if let Some(item) = self.dock_items.get(slot)
                     && !item.members.is_empty()
                 {
@@ -3235,34 +3260,22 @@ impl Desktop {
         if let Hit::Button(button @ (Button::Volume | Button::Brightness)) = hit {
             return self.show_levels_popup(hwnd, button);
         }
-        // Only a folder's member list and the AI limits pop up; the dock has no tooltips.
+        // Only a folder's member list, a routine's name and the AI limits pop up; the dock has no tooltips.
         let Some(item) = hit
             .slot()
             .and_then(|slot| self.dock_items.get(slot))
-            .filter(|item| !item.members.is_empty())
+            .filter(|item| !item.members.is_empty() || item.letter.is_some())
         else {
             return;
         };
         let (identity, members) = (item.identity.clone(), item.members.clone());
         let label = dock::pinned_as(item, &self.pins)
             .as_ref()
-            .and_then(|pin| self.pins.folder(pin))
-            .map_or_else(
-                || crate::pins::display_name(&item.identity),
-                |folder| folder.name.clone(),
-            );
-        let Some(dock) = self.dock_at(hwnd) else {
+            .and_then(|pin| self.pins.given_name(pin))
+            .map_or_else(|| crate::pins::display_name(&item.identity), str::to_owned);
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, hit) else {
             return;
         };
-        let Some(work) = self
-            .monitors
-            .iter()
-            .find(|monitor| monitor.device == dock.monitor)
-            .map(|monitor| monitor.work)
-        else {
-            return;
-        };
-        let (left, width) = dock::span(dock.dock_buttons, dock.bounds.width, dock.dpi, hit);
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: hit.slot().unwrap_or(dock_menu::APP),
@@ -3271,9 +3284,9 @@ impl Desktop {
             items: std::iter::once(Item::Label)
                 .chain((0..members.len()).map(Item::Member))
                 .collect(),
-            dock_bounds: dock.bounds,
+            dock_bounds: bounds,
             work,
-            dpi: dock.dpi,
+            dpi,
             app: label.clone(),
             titles: std::iter::once(label)
                 .chain(
@@ -3283,7 +3296,7 @@ impl Desktop {
                 )
                 .collect(),
             icons: Vec::new(),
-            x: dock.bounds.x + left + width / 2,
+            x,
             below: None,
             return_to: None,
         };
@@ -3309,12 +3322,8 @@ impl Desktop {
 
     /// The AI limits over their dock button: the last readings at once, and a read of what changed or aged out.
     fn show_limits_popup(&mut self, hwnd: HWND) {
-        let Some((buttons, bounds, dpi, work)) = self.dock_at(hwnd).and_then(|dock| {
-            self.monitors
-                .iter()
-                .find(|monitor| monitor.device == dock.monitor)
-                .map(|monitor| (dock.dock_buttons, dock.bounds, dock.dpi, monitor.work))
-        }) else {
+        let hit = Hit::Button(Button::Limits);
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, hit) else {
             return;
         };
         let now = limits_os::now();
@@ -3326,8 +3335,6 @@ impl Desktop {
         self.pages.limits_key = None;
         self.limits_page(now);
         let (items, titles) = self.limits_items();
-        let hit = Hit::Button(Button::Limits);
-        let (left, width) = dock::span(buttons, bounds.width, dpi, hit);
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
@@ -3340,7 +3347,7 @@ impl Desktop {
             app: "AI limits".into(),
             titles,
             icons: Vec::new(),
-            x: bounds.x + left + width / 2,
+            x,
             below: None,
             return_to: None,
         };
@@ -3462,7 +3469,7 @@ impl Desktop {
                 DropEvent::Files(_) => {}
                 DropEvent::Shot(_) => {}
                 DropEvent::Dock(hwnd, x, paths) => self.drop_on_dock(hwnd, x, &paths),
-                DropEvent::DockOver(hwnd, x) => self.drag_over_dock(hwnd, x),
+                DropEvent::DockOver(hwnd, x, programs) => self.drag_over_dock(hwnd, x, programs),
                 DropEvent::Edge(hwnd) => self.drag_at_edge(hwnd),
             }
         }
@@ -3496,7 +3503,7 @@ impl Desktop {
             self.request_notches(Repaint::Full, |_| true);
         }
     }
-    /// The visible shelf entry under a window point of notch `notch`, if its slot is drawn and filled.
+    /// The Files row under a window point of notch `notch`, or 0 on the empty list's tile.
     fn shelf_slot_at(&self, notch: usize, lparam: LPARAM) -> Option<usize> {
         let surface = &self.surfaces[notch];
         let (x, y) = point(lparam);
@@ -3505,34 +3512,19 @@ impl Desktop {
         if !shots::shelf_rows_live(self.page(), self.shelf.copied) {
             return None;
         }
-        layout::shelf_at(
-            surface.bounds.width,
-            surface.dpi,
-            progress,
-            media,
-            self.shelf.shelf.is_empty(),
-            x,
-            y,
-        )
-        .filter(|&index| {
-            self.shelf.shelf.absolute(index).is_some()
-                || (index == shelf::VISIBLE - 1 && self.shelf.shelf.overflow())
-                || (index == 0 && self.shelf.shelf.is_empty())
-        })
+        let count = self.shelf.count();
+        let width = surface.bounds.width;
+        layout::list_at(width, surface.dpi, progress, media, count, (x, y))
     }
-    /// A user activation of shelf entry `index`: open it, or with `reveal` select it in Explorer. The only
+    /// A user activation of Files row `index` (the empty tile picks a file): open it, or with `reveal` select it in Explorer. The only
     /// existence check in the shelf's life happens here, never for a UNC path (`launch` opens it
     /// off the host thread); a target that is gone is marked, not opened, and not removed.
     fn open_shelf(&mut self, index: usize, reveal: bool) {
-        if index >= self.shelf.shelf.slot_count() {
-            return;
-        }
         if self.shelf.shelf.is_empty() && index == 0 {
             self.start_file_picker();
             return;
         }
         let Some(index) = self.shelf.shelf.absolute(index) else {
-            self.change_shelf(Shelf::next_page);
             return;
         };
         let Some(entry) = self
@@ -3721,13 +3713,11 @@ impl Desktop {
         // The volume row answers the pointer only on the Media page with a live track.
         let volume_ui = self.page() == Tab::Media && self.pages.track(&self.media).is_some();
         let slots = self.dock_slots();
-        let Some(surface) = self
-            .surfaces
-            .iter_mut()
-            .find(|surface| surface.window.0 == message.hwnd)
-        else {
+        let hit = |surface: &Surface| surface.window.0 == message.hwnd;
+        let Some(at) = self.surfaces.iter().position(hit) else {
             return Ok(());
         };
+        let surface = &mut self.surfaces[at];
         match message.message {
             native_window::CLOSE_SURFACE => {
                 let kind = surface.kind();
@@ -3739,9 +3729,10 @@ impl Desktop {
                 let touch = dock_touch::is_touch(unsafe { GetMessageExtraInfo() }.0);
                 let slot = surface.dock_hit(message.lParam, slots).and_then(Hit::slot);
                 let pinned = slot.is_some_and(|index| {
-                    self.dock_items
-                        .get(index)
-                        .is_some_and(|item| crate::pins::launch_target(&item.identity).is_some())
+                    self.dock_items.get(index).is_some_and(|item| {
+                        item.letter.is_some()
+                            || crate::pins::launch_target(&item.identity).is_some()
+                    })
                 });
                 // A finger on any app may scroll; only a pin may be dragged, and only after a hold.
                 let from = slot.filter(|_| pinned || touch);
@@ -3858,25 +3849,10 @@ impl Desktop {
                     let progress = surface.motion.value(now);
                     let width = surface.bounds.width;
                     let media = self.pages.track(&self.media).is_some();
-                    let rail = surface.tab_rail(&self.pages, media, now);
                     layout::set_slim(surface.slim(now));
-                    let over = layout::notch_hit(width, surface.dpi, progress, media, rail, x, y);
+                    let over = layout::notch_hit(width, surface.dpi, progress, media, x, y);
                     // While a menu is open the notch does not open under it.
                     surface.notice_hover(over && self.menu.is_none(), media, message);
-                    // The tab cell under the pointer washes lighter.
-                    let tab = rail.and_then(|rail| {
-                        layout::rail_tab_at(width, surface.dpi, progress, media, rail, (x, y))
-                    });
-                    let plain = !media && self.media.view().status().is_none();
-                    // The glance line without a track, the output button with one.
-                    surface.set_line_hover(
-                        plain && layout::glance_at(width, surface.dpi, progress, (x, y))
-                            || media && layout::output_at(width, surface.dpi, progress, x, y),
-                    );
-                    if tab != surface.tab_hover {
-                        surface.set_tab_hover(tab);
-                        surface.request(Repaint::Full);
-                    }
                     self.pages.touch();
                     if volume_ui {
                         let bar = layout::volume_at(width, surface.dpi, progress, x, y).is_some();
@@ -3893,6 +3869,7 @@ impl Desktop {
                             surface.request(Repaint::Full);
                         }
                     }
+                    self.hover_page(at, (x, y), progress);
                 }
             }
             WM_LBUTTONDOWN if volume_ui && matches!(surface.role, Role::Notch { .. }) => {
@@ -3942,11 +3919,13 @@ impl Desktop {
             WM_MOUSEWHEEL if surface.expanded() && self.pages.practice.reading.is_some() => {
                 self.reading_wheel(i32::from((message.wParam.0 >> 16) as u16 as i16));
             }
-            // The open notch: the wheel flips the tabs, a sideways swipe on a live Music page skips the track.
+            // The open notch: the wheel scrolls a long Shelf list, and flips the tabs on any other page or on the tab
+            // row; a sideways swipe on a live Music page skips the track.
             WM_MOUSEWHEEL if surface.expanded() => {
                 let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
                 let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Tabs, delta);
-                if steps != 0 {
+                let on_tabs = surface.tab_hover.is_some();
+                if steps != 0 && (on_tabs || !self.scroll_list(-steps)) {
                     self.flip_tab(-steps);
                 }
             }
@@ -4110,7 +4089,7 @@ impl Desktop {
             })
             .filter_map(|s| {
                 let monitor = self.monitors.iter().find(|m| m.device == s.monitor)?;
-                Some((monitor.device.clone(), monitor.work, s.dpi))
+                Some((monitor.device.clone(), monitor.work, monitor.dpi))
             })
             .collect();
         self.pills.sync(&want, &self.palette);
@@ -4396,6 +4375,7 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
     let controls = controls?;
     let _apartment = Apartment::enter()?;
     let _class = WindowClass::register()?;
+    crate::taskbar::recover();
     let mut desktop = Desktop::create(&probe)?;
     #[cfg(debug_assertions)]
     if probe == Probe::DeviceLoss {
@@ -4452,6 +4432,7 @@ fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog)
         desktop.survive(preferences, ())?;
         desktop.flush_store();
         desktop.refresh_graphics()?;
+        desktop.finish_routine(catalog);
         let pass = desktop.update(catalog.model());
         let (clock_wait, animating) = desktop.survive(pass, (INFINITE, false))?;
         let timeout = catalog
@@ -4641,7 +4622,12 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.show_notice(failure.into(), Instant::now());
             }
             if preview_took {
+                let asked = desktop.popup.as_mut().and_then(preview::Popup::take_asked);
+                let spot = desktop.preview.spot();
                 desktop.dismiss_preview();
+                if let Some((asked, (dock, slot))) = asked.zip(spot) {
+                    desktop.open_window_menu(HWND(dock as *mut _), slot, asked);
+                }
                 continue;
             }
             if desktop.mascot_message(&message)
@@ -4656,12 +4642,19 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
             ) && desktop.dock_at(message.hwnd).is_some()
             {
-                // A left press remembers whether it closed a list, so its release does not reopen it.
+                // A left or middle press remembers whether it closed a list, so its release does not reopen it.
                 desktop.popup = None;
                 let _ = match message.message {
-                    WM_LBUTTONDOWN => desktop.preview.press(),
-                    _ => desktop.preview.dismiss(),
+                    WM_RBUTTONDOWN => desktop.preview.dismiss(),
+                    _ => desktop.preview.press(),
                 };
+                if message.message == WM_MBUTTONDOWN {
+                    let hit = desktop
+                        .dock_at(message.hwnd)
+                        .and_then(|dock| dock.dock_hit(message.lParam, desktop.dock_slots()));
+                    let window = message.hwnd.0 as usize;
+                    desktop.middle_press = Some(dock::Press::new(window, hit, &desktop.dock_items));
+                }
             }
             if message.message == WM_LBUTTONUP && desktop.dock_at(message.hwnd).is_some() {
                 desktop.release_widget_press();
@@ -4682,12 +4675,13 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             if message.message == WM_MBUTTONUP
                 && let Some(dock) = desktop.dock_at(message.hwnd)
             {
-                if let Some(slot) = dock
-                    .dock_hit(message.lParam, desktop.dock_slots())
-                    .and_then(Hit::slot)
-                {
-                    desktop.dismiss_preview();
-                    desktop.middle_click_slot(slot);
+                let hit = dock.dock_hit(message.lParam, desktop.dock_slots());
+                // As for a left click: a press on another app closes nothing here.
+                let pressed = desktop.middle_press.take().is_some_and(|press| {
+                    press.matches(message.hwnd.0 as usize, hit, &desktop.dock_items)
+                });
+                if let Some(slot) = hit.and_then(Hit::slot).filter(|_| pressed) {
+                    desktop.middle_click_slot(message.hwnd, slot);
                 }
                 continue;
             }
@@ -5078,9 +5072,9 @@ mod clock_wait_tests {
         }
     }
     #[test]
-    fn the_handle_follows_the_shown_tabs_and_the_active_page() {
+    fn the_tab_row_follows_the_shown_tabs_and_the_active_page() {
         let mut settings = Settings::default();
-        // Enabled tabs show a handle, on Media while a session lives, else on the last tab used.
+        // Enabled tabs show in the row, on Media while a session lives, else on the last tab used.
         let pages = Pages::new(&settings, Tab::Shelf);
         let rail = |pages: &Pages, live| pages.rail(live).map(|r| (r.count, r.active));
         assert_eq!(rail(&pages, true), Some((6, 0)));
@@ -5093,9 +5087,9 @@ mod clock_wait_tests {
         assert_eq!(rail(&pages, false), Some((4, 0)));
         assert!(pages.tabs.select(Tab::Shelf, true));
         assert_eq!(rail(&pages, true), Some((4, 2)));
-        // One tab: no handle. None: the plain clock panel is the Media page.
+        // One tab still has its icon and name. None: the plain clock panel is the Media page.
         settings.tabs = [true, false, false, false, false, false, false, false];
-        assert_eq!(rail(&Pages::new(&settings, Tab::Media), true), None);
+        assert_eq!(rail(&Pages::new(&settings, Tab::Media), true), Some((1, 0)));
         settings.tabs = [false; 8];
         let none = Pages::new(&settings, Tab::Shelf);
         assert_eq!((rail(&none, true), none.page(true)), (None, Tab::Media));

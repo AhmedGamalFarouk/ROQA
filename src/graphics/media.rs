@@ -5,26 +5,83 @@ use super::*;
 use crate::theme::Stand;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 
-use layout::NOW_STATUS as LINE;
+/// The closed pill's next prayer: its text now, the widest it gets before the next change of wording, and how far in
+/// it is (0 to 1).
+#[derive(Clone, Copy)]
+pub struct NextPrayer<'a> {
+    pub text: &'a str,
+    pub widest: &'a str,
+    pub shown: f32,
+}
 
-/// The Media page, and the pill every page starts from: the media track or the plain clock, date and status.
+/// The pill clock's font, `open` of the way to the Now page's.
+fn plain_clock(open: f32, scale: f32) -> Font {
+    let size = TITLE + (HERO_L - TITLE) * open;
+    Font {
+        // Text optical size for the small pill clock, Display once it is large.
+        family: if size < 20.0 { TEXT_FONT } else { DISPLAY_FONT },
+        size: size * scale,
+        weight: DWRITE_FONT_WEIGHT_BOLD,
+        designator: TIME_DESIGNATOR,
+        align: DWRITE_TEXT_ALIGNMENT_CENTER,
+    }
+}
+
+fn next_font(scale: f32) -> Font {
+    Font {
+        family: TEXT_FONT,
+        size: 12.5 * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+    }
+}
+
+/// `time` as wide as this format gets ("00:00 pm" for "9:41 pm"), so nothing beside it moves each minute.
+fn widest_time(time: &str) -> String {
+    let mut widest: String = time
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    if widest.find(':') == Some(1) {
+        widest.insert(0, '0');
+    }
+    widest
+}
+
+/// The pill's side margins in DIPs, clear of the Keep awake mark or battery bolt at the left and the privacy dots at
+/// the right (`tab_art::draw_awake`, `draw_low`, `draw_privacy`).
+fn pill_margins(privacy: [f32; 4], low: bool) -> (f32, f32) {
+    let [mic, cam, muted, awake] = privacy;
+    let left = if low || awake > 0.0 { 32.0 } else { 14.0 };
+    let right = if mic.max(muted) > 0.0 {
+        32.0
+    } else if cam > 0.0 {
+        23.0
+    } else {
+        14.0
+    };
+    (left, right)
+}
+
+/// The plain pill's width in DIPs with the next prayer beside its clock, from the widest of both.
+pub fn prayer_pill_width(time: &str, widest: &str, privacy: [f32; 4], low: bool) -> Result<u16> {
+    let (left, right) = pill_margins(privacy, low);
+    let clock = text_width(&widest_time(time), &plain_clock(0.0, 1.0))?;
+    let next = text_width(widest, &next_font(1.0))?;
+    Ok((left + clock + 16.0 + next + right).ceil() as u16)
+}
+
+/// The Now page, and the pill every page starts from: the media track or the plain clock, date and status.
 pub(super) fn media_page(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     body: &D2D_RECT_F,
     scale: f32,
     art: Option<&ID2D1Bitmap1>,
-    status: Option<&str>,
+    status: Option<Status>,
     p: &Palette,
 ) -> Result<()> {
-    // The host's line (a glance or a media status) can wash on hover; the default never does.
-    let wash = if status.is_some() {
-        scene.line_wash
-    } else {
-        0.0
-    };
-    let status = (scene.notice.is_none() || scene.extra.footer())
-        .then(|| status.unwrap_or("Nothing playing."));
     if let Some(track) = scene.track {
         let font = media_clock(motion::smooth(scene.progress), scale);
         let clock = text_width(scene.time, &font)?;
@@ -33,159 +90,67 @@ pub(super) fn media_page(
         return output_button(context, scene, body, p);
     }
     let open = motion::smooth(scene.progress);
-    let zone = 130.0 * open;
-    let row = |middle: f32, half: f32| D2D_RECT_F {
-        left: body.left + layout::NOW_PAD * scale,
-        top: body.top + (middle - half) * scale,
-        right: body.right - (layout::NOW_PAD + zone) * scale,
-        bottom: body.top + (middle + half) * scale,
-    };
-    // off-ladder: the pill clock grows from the title size to 32 as the panel opens.
-    let size = TITLE + 17.0 * open;
-    let clock = Font {
-        // Text optical size for the small pill clock, Display once it is large.
-        family: if size < 20.0 { TEXT_FONT } else { DISPLAY_FONT },
-        size: size * scale,
-        weight: DWRITE_FONT_WEIGHT_BOLD,
-        designator: TIME_DESIGNATOR,
-        align: DWRITE_TEXT_ALIGNMENT_CENTER,
-    };
-    // A box exactly the clock's width (1 DIP of slack each side), centred in the pill and on the margin open.
+    let clock = plain_clock(open, scale);
+    // A box exactly the clock's width (1 DIP of slack each side), centred in the pill, or at its left end beside the
+    // next prayer, and on the margin open.
     let width = text_width(scene.time, &clock)? + 2.0 * scale;
     let centred = (body.right - body.left - width) / 2.0;
-    let left = body.left + centred + ((layout::NOW_PAD - 1.0) * scale - centred) * open;
+    let low = scene.low_battery;
+    let (margin, end) = pill_margins(scene.privacy, low);
+    let next = scene.next.filter(|_| scene.sysbar.is_none());
+    let beside = next.map_or(0.0, |next| next.shown);
+    let closed = centred + ((margin - 1.0) * scale - centred) * beside;
+    let left = body.left + closed + ((layout::PAD - 1.0) * scale - closed) * open;
+    let middle = body.top + (15.0 + (layout::BODY_Y + 5.0) * open) * scale;
     draw_text(
         context,
         scene.time,
         &clock,
         D2D_RECT_F {
             left,
+            top: middle - 24.0 * scale,
             right: left + width,
-            ..row(15.0 + 38.0 * open, 24.0)
+            bottom: middle + 24.0 * scale,
         },
         text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
     )?;
+    let fade = (1.0 - open / 0.4).max(0.0);
+    if let Some(next) = next.filter(|_| fade > 0.0) {
+        draw_text(
+            context,
+            next.text,
+            &next_font(scale),
+            D2D_RECT_F {
+                left: left + width,
+                top: body.top,
+                right: body.right - end * scale,
+                bottom: body.top + 30.0 * scale,
+            },
+            text_ink(
+                p,
+                0.75,
+                fade * next.shown,
+                crate::theme::TextSurface::Body,
+                false,
+            ),
+        )?;
+    }
     if let Some(view) = scene.sysbar {
-        // The wings clear the widest clock of this format ("00:00 pm" for "9:41 pm"), so they never move per minute.
-        let mut widest: String = scene
-            .time
-            .chars()
-            .map(|c| if c.is_ascii_digit() { '0' } else { c })
-            .collect();
-        if widest.find(':') == Some(1) {
-            widest.insert(0, '0');
-        }
-        let gap = (text_width(&widest, &clock)? / scale / 2.0 + 8.0).max(28.0);
+        let gap = (text_width(&widest_time(scene.time), &clock)? / scale / 2.0 + 8.0).max(28.0);
         sysbar_wings(
             context,
-            view,
+            (view, scene.next),
             body,
             // The Keep awake mark takes 18 DIP at the pill's left: the pill widens by that on each side.
-            (
-                scale,
-                gap,
-                if scene.low_battery {
-                    0.0
-                } else {
-                    scene.privacy[3] * 18.0
-                },
-            ),
-            (1.0 - open / 0.4).max(0.0),
+            (scale, gap, if low { 0.0 } else { scene.privacy[3] * 18.0 }),
+            fade,
             p,
         )?;
     }
-    let date = motion::reveal(scene.progress);
-    if date <= 0.0 {
-        return Ok(());
-    }
-    let font = Font {
-        family: TEXT_FONT,
-        size: 14.0 * scale,
-        weight: DWRITE_FONT_WEIGHT_NORMAL,
-        designator: 1.0,
-        align: DWRITE_TEXT_ALIGNMENT_LEADING,
-    };
-    draw_text(
-        context,
-        scene.date,
-        &font,
-        D2D_RECT_F {
-            right: body.right - layout::NOW_PAD * scale,
-            ..row(86.0 - 6.0 * (1.0 - date), 10.0)
-        },
-        text_ink(p, SECONDARY, date, crate::theme::TextSurface::Body, false),
-    )?;
-    if !scene.hijri.is_empty() {
-        draw_text(
-            context,
-            scene.hijri,
-            &Font {
-                size: 12.0 * scale,
-                ..font
-            },
-            row(LINE - 6.0 * (1.0 - date), 9.0),
-            text_ink(p, SECONDARY, date, crate::theme::TextSurface::Body, false),
-        )?;
-    }
-    // The shared header: the page's title at the left (the tune disc takes the right).
-    let title = layout::page_title(scene.dpi);
-    draw_text(
-        context,
-        crate::tabs::IDLE_NAME,
-        &Font {
-            size: TITLE * scale,
-            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            align: DWRITE_TEXT_ALIGNMENT_LEADING,
-            ..font
-        },
-        D2D_RECT_F {
-            left: body.left + layout::NOW_PAD * scale,
-            top: body.top + title.y as f32,
-            right: body.left + (title.x + title.width) as f32,
-            bottom: body.top + (title.y + title.height) as f32,
-        },
-        text_ink(p, 1.0, date, crate::theme::TextSurface::Body, false),
-    )?;
-    let right = layout::NOTCH_EXPANDED.width - layout::NOW_PAD;
-    let Some(line) = status else {
-        return Ok(());
-    };
-    let font = Font {
-        size: 12.0 * scale,
-        weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        ..font
-    };
-    if wash > 0.0 {
-        // A capsule 24 high around the text, 8 each side (`layout::glance_at` is the click target).
-        let half = (text_width(line, &font)? / scale / 2.0 + 8.0).min(64.0);
-        let wash_rect = D2D_RECT_F {
-            left: body.left + (right + 8.0 - 2.0 * half) * scale,
-            top: body.top + (LINE - 12.0) * scale,
-            right: body.left + (right + 8.0) * scale,
-            bottom: body.top + (LINE + 12.0) * scale,
-        };
-        let shape = rounded(wash_rect, 12.0 * scale);
-        let over = (RAISED, Stand::Hover);
-        face::surface(context, p, &shape, over, (wash * date, scale))?;
-    }
-    draw_text(
-        context,
-        line,
-        &Font {
-            align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-            ..font
-        },
-        D2D_RECT_F {
-            left: body.left + (right - 112.0) * scale,
-            top: body.top + (LINE - 8.0) * scale,
-            right: body.left + right * scale,
-            bottom: body.top + (LINE + 8.0) * scale,
-        },
-        text_ink(p, 1.0, date, crate::theme::TextSurface::Raised, false),
-    )
+    tab_art::now_page(context, scene, body, status, p)
 }
 
-/// The output button at the volume row's end (`layout::output_button` is the click target): a 14 headphones glyph
+/// The output button at the volume row's end (`layout::output_button` is the click target): an 18 headphones glyph
 /// in secondary ink, primary over a raised circle on hover. It reveals with the panel's other rows.
 fn output_button(
     context: &ID2D1DeviceContext,
@@ -207,12 +172,23 @@ fn output_button(
     };
     let wash = scene.line_wash;
     if wash > 0.0 {
-        let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+        let side = 28.0 * scale;
+        let disc = pixel_square(
+            (cell.left + cell.right - side) / 2.0,
+            (cell.top + cell.bottom - side) / 2.0,
+            side,
+        );
         let over = (HOVER, Stand::Hover);
-        face::surface(context, p, &shape, over, (wash * reveal, scale))?;
+        face::surface(
+            context,
+            p,
+            &rounded(disc, side / 2.0),
+            over,
+            (wash * reveal, scale),
+        )?;
     }
     let strength = SECONDARY + (1.0 - SECONDARY) * wash;
-    let size = (14.0 * scale).round();
+    let size = (18.0 * scale).round();
     let glyph = pixel_square(
         ((cell.left + cell.right - size) / 2.0).round(),
         ((cell.top + cell.bottom - size) / 2.0).round(),
@@ -222,13 +198,13 @@ fn output_button(
     glyphs::draw(context, glyph, Glyph::Headphones, ink)
 }
 
-/// The system capsule's wings either side of the pill's centre (`sysbar.rs`): the left one ends `gap` DIP (28 or
+/// The system capsule's wings either side of the pill's centre (`sysbar.rs`), the next prayer in place of the network's: the left one ends `gap` DIP (28 or
 /// more, past the clock) before the centre, the right one starts `gap` after it, so the clock and the eyes never move. Labels, arrows and the unit are
 /// secondary, values primary, 8 DIP between items. It also records the capsule's width from the widest readings,
 /// so the pill never breathes as digits change.
 fn sysbar_wings(
     context: &ID2D1DeviceContext,
-    view: &crate::sysbar::View,
+    (view, next): (&crate::sysbar::View, Option<NextPrayer>),
     body: &D2D_RECT_F,
     (scale, gap, mark): (f32, f32, f32),
     alpha: f32,
@@ -242,7 +218,8 @@ fn sysbar_wings(
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
     let mut widest = 0.0f32;
-    for text in crate::sysbar::WIDEST {
+    let next_widest = next.map(|next| next.widest);
+    for text in crate::sysbar::WIDEST.into_iter().chain(next_widest) {
         widest = widest.max(text_width(text, &font)? / scale);
     }
     layout::set_sysbar_width((2.0 * (gap + widest + 14.0 + mark)).ceil() as u16);
@@ -257,7 +234,9 @@ fn sysbar_wings(
         (Some("RAM"), false, SECONDARY, 4.0),
         (Some(&view.ram), false, 1.0, 0.0),
     ];
-    let right: Vec<Piece> = if view.offline {
+    let right: Vec<Piece> = if let Some(next) = &next {
+        vec![(Some(next.text), false, STRONG, 0.0)]
+    } else if view.offline {
         vec![(Some("Offline"), false, SECONDARY, 0.0)]
     } else {
         vec![
@@ -345,7 +324,7 @@ fn arrow(
 /// Fill of the cover slot when the track has no album art; art fills the same geometry.
 const COVER_FILL: f32 = SELECTED;
 /// Side of the panel cover, the largest drawn album art; the host decodes art for it.
-pub const COVER_DIPS: f32 = 80.0;
+pub const COVER_DIPS: f32 = layout::MEDIA_COVER.2;
 
 /// One text element of the media notch, in physical pixels.
 struct Line<'a> {
@@ -427,8 +406,8 @@ struct Chip {
     alpha: f32,
     /// The player does not accept it now: high contrast draws it in the system grey-text colour.
     disabled: bool,
-    /// A mode that is on (shuffle, repeat): its glyph wears the accent.
-    lit: bool,
+    /// A mode (shuffle, repeat): on, its glyph wears the accent; off, it is quieter.
+    lit: Option<bool>,
 }
 
 /// A player chip under the cover when two or more players are open: the shown one wears the accent.
@@ -439,9 +418,8 @@ struct PlayerChip<'a> {
     alpha: f32,
     font: Font,
 }
-/// The shuffle and repeat chips of the shown player, for a player that accepts the change: under the cover while
-/// fewer than two players are open, else (the player chips have that row) under the volume controls. A mode that is
-/// on wears the accent.
+/// The shuffle and repeat icons at the title's right, for a player that accepts the change. A mode that is on wears the
+/// accent.
 fn mode_chips(scene: &NotchScene, track: &Track, body: &D2D_RECT_F) -> Vec<Chip> {
     let reveal = motion::reveal(scene.progress);
     if reveal <= 0.0 {
@@ -460,14 +438,14 @@ fn mode_chips(scene: &NotchScene, track: &Track, body: &D2D_RECT_F) -> Vec<Chip>
     .enumerate()
     .filter_map(|(index, (offered, shape, lit))| {
         offered?;
-        let cell = layout::mode_chip(scene.dpi, track.players.len(), index);
+        let cell = layout::mode_chip(scene.dpi, index);
         let rect = D2D_RECT_F {
             left: body.left + cell.x as f32,
             top: body.top + cell.y as f32,
             right: body.left + (cell.x + cell.width) as f32,
             bottom: body.top + (cell.y + cell.height) as f32,
         };
-        let size = (12.0 * scale).round();
+        let size = (16.0 * scale).round();
         Some(Chip {
             rect,
             glyph: pixel_square(
@@ -477,10 +455,10 @@ fn mode_chips(scene: &NotchScene, track: &Track, body: &D2D_RECT_F) -> Vec<Chip>
             ),
             shape,
             filled: false,
-            capsule: true,
+            capsule: false,
             alpha: reveal,
             disabled: false,
-            lit,
+            lit: Some(lit),
         })
     })
     .collect()
@@ -515,7 +493,7 @@ fn player_chips<'a>(
                 alpha: reveal,
                 font: Font {
                     family: TEXT_FONT,
-                    size: CAPTION * scale,
+                    size: LABEL * scale,
                     weight: DWRITE_FONT_WEIGHT_NORMAL,
                     designator: 1.0,
                     align: DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -525,16 +503,16 @@ fn player_chips<'a>(
         .collect()
 }
 
-/// The media clock at `open` (`smooth(progress)`): the pill's 15 DIP bold clock settles into the
-/// panel's 12 DIP regular one, trailing-aligned so it is never trimmed.
+/// The media clock at `open` (`smooth(progress)`): the pill's 15 DIP bold clock settles into the tab row's 13 DIP
+/// name, trailing-aligned so it is never trimmed.
 fn media_clock(open: f32, scale: f32) -> Font {
     Font {
         family: TEXT_FONT,
-        size: (TITLE - (TITLE - BODY) * open) * scale,
+        size: (TITLE - (TITLE - LABEL) * open) * scale,
         weight: if open < 0.5 {
             DWRITE_FONT_WEIGHT_BOLD
         } else {
-            DWRITE_FONT_WEIGHT_NORMAL
+            DWRITE_FONT_WEIGHT_SEMI_BOLD
         },
         designator: TIME_DESIGNATOR,
         align: DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -558,11 +536,11 @@ fn media_plan<'a>(
     let at = |pill: f32, panel: f32| pill + (panel - pill) * open;
     // The close spring's undershoot briefly makes the pill shorter than 30: keep its row centred.
     let middle = (layout::notch_shape(scene.progress, true).height / 2.0).min(15.0);
-    // Cover: 20 at (10, middle - 10), radius 5 -> COVER_DIPS at (16, 24), radius 14. Glyph: 10 -> 24.
+    // Cover: 20 at (10, middle - 10), radius 5 -> `layout::MEDIA_COVER`, a tile's radius. Glyph: 10 -> 24.
     let size = (at(20.0, COVER_DIPS) * scale).round();
     let cover = pixel_square(
-        body.left + at(10.0, 16.0) * scale,
-        body.top + at(middle - 10.0, 24.0) * scale,
+        body.left + at(10.0, layout::MEDIA_COVER.0) * scale,
+        body.top + at(middle - 10.0, layout::MEDIA_COVER.1) * scale,
         size,
     );
     let glyph = (at(10.0, 24.0) * scale).round();
@@ -584,11 +562,17 @@ fn media_plan<'a>(
             alpha: 1.0 - open,
         }
     });
-    // Clock: trailing edge 14 -> 16 from the right, centre middle -> 19. Title: from 38 -> 108,
-    // ending 8 -> 6 before the clock, centre middle -> 30 (15 DIP, hierarchy over the artist).
-    let end = body.right - at(14.0, 16.0) * scale;
+    // Clock: trailing edge 14 -> the margin, up into the tab row's name. Title: from 38 -> the column, ending before
+    // the pill's clock -> before the mode icons, or at the margin without them.
+    let end = body.right - at(14.0, layout::PAD) * scale;
     let leading = body.left + at(38.0, layout::MEDIA_COLUMN) * scale;
-    let title = (leading, (end - clock - at(8.0, 6.0) * scale).max(leading));
+    let modes = track.shuffle.is_some() || track.repeat.is_some();
+    let column_end = body.right - (layout::PAD + if modes { 56.0 } else { 0.0 }) * scale;
+    let before_clock = end - clock - 8.0 * scale;
+    let title = (
+        leading,
+        (before_clock + (column_end - before_clock) * open).max(leading),
+    );
     let row = |(left, right): (f32, f32), middle: f32, half: f32| D2D_RECT_F {
         left,
         top: body.top + (middle - half) * scale,
@@ -612,11 +596,26 @@ fn media_plan<'a>(
     // With lyrics the pill's lane carries the line (or the title in a gap) in place of the bars and elapsed time.
     let lyric = scene.lyric;
     let band = lyric.map_or(0.0, |l| l.band);
+    let elapsed = scene
+        .played
+        .map_or_else(String::new, |p| p.times()[0].clone());
+    // The next prayer sits before the pill's clock. The elapsed time gives up its place when both do not fit.
+    let next = scene.next.filter(|_| fade > 0.0);
+    let measured = |text: &str, font: &Font| text_width(text, font).unwrap_or(0.0);
+    let keeps_elapsed = next.is_none_or(|next| {
+        let pill = Font {
+            size: BODY * scale,
+            ..next_font(scale)
+        };
+        let gap = 8.0 * scale;
+        pill_text + measured(&elapsed, &pill) + gap + measured(next.widest, &next_font(scale))
+            <= before_clock
+    });
     let pill_meter = (fade > 0.0).then(|| {
         // The live level, read back from the panel meter's heights (flat when paused or silent).
-        let (slot, bar) = layout::meter(scene.dpi);
+        let (dot, full) = layout::meter(scene.dpi);
         let bars = std::array::from_fn(|index| {
-            let level = (scene.bars[index] - bar) as f32 / (slot.height - bar).max(1) as f32;
+            let level = (scene.bars[index] - dot) as f32 / (full - dot).max(1) as f32;
             let height = ((3.0 + 9.0 * level) * scale).round();
             let left = (leading + index as f32 * 4.0 * scale).round();
             let top = body.top + middle * scale - height / 2.0;
@@ -632,11 +631,20 @@ fn media_plan<'a>(
     });
     let mut lines = vec![
         Line {
-            strength: at(1.0, SECONDARY),
+            strength: at(1.0, STRONG),
             text: scene.time.into(),
             font: media_clock(open, scale),
-            rect: row((cover.right, end), at(middle, 19.0), 12.0),
-            alpha: 1.0,
+            rect: row((cover.right, end), at(middle, 23.0), 12.0),
+            // A pointed tab's name takes its place.
+            alpha: if scene
+                .rail
+                .as_ref()
+                .is_some_and(|rail| rail.pointed.is_some())
+            {
+                1.0 - motion::reveal(scene.progress)
+            } else {
+                1.0
+            },
         },
         Line {
             strength: at(0.85, 1.0) * dim,
@@ -649,7 +657,7 @@ fn media_plan<'a>(
                     DWRITE_FONT_WEIGHT_SEMI_BOLD
                 },
             ),
-            rect: row(title, at(middle, 30.0), 12.0),
+            rect: row(title, at(middle, 60.0), 12.0),
             // The pill shows the elapsed time and level bars instead; the title arrives with the panel.
             alpha: ((open - 0.4) / 0.6).max(0.0),
         },
@@ -658,19 +666,15 @@ fn media_plan<'a>(
             text: track.artist.as_str().into(),
             font: font(BODY, DWRITE_FONT_WEIGHT_NORMAL),
             rect: row(
-                // The artist lane ends before the visualizer slot (312).
-                (title.0, (body.left + 304.0 * scale).max(title.0)),
-                50.0 + 6.0 * (1.0 - artist),
+                (title.0, column_end.max(title.0)),
+                77.0 - 2.0 * (1.0 - artist),
                 10.0,
             ),
             alpha: artist,
         },
         Line {
             strength: at(dim, SECONDARY),
-            text: scene
-                .played
-                .map_or_else(String::new, |p| p.times()[0].clone())
-                .into(),
+            text: elapsed.into(),
             // One line travels: the pill's elapsed time becomes the left label of the seek track.
             font: font(at(BODY, CAPTION), DWRITE_FONT_WEIGHT_NORMAL),
             rect: {
@@ -684,11 +688,21 @@ fn media_plan<'a>(
                     at(12.0, height / 2.0 + 1.0),
                 )
             },
-            alpha: at(1.0 - band, 1.0),
+            alpha: at(if keeps_elapsed { 1.0 - band } else { 0.0 }, 1.0),
         },
     ];
     let lane = (leading, title.1.max(pill_text));
+    if let Some(next) = next {
+        lines.push(Line {
+            strength: 0.75,
+            text: next.text.into(),
+            font: next_font(scale),
+            rect: row((pill_text, before_clock.max(pill_text)), middle, 12.0),
+            alpha: next.shown * fade * (1.0 - band),
+        });
+    }
     let mut band_lines = Vec::new();
+    let band_top = layout::lyric_top();
     if let Some(lyric) = lyric {
         lines.push(Line {
             strength: SECONDARY,
@@ -714,8 +728,11 @@ fn media_plan<'a>(
                     ..font(LABEL, DWRITE_FONT_WEIGHT_MEDIUM)
                 },
                 rect: row(
-                    (body.left + 32.0 * scale, body.left + 328.0 * scale),
-                    layout::NOTCH_EXPANDED.height + 16.0 + rise,
+                    (
+                        body.left + layout::PAD * scale,
+                        body.right - layout::PAD * scale,
+                    ),
+                    band_top + 12.0 + rise,
                     10.0,
                 ),
                 alpha: alpha * band * panel,
@@ -747,17 +764,16 @@ fn media_plan<'a>(
             .filter(|line| line.alpha > 0.0 && !line.text.is_empty())
             .collect(),
         band_clip: D2D_RECT_F {
-            top: body.top + layout::NOTCH_EXPANDED.height * scale,
-            bottom: body.top + (layout::NOTCH_EXPANDED.height + layout::LYRIC_BAND) * scale,
+            top: body.top + band_top * scale,
+            bottom: body.top + (band_top + 24.0) * scale,
             ..*body
         },
     }
 }
 
-/// The panel's progress row (`layout::media_progress`), fading in with the controls: the elapsed
-/// time in 11 DIP from x 100, the 4 DIP bar centred in its target, and the total time trailing at
-/// 16 from the right, all centred on y 57. Adds the times to `lines` and returns the bar's track,
-/// fill and opacity; none while the row is hidden or the scene has none.
+/// The panel's progress row (`layout::media_progress`), fading in with the controls: the elapsed time, the 4 DIP bar
+/// centred in its target, and the time left at the right margin. Adds the times to `lines` and returns the bar's
+/// track, fill and opacity; none while the row is hidden or the scene has none.
 fn progress_row(
     lines: &mut Vec<Line>,
     scene: &NotchScene,
@@ -767,7 +783,7 @@ fn progress_row(
     let played = scene.played.filter(|_| reveal > 0.0)?;
     let scale = scene.dpi as f32 / 96.0;
     let target = layout::media_progress(scene.dpi);
-    let thickness = (6.0 * scale).round();
+    let thickness = (4.0 * scale).round();
     let left = body.left + target.x as f32;
     let top = (body.top + target.y as f32 + (target.height as f32 - thickness) / 2.0).round();
     let track = D2D_RECT_F {
@@ -890,7 +906,7 @@ fn media_chips(scene: &NotchScene, track: &Track, body: &D2D_RECT_F) -> Vec<Chip
                 bottom: body.top + (control.y + control.height) as f32,
             };
             let glyph = if shape.is_transport() {
-                let half = 10.0 * scale;
+                let half = if index == PLAY_PAUSE { 10.0 } else { 8.0 } * scale;
                 let center_x = (rect.left + rect.right) / 2.0;
                 let center_y = (rect.top + rect.bottom) / 2.0;
                 D2D_RECT_F {
@@ -919,7 +935,7 @@ fn media_chips(scene: &NotchScene, track: &Track, body: &D2D_RECT_F) -> Vec<Chip
                 capsule: shape.is_transport(),
                 alpha: reveal * if enabled[index] { 1.0 } else { DISABLED },
                 disabled: !enabled[index],
-                lit: false,
+                lit: None,
             }
         })
         .collect()
@@ -1006,14 +1022,19 @@ fn media_text(
     for chip in &plan.chips {
         let stand = if chip.disabled {
             Stand::Disabled
-        } else if chip.lit {
+        } else if chip.lit == Some(true) {
             Stand::Selected
         } else {
             Stand::Rest
         };
+        let dim = if chip.disabled { DISABLED } else { 1.0 };
+        let strength = match chip.lit {
+            Some(false) => SECONDARY,
+            _ => dim,
+        };
         let color = tint(p.icon_ink(
-            if chip.disabled { DISABLED } else { 1.0 },
-            chip.alpha / if chip.disabled { DISABLED } else { 1.0 },
+            strength,
+            chip.alpha / dim,
             crate::theme::TextSurface::Hover,
             chip.disabled,
         ));
@@ -1029,7 +1050,6 @@ fn media_text(
                 }
             } else {
                 // A disabled one's dimming belongs to its tone: high contrast has grey for it instead.
-                let dim = if chip.disabled { DISABLED } else { 1.0 };
                 let tone = (HOVER * dim, stand);
                 face::surface(context, p, &shape, tone, (chip.alpha / dim, scale))?;
             }
@@ -1041,12 +1061,19 @@ fn media_text(
                 chip.shape,
                 with_alpha(p.ink_on_accent(), p.ink_alpha(chip.alpha)),
             )?;
-        } else if chip.lit {
+        } else if chip.lit == Some(true) {
+            // High contrast has no accent to tell on from off, so the icon sits on a chosen disc there.
+            let mut ink = p.accent_text_ink();
+            if p.high_contrast.is_some() {
+                let disc = rounded(chip.rect, (chip.rect.bottom - chip.rect.top) / 2.0);
+                face::surface(context, p, &disc, (SELECTED, stand), (chip.alpha, scale))?;
+                ink = p.on(stand).ink;
+            }
             glyphs::draw(
                 context,
                 chip.glyph,
                 chip.shape,
-                with_alpha(p.on(stand).accent, p.ink_alpha(chip.alpha)),
+                with_alpha(ink, p.ink_alpha(chip.alpha)),
             )?;
         } else {
             glyphs::draw(context, chip.glyph, chip.shape, color)?;
@@ -1068,8 +1095,8 @@ fn media_text(
             face::surface(context, p, &shape, rest, (chip.alpha, scale))?;
         }
         let text = D2D_RECT_F {
-            left: chip.rect.left + 6.0,
-            right: (chip.rect.right - 6.0).max(chip.rect.left + 6.0),
+            left: chip.rect.left + 12.0 * scale,
+            right: (chip.rect.right - 12.0 * scale).max(chip.rect.left + 12.0 * scale),
             ..chip.rect
         };
         let strength = if chip.chosen { 1.0 } else { SECONDARY };
@@ -1158,7 +1185,7 @@ pub(super) fn focus_ring(
         bottom: surface.top + (ring.y + ring.height) as f32 + gap,
     };
     // Capsules keep radius = height / 2; a tall target (the cover, a card) keeps a tile's corner.
-    let radius = (ring.height as f32 / 2.0).min(14.0 * scale) + gap;
+    let radius = (ring.height as f32 / 2.0).min(layout::TILE_RADIUS * scale) + gap;
     // SAFETY: the brush and stroke belong to the live frame context.
     unsafe {
         let brush = context.CreateSolidColorBrush(&with_alpha(p.accent, 1.0), None)?;

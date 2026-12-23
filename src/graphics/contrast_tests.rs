@@ -27,7 +27,7 @@ fn system_palettes() -> [(&'static str, Palette); 2] {
 const SCALE: f32 = 2.0;
 const DPI: u32 = 192;
 
-fn scene<'a>(tab: Tab) -> NotchScene<'a> {
+pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
     NotchScene {
         time: "9:50 pm",
         date: "Tuesday",
@@ -48,7 +48,8 @@ fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         shot: None,
         shelf: &[],
         shelf_undo: false,
-        shelf_hover: false,
+        list: ListPlace::default(),
+        next: None,
         shelf_all: None,
         clips: false,
         clips_paused: false,
@@ -82,10 +83,17 @@ fn page(scene: &NotchScene, p: &Palette) -> Shot {
     } else if scene.log.is_some() {
         f32::from(layout::prayer_log::LOG_HEIGHT)
     } else {
-        layout::NOTCH_EXPANDED.height
+        match scene.tab {
+            Tab::Dhikr => f32::from(layout::THREE_ROWS),
+            Tab::Shelf => f32::from(layout::list_height(scene.shelf.len())),
+            _ => layout::NOTCH_EXPANDED.height,
+        }
     };
     offscreen(
-        ((360.0 * SCALE) as u32, (height * SCALE) as u32),
+        (
+            (layout::NOTCH_EXPANDED.width * SCALE) as u32,
+            (height * SCALE) as u32,
+        ),
         p,
         |context, body| tab_art::page(context, scene, (scene.tab, false), &body, SCALE, 1.0, p),
     )
@@ -223,7 +231,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         p,
     );
     shot.still(&format!("{theme}-weather"));
-    check(&shot, dips(195.0, 52.0, 140.0, 45.0), "weather hours");
+    check(&shot, dips(32.0, 106.0, 330.0, 32.0), "weather hours");
     let empty = crate::weather::View {
         message: Some("Set a city to see the weather."),
         action: crate::weather::Action::SetCity,
@@ -286,8 +294,6 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     let slot = |name, missing| ShelfSlot {
         name,
         missing,
-        more: false,
-        add: false,
         thumb: None,
     };
     let shelf = [slot("Report.pdf", false), slot("Gone.txt", true)];
@@ -299,7 +305,11 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         let shot = page(
             &NotchScene {
                 shelf: &shelf,
-                shelf_hover: true,
+                list: ListPlace {
+                    hover: Some(0),
+                    counts: [2, 2],
+                    ..ListPlace::default()
+                },
                 shelf_undo: !clips,
                 clips,
                 clips_paused: paused,
@@ -310,12 +320,10 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         shot.still(&format!("{theme}-shelf-{name}"));
         for index in 0..2 {
             check(&shot, inside(layout::shelf_switch(DPI, index)), "switch");
-            check(
-                &shot,
-                inside(layout::shelf_slot(false, index, DPI)),
-                "shelf row",
-            );
         }
+        // The second file is gone from its place: its row is dimmed on purpose.
+        let row = inside(layout::list_row(0, 2, DPI));
+        check(&shot, row, "shelf row");
         if clips {
             check(&shot, inside(layout::copied_button(DPI, true)), "pause");
         }
@@ -427,16 +435,16 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             line_wash: 1.0,
             ..scene(Tab::Media)
         },
-        Some("On Speakers"),
+        status("On Speakers"),
         p,
     );
     shot.still(&format!("{theme}-media"));
     for index in 0..2 {
         let chip = layout::player_chip(DPI, 2, index);
         check(&shot, inside(chip), "player");
-        check(&shot, inside(layout::mode_chip(DPI, 2, index)), "mode");
+        check(&shot, inside(layout::mode_chip(DPI, index)), "mode");
     }
-    check(&shot, inside(layout::output_button(DPI)), "output");
+    check(&shot, layout::output_button(DPI), "output");
 
     let shot = panel(
         &NotchScene {
@@ -445,7 +453,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             extra: Extra::Ask(1),
             ..scene(Tab::Media)
         },
-        Some("Rain at 6"),
+        status("Rain at 6"),
         p,
     );
     shot.still(&format!("{theme}-ask"));
@@ -461,13 +469,17 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             line_wash: 1.0,
             ..scene(Tab::Media)
         },
-        Some("Rain at 6"),
+        status("Rain at 6"),
         p,
     );
     shot.still(&format!("{theme}-glance"));
-    check(&shot, dips(240.0, 50.0, 100.0, 60.0), "glance");
+    check(
+        &shot,
+        inside(layout::scaled_bounds(layout::GLANCE, DPI)),
+        "glance",
+    );
 
-    let body = layout::notch_body(720, DPI, layout::NOTCH_EXPANDED);
+    let body = layout::notch_body(800, DPI, layout::NOTCH_EXPANDED);
     let adhkar = Extra::Adhkar {
         day: 0,
         evening: false,
@@ -490,7 +502,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         ),
     ] {
         let mut footer =
-            layout::NoticeFooter::new(body, 74.0, 720, DPI, 4.0, name == "adhkar", buttons);
+            layout::NoticeFooter::new(body, 80.0, 800, DPI, 4.0, name == "adhkar", buttons);
         footer.hover = hover;
         let notice = NotchScene {
             notice: Some(text),
@@ -498,7 +510,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             footer: Some(footer),
             ..scene(Tab::Media)
         };
-        let shot = offscreen((720, 104), p, |context, body| {
+        let shot = offscreen((800, 104), p, |context, body| {
             // SAFETY: a rectangle of the test's own factory; the sink is closed before use.
             let outline = unsafe {
                 let path = context.GetFactory()?.CreatePathGeometry()?;
@@ -524,25 +536,35 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     let rail = layout::Rail {
         count: 7,
         active: 1,
-        expansion: [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     };
     let handle = RailScene {
         layout: rail,
         tabs: &crate::tabs::DEFAULT_ORDER,
+        hover: Some((3, 1.0)),
+        pointed: Some(3),
         ind: 1.0,
         pop: 1.0,
         press: 0.0,
     };
-    let shot = offscreen((720, 72), p, |context, surface| {
-        let hang = dips(0.0, 0.0, 360.0, 36.0);
-        tab_art::rail(context, &scene(Tab::Media), &handle, hang, surface, p)
+    let shot = offscreen((800, 96), p, |context, body| {
+        tab_art::rail(context, &scene(Tab::Media), &handle, &body, p)
     });
     shot.still(&format!("{theme}-rail"));
+    let label = layout::scaled_bounds(layout::RAIL_LABEL, DPI);
+    check(&shot, label, "tab name");
+}
+
+fn status(text: &str) -> Option<Status<'_>> {
+    Some(Status {
+        text,
+        time: "",
+        tab: Tab::Weather,
+    })
 }
 
 /// The open panel's own text, controls and notice row, without the body behind them.
-fn panel(scene: &NotchScene, status: Option<&str>, p: &Palette) -> Shot {
-    offscreen((720, 360), p, |context, body| {
+fn panel(scene: &NotchScene, status: Option<Status>, p: &Palette) -> Shot {
+    offscreen((800, 464), p, |context, body| {
         notch_text(context, scene, &body, SCALE, None, status, p)
     })
 }
@@ -569,6 +591,7 @@ fn row(name: &str) -> ListRow<'_> {
         moon: None,
         qr: false,
         value: None,
+        detail: None,
         card: None,
         command: true,
         rect: dips(0.0, 0.0, 180.0, 48.0),
@@ -672,13 +695,14 @@ fn privacy(p: &Palette, privacy: [f32; 4]) -> Shot {
     offscreen((160, 40), p, |context, body| {
         let scene = NotchScene {
             privacy,
+            progress: 0.0,
             ..scene(Tab::Weather)
         };
         tab_art::draw_privacy(context, &scene, &body, 1.0, p)
     })
 }
 
-/// The camera's dot is centred 14 in from the right, the microphone's 23, both 15 down.
+/// On the closed pill the camera's dot is centred 14 in from the right, the microphone's 23, both 15 down.
 #[test]
 fn privacy_dots_read_and_a_muted_microphone_is_a_ring() {
     for (theme, camera, live) in [
@@ -753,16 +777,16 @@ fn text_that_fades_is_gone_at_the_end_of_its_fade() {
     }
 }
 
-/// The black look is fixed: its tile and Prayer's chip keep the exact greys they had.
+/// The black look is fixed: its hours strip and Prayer's chip keep the exact greys they had.
 #[test]
 fn classic_keeps_its_greys() {
     let p = Theme::Classic.palette().with_text_contrast(true);
-    assert_eq!(tile_and_chip(&p), [(20, 20, 20), (23, 23, 25)]);
+    assert_eq!(tile_and_chip(&p), [(23, 23, 25); 2]);
     notch_pages("classic", &p, &|_, _, _| {});
     rows("classic", &p, &|_, _, _| {});
 }
 
-/// The Weather card's ground and that of a resting Prayer chip.
+/// The Weather hours strip's ground and that of a resting Prayer chip.
 fn tile_and_chip(p: &Palette) -> [Rgb; 2] {
     let (weather, prayer) = (weather(), prayer());
     let tile = page(
@@ -780,7 +804,7 @@ fn tile_and_chip(p: &Palette) -> [Rgb; 2] {
         p,
     );
     [
-        ground(&tile, dips(190.0, 44.0, 150.0, 60.0)),
+        ground(&tile, dips(32.0, 106.0, 330.0, 32.0)),
         ground(&chip, inside(layout::prayer_chip(0, DPI))),
     ]
 }

@@ -131,7 +131,7 @@ pub fn remove_start_shortcut() -> bool {
     own_start_shortcut().is_none_or(|path| std::fs::remove_file(path).is_ok())
 }
 
-fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+pub fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     // SAFETY: the returned string is copied, then freed with CoTaskMemFree as the API requires.
     unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;

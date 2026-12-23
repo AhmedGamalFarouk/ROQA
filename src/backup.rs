@@ -12,6 +12,8 @@ const KEYS: &[(&str, &str)] = &[
     ("theme", "Theme"),
     ("darktheme", "Dark theme"),
     ("dockstyle", "Dock style"),
+    ("docksize", "Dock size"),
+    ("middleclick", "Middle-click on an app"),
     ("dockreserve", "Reserve space for the dock"),
     ("dockbadge", "Show estimated notification badges"),
     ("desktop", "Show only windows on this desktop"),
@@ -90,6 +92,7 @@ const KEYS: &[(&str, &str)] = &[
     ("hkmic", "Mute the microphone"),
     ("hkocr", "Copy text from screen"),
     ("noticegrace", "Protect notice dismissal"),
+    ("pillpray", "Next prayer when closed"),
     ("textcontrast", "Improve text contrast"),
     ("ramadan", "Ramadan mode"),
     ("imsak", "Imsak"),
@@ -200,6 +203,11 @@ pub struct PinConfig {
     pub pins: Vec<String>,
     pub folders: Vec<String>,
     pub hidden: Vec<String>,
+    pub routines: Vec<String>,
+}
+/// An app in a routine's line.
+fn is_app(part: &str) -> bool {
+    part.starts_with("exe:") || part.starts_with("app:")
 }
 impl PinConfig {
     pub fn from_pins(pins: &Pins) -> Self {
@@ -209,6 +217,7 @@ impl PinConfig {
             pins: store.pins,
             folders: store.folders,
             hidden: store.hidden,
+            routines: store.routines,
         }
     }
     pub fn to_pins(&self) -> Pins {
@@ -216,6 +225,7 @@ impl PinConfig {
             pins: self.pins.clone(),
             folders: self.folders.clone(),
             hidden: self.hidden.clone(),
+            routines: self.routines.clone(),
             ..Default::default()
         })
     }
@@ -231,7 +241,11 @@ impl PinConfig {
         }
     }
     fn validate(&self) -> bool {
-        self.pins.iter().chain(&self.hidden).all(|p| Self::target(p))
+        // A routine's pin is checked by the roundtrip, the apps it opens like any pin.
+        let pins = self.pins.iter().filter(|p| !p.starts_with("routine:"));
+        let mut apps = self.routines.iter().flat_map(|line| line.split('\t'));
+        pins.chain(&self.hidden).all(|p| Self::target(p))
+            && apps.all(|part| !is_app(part) || Self::target(part))
             // Roundtrip equality detects dropped duplicates, bad folders/members, bounds and normalization.
             && Self::from_pins(&self.to_pins()) == *self
     }
@@ -334,12 +348,23 @@ impl Document {
         let mut pins = PinConfig::from_pins(pins);
         for list in [&mut pins.pins, &mut pins.hidden] {
             list.retain(|key| {
-                let kept = PinConfig::target(key);
+                let kept = PinConfig::target(key) || key.starts_with("routine:");
                 if !kept {
                     left.push(key.clone());
                 }
                 kept
             });
+        }
+        // The name comes second; only a part after it is an app.
+        for line in &mut pins.routines {
+            let parts = line.split('\t').enumerate().filter(|(index, part)| {
+                let kept = *index < 2 || !is_app(part) || PinConfig::target(part);
+                if !kept && !left.iter().any(|key| key == part) {
+                    left.push((*part).to_owned());
+                }
+                kept
+            });
+            *line = parts.map(|(_, part)| part).collect::<Vec<_>>().join("\t");
         }
         // A folder loses the members whose pins stayed behind, and goes with its last pair.
         let pins = PinConfig::from_pins(&pins.to_pins());
@@ -376,6 +401,7 @@ impl Document {
                 ("pin", &pins.pins),
                 ("folder", &pins.folders),
                 ("hide", &pins.hidden),
+                ("routine", &pins.routines),
             ] {
                 for value in list {
                     text.push_str(&format!("{key}={value}\n"));
@@ -448,6 +474,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
                     pins: vec![],
                     folders: vec![],
                     hidden: vec![],
+                    routines: vec![],
                 });
                 section = 2;
             }
@@ -473,6 +500,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
                         "pin" => pins.pins.push(value.into()),
                         "folder" => pins.folders.push(value.into()),
                         "hide" => pins.hidden.push(value.into()),
+                        "routine" => pins.routines.push(value.into()),
                         _ => return Err(Error::Invalid),
                     }
                 } else {
@@ -521,11 +549,17 @@ impl Facts {
         });
         let mut missing = Vec::new();
         if let Some(pins) = &doc.pins {
-            for key in pins.pins.iter().chain(&pins.hidden) {
+            let keys = pins.pins.iter().chain(&pins.hidden).map(String::as_str);
+            let opened = pins
+                .routines
+                .iter()
+                .flat_map(|line| line.split('\t').skip(2));
+            for key in keys.chain(opened) {
                 if let Some(path) = key.strip_prefix("exe:")
+                    && !missing.iter().any(|known| known == key)
                     && (crate::shelf_os::is_network(path) || !Path::new(path).is_file())
                 {
-                    missing.push(key.clone());
+                    missing.push(key.to_owned());
                 }
             }
         }
@@ -566,11 +600,7 @@ impl Preview {
             .iter()
             .filter(|(k, v)| before.get(*k) != Some(*v))
             .count();
-        let old = &self.pins;
-        change_words(
-            count,
-            pins.pins != old.pins || pins.folders != old.folders || pins.hidden != old.hidden,
-        )
+        change_words(count, pins != self.pins)
     }
     pub fn details(&self) -> String {
         let (next, pins, notes) = self.proposed();
@@ -602,10 +632,30 @@ impl Preview {
             }
         }
         if self.doc.pins.is_some() {
+            let named = |pins: &PinConfig| -> [Vec<String>; 2] {
+                let read = |line: &String| crate::routine::Routine::from_line(line);
+                let routines: Vec<_> = pins.routines.iter().filter_map(read).collect();
+                // A routine's pin reads as its name; the number means nothing to a person.
+                let name = |key: &String| {
+                    let id = key.strip_prefix("routine:")?.parse().ok()?;
+                    let routine = routines.iter().find(|routine| routine.id == id)?;
+                    Some(format!("Routine: {}", routine.name))
+                };
+                [
+                    pins.pins
+                        .iter()
+                        .map(|key| name(key).unwrap_or_else(|| key.clone()))
+                        .collect(),
+                    routines.iter().map(|routine| routine.review()).collect(),
+                ]
+            };
+            let ([old_pins, old_routines], [new_pins, new_routines]) =
+                (named(&self.pins), named(&pins));
             for (name, old, new) in [
-                ("Pins", &self.pins.pins, &pins.pins),
+                ("Pins", &old_pins, &new_pins),
                 ("Folders and members", &self.pins.folders, &pins.folders),
                 ("Hidden apps", &self.pins.hidden, &pins.hidden),
+                ("Routines", &old_routines, &new_routines),
             ] {
                 text.push_str(&format!(
                     "\n{name}\nNow: {}\nBackup: {}\n",
@@ -648,7 +698,7 @@ fn list(items: &[String]) -> String {
             .map(|item| {
                 item.split('\t')
                     .map(|part| {
-                        if part.starts_with("exe:") || part.starts_with("app:") {
+                        if is_app(part) {
                             isolate(part)
                         } else {
                             part.into()
@@ -679,6 +729,11 @@ fn display(key: &str, value: &str) -> String {
         }
         "dockstyle" => {
             return crate::layout::DockStyle::from_key(value)
+                .map_or(value, |v| v.label())
+                .into();
+        }
+        "middleclick" => {
+            return crate::dock::MiddleClick::from_key(value)
                 .map_or(value, |v| v.label())
                 .into();
         }
@@ -765,6 +820,7 @@ fn display(key: &str, value: &str) -> String {
             .into();
         }
         "notchsize" if value == "0" => return "Auto".into(),
+        "docksize" => return format!("{value}%"),
         "lowat" if value == "0" => return "Windows decides".into(),
         "plead" if value == "0" => return "None".into(),
         "psound" | "isound" | "psound1" | "psound2" | "psound3" | "psound4" | "psound5"
@@ -994,6 +1050,7 @@ mod tests {
             pins: keys.iter().map(|s| (*s).into()).collect(),
             folders: vec![],
             hidden: vec![],
+            routines: vec![],
         }
     }
     fn facts() -> Facts {
@@ -1350,6 +1407,12 @@ mod tests {
             "pin=app:shell:command",
             "pin=exe:c:\\same.exe\npin=exe:c:\\same.exe",
             "folder=Empty",
+            "pin=routine:1",
+            "routine=1\tNight",
+            "hide=routine:1\npin=routine:1\nroutine=1\tNight",
+            "pin=routine:1\nroutine=1\tNight\tvolume:101",
+            "pin=routine:1\nroutine=1\tNight\texe:\\\\server\\app.exe",
+            "pin=routine:1\nroutine=1\tNight\texe:c:\\app.cmd",
             "folder=Work\texe:c:\\absent.exe\tapp:also.absent",
             "hide=exe:c:\\same.exe\nhide=exe:c:\\same.exe",
         ] {
@@ -1361,6 +1424,52 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+    #[test]
+    fn a_routine_survives_backup_and_restore_and_its_review_names_every_step() {
+        let mut all = Pins::default();
+        let routine = all.add_routine().unwrap();
+        all.edit_routine(&routine, |routine| *routine = crate::routine::sample(1));
+        let (doc, left) = Document::export(&Settings::default(), &all);
+        assert!(left.is_empty());
+        let doc = parse(doc.serialize().unwrap().as_bytes()).unwrap();
+        assert_eq!(doc.pins.as_ref().unwrap().to_pins(), all);
+        let preview = Preview {
+            path: r"C:\Backups\a.roqa-backup".into(),
+            facts: Facts::check(&doc),
+            doc,
+            settings: Settings::default(),
+            pins: pins(&[]),
+            epoch: 0,
+            shelf_count: 0,
+        };
+        let text = preview.details();
+        for value in [
+            "Routine: Work calls",
+            "app:Vendor.Chat!App",
+            r"Missing here: \u{202a}exe:c:\apps\notes.exe"
+                .replace(r"\u{202a}", "\u{202a}")
+                .as_str(),
+            "Sound output: Jabra: 65 | USB",
+            "Volume: 40%",
+            "Brightness: 0%",
+            "Keep awake: Off",
+            "Start a timer: 25 min",
+            "ROQA theme: Light",
+        ] {
+            assert!(text.contains(value), "{value}");
+        }
+        assert!(preview.changed());
+        // An app on a share stays behind, the rest of the routine goes.
+        let share = r"\\server\tools\notes.exe";
+        all.edit_routine(&routine, |routine| {
+            routine.apps[1] = crate::window_model::Identity::Executable(share.into());
+        });
+        let (doc, left) = Document::export(&Settings::default(), &all);
+        assert_eq!(left, [format!("exe:{share}")]);
+        let back = doc.pins.unwrap().to_pins();
+        assert_eq!(back.routine(&routine).unwrap().apps.len(), 1);
+        assert_eq!(back.routine(&routine).unwrap().volume, Some(40));
     }
     #[test]
     fn missing_sound_and_unsafe_shelf_size_are_excluded_before_review() {

@@ -111,13 +111,7 @@ impl Desktop {
         {
             return Some((strip.bounds, strip.centre_of(button)));
         }
-        let (left, width) = dock::span(
-            dock.dock_buttons,
-            dock.bounds.width,
-            dock.dpi,
-            Hit::Button(Button::Group),
-        );
-        Some((dock.bounds, dock.bounds.x + left + width / 2))
+        Some((dock.bounds, dock.center_x(Hit::Button(Button::Group))))
     }
 
     /// The card style's list: a header and one row per grouped tile with its reading.
@@ -181,15 +175,9 @@ impl Desktop {
         else {
             return;
         };
-        let (left, width) = dock::span(
-            dock.dock_buttons,
-            dock.bounds.width,
-            dock.dpi,
-            Hit::Button(Button::Group),
-        );
         let shown = self.visible_dock_widgets();
         let tiles = std::array::from_fn(|index| shown[index]);
-        let centre = dock.bounds.x + left + width / 2;
+        let centre = dock.center_x(Hit::Button(Button::Group));
         let Some((buttons, bounds)) = dock_strip::layout(
             tiles,
             dock.dock_buttons.rtl,

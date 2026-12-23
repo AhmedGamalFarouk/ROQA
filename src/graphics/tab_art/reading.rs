@@ -18,8 +18,8 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
     glyph_in(g, Glyph::Back, at(BACK), 16.0, g.ink(SECONDARY))?;
     g.text(
         view.title,
-        &g.display(14.0, SEMI, LEAD),
-        g.at(38.0, 9.0, 126.0, 20.0),
+        &g.fitted(view.title, g.display(14.0, SEMI, LEAD), 132.0)?,
+        g.at(56.0, 54.0, 134.0, 20.0),
         g.text_ink(1.0, TextSurface::Body),
     )?;
     link(g, &view.other, at(SWITCH))?;
@@ -33,7 +33,7 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
     }
     // One segment per reading. Skipping ahead must leave unfinished readings visible.
     let total = crate::dhikr::items(view.evening, view.more).len();
-    let pitch = 332.0 / total as f32;
+    let pitch = 356.0 / total as f32;
     for i in 0..total {
         let current = i == view.current;
         let colour = if view.completed & (1 << i) != 0 {
@@ -46,8 +46,8 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
         let height = if current { 4.0 } else { 2.0 };
         g.fill(
             g.at(
-                16.0 + pitch * i as f32,
-                38.0 - height / 2.0,
+                layout::PAD + pitch * i as f32,
+                80.0 - height / 2.0,
                 pitch - 4.0,
                 height,
             ),
@@ -79,7 +79,11 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
     unsafe { g.context.SetTransform(&base) };
     drawn?;
     if !view.done {
-        g.fill(g.at(16.0, 236.0, 328.0, 1.0), Some(0.0), g.quiet(SELECTED))?;
+        g.fill(
+            g.at(layout::PAD, 278.0, 352.0, 1.0),
+            Some(0.0),
+            g.quiet(SELECTED),
+        )?;
         if view.options {
             return options(g, view);
         }
@@ -164,14 +168,10 @@ fn options(g: &Page, view: &ReadView) -> Result<()> {
         }
         let on = view.show & bit != 0;
         let ink = if on {
-            g.fill(at(slot), Some(10.0), g.accent(1.0))?;
+            g.fill(at(slot), None, g.accent(1.0))?;
             g.on_accent()
         } else {
-            if g.p.high_contrast.is_some() {
-                g.surface(at(slot), Some(10.0), RAISED, Stand::Rest)?;
-            } else {
-                g.fill(at(slot), Some(10.0), g.choice_fill(false))?;
-            }
+            g.choice(at(slot), false, Stand::Rest)?;
             g.text_ink(STRONG, TextSurface::Raised)
         };
         g.text(
@@ -188,9 +188,9 @@ fn options(g: &Page, view: &ReadView) -> Result<()> {
 fn counter(g: &Page, view: &ReadView) -> Result<()> {
     let press = view.press.clamp(0.0, 1.0);
     let slot = g.at(COUNT.0, COUNT.1, COUNT.2, COUNT.3);
-    g.fill(slot, Some(13.0), g.accent(1.0))?;
+    g.fill(slot, None, g.accent(1.0))?;
     if press > 0.0 {
-        g.fill(slot, Some(13.0), g.ink(0.12 * press))?;
+        g.fill(slot, None, g.ink(0.12 * press))?;
     }
     let action = if view.n >= view.target { "✓" } else { "+" };
     g.text(
@@ -305,7 +305,7 @@ fn done_card(g: &Page, view: &ReadView) -> Result<()> {
     glyph_in(
         g,
         Glyph::Dhikr,
-        g.at(144.0, 56.0, 72.0, 40.0),
+        g.at(164.0, 98.0, 72.0, 40.0),
         36.0,
         g.ink(SECONDARY),
     )?;
@@ -317,23 +317,23 @@ fn done_card(g: &Page, view: &ReadView) -> Result<()> {
     g.text(
         said,
         &g.display(15.0, SEMI, MIDDLE),
-        g.at(16.0, 102.0, 328.0, 22.0),
+        g.at(layout::PAD, 144.0, 352.0, 22.0),
         g.text_ink(1.0, body),
     )?;
     g.text(
         back,
         &g.font(BODY, NORMAL, MIDDLE),
-        g.at(16.0, 126.0, 328.0, 16.0),
+        g.at(layout::PAD, 168.0, 352.0, 16.0),
         g.text_ink(SECONDARY, body),
     )?;
     g.text(
         &view.week,
         &g.font(CAPTION, NORMAL, MIDDLE),
-        g.at(16.0, 152.0, 328.0, 16.0),
+        g.at(layout::PAD, 194.0, 352.0, 16.0),
         g.text_ink(SECONDARY, body),
     )?;
     let more = g.at(MORE.0, MORE.1, MORE.2, MORE.3);
-    g.fill(more, Some(10.0), g.accent(1.0))?;
+    g.fill(more, None, g.accent(1.0))?;
     g.text(
         if view.more {
             "Back to the daily list"
@@ -373,20 +373,20 @@ fn link(g: &Page, text: &str, slot: D2D_RECT_F) -> Result<()> {
     )
 }
 
-/// The Dhikr page header's two reading lists, there at any time (no place or prayer alerts needed), each a capsule
+/// The Dhikr page's two reading lists on the third row, there at any time (no place or prayer alerts needed), each a capsule
 /// with its real progress; the one the prayers say is due now is the stronger.
 pub(super) fn dhikr_entry(g: &Page, entry: &crate::dhikr::Entry) -> Result<()> {
     use crate::layout::dhikr::{EVENING, MORNING};
-    let body = TextSurface::Body;
     for (evening, (x, y, w, h)) in [(false, MORNING), (true, EVENING)] {
         let slot = g.at(x, y, w, h);
         let due = entry.due == Some(evening);
         g.choice(slot, false, Stand::Rest)?;
         g.text(
-            &entry.labels[usize::from(evening)],
-            &g.font(CAPTION + 1.0, if due { SEMI } else { NORMAL }, MIDDLE),
+            // "Morning 3/12" reads "Morning adhkar 3/12" where there is room for it.
+            &entry.labels[usize::from(evening)].replacen(' ', " adhkar  ", 1),
+            &g.font(LABEL, if due { SEMI } else { NORMAL }, MIDDLE),
             slot,
-            g.text_ink(if due { 1.0 } else { STRONG }, body),
+            g.text_ink(if due { 1.0 } else { STRONG }, TextSurface::Raised),
         )?;
     }
     Ok(())
@@ -401,7 +401,7 @@ mod tests {
     /// The reader `view` drawn offscreen at `scale` in `theme`.
     fn render(view: &ReadView, scale: f32, theme: crate::theme::Theme) -> Shot {
         let size = (
-            (360.0 * scale) as u32,
+            (layout::NOTCH_EXPANDED.width * scale) as u32,
             (f32::from(crate::layout::dhikr::READ_HEIGHT) * scale) as u32,
         );
         let palette = theme.palette();

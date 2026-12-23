@@ -585,6 +585,18 @@ Reminder",
                 shift: self.settings.shift6(),
             })
     }
+    /// Today's calculated times for the open Settings window's shift rows.
+    fn sync_times(&mut self) {
+        let local = prayer_os::local_now();
+        let times = self
+            .prayer_params(local)
+            .and_then(|params| crate::prayer::unshifted(&params, local.ymd));
+        if let Some(window) = &mut self.settings_window
+            && let Err(error) = window.set_times(times)
+        {
+            eprintln!("Settings: {error}");
+        }
+    }
     /// Prayer (features P1): builds the page while it shows, then runs the reminders: one pass computes the day's
     /// events (when the date, offset, place, method or heads-up changed) and returns the wait until the next
     /// reminder or a second after midnight. A due reminder expands the notch and starts the sound. Also ends a
@@ -592,6 +604,9 @@ Reminder",
     #[inline(never)]
     pub(super) fn refresh_prayer(&mut self) -> u32 {
         let now = Instant::now();
+        if self.settings_window.is_some() {
+            self.sync_times();
+        }
         if self.prayer.sound_end.is_some_and(|end| now >= end) {
             self.prayer.sound_end = None;
             self.prayer.player.stop();
@@ -600,7 +615,8 @@ Reminder",
             .prayer
             .sound_end
             .map_or(INFINITE, |end| milliseconds_until(end, now));
-        let tile = self.fitted_dock_widgets()[1];
+        let pill = self.settings.pill_prayer;
+        let tile = self.fitted_dock_widgets()[1] || pill;
         let remind = self.settings.prayer_remind;
         let Some(shown) = prayer_pass(self.page(), self.pages.tabs.on(Tab::Prayer), tile, remind)
         else {
@@ -651,7 +667,9 @@ Reminder",
                 self.pages.fast_fx.aim(self.pages.prayer.fast.as_ref());
                 self.pages.prayer_key = Some(key);
                 self.refresh_log();
-                self.request_notches(Repaint::Full, |s| motion::reveal(s.motion.value(now)) > 0.0);
+                self.request_notches(Repaint::Full, |s| {
+                    pill || motion::reveal(s.motion.value(now)) > 0.0
+                });
                 self.refresh_widget_popup(Button::Prayer);
             }
         }
@@ -1012,7 +1030,8 @@ fn drink_answer(drank: u8, goal: u16) -> (&'static str, Duration) {
     }
 }
 
-/// What a prayer pass is for: `None` does nothing, else whether the page's view is built too.
+/// What a prayer pass is for: `None` does nothing, else whether the page's view is built too. `tile` is any place outside
+/// the pages that shows the next prayer: the dock's button or the closed notch.
 fn prayer_pass(page: Tab, tab_on: bool, tile: bool, remind: bool) -> Option<bool> {
     // The Dhikr page's Morning or Evening entry follows the prayers, so it reads the page's view too.
     let dhikr = page == Tab::Dhikr;

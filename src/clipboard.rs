@@ -1,14 +1,12 @@
 //! The Shelf's Copied list: a small newest-first history of copied text. Pure state, no I/O; the OS side is
 //! `clipboard_os`. Contents are never logged anywhere. Text only: images and files are not kept.
 
+use crate::shelf::{scrolled, shown_rows};
+
 /// Entries kept; a new one evicts the oldest.
 pub const MAX: usize = 12;
 /// UTF-16 units kept per entry, in memory only (12 whole clips stay near 400 KB); longer text is cut.
 pub const MAX_UNITS: usize = 16_384;
-/// Public slots: two entries and a separate footer pager.
-pub const VISIBLE: usize = crate::shelf::VISIBLE;
-/// Entries per focal row.
-const PER_PAGE: usize = VISIBLE - 1;
 
 /// One copied text; `cut` when the copy ran past `MAX_UNITS` and only its start was kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +18,8 @@ pub struct Clip {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Clips {
     items: Vec<Clip>,
-    page: usize,
+    /// The first row the list shows (`shelf::shown_rows`).
+    top: usize,
 }
 
 impl Clips {
@@ -30,30 +29,19 @@ impl Clips {
     pub fn items(&self) -> &[Clip] {
         &self.items
     }
-    pub fn has_more(&self) -> bool {
-        self.items.len() > PER_PAGE
+    /// The first row that shows.
+    pub fn top(&self) -> usize {
+        shown_rows(self.top, self.items.len()).start
     }
-    fn start(&self) -> usize {
-        if self.has_more() {
-            (self.page % self.items.len().div_ceil(PER_PAGE)) * PER_PAGE
-        } else {
-            0
-        }
-    }
-    /// The entries in the grid: all of them, or one page beside the "More" cell.
+    /// The clips that show.
     pub fn visible(&self) -> &[Clip] {
-        let start = self.start();
-        let len = PER_PAGE;
-        &self.items[start..(start + len).min(self.items.len())]
+        &self.items[shown_rows(self.top, self.items.len())]
     }
-    /// The list index behind grid cell `slot`; none for the "More" cell or an empty one.
-    pub fn absolute(&self, slot: usize) -> Option<usize> {
-        (slot < self.visible().len()).then(|| self.start() + slot)
-    }
-    pub fn next_page(&mut self) {
-        if self.has_more() {
-            self.page = self.start() / PER_PAGE + 1;
-        }
+    /// The list moves by `by` rows; false when it is already at that end.
+    pub fn scroll(&mut self, by: i32) -> bool {
+        let next = scrolled(self.top, self.items.len(), by);
+        self.top = next.unwrap_or(self.top);
+        next.is_some()
     }
     /// A copy arrives: whitespace-only text is ignored, an older entry with the same text moves to the front
     /// (cut if either was: a cut clip clicked back comes in whole), the list stays within `MAX`, text past
@@ -79,7 +67,7 @@ impl Clips {
         let cut = cut || at.is_some_and(|at| self.items.remove(at).cut);
         self.items.insert(0, Clip { text: kept, cut });
         self.items.truncate(MAX);
-        self.page = 0;
+        self.top = 0;
         true
     }
     /// Drops the entry with this text (no two share one).
@@ -88,13 +76,12 @@ impl Clips {
             return false;
         };
         self.items.remove(index);
-        self.page = self.page.min(self.items.len().saturating_sub(1) / PER_PAGE);
         true
     }
     pub fn clear(&mut self) -> bool {
         let had = !self.items.is_empty();
         self.items.clear();
-        self.page = 0;
+        self.top = 0;
         had
     }
 }
@@ -176,7 +163,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copies_dedupe_cap_and_page() {
+    fn copies_dedupe_cap_and_scroll_back_to_a_new_one() {
         let mut clips = Clips::default();
         assert!(!clips.add("  \n"));
         assert!(clips.add("a") && !clips.add("a"));
@@ -196,14 +183,11 @@ mod tests {
             clips.add(&n.to_string());
         }
         assert_eq!(clips.items().len(), MAX);
-        assert!(clips.has_more());
-        assert_eq!(clips.visible().len(), PER_PAGE);
-        clips.next_page();
-        assert_eq!(clips.absolute(0), Some(PER_PAGE));
+        assert!(clips.scroll(2) && clips.top() == 2);
         let whole = "y".repeat(3_000);
         assert!(clips.add(&whole));
         assert_eq!(
-            clips.items()[0],
+            clips.visible()[0],
             Clip {
                 text: whole,
                 cut: false

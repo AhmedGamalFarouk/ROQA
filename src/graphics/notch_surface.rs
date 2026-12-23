@@ -94,14 +94,10 @@ mod tests {
     };
 
     #[test]
-    fn one_rim_follows_the_ears_and_rail_without_a_line_through_the_join() -> Result<()> {
-        let body = layout::notch_body(440, 96, layout::NOTCH_EXPANDED);
-        let tabs = layout::Rail {
-            count: 6,
-            active: 0,
-            expansion: [0.; 7],
-        };
-        let surface = NotchSurface::new(body.with_tabs(96, 1., Some(tabs)), 40.);
+    fn one_rim_follows_the_ears_and_the_round_bottom() -> Result<()> {
+        // 400 x 164 at x 40..440, with 14 wide ears.
+        let body = layout::notch_body(480, 96, layout::NOTCH_EXPANDED);
+        let surface = NotchSurface::new(body, 40.);
         // SAFETY: the factory and its path are used only on this test thread.
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -111,16 +107,16 @@ mod tests {
                     .unwrap()
                     .as_bool()
             };
-            assert!(inside(35., 1.) && inside(405., 1.));
-            assert!(!inside(35., 12.) && !inside(405., 12.));
-            assert!(inside(220., 155.) && inside(100., 140.) && !inside(42., 155.));
+            assert!(inside(35., 1.) && inside(445., 1.));
+            assert!(!inside(35., 12.) && !inside(445., 12.));
+            assert!(inside(220., 160.) && inside(100., 140.) && !inside(45., 160.));
             let rim = |x, y| {
                 path.StrokeContainsPoint(Vector2 { X: x, Y: y }, 1., None, None, 0.1)
                     .unwrap()
                     .as_bool()
             };
             assert!(!rim(220., 128.));
-            assert!(!rim(100., 128.) && rim(220., 160.));
+            assert!(rim(220., 164.) && rim(40., 90.));
         }
         Ok(())
     }

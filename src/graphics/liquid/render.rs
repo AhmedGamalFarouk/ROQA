@@ -12,7 +12,7 @@ const HEIGHT: u32 = 448;
 
 // Like iOS glass, show only the bent image (no straight-through copy that would
 // ghost at the edge). Lift black to a faint milk and cap white for label contrast.
-fn glass_pixel([r, g, b, _]: [u8; 4]) -> [u8; 4] {
+pub(super) fn glass_pixel([r, g, b, _]: [u8; 4]) -> [u8; 4] {
     const MILK: u8 = 14;
     const SPAN: u16 = (crate::theme::GLASS_PEAK - MILK) as u16;
     let transmit = |v: u8| MILK + (u16::from(v) * SPAN / 255) as u8;
@@ -21,7 +21,7 @@ fn glass_pixel([r, g, b, _]: [u8; 4]) -> [u8; 4] {
 
 // Frosted tint: the blurred desktop under a graphite wash, so white labels read
 // without the shadow doing all the work. 45% of the backdrop comes through.
-fn frost_pixel([r, g, b, _]: [u8; 4]) -> [u8; 4] {
+pub(super) fn frost_pixel([r, g, b, _]: [u8; 4]) -> [u8; 4] {
     const SEEN: u16 = 115;
     let wash = |v: u8, tint: u16| (u16::from(v) * SEEN / 255 + tint * (255 - SEEN) / 255) as u8;
     [wash(b, 27), wash(g, 23), wash(r, 21), 255]

@@ -2,14 +2,25 @@
 //! ROQA never reads, copies or thumbnails the file, and this module does no I/O, so a UNC path is only ever
 //! marked "not checked" here. Whether a target still exists is learned at activation (`mark_missing`).
 
-use crate::{shots::Shot, store::Store};
+use crate::{layout::ROWS_SHOWN, shots::Shot, store::Store};
 use std::rc::Rc;
 
 /// Hard ceiling and default of the entries kept (UNVERIFIED default from m5-preparation.md section 4). A new
 /// one evicts the oldest beyond the shelf's cap.
 pub const MAX: usize = 12;
-/// Public slots: two entries and a separate footer pager.
-pub const VISIBLE: usize = 3;
+/// The rows of a list `len` long that show when `top` is asked to be the first: never past the last full page.
+pub fn shown_rows(top: usize, len: usize) -> std::ops::Range<usize> {
+    let first = top.min(len.saturating_sub(ROWS_SHOWN));
+    first..(first + ROWS_SHOWN).min(len)
+}
+/// `top` moved by `by` rows (positive is down) and kept in the list; none when it is already at that end.
+pub fn scrolled(top: usize, len: usize, by: i32) -> Option<usize> {
+    let now = shown_rows(top, len).start;
+    let wanted = now.saturating_add_signed(by as isize);
+    let next = shown_rows(wanted, len).start;
+    (next != now).then_some(next)
+}
+
 /// Longest accepted path, in chars; keeps a hostile drop from filling the store.
 pub const MAX_PATH_CHARS: usize = 1024;
 /// A drop reads at most this many items.
@@ -64,7 +75,8 @@ pub struct Shelf {
     entries: Vec<Entry>,
     /// Entries kept, `1..=MAX` (the settings' shelf size).
     cap: usize,
-    page: usize,
+    /// The first row the list shows (`shown_rows`).
+    top: usize,
 }
 
 impl Default for Shelf {
@@ -72,7 +84,7 @@ impl Default for Shelf {
         Self {
             entries: Vec::new(),
             cap: MAX,
-            page: 0,
+            top: 0,
         }
     }
 }
@@ -171,10 +183,23 @@ impl Shelf {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
-    /// The entries drawn and exposed to UI Automation.
+    /// The first row that shows.
+    pub fn top(&self) -> usize {
+        shown_rows(self.top, self.entries.len()).start
+    }
+    /// The entries that show.
     pub fn visible(&self) -> &[Entry] {
-        let start = self.page_start();
-        &self.entries[start..(start + VISIBLE - 1).min(self.entries.len())]
+        &self.entries[shown_rows(self.top, self.entries.len())]
+    }
+    /// The entry's place behind row `slot`.
+    pub fn absolute(&self, slot: usize) -> Option<usize> {
+        (slot < self.visible().len()).then(|| self.top() + slot)
+    }
+    /// The list moves by `by` rows; false when it is already at that end.
+    pub fn scroll(&mut self, by: i32) -> bool {
+        let next = scrolled(self.top, self.entries.len(), by);
+        self.top = next.unwrap_or(self.top);
+        next.is_some()
     }
     /// What a drag from the file at `pressed` takes out: that file, or with `all` every file on the Shelf (every
     /// page). Shots (they drag their own way) and files already marked missing stay behind; no path is checked here.
@@ -194,33 +219,6 @@ impl Shelf {
         let shots = self.entries.iter().filter(|e| e.shot.is_some()).count();
         let missing = self.entries.len() - shots - self.travel_count();
         (shots, missing)
-    }
-    pub fn overflow(&self) -> bool {
-        self.entries.len() > VISIBLE - 1
-    }
-    fn page_start(&self) -> usize {
-        if self.overflow() {
-            (self.page % self.entries.len().div_ceil(2)) * 2
-        } else {
-            0
-        }
-    }
-    pub fn absolute(&self, slot: usize) -> Option<usize> {
-        (slot < self.visible().len()).then(|| self.page_start() + slot)
-    }
-    pub fn slot_count(&self) -> usize {
-        if self.overflow() {
-            VISIBLE
-        } else {
-            self.visible().len().max(1)
-        }
-    }
-    pub fn next_page(&mut self) -> bool {
-        if !self.overflow() {
-            return false;
-        }
-        self.page = (self.page_start() / 2 + 1) % self.entries.len().div_ceil(2);
-        true
     }
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -251,6 +249,7 @@ impl Shelf {
             fresh.append(&mut self.entries);
             fresh.truncate(self.cap);
             self.entries = fresh;
+            self.top = 0;
         }
         added
     }
@@ -274,6 +273,7 @@ impl Shelf {
             },
         );
         self.entries.truncate(self.cap);
+        self.top = 0;
         true
     }
 
@@ -346,22 +346,24 @@ mod tests {
     }
 
     #[test]
-    fn overflow_pages_visit_every_reference_and_wrap() {
+    fn the_list_scrolls_to_every_entry_stops_at_both_ends_and_shows_a_new_one_first() {
         let mut shelf = Shelf::default();
         shelf.add_all(&(0..12).map(|n| format!(r"C:\f{n}")).collect::<Vec<_>>());
-        let mut visited = Vec::new();
-        for _ in 0..6 {
-            for slot in 0..shelf.visible().len() {
-                visited.push(shelf.absolute(slot).unwrap());
-            }
-            assert!(shelf.overflow());
-            assert!(shelf.next_page());
-        }
-        assert_eq!(visited, (0..12).collect::<Vec<_>>());
-        assert_eq!(shelf.absolute(0), Some(0));
+        assert!(!shelf.scroll(-1), "already at the top");
+        assert_eq!((shelf.top(), shelf.visible().len()), (0, ROWS_SHOWN));
+        assert!(shelf.scroll(4));
+        assert_eq!(shelf.absolute(0), Some(4));
+        assert!(shelf.scroll(9), "a long flick lands on the end");
+        assert_eq!(shelf.absolute(ROWS_SHOWN - 1), Some(11));
+        assert_eq!(shelf.absolute(ROWS_SHOWN), None);
+        assert!(!shelf.scroll(1));
+        // Removing from the end keeps full rows in view.
+        shelf.remove(11);
+        assert_eq!((shelf.top(), shelf.visible().len()), (5, ROWS_SHOWN));
+        shelf.add_all(&[r"C:\new"]);
+        assert_eq!(shelf.visible()[0].name, "new");
         shelf.set_cap(1);
-        assert_eq!(shelf.absolute(0), Some(0));
-        assert!(!shelf.next_page());
+        assert_eq!((shelf.absolute(0), shelf.scroll(1)), (Some(0), false));
     }
 
     #[test]
@@ -480,7 +482,7 @@ mod tests {
             .collect();
         assert_eq!(shelf.add_all(&many), MAX);
         assert_eq!(paths(&shelf)[0], r"C:\d0.txt");
-        assert_eq!(shelf.slot_count(), VISIBLE);
+        assert_eq!(shelf.visible().len(), ROWS_SHOWN);
     }
 
     #[test]
@@ -606,7 +608,7 @@ mod tests {
         shelf.add_all(&[r"C:\1", r"C:\2", r"C:\3", r"C:\4", r"C:\5", r"C:\6"]);
         assert!(shelf.add_shot(shot(1)));
         assert!(shelf.set_missing(6, true));
-        assert_eq!(shelf.visible().len(), 2, "only two show");
+        assert_eq!(shelf.visible().len(), ROWS_SHOWN, "one is out of view");
         assert_eq!(shelf.drag_paths("", true).len(), 5);
         assert_eq!(shelf.travel_count(), 5);
         assert_eq!(shelf.left_out(), (1, 1));

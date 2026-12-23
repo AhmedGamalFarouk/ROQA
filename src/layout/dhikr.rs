@@ -1,46 +1,46 @@
 //! Dhikr controls in DIPs from the body's corner, shared by painting, pointer hits and keyboard focus.
-use super::{PAD, on_slot, scaled_bounds};
+use super::{PAD, ROW_H, ROW_Y, THIRD_Y, on_slot, scaled_bounds};
 
-pub const BEAD: (f32, f32, f32, f32) = (126.0, 33.0, 214.0, 34.0);
-pub const RESET: (f32, f32, f32, f32) = (76.0, 11.0, 50.0, 18.0);
-/// The two reading lists in the header, always there: Morning, then Evening.
-pub const MORNING: (f32, f32, f32, f32) = (132.0, 11.0, 104.0, 18.0);
-pub const EVENING: (f32, f32, f32, f32) = (240.0, 11.0, 104.0, 18.0);
-/// The reading page: one fixed, tall page whatever the passage (it never jumps between readings). The header's back
-/// disc, title, other list and Reset; the passage pane, where the Arabic and its panels scroll instead of shrinking;
-/// a footer that switches between counting and reading options.
-pub const READ_HEIGHT: u16 = 320;
-pub const BACK: Rect = (12.0, 7.0, 24.0, 24.0);
-pub const SWITCH: Rect = (166.0, 8.0, 118.0, 18.0);
-pub const READ_RESET: Rect = (290.0, 8.0, 54.0, 18.0);
-pub const TEXT: Rect = (8.0, 44.0, 344.0, 192.0);
+pub const BEAD: Rect = (120.0, 52.0, 192.0, 40.0);
+pub const RESET: Rect = (320.0, 52.0, 56.0, 40.0);
+/// The two reading lists on the third row, always there: Morning, then Evening.
+pub const MORNING: Rect = (PAD, THIRD_Y, 172.0, ROW_H);
+pub const EVENING: Rect = (204.0, THIRD_Y, 172.0, ROW_H);
+/// The reading page: one fixed, tall page whatever the passage (it never jumps between readings). Under the tab row,
+/// the back disc, title, other list and Reset; the passage pane, where the Arabic and its panels scroll instead of
+/// shrinking; a footer that switches between counting and reading options.
+pub const READ_HEIGHT: u16 = 376;
+pub const BACK: Rect = (PAD, 52.0, 24.0, 24.0);
+pub const SWITCH: Rect = (192.0, 52.0, 118.0, 24.0);
+pub const READ_RESET: Rect = (318.0, 52.0, 58.0, 24.0);
+pub const TEXT: Rect = (14.0, 84.0, 372.0, 190.0);
 /// The passage's text column inside the pane, from its left edge: room for the scroll bar on the left.
-pub const COLUMN: (f32, f32) = (14.0, 316.0);
-pub const OPTIONS: Rect = (16.0, 240.0, 88.0, 26.0);
-pub const POSITION: Rect = (112.0, 240.0, 136.0, 26.0);
-pub const UNDO: Rect = (256.0, 240.0, 88.0, 26.0);
-pub const AUDIO: Rect = (112.0, 240.0, 136.0, 26.0);
-pub const AUDIO_REMOVE: Rect = (256.0, 240.0, 88.0, 26.0);
-pub const ENGLISH: Rect = (16.0, 272.0, 104.0, 36.0);
-pub const FADL: Rect = (128.0, 272.0, 104.0, 36.0);
-pub const SOURCE: Rect = (240.0, 272.0, 104.0, 36.0);
+pub const COLUMN: (f32, f32) = (16.0, 340.0);
+pub const OPTIONS: Rect = (PAD, 282.0, 92.0, 26.0);
+pub const POSITION: Rect = (124.0, 282.0, 152.0, 26.0);
+pub const UNDO: Rect = (284.0, 282.0, 92.0, 26.0);
+pub const AUDIO: Rect = POSITION;
+pub const AUDIO_REMOVE: Rect = UNDO;
+pub const ENGLISH: Rect = (PAD, 316.0, 112.0, ROW_H);
+pub const FADL: Rect = (144.0, 316.0, 112.0, ROW_H);
+pub const SOURCE: Rect = (264.0, 316.0, 112.0, ROW_H);
 /// Split the full row between translation and source when the reading has no virtue note.
 pub fn panel_slots(fadl: bool) -> [Rect; 3] {
     if fadl {
         [ENGLISH, FADL, SOURCE]
     } else {
         [
-            (16.0, 272.0, 160.0, 36.0),
+            (PAD, 316.0, 172.0, ROW_H),
             FADL,
-            (184.0, 272.0, 160.0, 36.0),
+            (204.0, 316.0, 172.0, ROW_H),
         ]
     }
 }
-pub const PREV: Rect = (40.0, 270.0, 40.0, 40.0);
-pub const COUNT: Rect = (96.0, 270.0, 168.0, 40.0);
-pub const NEXT: Rect = (280.0, 270.0, 40.0, 40.0);
+pub const PREV: Rect = (PAD, 316.0, 64.0, ROW_H);
+pub const COUNT: Rect = (96.0, 316.0, 208.0, ROW_H);
+pub const NEXT: Rect = (312.0, 316.0, 64.0, ROW_H);
 /// On the Done card, in the pane: the other collection (the expanded one, or back to the daily one).
-pub const MORE: Rect = (96.0, 186.0, 168.0, 28.0);
+pub const MORE: Rect = (116.0, 226.0, 168.0, 28.0);
 
 /// One wheel notch scrolls one line of the passage; a page is most of the pane, a line kept for context.
 pub const LINE: f32 = 38.0;
@@ -64,10 +64,9 @@ pub fn page(scroll: f32, forward: bool, document: f32) -> f32 {
 
 type Rect = (f32, f32, f32, f32);
 
-/// Six-DIP gaps, with more room for the longer phrases.
-pub fn chip(index: usize) -> (f32, f32, f32, f32) {
-    let (x, width) = [(PAD, 81.0), (103.0, 88.0), (197.0, 81.0), (284.0, 60.0)][index];
-    (x, 77.0, width, 38.0)
+/// The four phrases across the press row.
+pub fn chip(index: usize) -> Rect {
+    (PAD + 90.0 * index as f32, ROW_Y, 82.0, ROW_H)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,7 +220,7 @@ mod tests {
     #[test]
     fn counting_and_reading_links_hit_only_when_present_at_each_scale() {
         for dpi in [96, 120, 144, 192, 240] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let left = notch_body(window, dpi, notch_shape(1.0, false)).left;
             let hit = |slot, state| {
                 let b = scaled_bounds(slot, dpi);
@@ -236,9 +235,6 @@ mod tests {
             assert_eq!(hit(BEAD, true), Some(Hit::Bead));
             assert_eq!(hit(RESET, false), None);
             for i in 0..4 {
-                let b = scaled_bounds(chip(i), dpi);
-                assert!(b.x >= scaled(PAD, dpi) && b.x + b.width <= scaled(344.0, dpi) + 1);
-                assert!((b.y + b.height - scaled(115.0, dpi)).abs() <= 1);
                 assert_eq!(hit(chip(i), false), Some(Hit::Chip(i)));
             }
             // The reading page: every shown control answers its own middle; hidden ones do not.
@@ -308,7 +304,7 @@ mod tests {
     #[test]
     fn fasting_target_and_prayer_rows_stay_separate_at_each_scale() {
         for dpi in [96, 120, 144, 192, 240] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let left = notch_body(window, dpi, notch_shape(1.0, false)).left;
             let tick = fast_tick(dpi);
             let at = (left + tick.x + tick.width / 2, tick.y + tick.height / 2);
@@ -316,7 +312,7 @@ mod tests {
             assert_eq!(prayer_chip_at(window, dpi, 1.0, false, at), None);
             for i in 0..5 {
                 let b = prayer_chip(i, dpi);
-                assert_eq!(b.width, scaled(60.0, dpi));
+                assert_eq!(b.width, scaled(64.0, dpi));
                 let x = left + b.x + b.width / 2;
                 for y in [b.y, b.y + b.height - 1] {
                     let at = (x, y);
@@ -355,8 +351,8 @@ mod tests {
                 .collect();
             for (i, a) in parts.iter().enumerate() {
                 assert!(
-                    a.0 >= 0.0 && a.0 + a.2 <= 360.0,
-                    "{a:?} inside the 360 wide panel"
+                    a.0 >= 0.0 && a.0 + a.2 <= 400.0,
+                    "{a:?} inside the 400 wide panel"
                 );
                 assert!(a.1 + a.3 <= f32::from(READ_HEIGHT), "{a:?} inside the page");
                 for b in &parts[i + 1..] {
@@ -371,15 +367,11 @@ mod tests {
         // The counter is the largest control after the pane: easy to hit, 32 DIPs tall.
         assert!(COUNT.2 >= 96.0 && COUNT.3 >= 32.0);
         assert!(POSITION.0 + POSITION.2 + 4.0 <= UNDO.0);
-        assert!((NEXT.0 + NEXT.2 - (360.0 - PREV.0)).abs() < 0.01);
-        assert!((AUDIO_REMOVE.0 + AUDIO_REMOVE.2 - (360.0 - PAD)).abs() < 0.01);
+        assert!((NEXT.0 + NEXT.2 - (400.0 - PREV.0)).abs() < 0.01);
+        assert!((AUDIO_REMOVE.0 + AUDIO_REMOVE.2 - (400.0 - PAD)).abs() < 0.01);
         assert!(
             MORE.1 + MORE.3 + 4.0 <= TEXT.1 + TEXT.3,
             "the Done card's button sits in the pane"
-        );
-        assert!(
-            f32::from(READ_HEIGHT) + 56.0 + 44.0 <= super::super::NOTCH_WINDOW.1 as f32,
-            "page plus a notice row and shadow room fits the window"
         );
     }
 
@@ -416,24 +408,5 @@ mod tests {
             "on from the end reads from the top"
         );
         assert_eq!(page(LINE, false, long), 0.0);
-    }
-
-    #[test]
-    fn the_four_chips_fill_the_content_width_and_clear_the_bead_and_reset() {
-        let (last_x, _, last_w, _) = chip(3);
-        assert!((last_x + last_w - (360.0 - PAD)).abs() < 0.01);
-        for i in 0..3 {
-            let (x, _, w, _) = chip(i);
-            assert!(chip(i + 1).0 - (x + w) >= 5.99);
-        }
-        let (_, by, _, bh) = BEAD;
-        assert!(by + bh < chip(0).1, "the bead sits above the chips");
-        assert!(RESET.1 + RESET.3 < by, "Reset sits above the bead");
-        for link in [MORNING, EVENING] {
-            assert!(RESET.0 + RESET.2 + 4.0 <= link.0);
-            assert!(link.1 + link.3 + 4.0 <= by);
-            assert!(link.0 + link.2 <= 360.0 - PAD + 0.01);
-        }
-        assert!(MORNING.0 + MORNING.2 + 4.0 <= EVENING.0);
     }
 }

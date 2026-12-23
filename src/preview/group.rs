@@ -20,7 +20,7 @@ use windows::{
             Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 MSG, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WindowFromPoint,
+                WM_MOUSEWHEEL, WM_RBUTTONUP, WindowFromPoint,
             },
         },
     },
@@ -296,6 +296,11 @@ fn monitor(window: HWND) -> HMONITOR {
     unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }
 }
 
+fn title(model: &WindowModel, key: WindowKey) -> Option<&str> {
+    let window = model.windows.iter().find(|window| window.key == key)?;
+    Some(window.title.trim()).filter(|title| !title.is_empty())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Hit {
     Activate(WindowKey),
@@ -304,16 +309,18 @@ enum Hit {
 }
 
 pub(super) struct Panel {
-    entries: Vec<Option<Entry>>,
+    entries: Vec<Entry>,
     backdrop: crate::graphics::Backdrop,
     window: NativeWindow,
     layout: Layout,
     palette: Palette,
-    offset: usize,
+    pub(super) offset: usize,
     hovered: Option<Hit>,
     pressed: Option<(HWND, Hit)>,
     /// Why the last activation did not switch (`dock::action_failure`); the host says it, then clears it.
     pub(super) failure: Option<&'static str>,
+    /// The window a right-click wants the menu of; the host takes it.
+    pub(super) asked: Option<super::Asked>,
     wheel: i32,
     /// The caption's measured width in this panel's DPI.
     hint: i32,
@@ -366,23 +373,14 @@ impl Panel {
         let origin = monitor(at.owner);
         let entries: Vec<_> = targets
             .into_iter()
-            .map(|key| {
-                let title = model
-                    .windows
-                    .iter()
-                    .find(|window| window.key == key)
-                    .map(|window| window.title.trim())
-                    .filter(|title| !title.is_empty())
-                    .unwrap_or(app);
-                Some(Entry {
-                    key,
-                    title: title.to_owned(),
-                    tile: tiles.next(),
-                    elsewhere: monitor(HWND(key.handle as *mut _)) != origin,
-                })
+            .map(|key| Entry {
+                key,
+                title: title(model, key).unwrap_or(app).to_owned(),
+                tile: tiles.next(),
+                elsewhere: monitor(HWND(key.handle as *mut _)) != origin,
             })
             .collect();
-        let hint = if entries.iter().flatten().any(|entry| entry.elsewhere) {
+        let hint = if entries.iter().any(|entry| entry.elsewhere) {
             crate::graphics::caption_width(ELSEWHERE, 10.5 * at.dpi as f32 / 96.0)
         } else {
             0
@@ -398,17 +396,13 @@ impl Panel {
             hovered: None,
             pressed: None,
             failure: None,
+            asked: None,
             wheel: 0,
             hint,
         };
         panel.repaint()?;
         panel.window.show();
-        for tile in panel
-            .entries
-            .iter()
-            .flatten()
-            .filter_map(|entry| entry.tile.as_ref())
-        {
+        for tile in panel.entries.iter().filter_map(|entry| entry.tile.as_ref()) {
             tile.image.window.show();
             tile.close.show();
         }
@@ -418,7 +412,7 @@ impl Panel {
     fn owns(&self, hwnd: HWND) -> bool {
         hwnd == self.window.0
             || self.layout.strip
-                && self.entries.iter().flatten().any(|entry| {
+                && self.entries.iter().any(|entry| {
                     entry.tile.as_ref().is_some_and(|tile| {
                         [tile.image.window.0, tile.close.hwnd()].contains(&hwnd)
                     })
@@ -430,24 +424,26 @@ impl Panel {
         self.owns(pointed_window()) || self.owns(unsafe { GetCapture() })
     }
 
-    pub(super) fn refresh(&mut self, windows: &[WindowKey]) -> bool {
+    /// Whether these are the windows on show, in any order.
+    pub(super) fn shows<'a>(&self, mut windows: impl Iterator<Item = &'a WindowKey>) -> bool {
+        let mut count = 0;
+        windows.all(|key| {
+            count += 1;
+            self.entries.iter().any(|entry| entry.key == *key)
+        }) && count == self.entries.len()
+    }
+
+    pub(super) fn retitle(&mut self, model: &WindowModel) {
         let mut changed = false;
         for entry in &mut self.entries {
-            if entry
-                .as_ref()
-                .is_some_and(|entry| !windows.contains(&entry.key))
-            {
-                *entry = None;
+            if let Some(title) = title(model, entry.key).filter(|title| *title != entry.title) {
+                entry.title = title.to_owned();
                 changed = true;
             }
         }
-        let any = self.entries.iter().any(Option::is_some);
-        if changed && any {
-            self.cancel_press();
-            self.hovered = None;
+        if changed {
             let _ = self.repaint();
         }
-        any
     }
 
     fn can_scroll(&self, down: bool) -> bool {
@@ -472,7 +468,7 @@ impl Panel {
         self.entries[self.offset..][..self.layout.rows]
             .iter()
             .enumerate()
-            .find_map(|(slot, entry)| self.layout.window_hit(slot, entry.as_ref()?.key, point))
+            .find_map(|(slot, entry)| self.layout.window_hit(slot, entry.key, point))
     }
 
     fn cancel_press(&mut self) {
@@ -487,11 +483,12 @@ impl Panel {
     }
 
     fn scroll(&mut self, steps: i32) {
+        self.scroll_to(self.offset.saturating_add_signed(steps as isize));
+    }
+
+    pub(super) fn scroll_to(&mut self, offset: usize) {
         self.cancel_press();
-        let offset = self
-            .offset
-            .saturating_add_signed(steps as isize)
-            .min(self.entries.len() - self.layout.rows);
+        let offset = offset.min(self.entries.len() - self.layout.rows);
         if offset != self.offset {
             self.offset = offset;
             self.hovered = None;
@@ -513,7 +510,7 @@ impl Panel {
         } else {
             0
         };
-        for entry in self.entries.iter_mut().take(thumbnails).flatten() {
+        for entry in self.entries.iter_mut().take(thumbnails) {
             if let Some(tile) = &mut entry.tile
                 && message.hwnd == tile.close.hwnd()
             {
@@ -570,6 +567,18 @@ impl Panel {
                     }
                 }
             }
+            WM_RBUTTONUP => {
+                let Some(Hit::Activate(window) | Hit::Close(window)) = self.hit(message.pt) else {
+                    return false;
+                };
+                let entry = self.entries.iter().find(|e| e.key == window);
+                self.asked = entry.map(|entry| super::Asked {
+                    window,
+                    title: entry.title.clone(),
+                    x: message.pt.x,
+                });
+                return self.asked.is_some();
+            }
             WM_CANCELMODE | WM_CAPTURECHANGED => self.cancel_press(),
             WM_MOUSEWHEEL if self.layout.overflow => {
                 self.wheel += (message.wParam.0 >> 16) as i16 as i32;
@@ -608,9 +617,6 @@ impl Panel {
                     .iter()
                     .enumerate()
                 {
-                    let Some(entry) = entry else {
-                        continue;
-                    };
                     let cell = layout.tile(slot);
                     let hovered = self.hovered == Some(Hit::Activate(entry.key));
                     // One window: the panel is the surface, so its tile shows only as the hover capsule.

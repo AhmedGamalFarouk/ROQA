@@ -25,15 +25,27 @@ fn in_use(start: u64, stop: u64) -> bool {
     start != 0 && stop == 0
 }
 
+/// The dots' places in DIPs in a body `height` high: the outer and inner one's distance from its right edge and their
+/// middle line. On the open panel they move out beside the tab row's name.
+pub fn dot_place(progress: f32, height: f32) -> (f32, f32, f32) {
+    let open = motion::reveal(progress);
+    let at = |closed: f32, panel: f32| closed + (panel - closed) * open;
+    (
+        at(14.0, 9.0),
+        at(23.0, 18.0),
+        at((height / 2.0).min(15.0), 23.0),
+    )
+}
+
 /// The mic dot's centre in a notch window `width` wide, in pixels: the same place `draw_privacy` paints it.
 pub fn mic_dot(width: i32, dpi: u32, progress: f32, media: bool) -> (i32, i32) {
     let shape =
         crate::layout::notch_shape_with_notice(progress, media, motion::reveal(progress) > 0.0);
     let body = crate::layout::notch_body(width, dpi, shape);
     let scale = dpi as f32 / 96.0;
-    let middle = (shape.height / 2.0).min(15.0);
+    let (_, inner, middle) = dot_place(progress, shape.height);
     (
-        body.left + body.width - (23.0 * scale).round() as i32,
+        body.left + body.width - (inner * scale).round() as i32,
         (middle * scale).round() as i32,
     )
 }
@@ -334,5 +346,10 @@ mod tests {
         assert!(on_mic_dot(dot, 96, (dot.0 + 9, dot.1 - 9)));
         assert!(!on_mic_dot(dot, 96, (dot.0 - 10, dot.1)));
         assert!(on_mic_dot((40, 40), 192, (58, 22)));
+        // Open, both dots sit between the page's name and the panel's edge.
+        let (outer, inner, middle) = dot_place(1.0, 164.0);
+        let (_, y, _, h) = crate::layout::RAIL_LABEL;
+        assert!(outer >= 6.0 && inner + 3.0 <= crate::layout::PAD);
+        assert_eq!(middle, y + h / 2.0);
     }
 }

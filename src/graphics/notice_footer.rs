@@ -6,12 +6,26 @@ use windows::Win32::Graphics::{
     DirectWrite::{DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_WORD_WRAPPING_WRAP},
 };
 
-pub(super) fn shadow_strength(scene: &NotchScene) -> f32 {
+/// The notch shadow's strength and the body that casts it: all a shadow paint depends on.
+pub fn shadow_frame(scene: &NotchScene) -> (f32, layout::NotchShape) {
     let open = motion::smooth(scene.progress);
-    if scene.extra.footer() {
+    let strength = if scene.extra.footer() {
         open.max(0.55 * scene.fx.notice)
     } else {
         open
+    };
+    cast(
+        strength,
+        layout::notch_shape(scene.progress, scene.track.is_some()),
+    )
+}
+
+/// A closed notch casts nothing, so its changing width is no new frame.
+fn cast(strength: f32, shape: layout::NotchShape) -> (f32, layout::NotchShape) {
+    if strength > 0.0 {
+        (strength, shape)
+    } else {
+        (0.0, layout::NOTCH)
     }
 }
 
@@ -534,7 +548,17 @@ fn split_copy(text: &str, bell: bool) -> (&str, Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::split_copy;
+    use super::{cast, layout, split_copy};
+
+    #[test]
+    fn the_shadow_is_redrawn_when_the_page_height_changes_but_not_for_a_closed_notch() {
+        let taller = layout::NotchShape {
+            height: layout::NOTCH.height + 100.0,
+            ..layout::NOTCH
+        };
+        assert_ne!(cast(1.0, taller), cast(1.0, layout::NOTCH));
+        assert_eq!(cast(0.0, taller), cast(0.0, layout::NOTCH));
+    }
 
     #[test]
     fn copy_splits_at_a_newline_a_bell_colon_or_the_first_sentence() {

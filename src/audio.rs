@@ -27,7 +27,7 @@ use windows::{
             IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator,
             IAudioSessionEvents, IAudioSessionEvents_Impl, IAudioSessionManager2,
             IAudioSessionNotification, IAudioSessionNotification_Impl, IMMDevice,
-            IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
+            IMMDeviceEnumerator, IMMEndpoint, IMMNotificationClient, IMMNotificationClient_Impl,
             ISimpleAudioVolume, MMDeviceEnumerator, eConsole, eRender,
         },
         System::{
@@ -841,6 +841,45 @@ impl Audio {
                 .unwrap_or_default()
         }
     }
+    /// Whether `id` is an output that is connected and enabled now; false before `start`. Host thread.
+    pub fn connected(&self, id: &str) -> bool {
+        let Some(devices) = &self.devices else {
+            return false;
+        };
+        let wide = windows::core::HSTRING::from(id);
+        // SAFETY: host-thread reads on a live enumerator and the device it returns; `wide` outlives the call.
+        let flow = unsafe {
+            devices
+                .enumerator
+                .GetDevice(&wide)
+                .and_then(|device| device.cast::<IMMEndpoint>()?.GetDataFlow())
+        };
+        // A stored ID may come from a backup file: one that names a microphone is not an output.
+        flow == Ok(eRender) && active(&devices.enumerator, id)
+    }
+    /// Sets the master volume of output `id`, or of the default one, and leaves its mute alone. Unlike `set` it
+    /// reaches an output that became the default a moment ago, which is bound only at the next `refresh`.
+    pub fn set_output(&self, id: Option<&str>, percent: u8) -> Result<()> {
+        let devices = self
+            .devices
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+        // SAFETY: host-thread calls on the live enumerator and the device it returns; `ECHO` outlives them.
+        unsafe {
+            let device = match id {
+                Some(id) => devices
+                    .enumerator
+                    .GetDevice(&windows::core::HSTRING::from(id))?,
+                None => devices
+                    .enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)?,
+            };
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+            volume.SetMasterVolumeLevelScalar(f32::from(percent.min(100)) / 100.0, &ECHO)?;
+        }
+        self.changed(Ok(()));
+        Ok(())
+    }
     pub fn toggle_mute(&self) {
         if let (Some(endpoint), Some(level)) = (&self.endpoint, self.level) {
             // SAFETY: as in `set`.
@@ -1078,7 +1117,9 @@ mod tests {
         assert_eq!(mark_current(found(20), None).len(), MAX_DEVICES);
         assert!(mark_current(Vec::new(), None).is_empty());
         // Without a started enumerator there is nothing to list.
-        assert!(Audio::create().devices().is_empty());
+        let idle = Audio::create();
+        assert!(idle.devices().is_empty() && !idle.connected("{id1}"));
+        assert!(idle.set_output(None, 40).is_err() && !idle.pending());
     }
 
     #[test]

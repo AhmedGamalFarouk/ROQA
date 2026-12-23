@@ -383,6 +383,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     EDGE_VOLUME => "sound audio mixer speakers",
                     CLIP => "clipboard history",
                     SYSBAR => "cpu ram memory disk network",
+                    PILLPRAY => "salah pill clock time countdown",
                     EYES => "eyes face character",
                     MASCOT_HOME => "eyes face character home",
                     WATER => "hydration drink",

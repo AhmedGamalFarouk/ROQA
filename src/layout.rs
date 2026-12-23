@@ -5,14 +5,18 @@ use crate::{
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
-#[cfg(test)]
-mod days_tests;
 pub mod dhikr;
+mod list;
+#[cfg(test)]
+mod page_tests;
+pub use list::*;
 mod notice_footer;
 pub mod prayer_log;
+mod rail;
+pub use rail::*;
 mod room;
 pub use room::{
-    LYRIC_BAND, lyric_room, output_shown, set_lyric, set_output, set_sysbar, set_sysbar_width,
+    lyric_room, lyric_top, output_shown, set_lyric, set_output, set_sysbar, set_sysbar_width,
 };
 mod strip;
 pub use notice_footer::{NoticeFooter, Part, notice_glance_at, set_notice_footer, set_notice_tall};
@@ -35,8 +39,8 @@ pub const NOTCH: NotchShape = NotchShape {
     ears: 10.0,
 };
 pub const NOTCH_EXPANDED: NotchShape = NotchShape {
-    width: 360.0,
-    height: 128.0,
+    width: 400.0,
+    height: 164.0,
     radius: 40.0,
     ears: 14.0,
 };
@@ -49,41 +53,43 @@ pub const MEDIA_NOTCH: NotchShape = NotchShape {
 };
 const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
 
-/// The one grid every tab page sits on, in DIPs from the body's left and top edges. Pages differ in content, never
-/// in padding: a 16 side margin, a header row (title left, one context action at the right), the
-/// content band from `BODY_Y` to `BODY_END` (16 above the bottom), an 8 gutter between elements, 24 high chips and
-/// 14 radius tiles inside the panel's 40 radius (`cook/design/notch-spacing.md`). The footer line ends the band.
-pub const PAD: f32 = 16.0;
-pub const HEAD_Y: f32 = 10.0;
-const HEAD_H: f32 = 18.0;
-pub const BODY_Y: f32 = 40.0;
-pub const BODY_END: f32 = 112.0;
+/// The one grid every tab page sits on, in DIPs from the body's left and top edges (`design/notch/`). Pages differ in
+/// content, never in padding: a 24 margin, the tab row, a read row from `BODY_Y`, a press row at `ROW_Y`, a third row
+/// at `THIRD_Y` only when a page needs one, 8 between elements and 16 radius tiles inside the panel's 40 radius.
+pub const PAD: f32 = 24.0;
+const CONTENT: f32 = NOTCH_EXPANDED.width - 2.0 * PAD;
+pub const BODY_Y: f32 = 52.0;
+const READ_H: f32 = 40.0;
+pub const ROW_Y: f32 = 104.0;
+pub const ROW_H: f32 = 36.0;
+pub const THIRD_Y: f32 = 148.0;
 const GUTTER: f32 = 8.0;
-const CHIP_H: f32 = 24.0;
-pub const TILE_RADIUS: f32 = 14.0;
-/// The notch HWND never moves or resizes: the media panel and ears plus room for the open
-/// overshoot and the soft shadow, keeping the plain panel's 40 DIP of side and 44 DIP of bottom
-/// shadow room. The height fits a tall page, its notice footer and the rail at open overshoot.
-pub const NOTCH_WINDOW: (i32, i32) = (440, 420); // Full Adhkar, a footer, spring overshoot and the rail
+pub const TILE_RADIUS: f32 = 16.0;
+/// The panel's height for a page with a third row.
+pub const THREE_ROWS: u16 = 208;
+/// The notch HWND never moves or resizes: the panel and its ears plus room for the soft shadow, and a tall page with
+/// its notice at the open overshoot.
+pub const NOTCH_WINDOW: (i32, i32) = (480, 480);
 /// Pointer slop around the drawn body that still counts as hovering it.
 const NOTCH_HOVER_SLOP: f32 = 4.0;
 
-/// A page that needs a taller panel than the plain 80 DIP (the reminder list): its height in DIPs, 0 for none. Set by
+/// A page that needs a taller panel than the plain one (a third row, a list): its height in DIPs, 0 for none. Set by
 /// the host before each paint, like the pill size, so drawing and hit tests agree.
 static PAGE_HEIGHT: AtomicU16 = AtomicU16::new(0);
 pub fn set_page_height(dips: u16) {
     PAGE_HEIGHT.store(dips, Relaxed);
 }
-/// While a notice shows the plain panel grows by `NOTICE_ROOM` DIPs for its own row; `shown` (0 to 1) follows
-/// the notice's entry tween, in permille. Set by the host before each paint, like the page height.
-const NOTICE_ROOM: f32 = 16.0;
+/// While a notice shows the panel grows by `NOTICE_ROOM` DIPs for a row of `NOTICE_ROW`, 12 below the content; `shown`
+/// (0 to 1) follows the notice's entry tween, in permille. Set by the host before each paint, like the page height.
+const NOTICE_ROW: f32 = 20.0;
+const NOTICE_ROOM: f32 = NOTICE_ROW + 8.0;
 static NOTICE_SHOWN: AtomicU16 = AtomicU16::new(0);
 pub fn set_notice_shown(shown: f32) {
     NOTICE_SHOWN.store((shown.clamp(0.0, 1.0) * 1000.0).round() as u16, Relaxed);
 }
 /// A permission question's row holds two lines of the command, so its panel grows `ASK_ROOM` more. Set by the
 /// host while a notice shows; the last value stays through the notice's fade-out.
-const ASK_ROOM: f32 = 14.0;
+const ASK_ROOM: f32 = 16.0;
 static NOTICE_ASK: AtomicBool = AtomicBool::new(false);
 pub fn set_notice_ask(ask: bool) {
     NOTICE_ASK.store(ask, Relaxed);
@@ -92,16 +98,9 @@ pub fn set_notice_ask(ask: bool) {
 pub fn notice_ask() -> bool {
     NOTICE_ASK.load(Relaxed)
 }
-/// The Prayer page's selection dash ends at y 120, below its chips; the plain panel's notice row sits `DASH_ROOM`
-/// lower there (and the panel grows by it) so a button never covers the dash. Set by the host with the notice.
-const DASH_ROOM: f32 = 10.0;
-static NOTICE_BELOW_DASH: AtomicBool = AtomicBool::new(false);
-pub fn set_notice_below_dash(below: bool) {
-    NOTICE_BELOW_DASH.store(below, Relaxed);
-}
 /// The screenshot pill's row is `SHOT_ROOM` high in place of `NOTICE_ROOM` (design: moon-and-screenshot-pill).
 /// Set by the host while the pill shows; the last value stays through its fade-out, like `NOTICE_ASK`.
-const SHOT_ROOM: f32 = 36.0;
+const SHOT_ROOM: f32 = 52.0;
 static NOTICE_SHOT: AtomicBool = AtomicBool::new(false);
 pub fn set_notice_shot(shot: bool) {
     NOTICE_SHOT.store(shot, Relaxed);
@@ -125,37 +124,25 @@ fn ask_room(shown: f32) -> f32 {
     };
     room * shown.clamp(0.0, 1.0)
 }
-/// `height` grown for a notice `shown` (0 to 1) of the way in.
-fn with_notice(height: f32, shown: f32) -> f32 {
-    height + NOTICE_ROOM * shown.clamp(0.0, 1.0)
-}
-/// `shape` with at least the page's height, and the media panel's width for such a page (its columns need it).
-/// The plain panel (`notice_row`) and a tall page also grow while a notice shows, for its own row under the
-/// page. The media panel reserves a full-width row below its playback controls.
-fn tall(shape: NotchShape, notice_row: bool) -> NotchShape {
-    let page = f32::from(PAGE_HEIGHT.load(Relaxed));
+/// `shape` with at least the page's height, grown while a notice shows for its own row under the page.
+fn tall(shape: NotchShape) -> NotchShape {
+    let base = shape.height.max(f32::from(PAGE_HEIGHT.load(Relaxed)));
     let shown = f32::from(NOTICE_SHOWN.load(Relaxed)) / 1000.0;
     NotchShape {
-        height: if let Some(height) = notice_footer::grown_height(shape.height.max(page), shown) {
-            height
-        } else if notice_row || page > 0.0 {
-            let dash = if notice_row && page == 0.0 && NOTICE_BELOW_DASH.load(Relaxed) {
-                DASH_ROOM * shown
-            } else {
-                0.0
-            };
-            with_notice(shape.height.max(page), shown) + ask_room(shown) + dash
-        } else {
-            shape.height + MEDIA_NOTICE_ROOM * shown + ask_room(shown)
-        },
-        width: if page > 0.0 {
-            MEDIA_EXPANDED.width
-        } else {
-            shape.width
-        },
-        ears: shape.ears,
-        radius: shape.radius,
+        height: notice_footer::grown_height(base, shown)
+            .unwrap_or(base + NOTICE_ROOM * shown + ask_room(shown)),
+        ..shape
     }
+}
+/// The shown page's own height, before a notice grows it.
+fn page_base(media: bool) -> f32 {
+    let page = f32::from(PAGE_HEIGHT.load(Relaxed));
+    let lyrics = if media { lyric_room() } else { 0.0 };
+    NOTCH_EXPANDED.height.max(page) + lyrics
+}
+/// Where a notice's own row starts under a page `base` high: 8 below its content.
+fn notice_top(base: f32) -> f32 {
+    base - PAD + GUTTER
 }
 
 /// The closed pill's size in percent (the Settings "Notch size"; 0 or 100 is the designed size).
@@ -247,27 +234,10 @@ pub fn notch_radius(body: NotchBody, shape: NotchShape, dpi: u32) -> f32 {
         .max(0.0)
 }
 
-impl NotchBody {
-    /// Extend the same outer panel under the tabs. Hover redistributes the
-    /// contents of the row without changing the HWND region or desktop crop.
-    pub fn with_tabs(mut self, dpi: u32, progress: f32, rail: Option<Rail>) -> Self {
-        if rail.is_some_and(|r| r.count >= 2) {
-            self.height += rail_depth(dpi, progress);
-        }
-        self
-    }
-}
-
 /// The lower part of the drawn silhouette in window pixels, where the mascot joins it: left, right, bottom, corner radius.
-pub fn notch_corners(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    rail: Option<Rail>,
-) -> [f32; 4] {
+pub fn notch_corners(window_width: i32, dpi: u32, progress: f32, media: bool) -> [f32; 4] {
     let shape = notch_shape(progress, media);
-    let body = notch_body(window_width, dpi, shape).with_tabs(dpi, progress, rail);
+    let body = notch_body(window_width, dpi, shape);
     let radius = notch_radius(body, shape, dpi);
     [
         body.left as f32,
@@ -279,15 +249,9 @@ pub fn notch_corners(
 
 /// One-pixel rows contain the anti-aliased outline, with at most a one-pixel edge fringe. They
 /// exclude the shadow and empty corners; the height is bounded by the actual HWND.
-pub fn notch_rows(
-    window: Bounds,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    rail: Option<Rail>,
-) -> Vec<Bounds> {
+pub fn notch_rows(window: Bounds, dpi: u32, progress: f32, media: bool) -> Vec<Bounds> {
     let shape = notch_shape(progress, media);
-    let body = notch_body(window.width, dpi, shape).with_tabs(dpi, progress, rail);
+    let body = notch_body(window.width, dpi, shape);
     let radius = notch_radius(body, shape, dpi);
     (0..body.height.min(window.height))
         .map(|y| {
@@ -305,17 +269,9 @@ pub fn notch_rows(
 }
 
 /// Hover follows the silhouette with four DIP of slop; transparent side bands do not hold it open.
-pub fn notch_hit(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    rail: Option<Rail>,
-    x: i32,
-    y: i32,
-) -> bool {
+pub fn notch_hit(window_width: i32, dpi: u32, progress: f32, media: bool, x: i32, y: i32) -> bool {
     let shape = notch_shape(progress, media);
-    let body = notch_body(window_width, dpi, shape).with_tabs(dpi, progress, rail);
+    let body = notch_body(window_width, dpi, shape);
     let slop = scaled(NOTCH_HOVER_SLOP, dpi);
     if !(0..body.height + slop).contains(&y) {
         return false;
@@ -326,20 +282,17 @@ pub fn notch_hit(
     x as f32 >= left && (x as f32) < right
 }
 
-/// Previous, play/pause and next in the media panel's controls row (direction B), then the volume
-/// row's mute toggle (`audio::MUTE`), in DIPs from the body's left and top edges: x, y, width,
-/// height.
-/// The transport sits in one 28 high row under the progress row: previous and next as capsules, play/pause a wider
-/// accent one, then the mute toggle.
-pub const MEDIA_COLUMN: f32 = 108.0;
+/// Previous, play/pause and next in the media panel's press row, then the volume row's mute toggle (`audio::MUTE`), in
+/// DIPs from the body's left and top edges: x, y, width, height. Play/pause is the wider accent one.
+pub const MEDIA_COLUMN: f32 = 128.0;
 const MEDIA_CONTROLS: [(f32, f32, f32, f32); 4] = [
-    (MEDIA_COLUMN, 84.0, 32.0, 28.0),
-    (146.0, 84.0, 48.0, 28.0),
-    (200.0, 84.0, 32.0, 28.0),
-    (244.0, 88.0, 24.0, 20.0),
+    (MEDIA_COLUMN, ROW_Y, 36.0, ROW_H),
+    (172.0, ROW_Y, 52.0, ROW_H),
+    (232.0, ROW_Y, 36.0, ROW_H),
+    (276.0, ROW_Y, 30.0, ROW_H),
 ];
 /// The volume level bar's hit box, right of the mute toggle and ending at the right margin.
-const VOLUME_BAR: (f32, f32, f32, f32) = (272.0, 88.0, 72.0, 20.0);
+const VOLUME_BAR: (f32, f32, f32, f32) = (306.0, ROW_Y, 70.0, ROW_H);
 
 pub fn scaled_bounds((x, y, width, height): (f32, f32, f32, f32), dpi: u32) -> Bounds {
     Bounds {
@@ -364,15 +317,15 @@ pub fn volume_bar(dpi: u32) -> Bounds {
 fn volume_bar_at(dpi: u32, output: bool) -> Bounds {
     let (x, y, width, height) = VOLUME_BAR;
     let width = if output {
-        OUTPUT_BUTTON.0 - 4.0 - x
+        OUTPUT_BUTTON.0 - 8.0 - x
     } else {
         width
     };
     scaled_bounds((x, y, width, height), dpi)
 }
 
-/// The output button: 20 square at the volume row's right margin, opening the output list.
-const OUTPUT_BUTTON: (f32, f32, f32, f32) = (324.0, 88.0, 20.0, 20.0);
+/// The output button at the press row's right margin, opening the output list.
+const OUTPUT_BUTTON: (f32, f32, f32, f32) = (354.0, ROW_Y, 22.0, ROW_H);
 pub fn output_button(dpi: u32) -> Bounds {
     scaled_bounds(OUTPUT_BUTTON, dpi)
 }
@@ -382,19 +335,11 @@ pub fn output_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> 
         && panel_offset(window_width, dpi, progress, output_button(dpi), (x, y)).is_some()
 }
 
-/// Where the player chips sit when two or more players are open: a row under the cover (80 square at 16, 24), as
-/// wide as the cover column, in DIPs from the body's left and top edges: x, y, width, height.
-const PLAYER_CHIPS: (f32, f32, f32, f32) = (16.0, 108.0, 84.0, 16.0);
-const PLAYER_GAP: f32 = 4.0;
-
-/// Chip `index` of `count` in pixels from the body's left and top edges: the row's width shared equally.
+/// The player chips' row while two or more players are open: the third row, shared equally.
 pub fn player_chip(dpi: u32, count: usize, index: usize) -> Bounds {
-    let (x, y, width, height) = PLAYER_CHIPS;
-    let each = (width - PLAYER_GAP * (count.max(1) - 1) as f32) / count.max(1) as f32;
-    scaled_bounds(
-        (x + index as f32 * (each + PLAYER_GAP), y, each, height),
-        dpi,
-    )
+    let each = (CONTENT - GUTTER * (count.max(1) - 1) as f32) / count.max(1) as f32;
+    let x = PAD + index as f32 * (each + GUTTER);
+    scaled_bounds((x, THIRD_Y, each, ROW_H), dpi)
 }
 
 /// The player chip under a window point, of `count`; none while the panel rows are not drawn.
@@ -418,48 +363,20 @@ pub fn player_at(
     })
 }
 
-/// Where the shuffle and repeat chips sit when two or more players are open and the row under the cover is theirs:
-/// 14 high under the mute toggle and the volume bar (which end at y 108), 34 wide and 4 apart, clear of the settings
-/// button; x, y, width, height in DIPs from the body's left and top edges.
-const MODE_CHIPS: (f32, f32, f32, f32) = (244.0, 110.0, 34.0, 14.0);
-const MODE_GAP: f32 = 4.0;
-
-/// Mode chip `index` (0 shuffle, 1 repeat) in pixels from the body's left and top edges: the two cells of the row
-/// under the cover while fewer than two players are open, else the strip under the volume controls.
-pub fn mode_chip(dpi: u32, players: usize, index: usize) -> Bounds {
-    if players < 2 {
-        return player_chip(dpi, 2, index);
-    }
-    let (x, y, width, height) = MODE_CHIPS;
-    scaled_bounds(
-        (x + index as f32 * (width + MODE_GAP), y, width, height),
-        dpi,
-    )
+/// Mode chip `index` (0 shuffle, 1 repeat): a 24 square at the title line's right end.
+pub fn mode_chip(dpi: u32, index: usize) -> Bounds {
+    scaled_bounds((328.0 + 24.0 * index as f32, BODY_Y - 1.0, 24.0, 24.0), dpi)
 }
 
 /// The mode chip under a window point; none while the panel rows are not drawn.
-pub fn mode_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    players: usize,
-    x: i32,
-    y: i32,
-) -> Option<usize> {
+pub fn mode_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> Option<usize> {
     (0..2).find(|&index| {
-        panel_offset(
-            window_width,
-            dpi,
-            progress,
-            mode_chip(dpi, players, index),
-            (x, y),
-        )
-        .is_some()
+        panel_offset(window_width, dpi, progress, mode_chip(dpi, index), (x, y)).is_some()
     })
 }
 
-/// The Music page's cover (80 square at 16, 24) under a window point at `progress`; the click on it opens the player.
-pub const MEDIA_COVER: (f32, f32, f32, f32) = (16.0, 24.0, 80.0, 80.0);
+/// The Music page's cover under a window point at `progress`; the click on it opens the player.
+pub const MEDIA_COVER: (f32, f32, f32, f32) = (PAD, BODY_Y, 88.0, 88.0);
 pub fn media_cover_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> bool {
     let cover = scaled_bounds(MEDIA_COVER, dpi);
     panel_offset(window_width, dpi, progress, cover, (x, y)).is_some()
@@ -487,12 +404,11 @@ pub fn volume_fraction(window_width: i32, dpi: u32, progress: f32, x: i32) -> Op
 
 /// Five chips across the content width.
 pub fn prayer_chip(index: usize, dpi: u32) -> Bounds {
-    scaled_bounds((PAD + 67.0 * index as f32, 79.0, 60.0, 36.0), dpi)
+    scaled_bounds((PAD + 72.0 * index as f32, ROW_Y, 64.0, ROW_H), dpi)
 }
 
-/// The Prayer page's fasting tick chip in Ramadan mode (x, y, width, height in DIPs from the body's corner), under
-/// the strip's track.
-pub const FAST_TICK: (f32, f32, f32, f32) = (206.0, 54.0, 130.0, 22.0);
+/// The Prayer page's fasting tick chip in Ramadan mode: the whole third row.
+pub const FAST_TICK: (f32, f32, f32, f32) = (PAD, THIRD_Y, CONTENT, ROW_H);
 pub fn fast_tick(dpi: u32) -> Bounds {
     scaled_bounds(FAST_TICK, dpi)
 }
@@ -506,36 +422,31 @@ pub fn fast_tick_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32,
 /// The glass themes' content backing runs this far inside the open body's edge (DIPs), so the unoccupied outer
 /// border is all that stays translucent.
 pub const BACKING_INSET: f32 = 2.0;
-/// A page's footer line (Weather's attribution, Prayer's Hijri date), in DIPs from the body's left and top
-/// edges: x, y, width, height, the same on the plain and the media panel. It is the band's last line, on the margin,
-/// and ends before the right margin.
-const FOOTER: (f32, f32, f32, f32) = (PAD, BODY_END - 12.0, 286.0, 12.0);
-pub fn footer(_media: bool) -> (f32, f32, f32, f32) {
-    FOOTER
+/// The Weather page's Hours | Days switch, at the read row's right end; `index` 0 is Hours, 1 is Days.
+pub fn days_switch(dpi: u32, index: usize) -> Bounds {
+    scaled_bounds((280.0 + 48.0 * index as f32, 56.0, 48.0, 32.0), dpi)
+}
+/// Which half of the switch a window point is on; none closed.
+pub fn days_switch_at(
+    window: i32,
+    dpi: u32,
+    progress: f32,
+    media: bool,
+    at: (i32, i32),
+) -> Option<usize> {
+    (0..2).find(|&index| {
+        let half = days_switch(dpi, index);
+        on_slot(half, window, dpi, progress, media, at.0, at.1)
+    })
 }
 
-/// The Weather page's hours/days disc, in the header's right slot (the notch has no settings button now).
-pub fn days_button(dpi: u32) -> Bounds {
-    let (_, y, w, h) = PAGE_TUNE;
-    scaled_bounds((panel_width() - PAD - w, y, w, h), dpi)
-}
-/// Whether a window point is on the days disc (2 DIPs of slack); false closed.
-pub fn days_button_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
-    let (_, top, w, _) = PAGE_TUNE;
-    let x = panel_width() - PAD - w;
-    let target = scaled_bounds((x - 2.0, top - 2.0, w + 4.0, w + 4.0), dpi);
-    on_slot(target, window, dpi, progress, media, at.0, at.1)
-}
-
-/// The Today page's three tiles (water, the date, the system) in DIPs from the body's corner: 104 x 72 on the page
-/// grid with the 8 gutter, filling the band, and the water tile's `+1` capsule at its bottom right.
+/// The Today page's three tiles (water, the date, the system) over both rows, and the water tile's `+1` capsule.
 pub const TODAY_TILES: [(f32, f32, f32, f32); 3] = [
-    (PAD, BODY_Y, 104.0, BODY_END - BODY_Y),
-    (PAD + 112.0, BODY_Y, 104.0, BODY_END - BODY_Y),
-    (PAD + 224.0, BODY_Y, 104.0, BODY_END - BODY_Y),
+    (PAD, BODY_Y, 112.0, 88.0),
+    (PAD + 120.0, BODY_Y, 112.0, 88.0),
+    (PAD + 240.0, BODY_Y, 112.0, 88.0),
 ];
-pub const TODAY_PLUS: (f32, f32, f32, f32) =
-    (PAD + 104.0 - 8.0 - 38.0, BODY_END - 8.0 - 22.0, 38.0, 22.0);
+pub const TODAY_PLUS: (f32, f32, f32, f32) = (84.0, 108.0, 44.0, 24.0);
 /// Whether a window point is on the Today page's `+1` capsule (2 DIPs of slack); false closed.
 pub fn today_plus_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
     let (x, y, w, h) = TODAY_PLUS;
@@ -543,111 +454,22 @@ pub fn today_plus_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32
     on_slot(target, window, dpi, progress, media, at.0, at.1)
 }
 
-/// The header row's action slot, centred on the header's middle line and ending 8 before the clock. Ends at y 29.
-#[cfg(test)]
-const ACTION: (f32, f32, f32, f32) = (240.0, 9.0, 72.0, 20.0);
-pub fn shelf_action(dpi: u32, undo: bool) -> Bounds {
-    // Secondary actions clear the focal row, pager and clock.
-    scaled_bounds(
-        if undo {
-            (116.0, 86.0, 48.0, 24.0)
-        } else {
-            (PAD + 304.0, 7.0, 24.0, 24.0)
-        },
-        dpi,
-    )
-}
-
-/// The Shelf header's Files | Copied switch: two quiet 18 DIP halves where the title sits
-/// on other pages. `index` 0 is Files, 1 is Copied.
-const SHELF_SWITCH: (f32, f32, f32, f32) = (PAD, 8.0, 54.0, 22.0);
-pub fn shelf_switch(dpi: u32, index: usize) -> Bounds {
-    let (x, y, w, h) = SHELF_SWITCH;
-    scaled_bounds((x + w * index as f32, y, w, h), dpi)
-}
-/// Which half of the switch (0 Files, 1 Copied) a window point is on.
-pub fn shelf_switch_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    (x, y): (i32, i32),
-) -> Option<usize> {
-    (0..2).find(|&index| {
-        on_slot(
-            shelf_switch(dpi, index),
-            window_width,
-            dpi,
-            progress,
-            media,
-            x,
-            y,
-        )
-    })
-}
-
-/// The Copied header's capsules: Pause/Resume steady in the right corner, Clear (only with clips) 8 to its left.
-pub fn copied_button(dpi: u32, pause: bool) -> Bounds {
-    let x = if pause { 264.0 } else { 192.0 };
-    scaled_bounds((PAD + x, 8.0, 64.0, 22.0), dpi)
-}
-pub fn copied_button_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    (x, y): (i32, i32),
-    pause: bool,
-) -> bool {
-    let slot = copied_button(dpi, pause);
-    on_slot(slot, window_width, dpi, progress, media, x, y)
-}
-pub fn shelf_action_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    (x, y): (i32, i32),
-    undo: bool,
-) -> bool {
-    on_slot(
-        shelf_action(dpi, undo),
-        window_width,
-        dpi,
-        progress,
-        media,
-        x,
-        y,
-    )
-}
-
-/// The Shelf's "Drag all N" chip at the action row's right end; `hit` adds 3 DIPs above and below.
-pub fn shelf_take_all(dpi: u32, hit: bool) -> Bounds {
-    let pad = if hit { 3.0 } else { 0.0 };
-    let (x, y) = (PAD + 240.0, BODY_END - 24.0 - pad);
-    scaled_bounds((x, y, 88.0, 24.0 + 2.0 * pad), dpi)
-}
-
+/// A message page's one button, on the press row under the message.
 pub fn recovery_button(dpi: u32) -> Bounds {
-    scaled_bounds((PAD, 48.0, 76.0, CHIP_H), dpi)
+    scaled_bounds((PAD, ROW_Y, 112.0, ROW_H), dpi)
 }
 /// Four Timer presets above Focus, Remind and Stopwatch.
-/// `beside` (the row's control count, 0 for none): the Timer page's controls while a countdown shows, 56 x 24
-/// capsules 64 apart at y 52, right of the digits and right-aligned to the content edge.
+/// `beside` (the row's control count, 0 for none): the Timer page's controls while a countdown shows, sharing the
+/// press row equally.
 pub fn page_button(index: usize, beside: usize, dpi: u32) -> Bounds {
-    let right = NOTCH_EXPANDED.width - PAD;
     scaled_bounds(
         if beside > 0 {
-            (
-                right - 56.0 - 64.0 * (beside - 1 - index.min(beside - 1)) as f32,
-                52.0,
-                56.0,
-                CHIP_H,
-            )
+            let each = (CONTENT - GUTTER * (beside - 1) as f32) / beside as f32;
+            (PAD + (each + GUTTER) * index as f32, ROW_Y, each, ROW_H)
         } else if index >= 4 {
-            (24.0, 86.0, 74.0, CHIP_H)
+            (PAD, ROW_Y, 112.0, ROW_H)
         } else {
-            (20.0 + 82.0 * index as f32, 41.0, 74.0, 32.0)
+            (PAD + 90.0 * index as f32, BODY_Y, 82.0, READ_H)
         },
         dpi,
     )
@@ -662,29 +484,16 @@ pub fn page_button_at(
     (x, y): (i32, i32),
 ) -> Option<usize> {
     (0..count).find(|&i| {
-        let mut target = if count == 1 && !beside {
+        let target = if count == 1 && !beside {
             recovery_button(dpi)
         } else {
             page_button(i, if beside { count } else { 0 }, dpi)
         };
-        if beside || count == 1 {
-            target.y -= scaled(3.0, dpi);
-            target.height += 2 * scaled(3.0, dpi);
-        }
         on_slot(target, window_width, dpi, progress, media, x, y)
     })
 }
-/// Running Timer detail below the digits.
-pub const MODE_ROW: f32 = 80.0;
 pub fn watch_button(dpi: u32) -> Bounds {
-    scaled_bounds((234.0, 86.0, 102.0, CHIP_H), dpi)
-}
-/// The header's right text (Focus round cue and hint, Prayer's Hijri date), right-aligned at the margin.
-pub fn header_cue(dpi: u32) -> Bounds {
-    scaled_bounds(
-        (196.0, HEAD_Y, NOTCH_EXPANDED.width - PAD - 196.0, HEAD_H),
-        dpi,
-    )
+    scaled_bounds((264.0, ROW_Y, 112.0, ROW_H), dpi)
 }
 pub fn watch_button_at(
     window_width: i32,
@@ -713,106 +522,40 @@ pub fn on_slot(
         && (button.y..button.y + button.height).contains(&y)
 }
 
-/// The visualizer slot right of the controls row (slice 7, provisional), in DIPs from the body's
-/// left and top edges: `BARS` bars `METER_BAR` wide, spread across it and bottom-aligned, ending 16
-/// before the body's right edge and centred on the controls row.
-const METER: (f32, f32, f32, f32) = (312.0, 32.0, 32.0, 20.0);
-const METER_BAR: f32 = 4.0;
-
-/// The visualizer slot in pixels from the body's left and top edges, and each bar's width.
-pub fn meter(dpi: u32) -> (Bounds, i32) {
-    (scaled_bounds(METER, dpi), scaled(METER_BAR, dpi))
+/// The pill's level bars: a dot at silence and the full height, in whole pixels.
+pub fn meter(dpi: u32) -> (i32, i32) {
+    (scaled(4.0, dpi), scaled(20.0, dpi))
 }
-
-/// Each bar's height in whole pixels for its peak (0 to 1): from the bar's width, a dot at silence,
-/// to the slot's height. The bars repaint only when one of these changes.
+/// Each bar's height in whole pixels for its peak (0 to 1). The bars repaint only when one of these changes.
 pub fn meter_heights(peaks: [f32; BARS], dpi: u32) -> [i32; BARS] {
-    let (slot, bar) = meter(dpi);
-    peaks.map(|peak| bar + (peak * (slot.height - bar) as f32).round() as i32)
+    let (dot, full) = meter(dpi);
+    peaks.map(|peak| dot + (peak * (full - dot) as f32).round() as i32)
 }
 
 /// The plain pill's minutes slot (slice S5, PROVISIONAL), in DIPs from the body's left and top edges: x, y,
 /// width, height, right of the centred 15 DIP clock; the media pill is full (cover, eyes, clock) and shows none.
 const TIMER_PILL: (f32, f32, f32, f32) = (108.0, 8.0, 30.0, 14.0);
 
-/// The pages other than Media (Timer, Shelf), in DIPs from the body's left and top edges: a title row, the
-/// Timer page's big value under it, and a small clock at the top right (right-aligned, 16 from the edge).
-const PAGE_TITLE: (f32, f32, f32, f32) = (PAD, HEAD_Y, 150.0, HEAD_H);
-const PAGE_VALUE: (f32, f32, f32, f32) = (PAD, 46.0, 132.0, 36.0);
-// The header's right slot, centred on the header line (the clock lives on the Media page only).
-const PAGE_TUNE: (f32, f32, f32, f32) = (0.0, HEAD_Y - 3.0, 24.0, 24.0);
-pub fn page_title(dpi: u32) -> Bounds {
-    scaled_bounds(PAGE_TITLE, dpi)
-}
-pub fn page_value(dpi: u32) -> Bounds {
-    scaled_bounds(PAGE_VALUE, dpi)
-}
-/// The panel's width: the plain 360.
-fn panel_width() -> f32 {
-    NOTCH_EXPANDED.width
-}
-/// The empty shelf's dashed drop zone, the whole content width; it is the add slot's hit box too.
-pub fn shelf_zone(dpi: u32) -> Bounds {
-    let width = NOTCH_EXPANDED.width - 2.0 * PAD;
-    scaled_bounds((PAD, BODY_Y, width, BODY_END - BODY_Y), dpi)
-}
-/// The header's right slot, right-aligned 16 from the page's right edge.
-#[cfg(test)]
-fn page_tune(_media: bool, dpi: u32) -> Bounds {
-    let (_, y, w, h) = PAGE_TUNE;
-    scaled_bounds((panel_width() - PAD - w, y, w, h), dpi)
-}
-/// The header row's rects on a page `width` wide, in DIPs: title, action, clock. They never overlap.
-#[cfg(test)]
-fn header_rects(width: f32) -> [(f32, f32, f32, f32); 3] {
-    let (_, y, w, h) = PAGE_TUNE;
-    [
-        PAGE_TITLE,
-        (
-            width - PAD - w - GUTTER - ACTION.2,
-            ACTION.1,
-            ACTION.2,
-            ACTION.3,
-        ),
-        (width - PAD - w, y, w, h),
-    ]
-}
-
 /// The plain pill's minutes slot in pixels from the body's left and top edges.
 pub fn timer_pill(dpi: u32) -> Bounds {
     scaled_bounds(TIMER_PILL, dpi)
 }
 
-/// On Media the notice row starts below playback controls.
-const MEDIA_NOTICE_ROOM: f32 = 28.0;
-const POWER_NOTICE: [(f32, f32, f32, f32); 2] = [
-    (12.0, NOTCH_EXPANDED.height - 8.0, 308.0, 14.0),
-    (12.0, MEDIA_EXPANDED.height + 4.0, 308.0, 14.0),
-];
-
-/// The power pill's text slot in pixels from the body's left and top edges. A tall page (Widgets) puts it in its
-/// own row 6 under the page, like the plain panel, spanning the page's width.
+/// The notice's text row in pixels from the body's left and top edges, two lines high for a permission question.
 pub fn power_notice(media: bool, dpi: u32) -> Bounds {
-    let below = NOTICE_BELOW_DASH.load(Relaxed);
-    let slot = notice_slot(media, PAGE_HEIGHT.load(Relaxed), notice_ask(), below, dpi);
-    if notice_shot() && !notice_ask() {
-        Bounds {
-            height: slot.height + scaled(SHOT_ROOM - NOTICE_ROOM, dpi),
-            ..slot
-        }
-    } else {
-        slot
-    }
+    notice_slot(page_base(media), ask_room(1.0), dpi)
+}
+fn notice_slot(base: f32, room: f32, dpi: u32) -> Bounds {
+    scaled_bounds((PAD, notice_top(base), CONTENT, NOTICE_ROW + room), dpi)
 }
 
-/// The screenshot chip, 44 high and centred in a panel `body_width` pixels wide, its bottom 16 above the grown
-/// panel's edge, in pixels from the body's left and top edges.
+/// The screenshot chip, 44 high and centred in a panel `body_width` pixels wide, on the notice's row, in pixels from the body's left and top edges.
 pub fn shot_chip(media: bool, dpi: u32, body_width: i32) -> Bounds {
     let slot = power_notice(media, dpi);
     let width = scaled(f32::from(SHOT_W.load(Relaxed)), dpi);
     Bounds {
         x: (body_width - width) / 2,
-        y: slot.y + slot.height - scaled(50.0, dpi),
+        y: slot.y,
         width,
         height: scaled(44.0, dpi),
     }
@@ -836,26 +579,6 @@ pub fn shot_chip_at(
     )
     .is_some()
 }
-/// The row, two lines high for a permission question (`ask`): the room it grows by is exactly the line it adds.
-fn notice_slot(media: bool, page: u16, ask: bool, below_dash: bool, dpi: u32) -> Bounds {
-    let slot = if page > 0 {
-        let width = MEDIA_EXPANDED.width - 52.0;
-        scaled_bounds((12.0, f32::from(page) - 8.0, width, 14.0), dpi)
-    } else {
-        let mut slot = scaled_bounds(POWER_NOTICE[usize::from(media)], dpi);
-        if below_dash && !media {
-            slot.y += scaled(DASH_ROOM, dpi);
-        } else if media {
-            slot.y += scaled(lyric_room(), dpi);
-        }
-        slot
-    };
-    Bounds {
-        height: slot.height + if ask { scaled(ASK_ROOM, dpi) } else { 0 },
-        ..slot
-    }
-}
-
 /// A button on the permission question's row, counted from the right (0 is the last): 64 DIPs wide, 28 high and
 /// 6 apart, in pixels from the body's left and top edges, centred in its two-line row. Deny and Allow use it.
 pub fn notice_button(media: bool, dpi: u32, from_right: usize) -> Bounds {
@@ -903,17 +626,15 @@ pub fn notice_row_at(
     panel_offset_in(window_width, dpi, progress, media, row, (x, y)).is_some()
 }
 
-pub const NOW_PAD: f32 = 20.0;
-pub const NOW_STATUS: f32 = 106.0;
-/// The line under the eyes opens the tab its glance came from.
+/// The Now page's press row: a click opens the tab its glance came from.
+pub const GLANCE: (f32, f32, f32, f32) = (PAD, ROW_Y, CONTENT, ROW_H);
 pub fn glance_at(window_width: i32, dpi: u32, progress: f32, (x, y): (i32, i32)) -> bool {
-    let left = NOTCH_EXPANDED.width - NOW_PAD - 112.0;
-    let line = scaled_bounds((left, NOW_STATUS - 12.0, 112.0, 24.0), dpi);
-    on_slot(line, window_width, dpi, progress, false, x, y)
+    let row = scaled_bounds(GLANCE, dpi);
+    on_slot(row, window_width, dpi, progress, false, x, y)
 }
 
 pub fn remind_button(dpi: u32) -> Bounds {
-    scaled_bounds((129.0, 86.0, 84.0, CHIP_H), dpi)
+    scaled_bounds((144.0, ROW_Y, 112.0, ROW_H), dpi)
 }
 pub fn remind_button_at(
     window_width: i32,
@@ -925,25 +646,21 @@ pub fn remind_button_at(
     on_slot(remind_button(dpi), window_width, dpi, progress, media, x, y)
 }
 
-/// The idle Timer page lists the reminders waiting, at most `REMIND_ROWS`: 16 high rows from y 120, each with its
-/// time, its label and a quiet cancel at the right end. The page grows to hold them, plus the 22 the notice row needs
-/// under the last.
+/// The idle Timer page lists the reminders waiting, at most `REMIND_ROWS`, in rows from the third one down, each with
+/// its label, its time and a quiet cancel at the right end.
 pub const REMIND_ROWS: usize = crate::remind::MAX;
-const REMIND_TOP: f32 = 120.0;
-const REMIND_ROW: f32 = 16.0;
-const REMIND_CANCEL: f32 = 28.0;
+const REMIND_CANCEL: f32 = 36.0;
 /// The panel height for `count` reminders; 0 with none, which leaves the plain panel.
 pub fn reminders_height(count: usize) -> u16 {
     match count.min(REMIND_ROWS) {
         0 => 0,
-        rows => (REMIND_TOP + REMIND_ROW * rows as f32) as u16 + 22,
+        rows => (THIRD_Y + ROW_H * rows as f32 + PAD) as u16,
     }
 }
-/// Row `index`, across the width left of that button, in pixels from the body's left and top edges.
+/// Row `index` in pixels from the body's left and top edges.
 pub fn remind_row(index: usize, dpi: u32) -> Bounds {
-    let top = REMIND_TOP + REMIND_ROW * index as f32;
-    let width = MEDIA_EXPANDED.width - 2.0 * PAD;
-    scaled_bounds((PAD, top, width, REMIND_ROW), dpi)
+    let top = THIRD_Y + ROW_H * index as f32;
+    scaled_bounds((PAD, top, CONTENT, ROW_H), dpi)
 }
 /// Row `index`'s cancel, at the row's right end.
 pub fn remind_cancel(index: usize, dpi: u32) -> Bounds {
@@ -977,80 +694,12 @@ pub fn remind_cancel_at(
     })
 }
 
-/// Two 160 x 32 DIP file capsules share one focal row, with the pager below.
-const SHELF_CELL_W: f32 = 160.0;
-const SHELF_CELL_H: f32 = 32.0;
-/// The origin of grid cell `index`.
-fn shelf_cell(index: usize) -> (f32, f32) {
-    (PAD + (SHELF_CELL_W + GUTTER) * (index % 2) as f32, BODY_Y)
-}
-
-/// A shelf slot in pixels from the body's left and top edges.
-pub fn shelf_slot(_media: bool, index: usize, dpi: u32) -> Bounds {
-    if index == crate::shelf::VISIBLE - 1 {
-        return scaled_bounds((PAD, 86.0, 80.0, 24.0), dpi);
-    }
-    let (x, y) = shelf_cell(index);
-    scaled_bounds((x, y, SHELF_CELL_W, SHELF_CELL_H), dpi)
-}
-
-/// A file capsule's remove target, its right-most 26 DIPs, or with `share` its Share target left of that.
-pub fn shelf_remove(index: usize, dpi: u32, share: bool) -> Bounds {
-    let (x, y) = shelf_cell(index);
-    let right = if share { 52.0 } else { 26.0 };
-    scaled_bounds((x + SHELF_CELL_W - right, y, 26.0, SHELF_CELL_H), dpi)
-}
-
-/// The shelf slot whose remove (or `share`) target is under a window point; the caller ignores non-files.
-pub fn shelf_remove_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    share: bool,
-    x: i32,
-    y: i32,
-) -> Option<usize> {
-    (0..crate::shelf::VISIBLE - 1).find(|&index| {
-        let target = shelf_remove(index, dpi, share);
-        on_slot(target, window_width, dpi, progress, false, x, y)
-    })
-}
-
-/// The shelf slot under a window point at `progress`; none while the panel rows are not drawn. The caller
-/// ignores slots past the entries it has.
-pub fn shelf_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    empty: bool,
-    x: i32,
-    y: i32,
-) -> Option<usize> {
-    if motion::reveal(progress) <= 0.0 {
-        return None;
-    }
-    let body = notch_body(window_width, dpi, notch_shape(progress, media));
-    // The empty shelf's whole drop zone is its one add slot.
-    if empty {
-        let zone = shelf_zone(dpi);
-        return ((zone.x..zone.x + zone.width).contains(&(x - body.left))
-            && (zone.y..zone.y + zone.height).contains(&y))
-        .then_some(0);
-    }
-    (0..crate::shelf::VISIBLE).find(|&index| {
-        let slot = shelf_slot(media, index, dpi);
-        let (x, y) = (x - body.left - slot.x, y - slot.y);
-        (0..slot.width).contains(&x) && (0..slot.height.min(body.height - slot.y)).contains(&y)
-    })
-}
-
-/// The progress bar's target in the media panel (slice 4, provisional), in DIPs from the body's
-/// left and top edges: the drawn 4 DIP bar is centred in it, between the elapsed and total times.
-const MEDIA_PROGRESS: (f32, f32, f32, f32) = (148.0, 64.0, 156.0, 14.0);
+/// The progress bar's target in the media panel, in DIPs from the body's left and top edges: the drawn bar is
+/// centred in it, between the elapsed and total times.
+const MEDIA_PROGRESS: (f32, f32, f32, f32) = (162.0, 84.0, 176.0, 20.0);
 /// The elapsed and total time slots either side of the bar, same row.
 pub const MEDIA_TIMES: [(f32, f32, f32, f32); 2] =
-    [(MEDIA_COLUMN, 64.0, 36.0, 14.0), (308.0, 64.0, 36.0, 14.0)];
+    [(MEDIA_COLUMN, 87.0, 32.0, 14.0), (340.0, 87.0, 36.0, 14.0)];
 
 /// The progress bar's target in pixels from the body's left and top edges; like the controls, it
 /// keeps its panel place while the body morphs.
@@ -1097,15 +746,7 @@ pub fn media_control_at(
 ) -> Option<usize> {
     media_controls(dpi)
         .into_iter()
-        .enumerate()
-        .position(|(index, control)| {
-            let target = if index == 3 {
-                scaled_bounds((240.0, 86.0, 32.0, 24.0), dpi)
-            } else {
-                control
-            };
-            panel_offset(window_width, dpi, progress, target, (x, y)).is_some()
-        })
+        .position(|control| panel_offset(window_width, dpi, progress, control, (x, y)).is_some())
 }
 
 /// Where a window point falls along the progress bar, from 0 at its left edge towards 1.
@@ -1113,110 +754,6 @@ pub fn media_seek_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32)
     let bar = media_progress(dpi);
     panel_offset(window_width, dpi, progress, bar, (x, y))
         .map(|offset| f64::from(offset) / f64::from(bar.width))
-}
-
-/// A centred row inside the panel. Only its contents move on hover.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rail {
-    pub count: usize,
-    pub active: usize,
-    /// Per-tab hover expansion, sampled on the host frame clock.
-    pub expansion: [f32; 7],
-}
-
-const RAIL_PAD_X: f32 = 15.0;
-const RAIL_PAD_Y: f32 = 4.0;
-const RAIL_GAP: f32 = 8.0;
-const RAIL_REST: f32 = 22.0;
-const RAIL_HEIGHT: f32 = 24.0;
-
-fn rail_width(rail: Rail, index: usize) -> f32 {
-    RAIL_REST + (86.0 - RAIL_REST) * rail.expansion[index].clamp(0.0, 1.08)
-}
-
-fn rail_depth(dpi: u32, progress: f32) -> i32 {
-    (scaled(RAIL_PAD_Y * 2.0 + RAIL_HEIGHT, dpi) as f32 * motion::reveal(progress)).round() as i32
-}
-
-/// Only the hovered dot borrows room for a name; neighbours move with its width.
-pub fn rail_size(rail: Rail) -> (f32, f32) {
-    (
-        2.0 * RAIL_PAD_X
-            + (0..rail.count).map(|i| rail_width(rail, i)).sum::<f32>()
-            + rail.count.saturating_sub(1) as f32 * RAIL_GAP,
-        2.0 * RAIL_PAD_Y + RAIL_HEIGHT,
-    )
-}
-
-/// Content bounds of the centred tab row inside the panel, in window pixels.
-pub fn rail_bounds(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    rail: Rail,
-) -> Option<Bounds> {
-    let reveal = motion::reveal(progress);
-    if reveal <= 0.0 || rail.count < 2 {
-        return None;
-    }
-    let body = notch_body(window_width, dpi, notch_shape(progress, media));
-    let width = scaled(rail_size(rail).0, dpi);
-    let height = rail_depth(dpi, progress);
-    (height > 0).then_some(Bounds {
-        x: (window_width - width).div_euclid(2),
-        y: body.height,
-        width,
-        height,
-    })
-}
-
-/// Keep fractional positions through animation. Only native control bounds snap.
-pub fn rail_cell(rail: Rail, index: usize) -> (f32, f32, f32, f32) {
-    let x = RAIL_PAD_X
-        + (0..index)
-            .map(|i| rail_width(rail, i) + RAIL_GAP)
-            .sum::<f32>();
-    let height = RAIL_REST + (RAIL_HEIGHT - RAIL_REST) * rail.expansion[index].clamp(0.0, 1.0);
-    (
-        x,
-        RAIL_PAD_Y + (RAIL_HEIGHT - height) / 2.0,
-        rail_width(rail, index),
-        height,
-    )
-}
-
-pub fn rail_item(handle: Bounds, dpi: u32, rail: Rail, index: usize) -> Bounds {
-    let mut cell = scaled_bounds(rail_cell(rail, index), dpi);
-    cell.x += handle.x;
-    cell.y += handle.y;
-    cell
-}
-
-/// The tab position under a window point. The gap beside an item belongs to it, so a click between two
-/// cells still lands; a point outside the item row hits none.
-pub fn rail_tab_at(
-    window_width: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    rail: Rail,
-    (x, y): (i32, i32),
-) -> Option<usize> {
-    let hang = rail_bounds(window_width, dpi, progress, media, rail)?;
-    // The whole handle height is a target, not only the cells.
-    if !(hang.y..hang.y + hang.height).contains(&y) {
-        return None;
-    }
-    // Round each shared boundary once so fractional DPI never leaves a dead pixel.
-    let mut edge = RAIL_PAD_X - RAIL_GAP / 2.0;
-    if x < hang.x + scaled(edge, dpi) {
-        return None;
-    }
-    (0..rail.count).find(|&index| {
-        edge += rail_width(rail, index) + RAIL_GAP;
-        x < hang.x + scaled(edge, dpi)
-    })
 }
 
 fn scaled(dips: f32, dpi: u32) -> i32 {
@@ -1272,6 +809,11 @@ pub fn notch_dpi(work: Bounds, monitor_dpi: u32, text_factor: f64) -> u32 {
     // Reserve the two 12 DIP margins used by placement when computing the height budget.
     let height_limit = work.height.max(1) as u64 * 96 / (NOTCH_WINDOW.1 + 24) as u64;
     requested.min(width_limit.min(height_limit) as u32).max(1)
+}
+
+/// The dock's effective DPI: everything in it scales by `percent` (`settings::DOCK_SIZES`), on every monitor alike.
+pub fn dock_dpi(monitor_dpi: u32, percent: u16) -> u32 {
+    (monitor_dpi * u32::from(percent) / 100).max(1)
 }
 
 /// The floating placement, as the tests across modules use it.
@@ -1342,7 +884,7 @@ mod tests {
         );
         // The media pill would pass its panel's width, so it stops there.
         assert_eq!(
-            pill(MEDIA_NOTCH, MEDIA_EXPANDED, 150).width,
+            pill(MEDIA_NOTCH, MEDIA_EXPANDED, 200).width,
             MEDIA_EXPANDED.width
         );
     }
@@ -1468,6 +1010,39 @@ mod tests {
     }
 
     #[test]
+    fn every_dock_size_fits_and_hits_its_slots_on_every_display() {
+        let work = Bounds {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(dock_dpi(144, 100), 144, "Standard is the design");
+        for (dpi, size) in [96, 120, 144, 192]
+            .into_iter()
+            .flat_map(|dpi| crate::settings::DOCK_SIZES.map(|size| (dpi, size)))
+        {
+            let (dpi, buttons) = (dock_dpi(dpi, size), Buttons::default());
+            for style in DockStyle::ALL {
+                // Twenty apps do not fit at every size: those shown still hit, the rest scroll.
+                for slots in [1, 20] {
+                    let dock =
+                        placement_styled(work, dpi, SurfaceKind::Dock, slots, style, buttons);
+                    assert!(dock.x >= work.x && dock.x + dock.width <= work.x + work.width);
+                    let shown = dock::visible_slots(buttons, dock.width, dpi, slots);
+                    assert!(shown > 0, "{size}% {style:?}");
+                    for slot in 0..shown {
+                        let hit = dock::Hit::Slot(slot);
+                        let x = dock::center_x(0, buttons, dock.width, hit, dpi);
+                        let found = dock::hit_at(buttons, x, dock.width, dpi, slots);
+                        assert_eq!(found, Some(hit), "{size}% {style:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dock_style_keys_round_trip() {
         for style in DockStyle::ALL {
             assert_eq!(DockStyle::from_key(style.key()), Some(style));
@@ -1529,10 +1104,10 @@ mod tests {
                 0
             ),
             Bounds {
-                x: 1480,
+                x: 1440,
                 y: 0,
-                width: 880,
-                height: 840
+                width: 960,
+                height: 960
             }
         );
     }
@@ -1547,9 +1122,9 @@ mod tests {
         };
         // (dpi, window, media pill, media panel) in physical pixels.
         for (dpi, window, pill, panel) in [
-            (96, (440, 420), (262, 30), (360, 128)),
-            (144, (660, 630), (393, 45), (540, 192)),
-            (192, (880, 840), (524, 60), (720, 256)),
+            (96, (480, 480), (262, 30), (400, 164)),
+            (144, (720, 720), (393, 45), (600, 246)),
+            (192, (960, 960), (524, 60), (800, 328)),
         ] {
             let bounds = placement(work, dpi, SurfaceKind::Notch, 0);
             assert_eq!((bounds.width, bounds.height), window);
@@ -1598,31 +1173,31 @@ mod tests {
 
     #[test]
     fn media_controls_hit_only_their_drawn_rows_once_revealed() {
-        // 360 x 128 panel centred in the 440 DIP window: body x 40..400, the transport row y 84..112.
-        let at = |progress, x, y| media_control_at(440, 96, progress, x, y);
-        assert_eq!(at(1.0, 148, 84), Some(0));
-        assert_eq!(at(1.0, 179, 111), Some(0));
-        assert_eq!(at(1.0, 180, 100), None); // The gap between previous and play/pause.
-        assert_eq!(at(1.0, 186, 100), Some(1));
-        assert_eq!(at(1.0, 233, 100), Some(1));
-        assert_eq!(at(1.0, 240, 100), Some(2));
-        assert_eq!(at(1.0, 271, 100), Some(2));
-        assert_eq!(at(1.0, 272, 100), None);
-        assert_eq!(at(1.0, 240, 83), None);
-        assert_eq!(at(1.0, 240, 112), None);
+        // 400 x 164 panel centred in the 480 DIP window: body x 40..440, the press row y 104..140.
+        let at = |progress, x, y| media_control_at(480, 96, progress, x, y);
+        assert_eq!(at(1.0, 168, 104), Some(0));
+        assert_eq!(at(1.0, 203, 139), Some(0));
+        assert_eq!(at(1.0, 206, 120), None); // The gap between previous and play/pause.
+        assert_eq!(at(1.0, 212, 120), Some(1));
+        assert_eq!(at(1.0, 263, 120), Some(1));
+        assert_eq!(at(1.0, 272, 120), Some(2));
+        assert_eq!(at(1.0, 307, 120), Some(2));
+        assert_eq!(at(1.0, 310, 120), None);
+        assert_eq!(at(1.0, 280, 103), None);
+        assert_eq!(at(1.0, 280, 140), None);
         // Collapsed, swelling or barely open: the row is not drawn, so nothing is hit.
         for progress in [0.0, 0.07, 0.35] {
             assert_eq!(at(progress, 188, 15), None);
         }
         // Opening: only the part of a chip the body already shows is a target.
-        let body = notch_body(440, 96, notch_shape(0.6, true));
-        assert!(body.height > 84 && body.height < 112);
-        let left = body.left + 146;
+        let body = notch_body(480, 96, notch_shape(0.6, true));
+        assert!(body.height > 104 && body.height < 140);
+        let left = body.left + 172;
         assert_eq!(at(0.6, left + 1, body.height - 1), Some(1));
         assert_eq!(at(0.6, left + 1, body.height), None);
         // Scaled with the notch DPI, which includes the text-size factor.
         for dpi in [144, 192, 240] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let body = notch_body(window, dpi, notch_shape(1.0, true));
             let play = media_controls(dpi)[1];
             let (x, y) = (body.left + play.x, play.y);
@@ -1639,17 +1214,17 @@ mod tests {
 
     #[test]
     fn the_progress_bar_maps_clicks_to_its_fraction_beside_the_controls() {
-        // Body x 40..400 at 100 %: bar from 188 to 344, rows 64..78; controls from 84.
-        let seek = |progress, x, y| media_seek_at(440, 96, progress, x, y);
-        assert_eq!(seek(1.0, 188, 71), Some(0.0));
-        assert_eq!(seek(1.0, 227, 64), Some(0.25));
-        assert_eq!(seek(1.0, 343, 77), Some(155.0 / 156.0));
-        for (x, y) in [(187, 71), (344, 71), (227, 63), (227, 78), (188, 100)] {
+        // Body x 40..440 at 100 %: bar from 202 to 378, rows 84..104; controls from 104.
+        let seek = |progress, x, y| media_seek_at(480, 96, progress, x, y);
+        assert_eq!(seek(1.0, 202, 94), Some(0.0));
+        assert_eq!(seek(1.0, 246, 84), Some(0.25));
+        assert_eq!(seek(1.0, 377, 103), Some(175.0 / 176.0));
+        for (x, y) in [(201, 94), (378, 94), (246, 83), (246, 104), (202, 120)] {
             assert_eq!(seek(1.0, x, y), None, "{x} {y}");
         }
         // No point is both a control and the bar, at any scale.
         for dpi in [96, 144, 192] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let bar = media_progress(dpi);
             let controls = media_controls(dpi);
             assert!(controls.iter().all(|c| c.y >= bar.y + bar.height), "{dpi}");
@@ -1667,24 +1242,24 @@ mod tests {
         for progress in [0.0, 0.07, 0.35] {
             assert_eq!(seek(progress, 221, 57), None);
         }
-        let body = notch_body(440, 96, notch_shape(0.36, true));
-        assert!(body.height > 64 && body.height < 78);
-        let left = body.left + 148;
-        assert_eq!(seek(0.36, left, body.height - 1), Some(0.0));
-        assert_eq!(seek(0.36, left, body.height), None);
+        let body = notch_body(480, 96, notch_shape(0.45, true));
+        assert!(body.height > 84 && body.height < 104);
+        let left = body.left + 162;
+        assert_eq!(seek(0.45, left, body.height - 1), Some(0.0));
+        assert_eq!(seek(0.45, left, body.height), None);
     }
 
     #[test]
     fn a_drag_clamps_to_the_bar_and_the_notch_has_no_gear() {
-        // Body x 40..400: the bar spans 312..384. Left of it is silent, right of it full, whatever the row.
-        let drag = |progress, x| volume_fraction(440, 96, progress, x);
+        // Body x 40..440: the bar spans 346..416. Left of it is silent, right of it full, whatever the row.
+        let drag = |progress, x| volume_fraction(480, 96, progress, x);
         assert_eq!(drag(1.0, 0), Some(0.0));
-        assert_eq!(drag(1.0, 312), Some(0.0));
-        assert_eq!(drag(1.0, 383), Some(1.0));
-        assert_eq!(drag(1.0, 435), Some(1.0));
+        assert_eq!(drag(1.0, 346), Some(0.0));
+        assert_eq!(drag(1.0, 415), Some(1.0));
+        assert_eq!(drag(1.0, 475), Some(1.0));
         assert_eq!(drag(0.0, 200), None, "closed");
-        let middle = drag(1.0, 348).unwrap();
-        assert!((middle - 36.0 / 71.0).abs() < 1e-6);
+        let middle = drag(1.0, 381).unwrap();
+        assert!((middle - 35.0 / 69.0).abs() < 1e-6);
         // The corner is free: the volume bar ends at the right margin, clear of the controls, in both DPIs.
         for dpi in [96, 144, 192] {
             let bar = volume_bar(dpi);
@@ -1693,91 +1268,24 @@ mod tests {
         }
     }
 
-    /// Distance in DIPs from `(x, y)` (panel coordinates) to the glass backing's edge: positive inside.
-    /// The backing is the open body inset by `BACKING_INSET`, its bottom corners rounded to the body's radius less that.
-    fn backing_depth(shape: NotchShape, x: f32, y: f32) -> f32 {
-        let (left, right, bottom) = (
-            BACKING_INSET,
-            shape.width - BACKING_INSET,
-            shape.height - BACKING_INSET,
-        );
-        let r = shape.radius - BACKING_INSET;
-        let straight = (x - left).min(right - x).min(bottom - y);
-        let (cx, cy) = (x.clamp(left + r, right - r), bottom - r);
-        if y > cy {
-            r - ((x - cx).powi(2) + (y - cy).powi(2)).sqrt()
-        } else {
-            straight
-        }
-    }
-
-    #[test]
-    fn every_footer_sits_six_dips_inside_the_glass_backing() {
-        for media in [false, true] {
-            let shape = if media {
-                MEDIA_EXPANDED
-            } else {
-                NOTCH_EXPANDED
-            };
-            // The line's glyphs, 2 inside its box: the box's own corner on the band's last line is 4 deep.
-            let (x, y, w, h) = footer(media);
-            let (x, y, w, h) = (x + 2.0, y + 2.0, w - 4.0, h - 4.0);
-            for corner in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
-                assert!(
-                    backing_depth(shape, corner.0, corner.1) >= 6.0,
-                    "{media} footer {corner:?}"
-                );
-            }
-        }
-        // The check itself: a point on the bottom curve's edge is not inside.
-        assert!(backing_depth(NOTCH_EXPANDED, 16.0, NOTCH_EXPANDED.height - 1.0) < 6.0);
-    }
-
-    #[test]
-    fn a_notice_grows_the_plain_panel_by_its_row_and_leaves_padding() {
-        assert_eq!(with_notice(92.0, 0.0), 92.0);
-        assert_eq!(with_notice(92.0, 0.5), 100.0);
-        assert_eq!(with_notice(92.0, 1.0), 92.0 + NOTICE_ROOM);
-        assert_eq!(with_notice(92.0, 3.0), 92.0 + NOTICE_ROOM, "clamped");
-        let (_, y, _, h) = (0.0, NOTCH_EXPANDED.height - 8.0, 0.0, 14.0);
-        let notice = power_notice(false, 96);
-        assert_eq!((notice.y as f32, notice.height as f32), (y, h));
-        // Pills end at 92: well above the row; 10 below it once the panel has grown.
-        let pill = page_button(0, 0, 96);
-        assert!(notice.y - (pill.y + pill.height) >= 6);
-        assert_eq!(NOTCH_EXPANDED.height + NOTICE_ROOM - (y + h), 10.0);
-        // Grown, with the rail below and the open overshoot, it still fits the window.
-        let tallest = NOTCH.height + (NOTCH_EXPANDED.height + NOTICE_ROOM - NOTCH.height) * 1.07;
-        assert!(
-            tallest
-                + rail_size(Rail {
-                    count: 6,
-                    active: 0,
-                    expansion: [0.0; 7]
-                })
-                .1
-                <= NOTCH_WINDOW.1 as f32
-        );
-    }
-
     #[test]
     fn volume_bar_maps_its_first_and_last_pixel_to_silent_and_full() {
-        // Body x 40..400: the bar spans 312..384 and 88..108 at 100 %, beside the mute toggle.
-        let at = |progress, x, y| volume_at(440, 96, progress, x, y);
-        assert_eq!(at(1.0, 312, 88), Some(0.0));
-        assert_eq!(at(1.0, 383, 107), Some(1.0));
-        assert_eq!(at(1.0, 312 + 36, 98), Some(36.0 / 71.0));
-        for (x, y) in [(311, 98), (384, 98), (330, 87), (330, 108)] {
+        // Body x 40..440: the bar spans 346..416 and 104..140 at 100 %, beside the mute toggle.
+        let at = |progress, x, y| volume_at(480, 96, progress, x, y);
+        assert_eq!(at(1.0, 346, 104), Some(0.0));
+        assert_eq!(at(1.0, 415, 139), Some(1.0));
+        assert_eq!(at(1.0, 346 + 35, 120), Some(35.0 / 69.0));
+        for (x, y) in [(345, 120), (416, 120), (380, 103), (380, 140)] {
             assert_eq!(at(1.0, x, y), None, "{x}, {y}");
         }
-        assert_eq!(media_control_at(440, 96, 1.0, 290, 100), Some(3));
-        assert_eq!(media_control_at(440, 96, 1.0, 330, 100), None);
+        assert_eq!(media_control_at(480, 96, 1.0, 330, 120), Some(3));
+        assert_eq!(media_control_at(480, 96, 1.0, 380, 120), None);
         // Collapsed or barely open, the row is not drawn.
         for progress in [0.0, 0.07, 0.35] {
             assert_eq!(at(progress, 200, 108), None);
         }
         for dpi in [144, 192, 240] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let body = notch_body(window, dpi, notch_shape(1.0, true));
             let bar = volume_bar(dpi);
             let (left, right) = (body.left + bar.x, body.left + bar.x + bar.width - 1);
@@ -1787,7 +1295,7 @@ mod tests {
         }
         // Controls, the progress bar and the volume bar never share a point, so hit order is moot.
         for dpi in [96, 144, 192] {
-            let window = scaled(440.0, dpi);
+            let window = scaled(480.0, dpi);
             let body = notch_body(window, dpi, notch_shape(1.0, true));
             for y in 0..body.height {
                 for x in body.left..body.left + body.width {
@@ -1814,13 +1322,13 @@ mod tests {
             let window = Bounds {
                 x: 0,
                 y: 0,
-                width: scaled(440.0, dpi),
+                width: scaled(480.0, dpi),
                 height: scaled(NOTCH_WINDOW.1 as f32, dpi),
             };
             for progress in [-0.09, 0.0, 0.07, 0.3, 0.7, 1.0, 1.07] {
                 let shape = notch_shape(progress, media);
                 let body = notch_body(window.width, dpi, shape);
-                let rows = notch_rows(window, dpi, progress, media, None);
+                let rows = notch_rows(window, dpi, progress, media);
                 let contains = |x, y| {
                     rows.iter()
                         .any(|r| r.y == y && x >= r.x && x < r.x + r.width)
@@ -1832,7 +1340,6 @@ mod tests {
                     dpi,
                     progress,
                     media,
-                    None,
                     middle,
                     body.height / 2
                 ));
@@ -1844,7 +1351,6 @@ mod tests {
                     dpi,
                     progress,
                     media,
-                    None,
                     side_x,
                     side_y
                 ));
@@ -1854,7 +1360,6 @@ mod tests {
                     dpi,
                     progress,
                     media,
-                    None,
                     body.left - scaled(5.0, dpi),
                     body.height - 1
                 ));
@@ -1863,19 +1368,18 @@ mod tests {
         }
         // Independent review's concrete regression point, 10 px beside the plain panel, moved with
         // the window's 20 px wider sides.
-        assert!(!notch_hit(440, 96, 1.0, false, None, 30, 40));
+        assert!(!notch_hit(480, 96, 1.0, false, 30, 40));
         assert!(
             !notch_rows(
                 Bounds {
                     x: 0,
                     y: 0,
-                    width: 440,
+                    width: 480,
                     height: NOTCH_WINDOW.1
                 },
                 96,
                 1.0,
-                false,
-                None
+                false
             )
             .iter()
             .any(|r| r.y == 40 && r.x <= 30)
@@ -1883,7 +1387,7 @@ mod tests {
     }
 
     #[test]
-    fn meter_bars_quantize_to_whole_pixels_and_fit_beside_the_controls() {
+    fn meter_bars_quantize_to_whole_pixels() {
         // A dot at silence, the slot's height at full scale, whole pixels between.
         assert_eq!(
             meter_heights([0.0, 1.0, 0.5, 0.51, 0.53], 96),
@@ -1898,97 +1402,10 @@ mod tests {
             meter_heights([0.30; BARS], 96),
             meter_heights([0.33; BARS], 96)
         );
-        for dpi in [96, 144, 192, 240] {
-            let (slot, bar) = meter(dpi);
-            let body = notch_body(scaled(440.0, dpi), dpi, notch_shape(1.0, true));
-            assert!(slot.x + slot.width <= body.width && slot.y + slot.height <= body.height);
-            assert!(bar * BARS as i32 <= slot.width);
-            let overlaps = |other: Bounds| {
-                slot.x < other.x + other.width
-                    && other.x < slot.x + slot.width
-                    && slot.y < other.y + other.height
-                    && other.y < slot.y + slot.height
-            };
-            let mut targets = media_controls(dpi)
-                .into_iter()
-                .chain([media_progress(dpi), volume_bar(dpi)]);
-            assert!(!targets.any(overlaps), "{dpi}");
-        }
     }
 
-    fn hit(a: Bounds, b: Bounds) -> bool {
+    pub(super) fn hit(a: Bounds, b: Bounds) -> bool {
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-    }
-
-    #[test]
-    fn page_slots_stay_inside_their_body_and_overlap_nothing_on_the_page() {
-        for dpi in [96, 144, 192, 240] {
-            for media in [false, true] {
-                let shape = if media {
-                    NotchShape {
-                        height: MEDIA_EXPANDED.height + MEDIA_NOTICE_ROOM,
-                        ..MEDIA_EXPANDED
-                    }
-                } else {
-                    NotchShape {
-                        height: NOTCH_EXPANDED.height + NOTICE_ROOM,
-                        ..NOTCH_EXPANDED
-                    }
-                };
-                let body = notch_body(scaled(440.0, dpi), dpi, shape);
-                let fits = |slot: Bounds| {
-                    slot.x >= 0
-                        && slot.y >= 0
-                        && slot.x + slot.width <= body.width
-                        && slot.y + slot.height <= body.height
-                };
-                let (title, value, clock) =
-                    (page_title(dpi), page_value(dpi), page_tune(media, dpi));
-                let notice = power_notice(media, dpi);
-                let shelf = shelf_slot(media, 0, dpi);
-                for slot in [title, value, clock, notice, shelf] {
-                    assert!(fits(slot), "{dpi} {media}");
-                }
-                // Timer page: title, value, clock and the notice row never share a pixel.
-                let timer_page = [title, value, clock, notice];
-                for (a, first) in timer_page.iter().enumerate() {
-                    for second in &timer_page[a + 1..] {
-                        assert!(!hit(*first, *second), "{dpi} {media}");
-                    }
-                }
-                // The Timer page's buttons, idle (five) or beside the digits (three), clear of the rest.
-                for (count, beside) in [(5, false), (3, true)] {
-                    for index in 0..count {
-                        let button = page_button(index, if beside { count } else { 0 }, dpi);
-                        assert!(fits(button), "{dpi} {media}");
-                        for other in [title, clock] {
-                            assert!(!hit(button, other), "{dpi} {media} {index}");
-                        }
-                        assert!(!beside || !hit(button, value), "{dpi} {media}");
-                    }
-                }
-                // The idle Timer page's Stopwatch chip clears the title and the clock.
-                let watch = watch_button(dpi);
-                assert!(fits(watch), "{dpi} {media}");
-                for other in [title, clock] {
-                    assert!(!hit(watch, other), "{dpi} {media}");
-                }
-                // Shelf page: the first file capsule, the title and the clock.
-                let shelf_page = [title, clock, shelf];
-                for (a, first) in shelf_page.iter().enumerate() {
-                    for second in &shelf_page[a + 1..] {
-                        assert!(!hit(*first, *second), "{dpi} {media}");
-                    }
-                }
-            }
-            // Plain pill: right of the centred clock (about x 47-103 of 150).
-            let pill = timer_pill(dpi);
-            let body = notch_body(scaled(440.0, dpi), dpi, NOTCH);
-            assert!(
-                pill.x + pill.width <= body.width && pill.x >= scaled(105.0, dpi),
-                "{dpi}"
-            );
-        }
     }
 
     #[test]
@@ -2002,201 +1419,6 @@ mod tests {
         let plus = TODAY_PLUS;
         assert!(plus.0 >= water.0 && plus.0 + plus.2 <= water.0 + water.2);
         assert!(plus.1 >= water.1 && plus.1 + plus.3 <= water.1 + water.3);
-    }
-
-    /// A page taller than the plain panel, as the reminder list makes one.
-    const TALL_PAGE: u16 = 164;
-
-    #[test]
-    fn notices_stay_inside_the_right_margin() {
-        for (media, page, width) in [
-            (false, 0, NOTCH_EXPANDED.width),
-            (true, 0, MEDIA_EXPANDED.width),
-            (true, TALL_PAGE, MEDIA_EXPANDED.width),
-        ] {
-            for dpi in [96, 120, 144, 192, 240] {
-                let notice = notice_slot(media, page, false, false, dpi);
-                let margin = scaled(width - PAD, dpi);
-                assert!(notice.x + notice.width <= margin, "{media} {page} {dpi}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_mode_chips_sit_clear_of_every_media_element_with_one_player_or_several() {
-        let hit = |a: Bounds, b: Bounds| {
-            a.x < b.x + b.width
-                && b.x < a.x + a.width
-                && a.y < b.y + b.height
-                && b.y < a.y + a.height
-        };
-        for dpi in [96, 120, 144, 192, 240] {
-            let cover = scaled_bounds((16.0, 24.0, 80.0, 80.0), dpi);
-            let fixed: Vec<Bounds> = media_controls(dpi)
-                .into_iter()
-                .chain([cover, media_progress(dpi), volume_bar(dpi)])
-                .collect();
-            let body = (
-                scaled(MEDIA_EXPANDED.width, dpi),
-                scaled(MEDIA_EXPANDED.height, dpi),
-            );
-            for players in [0, 1, 2, 3, 4] {
-                let chips: Vec<Bounds> =
-                    (0..2).map(|index| mode_chip(dpi, players, index)).collect();
-                assert!(!hit(chips[0], chips[1]), "{players} {dpi}");
-                let others: Vec<Bounds> = if players < 2 {
-                    Vec::new()
-                } else {
-                    (0..players)
-                        .map(|index| player_chip(dpi, players, index))
-                        .collect()
-                };
-                for chip in &chips {
-                    assert!(
-                        chip.x >= 0 && chip.x + chip.width <= body.0,
-                        "{players} {dpi}"
-                    );
-                    assert!(
-                        chip.y + chip.height <= body.1 - scaled(2.0, dpi),
-                        "{players} {dpi}"
-                    );
-                    for other in &fixed {
-                        assert!(!hit(*chip, *other), "{players} {dpi}: {chip:?} {other:?}");
-                    }
-                    assert!(
-                        others.iter().all(|other| !hit(*chip, *other)),
-                        "{players} {dpi}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_reminder_rows_stack_under_the_presets_and_leave_the_notice_room() {
-        assert_eq!(reminders_height(0), 0);
-        assert!(reminders_height(1) < reminders_height(2));
-        assert_eq!(REMIND_ROWS, crate::remind::MAX, "every one that can wait");
-        assert_eq!(reminders_height(9), reminders_height(REMIND_ROWS));
-        let tallest = NOTCH.height
-            + (f32::from(reminders_height(REMIND_ROWS)) + NOTICE_ROOM - NOTCH.height) * 1.07;
-        let rail = Rail {
-            count: 6,
-            active: 0,
-            expansion: [0.0; 7],
-        };
-        assert!(tallest + rail_size(rail).1 <= NOTCH_WINDOW.1 as f32);
-        for dpi in [96, 144, 192, 240] {
-            let preset = page_button(0, 0, dpi);
-            let width = scaled(NOTCH_WINDOW.0 as f32, dpi);
-            let body = notch_body(width, dpi, NOTCH_EXPANDED);
-            for index in 0..REMIND_ROWS {
-                let (row, cancel) = (remind_row(index, dpi), remind_cancel(index, dpi));
-                assert!(
-                    row.y >= preset.y + preset.height + scaled(4.0, dpi),
-                    "{dpi}"
-                );
-                assert_eq!((cancel.y, cancel.height), (row.y, row.height));
-                assert_eq!(cancel.x + cancel.width, row.x + row.width);
-                assert!(cancel.x + cancel.width <= scaled(MEDIA_EXPANDED.width - PAD, dpi));
-                if index > 0 {
-                    let above = remind_row(index - 1, dpi);
-                    assert!(row.y >= above.y + above.height, "rows never overlap");
-                }
-                // The notice row of the grown page starts 6 DIP under this row at least when it is the last.
-                let page = reminders_height(index + 1);
-                let notice = notice_slot(false, page, false, false, dpi);
-                assert!(
-                    notice.y >= row.y + row.height + scaled(6.0, dpi) - 1,
-                    "{dpi}"
-                );
-                // Its cancel is a hit target; the words are not.
-                let at = |x: i32| {
-                    remind_cancel_at(
-                        width,
-                        dpi,
-                        1.0,
-                        false,
-                        REMIND_ROWS,
-                        (body.left + x, cancel.y + 1),
-                    )
-                };
-                assert_eq!(at(cancel.x + 1), Some(index));
-                assert_eq!(at(row.x + 4), None);
-                assert_eq!(
-                    remind_cancel_at(
-                        width,
-                        dpi,
-                        1.0,
-                        false,
-                        index,
-                        (body.left + cancel.x + 1, cancel.y + 1)
-                    ),
-                    None,
-                    "only the rows shown"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_question_row_is_two_lines_inside_its_grown_panel_with_its_buttons_centred() {
-        for dpi in [96, 144, 192] {
-            for (media, page, room, body) in [
-                (false, 0, NOTICE_ROOM, NOTCH_EXPANDED.height),
-                (true, 0, MEDIA_NOTICE_ROOM, MEDIA_EXPANDED.height),
-                (true, TALL_PAGE, NOTICE_ROOM, f32::from(TALL_PAGE)),
-            ] {
-                let (one, two) = (
-                    notice_slot(media, page, false, false, dpi),
-                    notice_slot(media, page, true, false, dpi),
-                );
-                assert_eq!((two.x, two.y, two.width), (one.x, one.y, one.width));
-                assert_eq!(two.height, one.height + scaled(ASK_ROOM, dpi), "two lines");
-                // The room it grows by keeps the single row's 10 DIP of padding under it.
-                let panel = scaled(body + room + ASK_ROOM, dpi);
-                assert!(
-                    panel - (two.y + two.height) >= scaled(10.0, dpi) - 1,
-                    "{media} {dpi}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn prayer_notice_buttons_stay_below_the_selection_dash_with_and_without_media() {
-        // The dash ends at y 120 DIP; Eject (one line) and Allow/Deny (two) sit in the notice slot.
-        for dpi in [96, 144, 192] {
-            for (media, ask) in [(false, false), (false, true), (true, false), (true, true)] {
-                let slot = notice_slot(media, 0, ask, true, dpi);
-                let button_top = slot.y + (slot.height - scaled(22.0, dpi)) / 2;
-                assert!(button_top >= scaled(126.0, dpi) - 1, "{media} {ask} {dpi}");
-                let room = if media {
-                    MEDIA_NOTICE_ROOM
-                } else {
-                    NOTICE_ROOM + DASH_ROOM
-                };
-                let panel = scaled(
-                    NOTCH_EXPANDED.height + room + if ask { ASK_ROOM } else { 0.0 },
-                    dpi,
-                );
-                // The grown panel keeps the row's bottom clearance.
-                assert!(
-                    panel - (button_top + scaled(22.0, dpi)) >= scaled(6.0, dpi) - 1,
-                    "{media} {ask} {dpi}"
-                );
-            }
-            // Media already clears it; only the plain panel moves.
-            assert_eq!(
-                notice_slot(true, 0, false, true, dpi),
-                notice_slot(true, 0, false, false, dpi)
-            );
-            let old = notice_slot(false, 0, false, false, dpi);
-            assert!(
-                old.y + (old.height - scaled(22.0, dpi)) / 2 < scaled(124.0, dpi),
-                "without the move the plain row lacks 4 DIPs of clearance"
-            );
-        }
     }
 
     #[test]
@@ -2234,177 +1456,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tall_page_gets_its_notice_row_under_its_content_inside_the_grown_panel() {
-        let page = TALL_PAGE;
-        let notice = notice_slot(true, page, false, false, 96);
-        // 10 above the grown panel's bottom.
-        assert_eq!(notice.y, i32::from(page) - 8);
-        assert_eq!(
-            f32::from(page) + NOTICE_ROOM - (notice.y + notice.height) as f32,
-            10.0
-        );
-        assert!(notice.x + notice.width <= MEDIA_EXPANDED.width as i32);
-        assert_eq!(
-            notice_slot(false, 0, false, false, 96),
-            power_notice(false, 96),
-            "plain panel unchanged"
-        );
-        // Grown by the notice, with the open overshoot and the rail below, it stays inside the window.
-        let tallest = NOTCH.height + (f32::from(page) + NOTICE_ROOM - NOTCH.height) * 1.07;
-        assert!(
-            tallest
-                + rail_size(Rail {
-                    count: 6,
-                    active: 0,
-                    expansion: [0.0; 7]
-                })
-                .1
-                <= NOTCH_WINDOW.1 as f32
-        );
-    }
-
-    #[test]
-    fn the_power_notice_fits_its_panel_and_overlaps_no_media_element() {
-        let hit = |a: Bounds, b: Bounds| {
-            a.x < b.x + b.width
-                && b.x < a.x + a.width
-                && a.y < b.y + b.height
-                && b.y < a.y + a.height
-        };
-        for dpi in [96, 144, 192, 240] {
-            let fits = |slot: Bounds, shape: NotchShape| {
-                slot.x >= 0
-                    && slot.y >= 0
-                    && slot.x + slot.width <= scaled(shape.width, dpi)
-                    && slot.y + slot.height <= scaled(shape.height, dpi)
-            };
-            let grown = NotchShape {
-                height: NOTCH_EXPANDED.height + NOTICE_ROOM,
-                ..NOTCH_EXPANDED
-            };
-            assert!(fits(power_notice(false, dpi), grown), "{dpi}");
-            let media = power_notice(true, dpi);
-            assert!(
-                fits(
-                    media,
-                    NotchShape {
-                        height: MEDIA_EXPANDED.height + MEDIA_NOTICE_ROOM,
-                        ..MEDIA_EXPANDED
-                    }
-                ),
-                "{dpi}"
-            );
-            let cover = scaled_bounds((16.0, 14.0, 72.0, 72.0), dpi);
-            let others = media_controls(dpi).into_iter().chain([
-                cover,
-                media_progress(dpi),
-                volume_bar(dpi),
-                meter(dpi).0,
-            ]);
-            assert!(!others.into_iter().any(|other| hit(media, other)), "{dpi}");
-        }
-    }
-
-    #[test]
-    fn the_idle_timer_has_presets_alone_on_row_one_and_the_modes_on_row_two() {
-        for dpi in [96, 144, 192] {
-            let presets: Vec<Bounds> = (0..4).map(|i| page_button(i, 0, dpi)).collect();
-            let modes = [
-                page_button(4, 0, dpi),
-                remind_button(dpi),
-                watch_button(dpi),
-            ];
-            let all: Vec<Bounds> = presets.iter().chain(&modes).copied().collect();
-            for (a, first) in all.iter().enumerate() {
-                for second in &all[a + 1..] {
-                    assert!(!hit(*first, *second), "{dpi}: {first:?} {second:?}");
-                }
-            }
-            let bottom = modes.iter().map(|m| m.y + m.height).max().unwrap();
-            assert!(presets.iter().all(|p| p.y + p.height < modes[0].y), "{dpi}");
-            assert!(bottom <= scaled(BODY_END, dpi), "{dpi}");
-            assert!(modes.iter().all(|m| m.height == scaled(CHIP_H, dpi)));
-        }
-    }
-
-    #[test]
-    fn shelf_slots_stay_inside_their_body_overlap_no_other_element_and_hit_one_target() {
-        let hit = |a: Bounds, b: Bounds| {
-            a.x < b.x + b.width
-                && b.x < a.x + a.width
-                && a.y < b.y + b.height
-                && b.y < a.y + a.height
-        };
-        for dpi in [96, 144, 192, 240] {
-            let width = scaled(440.0, dpi);
-            for media in [false, true] {
-                let shape = if media {
-                    MEDIA_EXPANDED
-                } else {
-                    NOTCH_EXPANDED
-                };
-                let body = notch_body(width, dpi, shape);
-                let slots: Vec<Bounds> = (0..crate::shelf::VISIBLE)
-                    .map(|index| shelf_slot(media, index, dpi))
-                    .collect();
-                for slot in &slots {
-                    assert!(slot.x >= 0 && slot.y >= 0, "{dpi} {media}");
-                    // Whole slot and a 12 DIP right margin inside the body.
-                    assert!(
-                        slot.x + slot.width <= body.width - scaled(12.0, dpi),
-                        "{dpi} {media}"
-                    );
-                    assert!(slot.y + slot.height <= body.height, "{dpi} {media}");
-                }
-                // The page's own title, clock and notice row; the Media page's elements are not drawn here.
-                let others = [
-                    page_title(dpi),
-                    page_tune(media, dpi),
-                    power_notice(media, dpi),
-                ];
-                for slot in &slots {
-                    assert!(
-                        !others.iter().any(|&other| hit(*slot, other)),
-                        "{dpi} {media}"
-                    );
-                }
-                // A point in a slot's middle hits that slot only: no media control, seek or volume
-                // target shares it, and no pixel of one slot belongs to another.
-                for (index, slot) in slots.iter().enumerate() {
-                    let (x, y) = (
-                        body.left + slot.x + slot.width / 2,
-                        slot.y + slot.height / 2,
-                    );
-                    assert_eq!(shelf_at(width, dpi, 1.0, media, false, x, y), Some(index));
-                    assert_eq!(media_control_at(width, dpi, 1.0, x, y), None);
-                    assert_eq!(media_seek_at(width, dpi, 1.0, x, y), None);
-                    assert_eq!(volume_at(width, dpi, 1.0, x, y), None);
-                    // Just outside either edge, and above or below.
-                    assert_ne!(
-                        shelf_at(width, dpi, 1.0, media, false, body.left + slot.x - 1, y),
-                        Some(index)
-                    );
-                    assert_eq!(shelf_at(width, dpi, 1.0, media, false, x, slot.y - 1), None);
-                    assert_eq!(
-                        shelf_at(width, dpi, 1.0, media, false, x, slot.y + slot.height),
-                        None
-                    );
-                    // Not drawn while the panel is closed.
-                    assert_eq!(shelf_at(width, dpi, 0.0, media, false, x, y), None);
-                }
-            }
-        }
-    }
-
-    fn rail(count: usize, active: usize) -> Rail {
-        Rail {
-            count,
-            active,
-            expansion: [0.0; 7],
-        }
-    }
-
-    #[test]
     fn scaled_notch_keeps_the_seven_tab_rail_on_narrow_work_areas() {
         let work = Bounds {
             x: 0,
@@ -2415,350 +1466,11 @@ mod tests {
         assert_eq!(notch_dpi(work, 96, 1.5), 144);
         let dpi = notch_dpi(work, 192, 2.25);
         let window = placement(work, dpi, SurfaceKind::Notch, 0);
-        let rail = rail(7, 0);
-        let row = rail_bounds(window.width, dpi, 1.0, true, rail).unwrap();
-        for index in 0..rail.count {
-            let cell = rail_item(row, dpi, rail, index);
-            assert!(cell.x >= 0 && cell.x + cell.width <= window.width);
+        let left = notch_body(window.width, dpi, notch_shape(1.0, true)).left;
+        for index in 0..7 {
+            let cell = scaled_bounds(rail_cell(index), dpi);
+            assert!(left + cell.x >= 0 && left + cell.x + cell.width <= window.width);
             assert!(cell.y >= 0 && cell.y + cell.height <= window.height);
         }
-    }
-
-    #[test]
-    fn the_glyph_rail_reserves_only_its_resting_width() {
-        let (six_w, six_h) = rail_size(rail(6, 0));
-        assert_eq!((six_w, six_h), (202.0, 32.0));
-        let (seven_w, seven_h) = rail_size(rail(7, 0));
-        assert_eq!((seven_w, seven_h), (232.0, 32.0));
-        assert!(seven_w < NOTCH_WINDOW.0 as f32);
-        assert!(rail_size(rail(3, 0)).0 < rail_size(rail(5, 0)).0);
-    }
-
-    #[test]
-    fn the_tab_row_is_inside_the_panel_and_stays_inside_the_window() {
-        for dpi in [96, 144, 192, 240] {
-            let window = Bounds {
-                x: 0,
-                y: 0,
-                width: scaled(440.0, dpi),
-                height: scaled(NOTCH_WINDOW.1 as f32, dpi),
-            };
-            for media in [false, true] {
-                let r = rail(7, 2);
-                // Collapsed or barely open: no handle.
-                for progress in [-0.09, 0.0, 0.07, 0.35] {
-                    assert_eq!(rail_bounds(window.width, dpi, progress, media, r), None);
-                }
-                for progress in [0.8, 1.0, 1.07] {
-                    let body = notch_body(window.width, dpi, notch_shape(progress, media));
-                    let hang = rail_bounds(window.width, dpi, progress, media, r).unwrap();
-                    assert_eq!(hang.y, body.height, "joined to the panel's bottom edge");
-                    assert!(hang.x >= 0 && hang.x + hang.width <= window.width);
-                    assert!(
-                        hang.y + hang.height <= window.height,
-                        "{dpi} {media} {progress}"
-                    );
-                    // Centred like the body (to a pixel).
-                    assert!((hang.x + hang.width / 2).abs_diff(window.width / 2) <= 1);
-                    // The region takes its rows, and only those rows hold the pointer.
-                    let rows = notch_rows(window, dpi, progress, media, Some(r));
-                    let below = rows.iter().filter(|row| row.y >= body.height).count() as i32;
-                    assert_eq!(below, hang.height.min(window.height - hang.y));
-                    assert!(notch_hit(
-                        window.width,
-                        dpi,
-                        progress,
-                        media,
-                        Some(r),
-                        window.width / 2,
-                        hang.y + hang.height / 2
-                    ));
-                    assert!(!notch_hit(
-                        window.width,
-                        dpi,
-                        progress,
-                        media,
-                        None,
-                        window.width / 2,
-                        hang.y + hang.height / 2
-                    ));
-                    // The shared panel holds hover beside the tabs, without selecting one.
-                    assert!(
-                        rail_tab_at(
-                            window.width,
-                            dpi,
-                            progress,
-                            media,
-                            r,
-                            (hang.x - scaled(30.0, dpi), hang.y + scaled(10.0, dpi))
-                        )
-                        .is_none()
-                    );
-                    assert!(notch_hit(
-                        window.width,
-                        dpi,
-                        progress,
-                        media,
-                        Some(r),
-                        hang.x - scaled(30.0, dpi),
-                        hang.y + scaled(10.0, dpi)
-                    ));
-                }
-                // It grows out of the panel with the reveal.
-                let part = rail_bounds(window.width, dpi, 0.5, media, r).unwrap();
-                let full = rail_bounds(window.width, dpi, 1.0, media, r).unwrap();
-                assert!(part.height < full.height);
-            }
-        }
-    }
-
-    #[test]
-    fn a_single_tab_has_no_handle() {
-        let window = 440;
-        assert_eq!(rail_bounds(window, 96, 1.0, true, rail(1, 0)), None);
-        assert_eq!(rail_bounds(window, 96, 1.0, true, rail(0, 0)), None);
-        let rows = notch_rows(
-            Bounds {
-                x: 0,
-                y: 0,
-                width: window,
-                height: NOTCH_WINDOW.1,
-            },
-            96,
-            1.0,
-            true,
-            Some(rail(1, 0)),
-        );
-        assert_eq!(rows.len(), 128, "just the panel");
-    }
-
-    #[test]
-    fn handle_items_lie_inside_it_in_order_and_each_point_picks_one_tab() {
-        for dpi in [96, 144, 192] {
-            let width = scaled(440.0, dpi);
-            let r = rail(6, 1);
-            let hang = rail_bounds(width, dpi, 1.0, true, r).unwrap();
-            let items: Vec<Bounds> = (0..6).map(|i| rail_item(hang, dpi, r, i)).collect();
-            for (i, item) in items.iter().enumerate() {
-                assert!(
-                    item.x >= hang.x && item.x + item.width <= hang.x + hang.width,
-                    "{dpi} {i}"
-                );
-                assert!(
-                    item.y >= hang.y && item.y + item.height <= hang.y + hang.height,
-                    "{dpi} {i}"
-                );
-                assert!(
-                    i == 0 || item.x >= items[i - 1].x + items[i - 1].width,
-                    "ordered, no overlap"
-                );
-                let middle = (item.x + item.width / 2, item.y + item.height / 2);
-                assert_eq!(rail_tab_at(width, dpi, 1.0, true, r, middle), Some(i));
-            }
-            // Above the item row, or outside the handle, picks nothing.
-            assert_eq!(
-                rail_tab_at(width, dpi, 1.0, true, r, (items[2].x, hang.y - 1)),
-                None
-            );
-            assert_eq!(
-                rail_tab_at(width, dpi, 1.0, true, r, (hang.x - 1, items[0].y)),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn hover_expansion_moves_neighbours_and_keeps_every_hit_target_in_order() {
-        for dpi in [96, 120, 144, 192, 240, 432] {
-            let width = scaled(NOTCH_WINDOW.0 as f32, dpi);
-            for selected in 0..7 {
-                for hovered in 0..7 {
-                    let resting = rail(7, selected);
-                    let rest = rail_bounds(width, dpi, 1.0, false, resting).unwrap();
-                    for amount in [0.0, 0.35, 1.0, 1.08] {
-                        let mut r = resting;
-                        r.expansion[hovered] = amount;
-                        let bounds = rail_bounds(width, dpi, 1.0, false, r).unwrap();
-                        assert!(bounds.width >= rest.width);
-                        assert!(bounds.width <= scaled(302.0, dpi));
-                        assert!((bounds.x + bounds.width / 2).abs_diff(width / 2) <= 1);
-                        let mut right = bounds.x;
-                        for index in 0..r.count {
-                            let cell = rail_item(bounds, dpi, r, index);
-                            assert!(
-                                cell.x >= right && cell.x + cell.width <= bounds.x + bounds.width
-                            );
-                            assert!(
-                                cell.y >= bounds.y
-                                    && cell.y + cell.height <= bounds.y + bounds.height
-                            );
-                            right = cell.x + cell.width;
-                            let centre = (cell.x + cell.width / 2, cell.y + cell.height / 2);
-                            assert_eq!(rail_tab_at(width, dpi, 1.0, false, r, centre), Some(index));
-                        }
-                        // Growing a dot keeps its original centre inside its own target.
-                        let original = rail_item(rest, dpi, resting, hovered);
-                        assert_eq!(
-                            rail_tab_at(
-                                width,
-                                dpi,
-                                1.0,
-                                false,
-                                r,
-                                (
-                                    original.x + original.width / 2,
-                                    original.y + original.height / 2
-                                )
-                            ),
-                            Some(hovered)
-                        );
-                        if amount == 1.0 {
-                            let cell = rail_item(bounds, dpi, r, hovered);
-                            assert_eq!(
-                                (cell.width, cell.height),
-                                (scaled(86.0, dpi), scaled(24.0, dpi))
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn shelf_pagination_and_undo_clear_the_focal_row_and_header() {
-        for dpi in [96, 120, 144, 192, 240] {
-            let pager = dips(shelf_slot(false, crate::shelf::VISIBLE - 1, dpi), dpi);
-            let undo = dips(shelf_action(dpi, true), dpi);
-            assert!(!overlap(pager, undo));
-            let mut slots: Vec<Rect> = (0..crate::shelf::VISIBLE - 1)
-                .map(|i| dips(shelf_slot(false, i, dpi), dpi))
-                .collect();
-            slots.extend([
-                dips(shelf_switch(dpi, 0), dpi),
-                dips(shelf_switch(dpi, 1), dpi),
-                dips(shelf_action(dpi, false), dpi),
-                dips(page_tune(false, dpi), dpi),
-                dips(shelf_take_all(dpi, true), dpi),
-            ]);
-            for slot in slots {
-                assert!(!overlap(pager, slot));
-                assert!(!overlap(undo, slot));
-            }
-        }
-    }
-
-    type Rect = (f32, f32, f32, f32);
-    #[test]
-    fn prayer_chips_clear_each_other_the_header_and_span_the_content_width() {
-        for dpi in [96, 120, 144, 192, 240] {
-            let header = page_tune(false, dpi);
-            let first = prayer_chip(0, dpi);
-            let last = prayer_chip(4, dpi);
-            assert_eq!(first.x, scaled(PAD, dpi));
-            assert!((last.x + last.width - scaled(NOTCH_EXPANDED.width - PAD, dpi)).abs() <= 1);
-            for index in 0..5 {
-                let chip = prayer_chip(index, dpi);
-                assert_eq!(chip.height, scaled(36.0, dpi));
-                assert_eq!(chip.y, scaled(79.0, dpi));
-                assert!(
-                    !overlap(dips(chip, dpi), dips(header, dpi)),
-                    "{dpi}: {index}"
-                );
-                assert!(chip.x >= scaled(PAD, dpi));
-                if index > 0 {
-                    let previous = prayer_chip(index - 1, dpi);
-                    assert!(previous.x + previous.width < chip.x);
-                }
-            }
-        }
-    }
-
-    fn overlap(a: Rect, b: Rect) -> bool {
-        a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
-    }
-    fn dips(slot: Bounds, dpi: u32) -> Rect {
-        let k = dpi as f32 / 96.0;
-        (
-            slot.x as f32 / k,
-            slot.y as f32 / k,
-            slot.width as f32 / k,
-            slot.height as f32 / k,
-        )
-    }
-
-    #[test]
-    fn the_header_row_is_one_grid_with_no_overlap_on_every_page_width() {
-        for width in [NOTCH_EXPANDED.width] {
-            let rects = header_rects(width);
-            for (a, first) in rects.iter().enumerate() {
-                // Inside the panel's margins and above the content.
-                assert!(
-                    first.0 >= PAD && first.0 + first.2 <= width - PAD + 0.01,
-                    "{width} {a}"
-                );
-                assert!(first.1 >= 0.0 && first.1 + first.3 <= BODY_Y, "{width} {a}");
-                for second in &rects[a + 1..] {
-                    assert!(!overlap(*first, *second), "{width}: {first:?} {second:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_media_panel_places_cover_text_progress_transport_and_volume_without_overlap() {
-        let panel = |shape: NotchShape| (0.0, 0.0, shape.width, shape.height);
-        let controls = MEDIA_CONTROLS;
-        let mut rects: Vec<Rect> = controls.to_vec();
-        rects.extend([VOLUME_BAR, MEDIA_PROGRESS, MEDIA_TIMES[0], MEDIA_TIMES[1]]);
-        for (a, first) in rects.iter().enumerate() {
-            let outer = panel(MEDIA_EXPANDED);
-            assert!(
-                first.0 >= 0.0
-                    && first.1 >= 0.0
-                    && first.0 + first.2 <= outer.2
-                    && first.1 + first.3 <= outer.3,
-                "{first:?}"
-            );
-            for second in &rects[a + 1..] {
-                assert!(!overlap(*first, *second), "{first:?} {second:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn shelf_capsules_form_a_grid_whose_remove_targets_are_their_own() {
-        let window = scaled(440.0, 96);
-        for index in 0..crate::shelf::VISIBLE - 1 {
-            let cell = shelf_slot(false, index, 96);
-            let cross = shelf_remove(index, 96, false);
-            assert!(cross.x >= cell.x && cross.x + cross.width <= cell.x + cell.width);
-            assert!(cross.y == cell.y && cross.height == cell.height);
-            let body = notch_body(window, 96, notch_shape(1.0, false));
-            let (x, y) = (
-                body.left + cross.x + cross.width / 2,
-                cross.y + cross.height / 2,
-            );
-            let at = |share, x| shelf_remove_at(window, 96, 1.0, share, x, y);
-            assert_eq!(at(false, x), Some(index));
-            // Share sits left of the cross inside the capsule, and is its own target.
-            let share = shelf_remove(index, 96, true);
-            assert!(share.x >= cell.x && share.x + share.width <= cross.x && share.y == cell.y);
-            assert_eq!(at(true, body.left + share.x + 1), Some(index));
-            // The capsule's name side is not a remove target.
-            assert_eq!(at(false, body.left + cell.x + 40), None);
-            // Undo takes the grid's free cell.
-            let undo = shelf_action(96, true);
-            assert!(!hit(undo, cell));
-        }
-        // An empty shelf is one zone: any point in it adds.
-        let zone = shelf_zone(96);
-        let body = notch_body(window, 96, notch_shape(1.0, false));
-        let (x, y) = (
-            body.left + zone.x + zone.width - 4,
-            zone.y + zone.height - 4,
-        );
-        assert_eq!(shelf_at(window, 96, 1.0, false, true, x, y), Some(0));
-        assert_eq!(shelf_at(window, 96, 1.0, false, true, x, zone.y - 2), None);
     }
 }

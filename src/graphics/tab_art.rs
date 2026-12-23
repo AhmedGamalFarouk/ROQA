@@ -7,11 +7,12 @@ mod reading;
 use super::*;
 use crate::tabs::Tab;
 use crate::theme::Stand;
-use forecast::{days_disc, weather_page};
+use forecast::weather_page;
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN},
     D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
 };
+use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING;
 
 /// Draws `draw` at `opacity` (a layer), or directly at full opacity. The layer exists only for the open and
 /// close frames, where the pill and a page cross-fade.
@@ -49,194 +50,135 @@ pub(super) fn faded(
     drawn
 }
 
-/// Only the controls go in the foreground. The rail shares the notch's fill and outer rim.
+/// The tab row inside the page's top: still icons at the left, and at the right the shown tab's name, or the pointed
+/// one's.
 pub(super) fn rail(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     handle: &RailScene,
-    hang: Bounds,
-    surface: D2D_RECT_F,
+    body: &D2D_RECT_F,
     p: &Palette,
 ) -> Result<()> {
-    // SAFETY: clip the controls during reveal and pop even if drawing fails.
-    unsafe {
-        context.PushAxisAlignedClip(
-            &surface_rect(surface, hang),
-            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-        );
-    }
-    let drawn = items(context, scene, handle, hang, surface, p);
-    // SAFETY: balances the PushAxisAlignedClip above on the same live context.
-    unsafe { context.PopAxisAlignedClip() };
-    drawn
-}
-
-fn rail_font(scale: f32) -> Font {
-    Font {
-        family: TEXT_FONT,
-        size: CAPTION * scale,
-        weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        designator: 1.0,
-        align: DWRITE_TEXT_ALIGNMENT_CENTER,
-    }
-}
-
-/// One highlight follows the weighted centres as space passes between tabs.
-/// Its slight stretch peaks halfway through a handoff and vanishes at rest.
-fn highlight(rail: layout::Rail, press: f32) -> Option<(f32, f32, f32)> {
-    let weights = &rail.expansion[..rail.count];
-    let amount: f32 = weights.iter().sum();
-    if amount <= 0.001 {
-        return None;
-    }
-    let mut centre = 0.;
-    let mut concentration = 0.;
-    for (index, weight) in weights.iter().enumerate() {
-        let (x, _, w, _) = layout::rail_cell(rail, index);
-        let share = weight / amount;
-        centre += (x + w * 0.5) * share;
-        concentration += share * share;
-    }
-    let amount = amount.min(1.);
-    let width = (22. + 64. * amount + 12. * (1. - concentration)) * (1. - 0.05 * press);
-    Some((centre, width, amount))
-}
-
-fn items(
-    context: &ID2D1DeviceContext,
-    scene: &NotchScene,
-    handle: &RailScene,
-    hang: Bounds,
-    surface: D2D_RECT_F,
-    p: &Palette,
-) -> Result<()> {
-    let scale = scene.dpi as f32 / 96.0;
     let reveal = motion::reveal(scene.progress);
+    if reveal <= 0.0 {
+        return Ok(());
+    }
+    let g = &Page {
+        context,
+        body,
+        scale: scene.dpi as f32 / 96.0,
+        reveal,
+        dpi: scene.dpi,
+        p,
+    };
     let rail = handle.layout;
-    let left = (surface.left + surface.right - layout::rail_size(rail).0 * scale) * 0.5;
-    let top = surface.top + hang.y as f32;
-    let rect = |x: f32, y: f32, w: f32, h: f32| D2D_RECT_F {
-        left: left + x * scale,
-        top: top + y * scale,
-        right: left + (x + w) * scale,
-        bottom: top + (y + h) * scale,
-    };
-    let capsule = |cell: D2D_RECT_F, colour: D2D1_COLOR_F| -> Result<()> {
-        // SAFETY: the brush and rounded fill belong to the live frame context.
-        unsafe {
-            let brush = context.CreateSolidColorBrush(&colour, None)?;
-            context.FillRoundedRectangle(&rounded(cell, (cell.bottom - cell.top) / 2.0), &brush);
-        }
-        Ok(())
-    };
-    if p.high_contrast.is_none()
-        && let Some((centre, width, amount)) = highlight(rail, handle.press)
-    {
-        let height = (22. + 2. * amount) * (1. - 0.08 * handle.press);
-        let cell = rect(centre - width * 0.5, 16. - height * 0.5, width, height);
-        let alpha = amount * reveal;
-        if p.sheen.is_some() {
-            let tint = |a| with_alpha(p.ink, a * alpha);
-            let fill = line(
-                context,
-                (cell.left, cell.top),
-                (cell.left, cell.bottom),
-                &[(0., tint(0.22)), (0.55, tint(0.10)), (1., tint(0.16))],
-            )?;
-            let edge = line(
-                context,
-                (cell.left, cell.top),
-                (cell.right, cell.bottom),
-                &[(0., tint(0.52)), (0.45, tint(0.06)), (1., tint(0.29))],
-            )?;
-            let lens = rounded(cell, height * scale * 0.5);
-            // SAFETY: both brushes belong to this draw and have no retained references.
-            unsafe {
-                context.FillRoundedRectangle(&lens, &fill);
-                context.DrawRoundedRectangle(&lens, &edge, 1., None);
-            }
-        } else {
-            let (color, tone) = p.fill(HOVER);
-            capsule(cell, with_alpha(color, tone * alpha))?;
-        }
-    }
     for (index, &tab) in handle.tabs.iter().enumerate() {
-        let (x, y, w, h) = layout::rail_cell(rail, index);
-        let expansion = rail.expansion[index].clamp(0., 1.);
+        let (x, y, w, h) = layout::rail_cell(index);
         let active = index == rail.active;
-        let (glyph, name) = if tab == Tab::Media && scene.track.is_none() {
-            (Glyph::Clock, crate::tabs::IDLE_NAME)
-        } else {
-            (Glyph::tab(tab), tab.name())
-        };
-        let flipped = p.high_contrast.is_some() && (active || expansion >= 0.5);
-        if flipped {
-            capsule(rect(x, y, w, h), with_alpha(p.ink, p.ink_alpha(reveal)))?;
+        let wash = handle
+            .hover
+            .filter(|&(at, _)| at == index)
+            .map_or(0.0, |(_, wash)| wash);
+        // High contrast has no lighter fill: the shown and the pointed tab are solid ink with the glyph cut out.
+        let solid = p.high_contrast.is_some() && (active || wash >= 0.5);
+        let squeeze = 1.5 * handle.press * wash;
+        let disc = g.at(
+            x + squeeze,
+            y + squeeze,
+            w - 2.0 * squeeze,
+            h - 2.0 * squeeze,
+        );
+        if solid {
+            g.fill(disc, None, g.ink(1.0))?;
+        } else if wash > 0.0 {
+            g.faded(wash).choice(disc, true, Stand::Hover)?;
         }
-        let ink = if flipped {
-            p.on_ink
-        } else if active {
-            p.accent_text_ink()
+        let glyph = if tab == Tab::Media && scene.track.is_none() {
+            Glyph::Clock
         } else {
-            p.ink
+            Glyph::tab(tab)
         };
-        let strength = if active || flipped {
-            1.
+        let ink = match (solid, active) {
+            (true, _) => p.on_ink,
+            (_, true) => p.accent_text_ink(),
+            _ => p.ink,
+        };
+        let strength = if active {
+            1.0
         } else {
-            SECONDARY + (1. - SECONDARY) * expansion
+            SECONDARY + (1.0 - SECONDARY) * wash
         };
-        // The same glyph slides into its leading position without ever fading out.
-        let icon = rect(x + 3. + 5. * expansion, 7., 16., 16.);
-        glyphs::moving(
+        glyphs::draw(
             context,
-            icon,
+            g.at(x + 6.0, y + 6.0, 18.0, 18.0),
             glyph,
-            with_alpha(ink, p.ink_alpha(strength * reveal)),
+            with_alpha(ink, p.ink_alpha(strength) * reveal),
         )?;
-
-        let label = motion::smooth((expansion - 0.56) / 0.42);
-        if label > 0. {
-            // Lay out at the final width throughout. A growing clip reveals the
-            // name without changing DirectWrite's trimming or alignment.
-            let ink = if active && !flipped {
-                p.rail_selected_ink()
-            } else {
-                ink
-            };
-            let clip = rect(x + 26., y, w - 28., h);
-            // SAFETY: the clip is popped before propagating any label failure.
-            unsafe { context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-            let drawn = draw_text(
-                context,
-                name,
-                &rail_font(scale),
-                rect(x + 28., y, 52., h),
-                with_alpha(ink, p.ink_alpha(label * reveal)),
-            );
-            // SAFETY: balances the label clip on the same live context.
-            unsafe { context.PopAxisAlignedClip() };
-            drawn?;
-        }
     }
-    // Follow the selected tab through the same fractional centres as the glyphs.
-    let pos = handle.ind.clamp(0., (rail.count - 1) as f32);
-    let centre = |i| {
-        let (x, _, width, _) = layout::rail_cell(rail, i);
-        x + width * 0.5
+    if p.high_contrast.is_none() {
+        // The underline slides to the chosen tab; only it moves.
+        let (first, ..) = layout::rail_cell(0);
+        let (second, ..) = layout::rail_cell(1);
+        let at = handle.ind.clamp(0.0, (rail.count - 1) as f32);
+        let width = 12.0 * (1.06 - 0.06 * handle.pop);
+        let middle = first + (second - first) * at + 15.0;
+        g.fill(
+            g.at(middle - width / 2.0, 36.0, width, 2.0),
+            None,
+            g.accent(1.0),
+        )?;
+    }
+    let text = rail_label(scene, handle);
+    let (x, y, w, h) = layout::RAIL_LABEL;
+    let alpha = if handle.pointed.is_some() {
+        1.0
+    } else {
+        STRONG
     };
-    let index = pos.floor() as usize;
-    let start = centre(index);
-    let middle = start + (centre((index + 1).min(rail.count - 1)) - start) * pos.fract();
-    let width = 12. * (1.06 - 0.06 * handle.pop);
-    capsule(
-        rect(middle - width * 0.5, 27., width, 2.),
-        with_alpha(p.accent, p.ink_alpha(reveal)),
+    g.text(
+        text,
+        &g.fitted(text, g.font(LABEL, SEMI, TRAIL), w)?,
+        g.at(x, y, w, h),
+        g.text_ink(alpha, crate::theme::TextSurface::Body),
     )
 }
 
+/// What the tab row says: the pointed tab's name, else what the shown page is about. Nothing over a track, whose
+/// clock travels there from the pill (`media_plan`).
+fn rail_label<'a>(scene: &NotchScene<'a>, handle: &RailScene<'a>) -> &'a str {
+    if let Some(&tab) = handle.pointed.and_then(|at| handle.tabs.get(at)) {
+        return if tab == Tab::Media && scene.track.is_none() {
+            crate::tabs::IDLE_NAME
+        } else {
+            tab.name()
+        };
+    }
+    let own = match scene.tab {
+        Tab::Media if scene.track.is_some() => return "",
+        Tab::Media => crate::tabs::IDLE_NAME,
+        Tab::Weather => scene.weather.map_or("", |view| view.title.as_str()),
+        Tab::Prayer => scene
+            .prayer
+            .filter(|view| view.message.is_none())
+            .map_or("", |view| view.hijri.as_str()),
+        // The pointer on Focus asks what a round is; a finished countdown says so.
+        Tab::Timer if scene.line_wash > 0.0 && scene.timer.is_none_or(|view| view.done) => {
+            scene.focus_summary
+        }
+        Tab::Timer if scene.timer.is_some_and(|view| view.done) => "Done. Rest a little.",
+        Tab::Shelf if scene.clips && scene.clips_paused => "Copying paused",
+        _ => "",
+    };
+    if own.is_empty() {
+        scene.tab.name()
+    } else {
+        own
+    }
+}
+
 /// What a page draws with: the frame's context, the body's corner, the scale, the page's reveal and the palette.
-/// Everything is placed in DIPs from the body's corner on the shared grid (`layout`: 16 margins, the header row, the
-/// content from `BODY_Y`, 8 gutters, 24 high chips, 14 radius tiles), so no page measures its own padding.
+/// Everything is placed in DIPs from the body's corner on the shared grid (`layout`), so no page measures its own
+/// padding.
 #[derive(Clone, Copy)]
 struct Page<'a> {
     context: &'a ID2D1DeviceContext,
@@ -249,6 +191,7 @@ struct Page<'a> {
 
 const LEAD: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
 const MIDDLE: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_CENTER;
+const TRAIL: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_TRAILING;
 const NORMAL: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
 const SEMI: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 const BOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_BOLD;
@@ -336,6 +279,14 @@ impl Page<'_> {
             ..self.font(size, weight, align)
         }
     }
+    /// `font`, smaller when `text` would pass `room` DIPs: down to 0.7 of its size, past which the text trims.
+    fn fitted(&self, text: &str, font: Font, room: f32) -> Result<Font> {
+        let width = text_width(text, &font)? / self.scale;
+        Ok(Font {
+            size: font.size * (room / width.max(1.0)).clamp(0.7, 1.0),
+            ..font
+        })
+    }
     fn text(
         &self,
         text: &str,
@@ -347,7 +298,7 @@ impl Page<'_> {
     }
     /// A filled rounded rect, a capsule without a radius (in DIPs).
     fn fill(&self, rect: D2D_RECT_F, radius: Option<f32>, colour: D2D1_COLOR_F) -> Result<()> {
-        let radius = radius.map_or((rect.bottom - rect.top) / 2.0, |dips| dips * self.scale);
+        let radius = radius.map_or(round_end(&rect), |dips| dips * self.scale);
         // SAFETY: a brush and a fill on the frame's own device context.
         unsafe {
             let brush = self.context.CreateSolidColorBrush(&colour, None)?;
@@ -385,7 +336,7 @@ impl Page<'_> {
         if self.p.high_contrast.is_none() {
             return self.fill(rect, None, colour);
         }
-        let shape = rounded(rect, (rect.bottom - rect.top) / 2.0);
+        let shape = rounded(rect, round_end(&rect));
         draw_track(self.context, self.p, &shape, self.reveal)
     }
     /// A hairline or a waiting mark: faint ink, the grey text colour in high contrast.
@@ -393,22 +344,80 @@ impl Page<'_> {
         let (ink, alpha) = self.p.ink_dim(true, alpha);
         with_alpha(ink, alpha * self.reveal)
     }
-    /// A soft tile on the grid's 14 radius.
+    /// A soft tile on the grid's radius.
     fn tile(&self, rect: D2D_RECT_F) -> Result<()> {
         self.surface(rect, Some(layout::TILE_RADIUS), RAISED, Stand::Rest)
     }
-    /// A page button: a filled capsule. The one primary action of a page is a solid accent capsule with dark ink;
-    /// the others are a faint ink fill with ink text.
+    /// A page button: a filled capsule, its label by its height. The one primary action of a page is a solid accent
+    /// capsule with dark ink; the others are a quiet fill with ink text.
     fn chip(&self, rect: D2D_RECT_F, label: &str) -> Result<()> {
-        let primary = matches!(label, "Pause" | "Resume");
-        let ink = if primary {
+        let ink = if matches!(label, "Pause" | "Resume") {
             self.fill(rect, None, self.accent(1.0))?;
             self.on_accent()
         } else {
-            self.surface(rect, None, SELECTED, Stand::Rest)?;
-            self.text_ink(STRONG, crate::theme::TextSurface::Selected)
+            self.choice(rect, false, Stand::Rest)?;
+            self.text_ink(1.0, crate::theme::TextSurface::Selected)
         };
-        self.text(label, &self.font(CAPTION, SEMI, MIDDLE), rect, ink)
+        let size = if rect.bottom - rect.top > 33.0 * self.scale {
+            LABEL
+        } else {
+            BODY
+        };
+        self.text(label, &self.font(size, SEMI, MIDDLE), rect, ink)
+    }
+    /// A button of an 18 icon and its label, centred together.
+    fn icon_chip(&self, rect: D2D_RECT_F, glyph: Glyph, label: &str) -> Result<()> {
+        self.choice(rect, false, Stand::Rest)?;
+        let font = self.font(LABEL, SEMI, LEAD);
+        let (side, gap) = (18.0 * self.scale, 8.0 * self.scale);
+        let left = (rect.left + rect.right - side - gap - text_width(label, &font)?) / 2.0;
+        let top = (rect.top + rect.bottom - side) / 2.0;
+        glyphs::draw(
+            self.context,
+            pixel_square(left, top, side),
+            glyph,
+            self.icon(SECONDARY),
+        )?;
+        self.text(
+            label,
+            &font,
+            D2D_RECT_F {
+                left: left + side + gap,
+                ..rect
+            },
+            self.text_ink(1.0, crate::theme::TextSurface::Raised),
+        )
+    }
+    /// Two halves in one capsule, the chosen one filled; `at` slides that fill from the first (0) to the second (1).
+    fn switch(&self, halves: [D2D_RECT_F; 2], labels: [&str; 2], at: f32) -> Result<()> {
+        let [first, second] = halves;
+        let both = D2D_RECT_F {
+            right: second.right,
+            ..first
+        };
+        self.choice(both, false, Stand::Rest)?;
+        let shift = (second.left - first.left) * at;
+        let chosen = D2D_RECT_F {
+            left: first.left + shift,
+            right: first.right + shift,
+            ..first
+        };
+        self.choice(chosen, true, Stand::Selected)?;
+        for (index, (rect, label)) in halves.into_iter().zip(labels).enumerate() {
+            let on = (index == 1) == (at >= 0.5);
+            let p = if on {
+                self.p.on(Stand::Selected)
+            } else {
+                *self.p
+            };
+            let ink = Page { p: &p, ..*self }.text_ink(
+                if on { 1.0 } else { STRONG },
+                crate::theme::TextSurface::Stacked,
+            );
+            let font = self.font(BODY, if on { SEMI } else { NORMAL }, MIDDLE);
+            self.text(label, &font, rect, ink)?;
+        }
+        Ok(())
     }
     /// A page's one-line message, with the chip under it its state asks for: "Set city" without a place,
     /// "Refresh" to retry a read (a dim "Updating..." that ignores the pointer while one runs).
@@ -416,8 +425,8 @@ impl Page<'_> {
         use crate::weather::Action;
         self.text(
             text,
-            &self.font(BODY, NORMAL, LEAD),
-            self.at(layout::PAD, layout::BODY_Y, 328.0, 18.0),
+            &self.font(LABEL, NORMAL, LEAD),
+            self.at(layout::PAD, layout::BODY_Y, 352.0, 40.0),
             self.text_ink(STRONG, crate::theme::TextSurface::Body),
         )?;
         let slot = self.slot(layout::recovery_button(self.dpi));
@@ -429,7 +438,7 @@ impl Page<'_> {
                 self.surface(slot, None, RAISED, Stand::Disabled)?;
                 self.text(
                     "Updating...",
-                    &self.font(CAPTION, SEMI, MIDDLE),
+                    &self.font(LABEL, SEMI, MIDDLE),
                     slot,
                     text_ink(
                         self.p,
@@ -443,24 +452,15 @@ impl Page<'_> {
         }
         Ok(())
     }
-    /// The footer line, unless the power notice has its row.
-    fn footer(&self, scene: &NotchScene, text: &str, alpha: f32) -> Result<()> {
-        if scene.notice.is_some() || text.is_empty() {
-            return Ok(());
-        }
-        let (x, y, w, h) = layout::footer(scene.track.is_some());
-        self.text(
-            text,
-            &self.font(FOOTER_SIZE, NORMAL, LEAD),
-            self.at(x, y, w, h),
-            self.text_ink(alpha, crate::theme::TextSurface::Body),
-        )
-    }
 }
 
-/// A page other than Media (`tab`, and whether it is the one leaving a switch): the shared header (title, the
-/// mascot's resting eyes, the tune disc at the top right) and its content, all at `reveal` so they arrive as the
-/// pill's content leaves.
+/// The radius of a capsule's ends, lying or standing (the lists' scroll bar stands).
+fn round_end(rect: &D2D_RECT_F) -> f32 {
+    (rect.bottom - rect.top).min(rect.right - rect.left) / 2.0
+}
+
+/// A page other than Media (`tab`, and whether it is the one leaving a switch), at `reveal` so it arrives as the pill's
+/// content leaves. The tab row over it stays put (`rail`).
 pub(super) fn page(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -481,99 +481,91 @@ pub(super) fn page(
         dpi: scene.dpi,
         p,
     };
-    // A tab switch slides the page in from the side it came from: the title and clock first, the content a
-    // beat later (the stagger).
-    let slide = |lag: f32| {
-        let t = ((scene.fx.page - lag) / (1.0 - lag)).clamp(0.0, 1.0);
-        // The page that leaves slides out the other way, as the new one comes in.
-        let offset = if leaving {
-            -scene.fx.dir * 18.0 * scale * motion::smooth(t)
-        } else {
-            scene.fx.dir * 18.0 * scale * (1.0 - motion::smooth(t))
-        };
-        // SAFETY: a transform on the frame's live context; the notch resets it after the page.
-        unsafe { context.SetTransform(&Matrix3x2::translation(offset, 0.0)) };
-    };
-    slide(0.0);
-    if tab == Tab::Dhikr
-        && let Some(read) = scene.reading
-    {
-        return reading::reading_page(&g, read);
-    }
-    if tab == Tab::Prayer
-        && let Some(log) = scene.log
-    {
-        return prayer_log::log_page(&g, log);
-    }
-    if tab == Tab::Timer && scene.timer.is_none() {
-        g.text(
-            tab.name(),
-            &g.font(15.0, SEMI, LEAD),
-            g.at(20.0, 12.0, 96.0, 20.0),
-            g.text_ink(1.0, crate::theme::TextSurface::Body),
-        )?;
-        g.text(
-            scene.focus_summary,
-            &g.font(
-                BODY,
-                NORMAL,
-                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
-            ),
-            g.at(120.0, 12.0, 220.0, 20.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        )?;
-        slide(0.25);
-        return timer_page(&g, scene);
-    }
-    let cue = focus_cue(scene.timer).filter(|_| tab == Tab::Timer);
-    let title = match scene.weather.filter(|_| tab == Tab::Weather) {
-        Some(view) => view.title.as_str(),
-        None => match scene
-            .timer
-            .filter(|view| tab == Tab::Timer && !view.label.is_empty() && cue.is_none())
-        {
-            Some(view) => view.label.as_str(),
-            None => tab.name(),
-        },
-    };
-    let own_header = tab == Tab::Dhikr
-        || (tab == Tab::Prayer && scene.prayer.is_some_and(|view| view.message.is_none()));
-    if tab == Tab::Shelf {
-        shelf_switch(&g, scene)?;
-    } else if !own_header {
-        g.text(
-            title,
-            &g.font(LABEL, SEMI, LEAD),
-            g.slot(layout::page_title(scene.dpi)),
-            g.text_ink(1.0, crate::theme::TextSurface::Body),
-        )?;
-    }
-    if tab == Tab::Weather && scene.weather.is_some_and(|view| view.message.is_none()) {
-        days_disc(&g, scene)?;
-    }
-    let done = tab == Tab::Timer && scene.timer.is_some_and(|view| view.done);
-    if let Some(cue) = cue.as_deref().or(done.then_some("Done. Rest a little.")) {
-        g.text(
-            cue,
-            &g.font(
-                11.0,
-                NORMAL,
-                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
-            ),
-            g.slot(layout::header_cue(scene.dpi)),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        )?;
-    }
-    slide(0.25);
+    // A tab switch slides the page in from the side it came from; the one that leaves slides out the other way.
+    let t = motion::smooth(scene.fx.page.clamp(0.0, 1.0));
+    let offset = scene.fx.dir * 18.0 * scale * if leaving { -t } else { 1.0 - t };
+    // SAFETY: a transform on the frame's live context; the notch resets it after the page.
+    unsafe { context.SetTransform(&Matrix3x2::translation(offset, 0.0)) };
     match tab {
         Tab::Timer => timer_page(&g, scene),
         Tab::Shelf => shelf_page(&g, scene),
         Tab::Weather => weather_page(&g, scene),
-        Tab::Prayer => prayer_page(&g, scene),
+        Tab::Prayer => match scene.log {
+            Some(log) => prayer_log::log_page(&g, log),
+            None => prayer_page(&g, scene),
+        },
         Tab::Widgets => today_page(&g, scene),
-        Tab::Dhikr => dhikr_page(&g, scene),
+        Tab::Dhikr => match scene.reading {
+            Some(read) => reading::reading_page(&g, read),
+            None => dhikr_page(&g, scene),
+        },
         _ => Ok(()),
     }
+}
+
+/// The Now page's own content under its clock (`media::media_page`): the date at the right, and the press row with the
+/// one line that matters now, which opens its tab, or the media status.
+pub(super) fn now_page(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    body: &D2D_RECT_F,
+    status: Option<Status>,
+    p: &Palette,
+) -> Result<()> {
+    let reveal = motion::reveal(scene.progress);
+    if reveal <= 0.0 {
+        return Ok(());
+    }
+    let g = &Page {
+        context,
+        body,
+        scale: scene.dpi as f32 / 96.0,
+        reveal,
+        dpi: scene.dpi,
+        p,
+    };
+    let plain = crate::theme::TextSurface::Body;
+    for (text, font, y, alpha) in [
+        (scene.date, g.font(LABEL, SEMI, TRAIL), 53.0, 1.0),
+        (scene.hijri, g.font(BODY, NORMAL, TRAIL), 73.0, SECONDARY),
+    ] {
+        g.text(
+            text,
+            &g.fitted(text, font, 176.0)?,
+            g.at(200.0, y, 176.0, 20.0),
+            g.text_ink(alpha, plain),
+        )?;
+    }
+    let (x, y, w, h) = layout::GLANCE;
+    let row = g.at(x, y, w, h);
+    g.choice(row, false, Stand::Rest)?;
+    let status = status.unwrap_or(Status {
+        text: "Nothing playing.",
+        time: "",
+        tab: Tab::Media,
+    });
+    if scene.line_wash > 0.0 && status.tab != Tab::Media {
+        g.faded(scene.line_wash).choice(row, true, Stand::Hover)?;
+    }
+    glyphs::draw(
+        context,
+        g.at(x + 12.0, y + 9.0, 18.0, 18.0),
+        Glyph::tab(status.tab),
+        g.icon(SECONDARY),
+    )?;
+    let raised = crate::theme::TextSurface::Raised;
+    g.text(
+        status.text,
+        &g.font(LABEL, SEMI, LEAD),
+        g.at(x + 40.0, y, 236.0, h),
+        g.text_ink(1.0, raised),
+    )?;
+    g.text(
+        status.time,
+        &g.font(LABEL, NORMAL, TRAIL),
+        g.at(x + 278.0, y, 60.0, h),
+        g.text_ink(SECONDARY, raised),
+    )
 }
 
 /// The Today page: three soft tiles. Water shows the glasses against the goal and one `+1` Lamp capsule (the only
@@ -586,20 +578,21 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     for (x, y, w, h) in layout::TODAY_TILES {
         g.tile(g.at(x, y, w, h))?;
     }
-    let [(wx, wy, ..), (cx, cy, cw, _), (sx, sy, sw, _)] = layout::TODAY_TILES;
+    let [(wx, wy, ..), (cx, cy, cw, _), (sx, sy, ..)] = layout::TODAY_TILES;
+    let water = format!("{}/{}", today.drank, today.goal);
     g.text(
         "Water",
-        &g.font(CAPTION, NORMAL, LEAD),
-        g.at(wx + 12.0, wy + 8.0, 60.0, 14.0),
+        &g.font(BODY, NORMAL, LEAD),
+        g.at(wx + 12.0, wy + 8.0, 60.0, 16.0),
         g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
     )?;
     g.text(
-        &format!("{}/{}", today.drank, today.goal),
-        &g.display(HERO_S, SEMI, LEAD),
-        g.at(wx + 12.0, wy + 22.0, 52.0, 28.0),
+        &water,
+        &g.fitted(&water, g.display(HERO_M, BOLD, LEAD), 88.0)?,
+        g.at(wx + 12.0, wy + 26.0, 90.0, 28.0),
         g.text_ink(1.0, crate::theme::TextSurface::Raised),
     )?;
-    let bar = g.at(wx + 12.0, wy + 56.0, 40.0, 5.0);
+    let bar = g.at(wx + 12.0, wy + 70.0, 40.0, 5.0);
     g.track(bar, g.ink(SELECTED))?;
     let share = (f32::from(today.drank) / f32::from(today.goal.max(1))).min(1.0);
     if share > 0.0 {
@@ -617,22 +610,23 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let plus = g.at(px, py, pw, ph);
     g.fill(plus, None, g.accent(1.0))?;
     g.text("+1", &g.font(BODY, SEMI, MIDDLE), plus, g.on_accent())?;
+    let date = format!("{}, {}", today.weekday, today.month);
     g.text(
         &today.day.to_string(),
-        &g.display(TIMER, SEMI, LEAD),
-        g.at(cx + 12.0, cy + 6.0, cw - 24.0, 36.0),
+        &g.display(DAY, BOLD, LEAD),
+        g.at(cx + 12.0, cy + 6.0, cw - 24.0, 34.0),
         g.text_ink(1.0, crate::theme::TextSurface::Raised),
     )?;
     g.text(
-        &format!("{}, {}", today.weekday, today.month),
-        &g.font(CAPTION, NORMAL, LEAD),
-        g.at(cx + 12.0, cy + 40.0, cw - 20.0, 14.0),
+        &date,
+        &g.fitted(&date, g.font(BODY, NORMAL, LEAD), cw - 20.0)?,
+        g.at(cx + 12.0, cy + 42.0, cw - 19.0, 16.0),
         g.text_ink(STRONG, crate::theme::TextSurface::Raised),
     )?;
     g.text(
         &today.hijri,
-        &g.font(CAPTION, NORMAL, LEAD),
-        g.at(cx + 12.0, cy + 55.0, cw - 20.0, 12.0),
+        &g.fitted(&today.hijri, g.font(BODY, NORMAL, LEAD), cw - 20.0)?,
+        g.at(cx + 12.0, cy + 60.0, cw - 19.0, 16.0),
         g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
     )?;
     for (row, (label, meter)) in ["CPU", "Memory", "Disk"]
@@ -640,22 +634,24 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
         .zip(today.meters)
         .enumerate()
     {
-        let top = sy + 8.0 + 21.0 * row as f32;
+        let top = sy + 8.0 + 25.0 * row as f32;
+        let raised = crate::theme::TextSurface::Raised;
         g.text(
             label,
-            &g.font(CAPTION, NORMAL, LEAD),
-            g.at(sx + 12.0, top, 40.0, 14.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
+            &g.font(BODY, NORMAL, LEAD),
+            g.at(sx + 12.0, top, 60.0, 16.0),
+            g.text_ink(SECONDARY, raised),
         )?;
-        let bar = g.at(sx + 54.0, top + 5.0, sw - 54.0 - 12.0, 4.0);
+        // No sample yet: an ellipsis and no track, which would read as 0%.
+        let value = meter.map_or("\u{2026}".to_owned(), |percent| format!("{percent}%"));
+        g.text(
+            &value,
+            &g.font(BODY, SEMI, TRAIL),
+            g.at(sx + 56.0, top, 44.0, 16.0),
+            g.text_ink(1.0, raised),
+        )?;
+        let bar = g.at(sx + 12.0, top + 17.0, 88.0, 4.0);
         let Some(width) = meter_width(meter, bar.right - bar.left, 4.0 * g.scale) else {
-            // No sample yet: an ellipsis, not an empty track that would read as 0%.
-            g.text(
-                MEASURING,
-                &g.font(CAPTION, NORMAL, LEAD),
-                g.at(sx + 54.0, top, sw - 54.0 - 12.0, 14.0),
-                g.text_ink(TERTIARY, crate::theme::TextSurface::Raised),
-            )?;
             continue;
         };
         g.track(bar, g.ink(SELECTED))?;
@@ -673,7 +669,8 @@ fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     Ok(())
 }
 
-const MEASURING: &str = "\u{2026}"; // fits the 38 DIPs beside the label (tested)
+/// The date tile's day number.
+const DAY: f32 = 30.0;
 /// A Today meter's fill over a `track` wide bar: `None` before the first sample, 0 for a real 0% (the empty
 /// track), else at least `min` so a low reading still shows.
 fn meter_width(meter: Option<u8>, track: f32, min: f32) -> Option<f32> {
@@ -683,10 +680,11 @@ fn meter_width(meter: Option<u8>, track: f32, min: f32) -> Option<f32> {
     })
 }
 
-/// The Timer page. Running or paused: the digits at the left, the controls right of them, the progress capsule
-/// across the grid (a Pomodoro draws its round as segments, focus long, breaks short, the last one the long
-/// break) and the countdown's full length under it. Idle or just finished: one line and the presets as capsules.
+/// The Timer page. Running or paused: the digits at the left, what they count and the progress right of them, the
+/// controls across the press row. Idle or just finished: the presets, then Focus, Remind and Stopwatch, then any
+/// reminders waiting.
 fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
+    let body = crate::theme::TextSurface::Body;
     let Some(view) = scene.timer.filter(|view| !view.done) else {
         let controls = crate::timer::controls(scene.timer);
         for (index, control) in controls[..4].iter().enumerate() {
@@ -700,115 +698,93 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
             )?;
         }
         let focus = layout::page_button(4, 0, scene.dpi);
-        for (slot, glyph, label) in [
-            (focus, Glyph::Focus, "Focus"),
-            (layout::remind_button(scene.dpi), Glyph::Bell, "Remind"),
-            (layout::watch_button(scene.dpi), Glyph::Timer, "Stopwatch"),
-        ] {
-            let mut rect = g.slot(slot);
-            let icon = pixel_square(
-                rect.left + 7.0 * g.scale,
-                (rect.top + rect.bottom) / 2.0 - 9.0 * g.scale,
-                18.0 * g.scale,
-            );
-            glyphs::draw(g.context, icon, glyph, g.icon(SECONDARY))?;
-            rect.left += 30.0 * g.scale;
-            g.text(
-                label,
-                &g.font(LABEL, SEMI, LEAD),
-                rect,
-                g.text_ink(1.0, crate::theme::TextSurface::Body),
-            )?;
-        }
+        g.icon_chip(g.slot(focus), Glyph::Focus, "Focus")?;
+        g.icon_chip(
+            g.slot(layout::remind_button(scene.dpi)),
+            Glyph::Bell,
+            "Remind",
+        )?;
+        g.icon_chip(
+            g.slot(layout::watch_button(scene.dpi)),
+            Glyph::Timer,
+            "Stopwatch",
+        )?;
         return reminder_rows(g, scene);
     };
     g.text(
         &view.panel,
-        &g.display(TIMER, BOLD, LEAD),
-        g.slot(layout::page_value(scene.dpi)),
-        g.text_ink(
-            if view.paused { SECONDARY } else { 1.0 },
-            crate::theme::TextSurface::Body,
-        ),
+        &g.fitted(&view.panel, g.display(HERO_L, BOLD, LEAD), 132.0)?,
+        g.at(layout::PAD, layout::BODY_Y, 134.0, 40.0),
+        g.text_ink(if view.paused { SECONDARY } else { 1.0 }, body),
     )?;
+    let cue = timer_cue(view);
+    g.text(
+        &cue,
+        &g.fitted(&cue, g.font(LABEL, SEMI, TRAIL), BAR_W)?,
+        g.at(BAR_X, 53.0, BAR_W, 18.0),
+        g.text_ink(1.0, body),
+    )?;
+    if view.watch {
+        g.text(
+            &view.laps,
+            &g.fitted(&view.laps, g.font(BODY, NORMAL, TRAIL), BAR_W)?,
+            g.at(BAR_X, 73.0, BAR_W, 18.0),
+            g.text_ink(SECONDARY, body),
+        )?;
+    } else {
+        timer_bar(g, view)?;
+    }
     let controls = crate::timer::controls(Some(view));
     for (index, control) in controls.iter().enumerate() {
         let slot = layout::page_button(index, controls.len(), scene.dpi);
         g.chip(g.slot(slot), &control.label())?;
     }
-    if view.watch {
-        return g.text(
-            &view.laps,
-            &g.font(CAPTION, NORMAL, LEAD),
-            g.at(layout::PAD, layout::MODE_ROW, 328.0, 14.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        );
-    }
-    // The word beside the digits (about 16 DIPs a glyph at this size), skipped when the controls need the room.
-    let word_left = layout::PAD + 16.0 * view.panel.chars().count() as f32 + 6.0;
-    let controls_left =
-        layout::NOTCH_EXPANDED.width - layout::PAD - 56.0 - 64.0 * (controls.len() - 1) as f32;
-    if word_left + 44.0 <= controls_left {
-        g.text(
-            if view.paused { "Paused" } else { "left" },
-            &g.font(CAPTION, NORMAL, LEAD),
-            g.at(word_left, 66.0, 44.0, 14.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        )?;
-    }
-    timer_bar(g, view)?;
-    if view.paused {
-        g.text(
-            &format!("Paused at {}", view.panel),
-            &g.font(CAPTION, NORMAL, LEAD),
-            g.at(layout::PAD, layout::MODE_ROW, 200.0, 14.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        )?;
-    }
     Ok(())
 }
 
-/// A Focus round's header cue, "Focus · 1 of 4": only while a focus segment (an even one) is the current one.
-fn focus_cue(view: Option<&crate::timer::View>) -> Option<String> {
-    let (at, count) = view.filter(|view| !view.done && !view.watch)?.cycle?;
-    (at % 2 == 0).then(|| format!("Focus · {} of {}", at / 2 + 1, count.div_ceil(2)))
+/// The progress capsule beside the digits, under the line that says what they count.
+const BAR_X: f32 = 164.0;
+const BAR_W: f32 = 212.0;
+
+/// What the running digits count: the round, the break, a plain timer's full length, or the stopwatch.
+fn timer_cue(view: &crate::timer::View) -> String {
+    match view.cycle {
+        _ if view.watch => "Stopwatch".into(),
+        Some((at, count)) if at % 2 == 0 => {
+            format!("Focus, round {} of {}", at / 2 + 1, count.div_ceil(2))
+        }
+        _ if !view.label.is_empty() => view.label.clone(),
+        _ if view.paused => "Paused".into(),
+        _ if view.total < 60 => format!("of {} s", view.total),
+        _ => format!("of {} min", view.total.div_ceil(60)),
+    }
 }
 
-/// The waiting reminders under the presets: the time, the words and a quiet cancel on each row.
+/// The waiting reminders under the buttons: a bell, the words, the time and a quiet cancel on each row.
 fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
+    let body = crate::theme::TextSurface::Body;
     for (index, (time, words)) in scene.reminders.iter().enumerate() {
         let row = g.slot(layout::remind_row(index, scene.dpi));
-        let cancel = g.slot(layout::remind_cancel(index, scene.dpi));
-        let time_end = row.left + 52.0 * g.scale;
-        let font = g.font(CAPTION, NORMAL, LEAD);
-        let across = D2D_RECT_F {
-            right: time_end,
+        let across = |left: f32, right: f32| D2D_RECT_F {
+            left: row.left + left * g.scale,
+            right: row.left + right * g.scale,
             ..row
         };
-        g.text(
-            time,
-            &font,
-            across,
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        )?;
-        let across = D2D_RECT_F {
-            left: time_end + 4.0 * g.scale,
-            right: cancel.left,
-            ..row
-        };
+        glyph_in(g, Glyph::Bell, across(12.0, 28.0), 16.0, g.icon(SECONDARY))?;
         g.text(
             words,
-            &font,
-            across,
-            g.text_ink(STRONG, crate::theme::TextSurface::Body),
+            &g.font(LABEL, NORMAL, LEAD),
+            across(40.0, 244.0),
+            g.text_ink(1.0, body),
         )?;
-        let side = 12.0 * g.scale;
-        let square = pixel_square(
-            cancel.left + (cancel.right - cancel.left - side) / 2.0,
-            cancel.top + (cancel.bottom - cancel.top - side) / 2.0,
-            side,
-        );
-        glyphs::draw(g.context, square, Glyph::Close, g.icon(TERTIARY))?;
+        g.text(
+            time,
+            &g.font(LABEL, NORMAL, TRAIL),
+            across(248.0, 312.0),
+            g.text_ink(SECONDARY, body),
+        )?;
+        let cancel = g.slot(layout::remind_cancel(index, scene.dpi));
+        glyph_in(g, Glyph::Close, cancel, 14.0, g.icon(SECONDARY))?;
     }
     Ok(())
 }
@@ -817,8 +793,7 @@ fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
 /// short break 2, the closing long break 3) where finished ones are full, the current one fills with the time
 /// gone and the rest wait. Paused dims the fill.
 fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
-    let (y, height, gap) = (96.0, 6.0, 4.0);
-    let width = layout::NOTCH_EXPANDED.width - 2.0 * layout::PAD;
+    let (y, height, gap) = (80.0, 6.0, 4.0);
     let elapsed = view.elapsed();
     let (current, count) = view
         .cycle
@@ -829,9 +804,9 @@ fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
         (_, index) if index + 1 == count => 3.0,
         _ => 2.0,
     };
-    let unit = (width - gap * (count - 1) as f32) / (0..count).map(weight).sum::<f32>();
+    let unit = (BAR_W - gap * (count - 1) as f32) / (0..count).map(weight).sum::<f32>();
     let lit = g.accent(if view.paused { 0.5 } else { 1.0 });
-    let mut left = layout::PAD;
+    let mut left = BAR_X;
     for index in 0..count {
         let segment = g.at(left, y, unit * weight(index), height);
         g.track(segment, g.ink(SELECTED))?;
@@ -845,7 +820,7 @@ fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
             // A started segment never draws narrower than a capsule's own height.
             let wide = (segment.right - segment.left) * share;
             let part = D2D_RECT_F {
-                right: segment.left + wide.max(height * g.scale),
+                right: (segment.left + wide.max(height * g.scale)).min(segment.right),
                 ..segment
             };
             g.fill(part, None, lit)?;
@@ -855,102 +830,105 @@ fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
     Ok(())
 }
 
-/// The Shelf page: empty, a soft dashed drop zone with its hint and an Add files capsule; otherwise Add files in
-/// the header's action slot, the file capsules in a two column grid and, after a removal, Undo in the grid's
-/// free cell.
+/// The Shelf page's two lists: the Files | Copied switch and the list's tools, then its rows, or one tile that says why
+/// it is empty (dashed on Files, where it takes drops).
 fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
-    if scene.clips {
-        return copied_page(g, scene);
-    }
-    let empty = scene.shelf.first().is_some_and(|slot| slot.add);
-    if empty {
-        let zone = g.slot(layout::shelf_zone(scene.dpi));
-        g.tile(zone)?;
-        drop_zone(g.context, zone, g.scale, g.ink(SELECTED))?;
-        glyphs::draw(
-            g.context,
-            g.at(layout::PAD + 20.0, 66.0, 20.0, 20.0),
-            Glyph::Shelf,
-            g.icon(SECONDARY),
-        )?;
-        g.text(
-            "Drop a file here.",
-            &g.font(LABEL, SEMI, LEAD),
-            g.at(layout::PAD + 56.0, 58.0, 250.0, 20.0),
-            g.text_ink(STRONG, crate::theme::TextSurface::Raised),
-        )?;
-        g.text(
-            "It will wait.",
-            &g.font(CAPTION, NORMAL, LEAD),
-            g.at(layout::PAD + 56.0, 80.0, 250.0, 16.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
-        )?;
-    }
+    let halves = [0, 1].map(|half| g.slot(layout::shelf_switch(scene.dpi, half)));
+    let [files, copied] = ["Files", "Copied"].map(str::to_owned);
+    let labels = [
+        (files, scene.list.counts[0]),
+        (copied, scene.list.counts[1]),
+    ]
+    .map(|(name, count)| match count {
+        0 => name,
+        _ => format!("{name} {count}"),
+    });
+    let at = if scene.clips { 1.0 } else { 0.0 };
+    g.switch(halves, [&labels[0], &labels[1]], at)?;
     shelf_tools(g, scene)?;
-    shelf_row(g.context, scene, g.body, g.scale, g.p)
+    if !scene.shelf.is_empty() {
+        return shelf_rows(g, scene);
+    }
+    let zone = g.slot(layout::shelf_zone(scene.dpi));
+    g.tile(zone)?;
+    let (glyph, title, line) = match (scene.clips, scene.clips_paused) {
+        (false, _) => (Glyph::Shelf, "Drop a file here.", "It will wait."),
+        (true, true) => (Glyph::Text, "Copying paused.", "New copies stay out."),
+        (true, false) => (
+            Glyph::Text,
+            "Nothing copied yet.",
+            "Copy some text. It waits here.",
+        ),
+    };
+    if !scene.clips {
+        drop_zone(g.context, zone, g.scale, g.ink(SELECTED))?;
+    }
+    let raised = crate::theme::TextSurface::Raised;
+    glyphs::draw(
+        g.context,
+        g.at(44.0, 127.0, 22.0, 22.0),
+        glyph,
+        g.icon(SECONDARY),
+    )?;
+    g.text(
+        title,
+        &g.font(LABEL, SEMI, LEAD),
+        g.at(80.0, 118.0, 280.0, 20.0),
+        g.text_ink(1.0, raised),
+    )?;
+    g.text(
+        line,
+        &g.font(BODY, NORMAL, LEAD),
+        g.at(80.0, 138.0, 280.0, 17.0),
+        g.text_ink(SECONDARY, raised),
+    )
 }
 
-/// Secondary actions appear on page hover, away from the focal row.
+/// The shown list's tools, at the switch's right.
 fn shelf_tools(g: &Page, scene: &NotchScene) -> Result<()> {
+    let dpi = scene.dpi;
     if scene.clips {
-        // Pause holds the corner in every state; nothing copied yet has nothing to clear. Paused is the
-        // held SELECTED fill at full ink, never Lamp: it is not the page's primary action.
-        let (pause, ink, fill) = if scene.clips_paused {
-            ("Resume", 1.0, (SELECTED, Stand::Selected))
+        // Pause holds the corner in every state; nothing copied yet has nothing to clear. Both stay neutral, never
+        // Lamp: neither is the page's primary action.
+        if !scene.shelf.is_empty() {
+            g.chip(g.slot(layout::copied_button(dpi, false)), "Clear")?;
+        }
+        let slot = g.slot(layout::copied_button(dpi, true));
+        let stand = if scene.clips_paused {
+            Stand::Selected
         } else {
-            ("Pause", STRONG, (HOVER, Stand::Rest))
+            Stand::Rest
         };
-        let clear =
-            (!scene.shelf.is_empty()).then_some(("Clear", false, STRONG, (HOVER, Stand::Rest)));
-        for (label, at, ink, fill) in clear.into_iter().chain([(pause, true, ink, fill)]) {
-            let slot = g.slot(layout::copied_button(scene.dpi, at));
-            g.surface(slot, None, fill.0, fill.1)?;
-            let on = g.p.on(fill.1);
-            g.text(
-                label,
-                &g.font(CAPTION, NORMAL, MIDDLE),
-                slot,
-                Page { p: &on, ..*g }.text_ink(ink, crate::theme::TextSurface::Hover),
-            )?;
-        }
-        if scene.clips_paused && !scene.shelf.is_empty() {
-            g.text(
-                "Paused. New copies stay out.",
-                &g.font(CAPTION, NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING),
-                g.at(layout::PAD + 192.0, 88.0, 136.0, 24.0),
-                g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
-            )?;
-        }
-    } else {
-        // The add button is always there: a quiet disc with a plus.
-        let slot = g.slot(layout::shelf_action(scene.dpi, false));
-        g.surface(slot, None, HOVER, Stand::Rest)?;
-        let side = 16.0 * g.scale;
-        glyphs::draw(
-            g.context,
-            pixel_square(
-                (slot.left + slot.right - side) / 2.0,
-                (slot.top + slot.bottom - side) / 2.0,
-                side,
-            ),
-            Glyph::Add,
-            g.icon(STRONG),
-        )?;
+        g.choice(slot, scene.clips_paused, stand)?;
+        let on = g.p.on(stand);
+        return g.text(
+            if scene.clips_paused {
+                "Resume"
+            } else {
+                "Pause"
+            },
+            &g.font(BODY, SEMI, MIDDLE),
+            slot,
+            Page { p: &on, ..*g }.text_ink(1.0, crate::theme::TextSurface::Selected),
+        );
     }
-    if scene.shelf_undo {
-        g.chip(g.slot(layout::shelf_action(scene.dpi, true)), "Undo")?;
+    let undo = scene.shelf_undo.then_some((true, Glyph::Undo));
+    for (undo, glyph) in [(false, Glyph::Add)].into_iter().chain(undo) {
+        let slot = g.slot(layout::shelf_action(dpi, undo));
+        g.choice(slot, false, Stand::Rest)?;
+        glyph_in(g, glyph, slot, 18.0, g.icon(STRONG))?;
     }
-    if let Some(all) = scene.shelf_all.filter(|_| !scene.clips) {
-        take_all_chip(g, scene, all)?;
+    match scene.shelf_all {
+        Some(all) => take_all_chip(g, scene, all),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// The neutral "Drag all N" chip (never Lamp): a two-bar grip and the count. Hover (and its drag) deepens the
 /// fill to 0.24, lifts the label to full ink and grows it 1.04.
 fn take_all_chip(g: &Page, scene: &NotchScene, all: crate::graphics::ShelfAll) -> Result<()> {
     let hover = if all.dragging { 1.0 } else { all.hover };
-    let rest = g.slot(layout::shelf_take_all(scene.dpi, false));
+    let rest = g.slot(layout::shelf_take_all(scene.dpi));
     let grow = 1.0 + 0.04 * hover;
     let (cx, cy) = (
         (rest.left + rest.right) / 2.0,
@@ -971,24 +949,24 @@ fn take_all_chip(g: &Page, scene: &NotchScene, all: crate::graphics::ShelfAll) -
     } else {
         Stand::Rest
     };
-    g.surface(rect, None, SELECTED + (0.24 - SELECTED) * hover, stand)?;
+    g.surface(rect, None, RAISED + (0.24 - RAISED) * hover, stand)?;
     for dy in [-2.0, 2.0] {
         let top = cy + (dy - 0.875) * g.scale;
         let bar = D2D_RECT_F {
-            left: rect.left + 12.0 * g.scale,
+            left: rect.left + 11.0 * g.scale,
             top,
-            right: rect.left + 20.0 * g.scale,
+            right: rect.left + 19.0 * g.scale,
             bottom: top + 1.75 * g.scale,
         };
         g.fill(bar, None, g.ink(SECONDARY))?;
     }
     let label = D2D_RECT_F {
-        left: rect.left + 26.0 * g.scale,
+        left: rect.left + 25.0 * g.scale,
         ..rect
     };
     g.text(
         &format!("Drag all {}", all.count),
-        &g.font(CAPTION, SEMI, LEAD),
+        &g.font(BODY, SEMI, LEAD),
         label,
         g.text_ink(
             STRONG + (1.0 - STRONG) * hover,
@@ -997,72 +975,7 @@ fn take_all_chip(g: &Page, scene: &NotchScene, all: crate::graphics::ShelfAll) -
     )
 }
 
-/// The Files | Copied switch stays neutral so the focal row leads.
-fn shelf_switch(g: &Page, scene: &NotchScene) -> Result<()> {
-    let half = |index: usize| g.slot(layout::shelf_switch(scene.dpi, index));
-    let (files, copied) = (half(0), half(1));
-    let both = D2D_RECT_F {
-        right: copied.right,
-        ..files
-    };
-    g.surface(both, None, RAISED, Stand::Rest)?;
-    for (index, rect, label) in [(0, files, "Files"), (1, copied, "Copied")] {
-        let on = (index == 1) == scene.clips;
-        let mut p = *g.p;
-        if on {
-            g.surface(rect, None, SELECTED, Stand::Selected)?;
-            p = p.on(Stand::Selected);
-        }
-        let ink = Page { p: &p, ..*g }.text_ink(
-            if on { 1.0 } else { STRONG },
-            crate::theme::TextSurface::Stacked,
-        );
-        g.text(label, &g.font(CAPTION, NORMAL, MIDDLE), rect, ink)?;
-    }
-    Ok(())
-}
-
-/// The Copied list: secondary hover actions and two clips; empty is a soft
-/// tile with a short line (no outline: only the drop zone has one).
-fn copied_page(g: &Page, scene: &NotchScene) -> Result<()> {
-    if scene.shelf.is_empty() {
-        let zone = g.slot(layout::shelf_zone(scene.dpi));
-        g.tile(zone)?;
-        glyphs::draw(
-            g.context,
-            pixel_square(
-                zone.left + 16.0 * g.scale,
-                zone.top + 18.0 * g.scale,
-                20.0 * g.scale,
-            ),
-            Glyph::File,
-            g.icon(STRONG),
-        )?;
-        let at = |dy: f32, h: f32| g.at(layout::PAD + 48.0, layout::BODY_Y + dy, 270.0, h);
-        let (title, line) = if scene.clips_paused {
-            ("Copying paused.", "New copies stay out.")
-        } else {
-            ("Nothing copied yet.", "Copy some text. It waits here.")
-        };
-        g.text(
-            title,
-            &g.font(LABEL, SEMI, LEAD),
-            at(9.0, 18.0),
-            g.text_ink(STRONG, crate::theme::TextSurface::Raised),
-        )?;
-        g.text(
-            line,
-            &g.font(CAPTION, NORMAL, LEAD),
-            at(28.0, 16.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
-        )?;
-        return shelf_tools(g, scene);
-    }
-    shelf_tools(g, scene)?;
-    shelf_row(g.context, scene, g.body, g.scale, g.p)
-}
-
-/// The empty shelf's soft drop zone: a dashed r14 outline, the one outline in the grammar.
+/// The empty shelf's soft drop zone: a dashed outline, the one outline in the grammar.
 fn drop_zone(
     context: &ID2D1DeviceContext,
     zone: D2D_RECT_F,
@@ -1100,11 +1013,7 @@ fn drop_zone(
     Ok(())
 }
 
-/// The footer line's size (DIPs): the CAPTION step of the type ladder, in a 13 DIP row (`layout::footer`).
-const FOOTER_SIZE: f32 = CAPTION;
-
-/// Prayer and Dhikr share the same selection indicator below their two-line choices. The chip's content draws with
-/// the returned palette.
+/// Prayer and Dhikr share these two-line choices. The chip's content draws with the returned palette.
 fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<Palette> {
     let stand = if selected {
         Stand::Selected
@@ -1112,19 +1021,6 @@ fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<Palette> {
         Stand::Rest
     };
     g.choice(rect, selected, stand)?;
-    if selected {
-        let middle = (rect.left + rect.right) / 2.0;
-        g.fill(
-            D2D_RECT_F {
-                left: middle - 10.0 * g.scale,
-                top: rect.bottom + 2.0 * g.scale,
-                right: middle + 10.0 * g.scale,
-                bottom: rect.bottom + 5.0 * g.scale,
-            },
-            None,
-            g.accent(1.0),
-        )?;
-    }
     Ok(g.p.on(stand))
 }
 
@@ -1135,33 +1031,18 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if let Some(message) = view.message {
         return g.message(message, view.action);
     }
-    g.text(
-        "Up next",
-        &g.font(LABEL, SEMI, LEAD),
-        g.at(20.0, 10.0, 120.0, 18.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-    )?;
+    let body = crate::theme::TextSurface::Body;
     g.text(
         &view.next,
         &g.display(HERO_M, BOLD, LEAD),
-        g.at(20.0, 28.0, 176.0, 29.0),
-        g.text_ink(1.0, crate::theme::TextSurface::Body),
+        g.at(layout::PAD, 46.0, 170.0, 32.0),
+        g.text_ink(1.0, body),
     )?;
     g.text(
         &view.left,
-        &g.display(LABEL, SEMI, LEAD),
-        g.at(20.0, 56.0, 176.0, 18.0),
-        g.text_ink(STRONG, crate::theme::TextSurface::Body),
-    )?;
-    g.text(
-        &view.hijri,
-        &g.font(
-            12.0,
-            NORMAL,
-            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
-        ),
-        g.at(144.0, 10.0, 196.0, 18.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+        &g.font(LABEL, NORMAL, LEAD),
+        g.at(layout::PAD, 75.0, 170.0, 17.0),
+        g.text_ink(STRONG, body),
     )?;
     match &view.fast {
         Some(fast) => fast_strip(g, scene.dpi, fast, scene.fx.fast)?,
@@ -1183,12 +1064,12 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.text(
             row.name,
             &g.font(11.0, if next { SEMI } else { NORMAL }, MIDDLE),
-            line(2.0, 14.0),
+            line(3.0, 15.0),
             g.text_ink(alpha, crate::theme::TextSurface::Selected),
         )?;
         g.text(
             &row.time,
-            &g.display(12.0, if next { BOLD } else { NORMAL }, MIDDLE),
+            &g.display(LABEL, if next { BOLD } else { SEMI }, MIDDLE),
             line(17.0, 16.0),
             g.text_ink(
                 if next || row.current { 1.0 } else { SECONDARY },
@@ -1198,7 +1079,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         if let Some(mark) = row.mark {
             // Left of the centred time, on its line (the name above stays clear).
             let (x, y) = (
-                (chip.left + chip.right) / 2.0 - 22.0 * g.scale,
+                (chip.left + chip.right) / 2.0 - 23.0 * g.scale,
                 top + 25.0 * g.scale,
             );
             track_mark(
@@ -1337,12 +1218,6 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return Ok(());
     };
     let on = crate::theme::TextSurface::Body;
-    g.text(
-        "Dhikr",
-        &g.font(15.0, SEMI, LEAD),
-        g.at(20.0, 10.0, 54.0, 20.0),
-        g.text_ink(1.0, on),
-    )?;
     let swap = view.swap.clamp(0.0, 1.0);
     let fade = |same| {
         if same || swap >= 1.0 {
@@ -1358,14 +1233,14 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         }
         // Long counts (up to 99,999) put the goal below the number, clear of the bead.
         let stacked = text.len() >= 4 || (!view.track && text.len() == 3);
-        let big = g.display(if stacked { 24.0 } else { 30.0 }, BOLD, LEAD);
+        let big = g.display(if stacked { HERO_M } else { HERO_L }, BOLD, LEAD);
         let (number, goal) = if stacked {
-            (g.at(20.0, 29.0, 100.0, 28.0), g.at(20.0, 56.0, 100.0, 16.0))
+            (g.at(24.0, 48.0, 94.0, 28.0), g.at(24.0, 75.0, 94.0, 17.0))
         } else {
-            let after = super::text_width(text, &big)? / g.scale + 8.0;
+            let after = super::text_width(text, &big)? / g.scale + 6.0;
             (
-                g.at(20.0, 31.0, 100.0, 38.0),
-                g.at(20.0 + after, 45.0, 100.0 - after, 18.0),
+                g.at(24.0, 52.0, 94.0, 40.0),
+                g.at(24.0 + after, 63.0, 94.0 - after, 20.0),
             )
         };
         let g = &g.faded(alpha);
@@ -1395,8 +1270,12 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         view.name,
         &g.font(14.0, SEMI, MIDDLE),
         if view.track || helper_visible {
-            let y = if helper_visible { 1.0 } else { 6.0 };
-            g.at(BEAD.0, BEAD.1 + y, BEAD.2, 18.0)
+            g.at(
+                BEAD.0,
+                BEAD.1 + 2.0,
+                BEAD.2,
+                if helper_visible { 20.0 } else { 26.0 },
+            )
         } else {
             bead
         },
@@ -1411,13 +1290,13 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.text(
                 text,
                 &g.font(CAPTION, NORMAL, MIDDLE),
-                g.at(BEAD.0, BEAD.1 + 18.0, BEAD.2, 13.0),
+                g.at(BEAD.0, BEAD.1 + 22.0, BEAD.2, 14.0),
                 g.faded(alpha).text_ink(SECONDARY, raised),
             )?;
         }
     }
     if view.track && !helper_visible {
-        let track = g.at(BEAD.0 + 37.0, BEAD.1 + 27.0, BEAD.2 - 74.0, 3.0);
+        let track = g.at(BEAD.0 + 36.0, BEAD.1 + 29.0, BEAD.2 - 72.0, 3.0);
         g.track(track, g.choice_fill(true))?;
         let width = (track.right - track.left) * view.fill.clamp(0.0, 1.0);
         if width > 0.0 {
@@ -1436,7 +1315,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.choice(reset, false, Stand::Rest)?;
         g.text(
             if view.undo { "Undo" } else { "Reset" },
-            &g.font(CAPTION, NORMAL, MIDDLE),
+            &g.font(BODY, SEMI, MIDDLE),
             reset,
             g.text_ink(STRONG, raised),
         )?;
@@ -1450,8 +1329,12 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         let selected = crate::theme::TextSurface::Selected;
         g.text(
             name,
-            &g.font(11.5, if chosen { SEMI } else { NORMAL }, MIDDLE),
-            g.at(x, y + 2.0, w, 15.0),
+            &g.fitted(
+                name,
+                g.font(11.0, if chosen { SEMI } else { NORMAL }, MIDDLE),
+                w - 8.0,
+            )?,
+            g.at(x, y + 3.0, w, 15.0),
             g.text_ink(1.0, selected),
         )?;
         let target = if *target == 0 {
@@ -1461,9 +1344,9 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         };
         g.text(
             &target,
-            &g.font(12.0, SEMI, MIDDLE),
-            g.at(x, y + 20.0, w, 15.0),
-            g.text_ink(SECONDARY, selected),
+            &g.font(LABEL, SEMI, MIDDLE),
+            g.at(x, y + 17.0, w, 16.0),
+            g.text_ink(if chosen { 1.0 } else { STRONG }, selected),
         )?;
     }
     Ok(())
@@ -1480,24 +1363,21 @@ fn fast_strip(
     let caption = |align, text: &str| {
         g.text(
             text,
-            &g.font(10.5, NORMAL, align),
-            g.at(206.0, 28.0, 130.0, 12.0),
+            &g.font(BODY, NORMAL, align),
+            g.at(216.0, 53.0, 160.0, 16.0),
             g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
         )
     };
     if fast.began {
         caption(LEAD, &format!("Imsak {}", fast.imsak))?;
-        caption(
-            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
-            &format!("Iftar {}", fast.iftar),
-        )?;
+        caption(TRAIL, &format!("Iftar {}", fast.iftar))?;
     } else {
         caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
     }
-    g.track(g.at(206.0, 43.0, 130.0, 6.0), g.choice_fill(true))?;
+    g.track(g.at(216.0, 78.0, 160.0, 6.0), g.choice_fill(true))?;
     if share > 0.0 {
-        let width = (130.0 * share).max(6.0);
-        g.fill(g.at(206.0, 43.0, width, 6.0), None, g.accent(1.0))?;
+        let width = (160.0 * share).max(6.0);
+        g.fill(g.at(216.0, 78.0, width, 6.0), None, g.accent(1.0))?;
     }
     if fast.sunset {
         // The one moment of the sun: it sets on the track's end at Iftar.
@@ -1507,8 +1387,8 @@ fn fast_strip(
             g.context.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
-                        X: g.body.left + 333.0 * g.scale,
-                        Y: g.body.top + 46.0 * g.scale,
+                        X: g.body.left + 373.0 * g.scale,
+                        Y: g.body.top + 81.0 * g.scale,
                     },
                     radiusX: 5.0 * g.scale,
                     radiusY: 5.0 * g.scale,
@@ -1529,7 +1409,7 @@ fn fast_strip(
     let (label, weight, alpha) = if ticked {
         ("Fasted today", SEMI, 1.0)
     } else {
-        ("Mark as fasted", NORMAL, 0.85)
+        ("Mark today as fasted", SEMI, 1.0)
     };
     let (mid, centre) = (
         (chip.left + chip.right) / 2.0,
@@ -1537,7 +1417,7 @@ fn fast_strip(
     );
     // The mark sits left of the centred label: a hollow ring that gives way to the check as the tick pops in.
     let (settled, grown) = (pop.clamp(0.0, 1.0), pop.max(0.0));
-    let mark = mid - (38.0 - 5.0 * settled) * g.scale;
+    let mark = mid - (72.0 - 23.0 * settled) * g.scale;
     // SAFETY: brushes and shapes live for this draw on the frame's own device context.
     unsafe {
         if settled > 0.0 {
@@ -1577,13 +1457,13 @@ fn fast_strip(
         }
     }
     let text = D2D_RECT_F {
-        left: mark + 10.0 * g.scale,
+        left: mark + 12.0 * g.scale,
         right: chip.right,
         ..chip
     };
     g.text(
         label,
-        &g.font(CAPTION, weight, LEAD),
+        &g.font(LABEL, weight, LEAD),
         text,
         g.text_ink(alpha, crate::theme::TextSurface::Selected),
     )
@@ -1592,8 +1472,8 @@ fn fast_strip(
 /// The sun follows the five prayer times across a shallow arc.
 fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
     let point = |u: f32| Vector2 {
-        X: g.body.left + (204.0 + u * 130.0) * g.scale,
-        Y: g.body.top + (66.0 - 22.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
+        X: g.body.left + (222.0 + u * 148.0) * g.scale,
+        Y: g.body.top + (86.0 - 30.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
     };
     let sun = view.sun.clamp(0.0, 1.0);
     let waiting = if g.p.high_contrast.is_some() {
@@ -1676,8 +1556,10 @@ pub(super) fn draw_privacy(
     scale: f32,
     p: &Palette,
 ) -> Result<()> {
-    let middle =
-        (layout::notch_shape(scene.progress, scene.track.is_some()).height / 2.0).min(15.0);
+    let (outer, inner, middle) = crate::privacy::dot_place(
+        scene.progress,
+        layout::notch_shape(scene.progress, scene.track.is_some()).height,
+    );
     let (r, y) = (3.0 * scale, body.top + middle * scale);
     // Amber for the microphone, green for the camera: signal colours, a deeper pair on a light body. A muted mic is a
     // ring in the theme's accent in the mic's place (`privacy::mic_dot`), so it differs by shape too.
@@ -1688,9 +1570,9 @@ pub(super) fn draw_privacy(
     };
     let muted = scene.privacy[2];
     for (inset, alpha, colour, ring) in [
-        (14.0, scene.privacy[1], green, false),
-        (23.0, scene.privacy[0] * (1.0 - muted), amber, false),
-        (23.0, p.ink_alpha(muted), p.accent, true),
+        (outer, scene.privacy[1], green, false),
+        (inner, scene.privacy[0] * (1.0 - muted), amber, false),
+        (inner, p.ink_alpha(muted), p.accent, true),
     ] {
         if alpha <= 0.0 {
             continue;
@@ -1756,139 +1638,91 @@ pub(super) fn draw_awake(
     )
 }
 
-/// Side of a shelf icon inside its capsule, in DIPs.
-const SHELF_ICON: f32 = 16.0;
-
-/// Outline file capsules share one focal row; the separate footer pager stays neutral.
-fn shelf_row(
-    context: &ID2D1DeviceContext,
-    scene: &NotchScene,
-    body: &D2D_RECT_F,
-    scale: f32,
-    p: &Palette,
-) -> Result<()> {
-    let reveal = motion::reveal(scene.progress);
-    if reveal <= 0.0 {
-        return Ok(());
-    }
-    let media = scene.track.is_some();
+/// The list's rows: an icon and its name; the pointed (or focused) one is filled and shows Share and Remove. A list
+/// longer than the page has a thumb at the right.
+fn shelf_rows(g: &Page, scene: &NotchScene) -> Result<()> {
+    let count = scene.list.counts[usize::from(scene.clips)];
     // The "Drag all" chip previews what goes: hovered, files lift and what stays fades; mid-drag, what left dims.
     let all = scene.shelf_all.filter(|_| !scene.clips);
     let (preview, dragging) = all.map_or((0.0, false), |all| (all.hover, all.dragging));
-    for (index, slot) in scene.shelf.iter().enumerate().filter(|(_, slot)| !slot.add) {
-        let cell = layout::shelf_slot(
-            media,
-            if slot.more {
-                crate::shelf::VISIBLE - 1
-            } else {
-                index
-            },
-            scene.dpi,
-        );
-        let (left, top) = (body.left + cell.x as f32, body.top + cell.y as f32);
-        let rect = D2D_RECT_F {
-            left,
-            top,
-            right: left + cell.width as f32,
-            bottom: top + cell.height as f32,
+    let raised = crate::theme::TextSurface::Raised;
+    for (index, item) in scene.shelf.iter().enumerate() {
+        let row = g.slot(layout::list_row(index, count, scene.dpi));
+        let stays = item.missing || item.thumb.is_some();
+        // The tools hide while the "Drag all" chip is hovered.
+        let tools = scene.list.hover == Some(index) && preview <= 0.0 && !dragging;
+        let lift = match (tools, stays) {
+            (true, _) => 1.0,
+            (_, true) => 0.0,
+            _ => preview,
         };
-        let stays = slot.missing || slot.thumb.is_some();
-        let tone = match (slot.more, stays, dragging) {
-            (true, ..) => 1.0,
-            (_, false, true) => TERTIARY,
-            (_, true, false) => 1.0 - (1.0 - DISABLED) * preview,
+        if lift > 0.0 {
+            g.faded(lift).choice(row, true, Stand::Hover)?;
+        }
+        let tone = match (stays, dragging) {
+            (false, true) => TERTIARY,
+            (true, false) => 1.0 - (1.0 - DISABLED) * preview,
             _ => 1.0,
-        };
-        let lift = if slot.more || stays { 0.0 } else { preview };
-        let alpha = reveal * tone * if slot.missing { DISABLED } else { 1.0 };
-        let stand = if slot.missing {
-            Stand::Disabled
-        } else if lift >= 0.5 {
-            Stand::Hover
+        } * if item.missing { DISABLED } else { 1.0 };
+        let p = if item.missing {
+            g.p.on(Stand::Disabled)
         } else {
-            Stand::Rest
+            *g.p
         };
-        let shape = rounded(rect, cell.height as f32 / 2.0);
-        let fill = RAISED + (HOVER - RAISED) * lift;
-        face::surface(context, p, &shape, (fill, stand), (reveal, scale))?;
-        let p = &p.on(stand);
-        let ink = |alpha: f32| with_alpha(p.ink, p.ink_alpha(alpha));
-        let side = (SHELF_ICON * scale).round();
+        let g = &Page { p: &p, ..*g };
+        let side = 16.0 * g.scale;
         let square = pixel_square(
-            left + 10.0 * scale,
-            top + ((cell.height as f32 - side) / 2.0).round(),
+            row.left + 12.0 * g.scale,
+            (row.top + row.bottom - side) / 2.0,
             side,
         );
-        let name = if slot.more { "Next" } else { slot.name };
-        let font = Font {
-            family: TEXT_FONT,
-            size: CAPTION * scale,
-            weight: DWRITE_FONT_WEIGHT_NORMAL,
-            designator: 1.0,
-            align: DWRITE_TEXT_ALIGNMENT_LEADING,
-        };
-        // A file capsule shows Share beside the cross while hovered: the name gives up that room. Both hide while
-        // the "Drag all" chip is hovered.
-        let tools = scene.shelf_hover && preview <= 0.0 && !dragging;
-        let share = tools && !scene.clips && !slot.missing && slot.thumb.is_none();
-        let line = D2D_RECT_F {
-            left: left + 32.0 * scale,
-            right: rect.right
-                - if slot.more {
-                    12.0
-                } else if share {
-                    52.0
+        match item.thumb {
+            Some(pixels) => {
+                super::shot::small(g.context, square, g.scale, pixels, tone * g.reveal)?;
+            }
+            None => {
+                let glyph = if scene.clips {
+                    Glyph::Text
                 } else {
-                    28.0
-                } * scale,
-            ..rect
+                    Glyph::File
+                };
+                glyphs::draw(g.context, square, glyph, g.icon(SECONDARY * tone))?;
+            }
+        }
+        let share = !scene.clips && !stays;
+        let target = |share| g.slot(layout::list_remove(index, scene.dpi, share));
+        let right = if tools {
+            target(share).left
+        } else {
+            row.right - 12.0 * g.scale
         };
-        let strong = STRONG * tone * if slot.missing { DISABLED } else { 1.0 };
-        let paint = |alpha| {
-            text_ink(
-                p,
-                alpha,
-                reveal,
-                crate::theme::TextSurface::Raised,
-                slot.missing,
-            )
+        let font = g.font(LABEL, NORMAL, LEAD);
+        let line = D2D_RECT_F {
+            left: row.left + 40.0 * g.scale,
+            right,
+            ..row
         };
-        draw_text(context, name, &font, line, paint(strong))?;
+        let ink = |alpha| text_ink(g.p, alpha * tone, g.reveal, raised, item.missing);
+        g.text(item.name, &font, line, ink(1.0))?;
         // A kept shot reads "10:24 until quit": the time, then the quieter promise 4 DIP on.
-        if slot.thumb.is_some() {
-            let after = super::text_width(name, &font)? + 4.0 * scale;
+        if item.thumb.is_some() {
             let rest = D2D_RECT_F {
-                left: line.left + after,
+                left: line.left + text_width(item.name, &font)? + 4.0 * g.scale,
                 ..line
             };
-            draw_text(context, "until quit", &font, rest, paint(SECONDARY * tone))?;
+            g.text("until quit", &font, rest, ink(SECONDARY))?;
         }
-        if slot.more {
-            glyphs::draw(context, square, Glyph::More, ink(reveal))?;
-            continue;
+        if tools {
+            glyph_in(g, Glyph::Close, target(false), 16.0, g.icon(STRONG))?;
+            if share {
+                glyph_in(g, Glyph::Share, target(true), 16.0, g.icon(STRONG))?;
+            }
         }
-        match slot.thumb {
-            Some(pixels) => super::shot::small(context, square, scale, pixels, alpha)?,
-            None => glyphs::draw(context, square, Glyph::File, ink(SECONDARY * alpha))?,
-        }
-        if !tools {
-            continue;
-        }
-        // The remove cross and Share, centred in their targets (`layout::shelf_remove`).
-        let buttons = [(false, Glyph::Close), (true, Glyph::Share)];
-        for (is_share, glyph) in buttons.into_iter().filter(|&(s, _)| share || !s) {
-            let target = layout::shelf_remove(index, scene.dpi, is_share);
-            glyphs::draw(
-                context,
-                pixel_square(
-                    body.left + target.x as f32 + (target.width as f32 - 16.0 * scale) / 2.0,
-                    body.top + target.y as f32 + (target.height as f32 - 16.0 * scale) / 2.0,
-                    16.0 * scale,
-                ),
-                glyph,
-                ink(SECONDARY * reveal),
-            )?;
-        }
+    }
+    if let Some((x, y, w, h)) = layout::list_thumb(scene.list.top, count) {
+        let (tx, ty, tw, th) = layout::LIST_TRACK;
+        g.track(g.at(tx, ty, tw, th), g.choice_fill(false))?;
+        g.fill(g.at(x, y, w, h), None, g.ink(TERTIARY))?;
     }
     Ok(())
 }
@@ -1945,61 +1779,69 @@ pub(super) fn strip_mark(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_capsules_ends_follow_its_short_side_lying_or_standing() {
+        let rect = |right, bottom| D2D_RECT_F {
+            right,
+            bottom,
+            ..Default::default()
+        };
+        assert_eq!(super::round_end(&rect(160.0, 6.0)), 3.0);
+        assert_eq!(super::round_end(&rect(4.0, 208.0)), 2.0);
+    }
+
+    #[test]
     fn a_meter_reads_measuring_until_sampled_and_zero_is_an_empty_track() {
         assert_eq!(super::meter_width(None, 100.0, 4.0), None);
         assert_eq!(super::meter_width(Some(0), 100.0, 4.0), Some(0.0));
         assert_eq!(super::meter_width(Some(1), 100.0, 4.0), Some(4.0));
         assert_eq!(super::meter_width(Some(150), 100.0, 4.0), Some(100.0));
-        let font = super::Font {
-            family: super::TEXT_FONT,
-            size: super::CAPTION,
-            weight: super::DWRITE_FONT_WEIGHT_NORMAL,
-            designator: 1.0,
-            align: super::DWRITE_TEXT_ALIGNMENT_LEADING,
-        };
-        let room = super::layout::TODAY_TILES[2].2 - 54.0 - 12.0;
-        let width = super::text_width(super::MEASURING, &font).unwrap();
-        assert!(width <= room, "{width} > {room}");
     }
 
     use super::*;
 
     #[test]
-    fn a_paused_focus_round_keeps_its_cue_and_offers_resume_first() {
+    fn the_running_timer_says_what_it_counts_and_a_paused_round_keeps_its_cue() {
         use crate::timer::{Ctl, View, controls};
-        let paused = |at| View::paused(768, 1500, "Focus".into(), Some((at, 8)));
-        let view = paused(0);
-        assert_eq!(focus_cue(Some(&view)).as_deref(), Some("Focus · 1 of 4"));
-        assert_eq!(controls(Some(&view))[0], Ctl::Resume);
+        let paused = |label: &str, cycle| View::paused(768, 1500, label.into(), cycle);
+        let round = paused("Focus", Some((0, 8)));
+        assert_eq!(timer_cue(&round), "Focus, round 1 of 4");
+        assert_eq!(controls(Some(&round))[0], Ctl::Resume);
         assert_eq!(
-            focus_cue(Some(&paused(4))).as_deref(),
-            Some("Focus · 3 of 4")
+            timer_cue(&paused("Focus", Some((4, 8)))),
+            "Focus, round 3 of 4"
         );
-        assert_eq!(focus_cue(Some(&paused(1))), None, "a rest has no round cue");
-        assert_eq!(focus_cue(None), None);
+        assert_eq!(
+            timer_cue(&paused("Short break", Some((1, 8)))),
+            "Short break"
+        );
+        assert_eq!(timer_cue(&paused("", None)), "Paused");
+        let running = View {
+            paused: false,
+            ..paused("", None)
+        };
+        assert_eq!(timer_cue(&running), "of 25 min");
     }
 
     #[test]
-    fn seven_rail_labels_fit_at_enlarged_effective_dpi() {
-        for dpi in [96, 144, 192, 240, 288, 336, 432] {
-            let mut rail = layout::Rail {
-                count: crate::tabs::DEFAULT_ORDER.len(),
-                active: 0,
-                expansion: [0.0; 7],
+    fn every_tab_name_fits_the_row_and_the_longest_page_label_only_shrinks() {
+        for scale in [1.0, 1.25, 1.5, 2.0, 4.5] {
+            let font = Font {
+                family: TEXT_FONT,
+                size: LABEL * scale,
+                weight: SEMI,
+                designator: 1.0,
+                align: TRAIL,
             };
-            let window = (layout::NOTCH_WINDOW.0 as f32 * dpi as f32 / 96.0).round() as i32;
-            let font = rail_font(dpi as f32 / 96.0);
-            for (index, tab) in crate::tabs::DEFAULT_ORDER.into_iter().enumerate() {
-                rail.expansion.fill(0.0);
-                rail.expansion[index] = 1.0;
-                let bounds = layout::rail_bounds(window, dpi, 1.0, false, rail).unwrap();
-                let cell = layout::rail_item(bounds, dpi, rail, index);
-                let label = super::super::text_width(tab.name(), &font).unwrap();
+            let room = layout::RAIL_LABEL.2 * scale;
+            for tab in crate::tabs::DEFAULT_ORDER {
+                assert!(text_width(tab.name(), &font).unwrap() <= room, "{tab:?}");
+            }
+            let focus = crate::pomo::focus_summary([120, 60, 90, 3]);
+            for text in [focus.as_str(), "29 Jumada al-Akhirah 1448 AH"] {
                 assert!(
-                    label + 34.0 * dpi as f32 / 96.0 <= cell.width as f32,
-                    "{tab:?} at {dpi}: {label}"
+                    text_width(text, &font).unwrap() * 0.7 <= room,
+                    "{text} at {scale}"
                 );
-                assert!(cell.x + cell.width <= window);
             }
         }
     }

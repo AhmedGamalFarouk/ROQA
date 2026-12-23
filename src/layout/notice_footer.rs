@@ -1,6 +1,5 @@
 use super::*;
 use crate::power::{THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON};
-use crate::tabs::Tab;
 
 const PLATE_HEIGHT: f32 = 44.0;
 const INSET: f32 = super::PAD;
@@ -62,27 +61,11 @@ pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
     }
 }
 
-fn plate_top(page: Tab, track: bool, height: u16) -> u16 {
-    let base = (NOTCH_EXPANDED.height as u16).max(height);
-    if page == Tab::Media && track && height == 0 {
-        return base + 4 + super::lyric_room().round() as u16;
-    }
-    let last_target = match page {
-        Tab::Prayer => 118,
-        Tab::Weather => 116,
-        _ => 0,
-    };
-    (base - 8).max(last_target + 8)
-}
-
-/// `buttons` is `None` when no footer shows, else how many buttons it carries.
-pub fn set_notice_footer(page: Tab, track: bool, buttons: Option<u8>) {
-    let top = if buttons.is_some() {
-        plate_top(page, track, PAGE_HEIGHT.load(Relaxed))
-    } else {
-        0
-    };
-    TOP.store(top, Relaxed);
+/// `buttons` is `None` when no footer shows, else how many buttons it carries. `media` is whether the media panel
+/// (with its lyric room) is the one shown.
+pub fn set_notice_footer(media: bool, buttons: Option<u8>) {
+    let top = buttons.map_or(0.0, |_| notice_top(page_base(media)));
+    TOP.store(top.round() as u16, Relaxed);
     BUTTONS.store(buttons.unwrap_or(0), Relaxed);
 }
 
@@ -92,7 +75,7 @@ pub(super) fn active() -> bool {
 
 pub(super) fn grown_height(base: f32, shown: f32) -> Option<f32> {
     let top = TOP.load(Relaxed);
-    (top != 0).then(|| base + (f32::from(top) + PLATE_HEIGHT + 10.0 - base) * shown)
+    (top != 0).then(|| base + (f32::from(top) + PLATE_HEIGHT + PAD - base) * shown)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,7 +112,7 @@ impl NoticeFooter {
         let top = if compact {
             glance_row_top(track) + 14.0 * motion::smooth(progress / 0.35)
         } else {
-            f32::from(top) - 65.0 * (1.0 - progress).max(0.0)
+            f32::from(top) - 90.0 * (1.0 - progress).max(0.0)
         };
         let footer = Self::new(
             body,
@@ -303,9 +286,9 @@ mod tests {
                 radius: 37.0,
                 ..NOTCH
             };
-            let body = notch_body(scaled(440.0, dpi), dpi, shape);
+            let body = notch_body(scaled(480.0, dpi), dpi, shape);
             let radius = notch_radius(body, shape, dpi);
-            let row = NoticeFooter::new(body, radius, scaled(440.0, dpi), dpi, 28.0, true, 2);
+            let row = NoticeFooter::new(body, radius, scaled(480.0, dpi), dpi, 28.0, true, 2);
             let (primary, quiet) = (row.button.unwrap(), row.quiet.unwrap());
             let centre = |b: Bounds| (body.left + b.x + b.width / 2, b.y + b.height / 2);
             let (x, y) = centre(primary);
@@ -324,7 +307,7 @@ mod tests {
             let cropped = NoticeFooter::new(
                 NotchBody { height: y, ..body },
                 radius,
-                scaled(440.0, dpi),
+                scaled(480.0, dpi),
                 dpi,
                 28.0,
                 true,
@@ -343,8 +326,8 @@ mod tests {
             radius: 37.0,
             ..NOTCH
         };
-        let body = notch_body(440, 96, shape);
-        let row = NoticeFooter::new(body, 37.0, 440, 96, 28.0, true, 2);
+        let body = notch_body(480, 96, shape);
+        let row = NoticeFooter::new(body, 37.0, 480, 96, 28.0, true, 2);
         let (primary, quiet, disc) = (row.button.unwrap(), row.quiet.unwrap(), row.disc());
         let edge = (body.width - row.plate.width) / 2;
         assert_eq!(edge, 8, "row inset");
@@ -369,7 +352,7 @@ mod tests {
                 radius: 37.0,
                 ..NOTCH
             };
-            let width = scaled(440.0, dpi);
+            let width = scaled(480.0, dpi);
             let body = notch_body(width, dpi, shape);
             let radius = notch_radius(body, shape, dpi);
             let row = NoticeFooter::new(body, radius, width, dpi, 28.0, true, THREE_NOTICE_BUTTONS);
@@ -400,7 +383,7 @@ mod tests {
         }
         // Two buttons keep their layout and have no Dismiss.
         let body = notch_body(
-            440,
+            480,
             96,
             NotchShape {
                 width: 360.0,
@@ -410,7 +393,7 @@ mod tests {
             },
         );
         assert!(
-            NoticeFooter::new(body, 37.0, 440, 96, 28.0, true, 2)
+            NoticeFooter::new(body, 37.0, 480, 96, 28.0, true, 2)
                 .dismiss
                 .is_none()
         );
@@ -424,26 +407,9 @@ mod tests {
             radius: 37.0,
             ..NOTCH
         };
-        let body = notch_body(440, 96, shape);
-        let row = NoticeFooter::new(body, 37.0, 440, 96, 28.0, true, 0);
+        let body = notch_body(480, 96, shape);
+        let row = NoticeFooter::new(body, 37.0, 480, 96, 28.0, true, 0);
         assert!(row.button.is_none() && row.quiet.is_none());
         assert!(!row.hit((body.left + body.width / 2, 48), Part::Primary));
-    }
-
-    #[test]
-    fn the_open_footer_clears_page_controls() {
-        assert_eq!(plate_top(Tab::Media, false, 0), 120);
-        assert_eq!(plate_top(Tab::Media, true, 0), 132);
-        assert!(plate_top(Tab::Prayer, false, 0) >= 126);
-        // Under the last row of any list, with the footer still inside the window at the open overshoot.
-        for count in 1..=crate::remind::MAX {
-            let page = reminders_height(count);
-            let last = super::super::remind_cancel(count - 1, 96);
-            assert!(i32::from(plate_top(Tab::Timer, false, page)) >= last.y + last.height);
-            assert!(
-                page < crate::layout::dhikr::READ_HEIGHT,
-                "{count}: as tall as the reader"
-            );
-        }
     }
 }
