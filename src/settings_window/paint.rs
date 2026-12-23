@@ -292,6 +292,9 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
         for pick in p.geometry.picks.iter().filter(|x| touches(x.rect, dirty)) {
             pictures::paint(dc, dirty, pick, p, p.theme);
         }
+        for cell in p.geometry.pins.iter().filter(|x| touches(x.rect, dirty)) {
+            pins::paint(dc, dirty, cell, p);
+        }
         if let Some(at) = p.geometry.brand.filter(|at| touches(*at, dirty)) {
             batch_gdi(dc, dirty, |b| {
                 b.wordmark(

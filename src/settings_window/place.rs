@@ -20,6 +20,8 @@ pub(super) struct Geometry {
     pub brand: Option<RECT>,
     /// The choices drawn as pictures.
     pub picks: Vec<pictures::Pick>,
+    /// The dock's pins as pictures.
+    pub pins: Vec<pins::PinCell>,
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
@@ -241,6 +243,15 @@ impl SettingsWindow {
                         y += self.place_strip(strip, (sides, y + px(8), scale), previous)? + px(12);
                     }
                     continue;
+                }
+                if item.id == PIN {
+                    let chosen = chosen_row(item.h);
+                    let sides = (px(18), width - px(18));
+                    let pinned = self.pinned.borrow();
+                    geometry.pins = pins::place(&pinned, chosen, sides, y + px(10), scale);
+                    if let Some(last) = geometry.pins.last() {
+                        y = last.rect.bottom + px(6);
+                    }
                 }
                 if let Some((height, _)) = pictures::room(item.id) {
                     let sides = (px(18), width - px(18));

@@ -619,7 +619,7 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
     assert_eq!(tab_order(&w), want);
 
     // A disabled control is not a stop (an empty pin list disables its three).
-    w.set_pins(&[], 0);
+    w.set_pins(Vec::new(), 0);
     let mut want: Vec<String> = vec!["rail".into(), "search".into(), "tab Apps".into()];
     want.extend(ids(&[HIDDEN, SHOW]));
     want.push("close".into());
@@ -956,12 +956,12 @@ fn reset_clears_the_sounds_chosen_for_single_prayers() {
 #[test]
 fn pin_move_buttons_turn_off_at_the_ends() {
     let window = sample(1400, 900);
-    let names: Vec<String> = ["a", "b", "c"].map(String::from).into();
+    let names: Vec<Pinned> = ["a", "b", "c"].map(|name| (name.into(), None)).into();
     let on = |id: usize| {
         // SAFETY: a scalar query of a live test control.
         unsafe { IsWindowEnabled(window.h(id)) }.as_bool()
     };
-    window.set_pins(&names, 0);
+    window.set_pins(names, 0);
     assert!(!on(EARLIER) && on(LATER));
     window.select_pin(1);
     assert!(on(EARLIER) && on(LATER));

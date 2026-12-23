@@ -247,7 +247,8 @@ pub struct SettingsWindow {
     /// The scroll position each page was left at, for this window's life only (nothing is stored).
     offsets: Vec<i32>,
     frame: view::Frame,
-    move_pin: Option<(usize, bool)>,
+    move_pin: Option<(usize, usize)>,
+    pinned: std::cell::RefCell<Vec<pins::Pinned>>,
     show_hidden: Option<usize>,
     /// The work area it opens in: the monitor ROQA is used on.
     work: Bounds,
@@ -710,6 +711,7 @@ impl SettingsWindow {
             offsets: vec![0; PAGES.len()],
             frame: view::Frame::default(),
             move_pin: None,
+            pinned: Default::default(),
             show_hidden: None,
             devices: Vec::new(),
             monitors: Vec::new(),
@@ -923,87 +925,6 @@ Other hooks stay. A copy of the file is kept.",
                 MB_OK | icon,
             );
         }
-    }
-
-    pub fn set_pins(&self, names: &[String], selected: usize) {
-        let pins = self.h(PIN);
-        // SAFETY: synchronous string copies to our own native combo box.
-        unsafe {
-            SendMessageW(pins, CB_RESETCONTENT, None, None);
-        }
-        for name in names {
-            add_row(pins, name);
-        }
-        if names.is_empty() {
-            add_row(pins, "Nothing pinned yet");
-        }
-        select(pins, Some(clamp_selection(selected as isize, names.len())));
-        // Nothing to reorder until something is pinned.
-        // SAFETY: our own live child control.
-        let _ = unsafe { EnableWindow(pins, !names.is_empty()) };
-        self.pin_buttons();
-    }
-    /// Each move button is on only when the chosen pin can go that way (none, with no pins).
-    fn pin_buttons(&self) {
-        let pins = self.h(PIN);
-        // SAFETY: scalar queries and enables on our own live controls.
-        unsafe {
-            let count = SendMessageW(pins, CB_GETCOUNT, None, None).0.max(0) as usize;
-            let at = chosen_row(pins).filter(|_| IsWindowEnabled(pins).as_bool());
-            for (id, on) in [
-                (EARLIER, at.is_some_and(|row| row > 0)),
-                (LATER, at.is_some_and(|row| row + 1 < count)),
-            ] {
-                let _ = EnableWindow(self.h(id), on);
-                // A button that just went off cannot keep the focus.
-                if !on && GetFocus() == self.h(id) {
-                    let _ = SetFocus(Some(pins));
-                }
-            }
-        }
-    }
-    /// The pin combo's current row (0 when none), so a refresh keeps the user's place.
-    pub fn pin_selection(&self) -> usize {
-        clamp_selection(
-            chosen_row(self.h(PIN)).map_or(-1, |r| r as isize),
-            usize::MAX,
-        )
-    }
-    /// Selects pin row `row` (kept inside the list), so the next refresh keeps it.
-    pub fn select_pin(&self, row: usize) {
-        let pins = self.h(PIN);
-        // SAFETY: synchronous query of our own combo box.
-        let count = unsafe { SendMessageW(pins, CB_GETCOUNT, None, None) }.0;
-        select(
-            pins,
-            Some(clamp_selection(row as isize, count.max(0) as usize)),
-        );
-        self.pin_buttons();
-    }
-    pub fn take_move(&mut self) -> Option<(usize, bool)> {
-        self.move_pin.take()
-    }
-    /// Fills the hidden-apps list; nothing to show until an app is hidden.
-    pub fn set_hidden(&self, names: &[String]) {
-        let list = self.h(HIDDEN);
-        // SAFETY: synchronous string copies to our own native combo box.
-        unsafe {
-            SendMessageW(list, CB_RESETCONTENT, None, None);
-        }
-        for name in names {
-            add_row(list, name);
-        }
-        if names.is_empty() {
-            add_row(list, "Nothing hidden");
-        }
-        select(list, Some(0));
-        for id in [HIDDEN, SHOW] {
-            // SAFETY: our own live child controls.
-            let _ = unsafe { EnableWindow(self.h(id), !names.is_empty()) };
-        }
-    }
-    pub fn take_show(&mut self) -> Option<usize> {
-        self.show_hidden.take()
     }
 
     /// One control row: the label before its control and the caption after it.
@@ -1894,11 +1815,7 @@ Other hooks stay. A copy of the file is kept.",
                             SoundAction::Browse
                         });
                     }
-                    (EARLIER | LATER, _) if notification == BN_CLICKED => {
-                        if let Some(index) = chosen_row(self.h(PIN)) {
-                            self.move_pin = Some((index, id == LATER));
-                        }
-                    }
+                    (EARLIER | LATER, _) if notification == BN_CLICKED => self.step_pin(id == LATER),
                     (SHOW, _) if notification == BN_CLICKED => {
                         self.show_hidden = chosen_row(self.h(HIDDEN));
                     }
@@ -1943,7 +1860,10 @@ Other hooks stay. A copy of the file is kept.",
                     (foot::RESTORE | foot::ACT, _) => self.foot_click(id),
                     (_, Some(Kind::Check)) if notification == BN_CLICKED => self.commit()?,
                     (MASCOT_HOME, _) if notification == CBN_SELENDOK => self.call_mascot(),
-                    (PIN, _) if notification == CBN_SELCHANGE => self.pin_buttons(),
+                    (PIN, _) if notification == CBN_SELCHANGE => {
+                        self.pin_buttons();
+                        self.layout()?;
+                    }
                     (_, Some(Kind::Combo(_))) if notification == CBN_SELCHANGE => self.commit()?,
                     (PSHIFT..=174, _) if notification == EN_CHANGE => self.shift_notes(),
                     (_, Some(Kind::Edit(_))) if notification == EN_KILLFOCUS => self.commit()?,
@@ -1953,6 +1873,7 @@ Other hooks stay. A copy of the file is kept.",
             RELAYOUT => self.relayout()?,
             search::OPEN => self.open_search_hit(Some((message.wParam.0, message.lParam.0)))?,
             pictures::PICK => self.pick_picture(message.wParam.0, message.lParam.0 as usize)?,
+            pins::DRAG => self.drag_pin(message.wParam.0, message.lParam.0 as usize)?,
             strips::MOVE => self.move_tile(message.wParam.0, message.lParam.0 as usize)?,
             SCROLL => self.scroll_message(message.wParam.0, message.lParam.0 as i32)?,
             _ => return Ok(false),
@@ -2369,6 +2290,8 @@ mod displays;
 mod mascot;
 mod muslim;
 mod pictures;
+mod pins;
+pub use pins::Pinned;
 mod ramadan;
 mod sohrus;
 mod strips;

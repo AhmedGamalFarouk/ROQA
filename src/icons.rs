@@ -224,6 +224,11 @@ impl IconService {
         None
     }
 
+    /// The icon already loaded for `identity`, at whatever size the dock asked: nothing is queued.
+    pub fn cached(&self, identity: &Identity) -> Option<Arc<IconPixels>> {
+        self.cache.get(identity).cloned().flatten()
+    }
+
     /// The worker's queue, for album art. The worker stops only once every clone is dropped.
     pub fn jobs(&self) -> Option<Sender<Job>> {
         self.requests.clone()

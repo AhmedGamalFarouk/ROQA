@@ -295,7 +295,7 @@ fn forwarded(message: u32) -> bool {
 }
 
 /// The dialog above the viewport above this content window.
-fn dialog_of(h: HWND) -> HWND {
+pub(super) fn dialog_of(h: HWND) -> HWND {
     // SAFETY: a scalar query of a live window.
     unsafe { GetAncestor(h, GA_ROOT) }
 }
@@ -342,9 +342,21 @@ unsafe extern "system" fn page_proc(
         if drawn.is_some() {
             return LRESULT(1);
         }
-    } else if message == WM_LBUTTONUP {
+    } else if message == WM_LBUTTONDOWN || message == WM_LBUTTONUP {
         let x = i32::from(lparam.0 as i16);
         let y = i32::from((lparam.0 >> 16) as i16);
+        let pin = PAINT.with(|cell| {
+            let guard = cell.try_borrow().ok()?;
+            let p = guard.as_ref()?;
+            pins::hit(&p.geometry.pins, x, y).filter(|_| p.results.is_none())
+        });
+        if pins::mouse(hwnd, message, pin) {
+            return LRESULT(0);
+        }
+        if message == WM_LBUTTONDOWN {
+            // SAFETY: the default procedure for everything else.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
         let picture = PAINT.with(|cell| {
             let guard = cell.try_borrow().ok()?;
             let p = guard.as_ref()?;

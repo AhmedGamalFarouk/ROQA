@@ -1544,6 +1544,49 @@ impl GdiBatch<'_> {
         let _ = super::numerals::wordmark(self.target, at, x_height, (bgr(ink), bgr(dot)));
     }
 
+    /// An app's icon across `rect`.
+    pub fn picture(&self, rect: RECT, icon: &crate::icons::IconPixels) {
+        use windows::Win32::Graphics::{
+            Direct2D::{Common::D2D1_PIXEL_FORMAT, D2D1_BITMAP_PROPERTIES},
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        };
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U {
+            width: icon.width,
+            height: icon.height,
+        };
+        let at = D2D_RECT_F {
+            left: rect.left as f32 - self.origin.0,
+            top: rect.top as f32 - self.origin.1,
+            right: rect.right as f32 - self.origin.0,
+            bottom: rect.bottom as f32 - self.origin.1,
+        };
+        // SAFETY: the buffer holds `height` rows of `width * 4` bytes and is copied before the call returns; the
+        // bitmap is drawn on the target that made it, in this live batch.
+        unsafe {
+            let pixels = Some(icon.pixels.as_ptr().cast());
+            if let Ok(bitmap) =
+                self.target
+                    .CreateBitmap(size, pixels, icon.width * 4, &properties)
+            {
+                self.target.DrawBitmap(
+                    &bitmap,
+                    Some(&at),
+                    1.0,
+                    windows::Win32::Graphics::Direct2D::D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        }
+    }
+
     /// A dock reading as Settings pictures it: `value` in ROQA's figures over its line, `part` of the way, across
     /// the middle of `rect`; `ink` and the faint `rest` are COLORREFs.
     pub fn reading(

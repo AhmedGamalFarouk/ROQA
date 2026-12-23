@@ -198,12 +198,11 @@ impl Desktop {
     pub(super) fn sync_settings_pins(&self, selected: usize) {
         if let Some(window) = &self.settings_window {
             window.set_pins(
-                &self
-                    .pins
+                self.pins
                     .items()
                     .iter()
-                    .map(|pin| self.pins.label(pin))
-                    .collect::<Vec<_>>(),
+                    .map(|pin| (self.pins.label(pin), self.icons.cached(pin)))
+                    .collect(),
                 selected,
             );
             window.set_hidden(
@@ -251,12 +250,7 @@ impl Desktop {
             }
             None => {}
         }
-        if let Some((from, later)) = movement {
-            let to = if later {
-                from.saturating_add(1)
-            } else {
-                from.saturating_sub(1)
-            };
+        if let Some((from, to)) = movement {
             // Select the destination first: `change_pins` refreshes the combo and keeps that row.
             if let Some(window) = &self.settings_window {
                 window.select_pin(to);
