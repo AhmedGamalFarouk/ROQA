@@ -948,6 +948,18 @@ pub struct View {
     pub action: Action,
 }
 
+impl View {
+    /// The range as its low and high, and where the temperature now sits between them (0 to 1).
+    pub fn span(&self) -> Option<(&str, &str, f32)> {
+        let mut words = self.range.split_whitespace();
+        let (high, low) = (words.nth(1)?, words.nth(1)?);
+        let value = |text: &str| text.trim_end_matches('°').parse::<f32>().ok();
+        let (bottom, top) = (value(low)?, value(high)?);
+        let at = (value(&self.temp)? - bottom) / (top - bottom).max(1.0);
+        Some((low, high, at.clamp(0.0, 1.0)))
+    }
+}
+
 /// The message while the first report loads (the dock card captions it `Loading...`).
 pub const LOADING: &str = "Loading the weather.";
 
@@ -1108,6 +1120,24 @@ pub fn band(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_span_puts_now_between_the_days_low_and_high() {
+        let at = |temp: &str, range: &str| {
+            let view = View {
+                temp: temp.to_owned(),
+                range: range.to_owned(),
+                ..View::default()
+            };
+            view.span()
+                .map(|(low, high, at)| (low.to_owned(), high.to_owned(), at))
+        };
+        let span = |low: &str, high: &str, at| Some((low.to_owned(), high.to_owned(), at));
+        assert_eq!(at("24°", "H 28°  L 18°"), span("18°", "28°", 0.6));
+        assert_eq!(at("-9°", "H -2°  L -6°"), span("-6°", "-2°", 0.0));
+        assert_eq!(at("5°", "H 5°  L 5°"), span("5°", "5°", 0.0));
+        assert_eq!(at("24°", ""), None);
+    }
 
     #[test]
     fn the_feed_follows_the_weather_tab_and_prayer_only_needs_a_place() {

@@ -191,6 +191,8 @@ pub enum WidgetAction {
     RemindDay,
     WaterAdd,
     WaterRemove,
+    /// Today's water drops: the day's count becomes this.
+    WaterSet(u8),
     /// A card without a place: open Settings on the city field.
     SetCity,
     TimerPause,

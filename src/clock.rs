@@ -1,14 +1,18 @@
 use windows::{
     Win32::{
-        Globalization::{DATE_LONGDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS},
+        Globalization::{
+            DATE_MONTHDAY, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx,
+            TIME_NOSECONDS,
+        },
         System::SystemInformation::GetLocalTime,
     },
-    core::PCWSTR,
+    core::{PCWSTR, w},
 };
 
 pub struct Clock {
     /// User-locale time without seconds (12/24-hour follows Windows settings).
     pub time: String,
+    /// The weekday, then the day and month in the user's own order: "Wednesday, 23 December".
     pub date: String,
     /// Wait this long to wake exactly once per minute; nothing else redraws the clock.
     pub next_minute_ms: u32,
@@ -25,33 +29,38 @@ pub fn now(hijri: bool) -> Clock {
     // SAFETY: plain value query.
     let local = unsafe { GetLocalTime() };
     let mut time = [0u16; 64];
-    let mut date = [0u16; 128];
-    // SAFETY: NULL locale = user default; output buffers are bounded slices and the lengths include the NUL.
-    let (time_len, date_len) = unsafe {
-        (
-            GetTimeFormatEx(
-                PCWSTR::null(),
-                TIME_NOSECONDS,
-                Some(&local),
-                PCWSTR::null(),
-                Some(&mut time),
-            ),
-            GetDateFormatEx(
-                PCWSTR::null(),
-                DATE_LONGDATE,
-                Some(&local),
-                PCWSTR::null(),
-                Some(&mut date),
-                PCWSTR::null(),
-            ),
+    // SAFETY: NULL locale = user default; the output buffer is a bounded slice and the length includes the NUL.
+    let time_len = unsafe {
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(&local),
+            PCWSTR::null(),
+            Some(&mut time),
         )
     };
     let text = |buffer: &[u16], length: i32| {
         String::from_utf16_lossy(&buffer[..(length.max(1) as usize - 1).min(buffer.len())])
     };
+    let date = |flags: ENUM_DATE_FORMATS_FLAGS, picture: PCWSTR| {
+        let mut date = [0u16; 128];
+        // SAFETY: as above; the picture is a static string or NULL.
+        let length = unsafe {
+            GetDateFormatEx(
+                PCWSTR::null(),
+                flags,
+                Some(&local),
+                picture,
+                Some(&mut date),
+                PCWSTR::null(),
+            )
+        };
+        text(&date, length)
+    };
+    let weekday = date(ENUM_DATE_FORMATS_FLAGS(0), w!("dddd"));
     Clock {
         time: text(&time, time_len),
-        date: text(&date, date_len),
+        date: format!("{weekday}, {}", date(DATE_MONTHDAY, PCWSTR::null())),
         next_minute_ms: next_minute_ms(local.wSecond, local.wMilliseconds),
         hour: local.wHour.min(23) as u8,
         minute: local.wMinute.min(59) as u8,

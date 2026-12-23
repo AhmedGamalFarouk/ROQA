@@ -117,7 +117,7 @@ impl Desktop {
             drank: self.water_today(),
             goal: self.settings.water_cfg[0],
             day: date.2 as u8,
-            weekday: prayer_tab::DAYS[weekday],
+            weekday: weekday as u8,
             month: widgets::MONTHS[date.1 as usize - 1],
             hijri,
             meters: [
@@ -753,9 +753,14 @@ impl Desktop {
                 self.toggle_fast();
                 Button::Prayer
             }
-            WaterAdd | WaterRemove => {
-                if action == WaterAdd {
-                    self.water_drink();
+            WaterAdd | WaterRemove | WaterSet(_) => {
+                let before = self.water_today();
+                self.water_set(match action {
+                    WaterSet(glasses) => glasses,
+                    WaterRemove => before.saturating_sub(1),
+                    _ => before.saturating_add(1),
+                });
+                if self.water_today() > before {
                     let now = Instant::now();
                     let resting = self.surfaces.iter().any(|surface| {
                         surface.kind() == SurfaceKind::Notch
@@ -765,9 +770,6 @@ impl Desktop {
                     if peek_wanted(self.water_today(), self.settings.water_cfg[0], resting) {
                         self.pages.water_peek = Some(now + motion::PEEK_TIME);
                     }
-                } else {
-                    self.store.water.1 = self.water_today().saturating_sub(1);
-                    self.pending.mark(Instant::now());
                 }
                 self.sync_water();
                 Button::Water

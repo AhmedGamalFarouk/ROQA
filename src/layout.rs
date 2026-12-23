@@ -407,8 +407,8 @@ pub fn prayer_chip(index: usize, dpi: u32) -> Bounds {
     scaled_bounds((PAD + 72.0 * index as f32, ROW_Y, 64.0, ROW_H), dpi)
 }
 
-/// The Prayer page's fasting tick chip in Ramadan mode: the whole third row.
-pub const FAST_TICK: (f32, f32, f32, f32) = (PAD, THIRD_Y, CONTENT, ROW_H);
+/// The Prayer page's fasting tick chip in Ramadan mode: the third row, left of the other end of the fast.
+pub const FAST_TICK: (f32, f32, f32, f32) = (PAD, THIRD_Y, 232.0, ROW_H);
 pub fn fast_tick(dpi: u32) -> Bounds {
     scaled_bounds(FAST_TICK, dpi)
 }
@@ -424,7 +424,7 @@ pub fn fast_tick_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32,
 pub const BACKING_INSET: f32 = 2.0;
 /// The Weather page's Hours | Days switch, at the read row's right end; `index` 0 is Hours, 1 is Days.
 pub fn days_switch(dpi: u32, index: usize) -> Bounds {
-    scaled_bounds((280.0 + 48.0 * index as f32, 56.0, 48.0, 32.0), dpi)
+    scaled_bounds((272.0 + 52.0 * index as f32, 58.0, 52.0, 32.0), dpi)
 }
 /// Which half of the switch a window point is on; none closed.
 pub fn days_switch_at(
@@ -440,18 +440,30 @@ pub fn days_switch_at(
     })
 }
 
-/// The Today page's three tiles (water, the date, the system) over both rows, and the water tile's `+1` capsule.
-pub const TODAY_TILES: [(f32, f32, f32, f32); 3] = [
-    (PAD, BODY_Y, 112.0, 88.0),
-    (PAD + 120.0, BODY_Y, 112.0, 88.0),
-    (PAD + 240.0, BODY_Y, 112.0, 88.0),
-];
-pub const TODAY_PLUS: (f32, f32, f32, f32) = (84.0, 108.0, 44.0, 24.0);
-/// Whether a window point is on the Today page's `+1` capsule (2 DIPs of slack); false closed.
-pub fn today_plus_at(window: i32, dpi: u32, progress: f32, media: bool, at: (i32, i32)) -> bool {
-    let (x, y, w, h) = TODAY_PLUS;
-    let target = scaled_bounds((x - 2.0, y - 2.0, w + 4.0, h + 4.0), dpi);
-    on_slot(target, window, dpi, progress, media, at.0, at.1)
+/// The left edges of the Today page's three columns: water, the date and the system.
+pub const TODAY_COLUMNS: [f32; 3] = [PAD, 152.0, 288.0];
+/// Water drop `index` of a `goal` glasses day: its press target and the drop's width, which sits at the target's left.
+/// Two rows, four to a row up to eight glasses and closer together past that.
+pub fn water_drop(goal: u16, index: usize) -> ((f32, f32, f32, f32), f32) {
+    let row = usize::from(goal).div_ceil(2).max(4);
+    let pitch = (104.0 / row as f32).min(20.0);
+    let x = PAD + pitch * (index % row) as f32;
+    let y = 86.0 + 20.0 * (index / row) as f32;
+    ((x, y, pitch, 20.0), (pitch * 0.6).min(12.0))
+}
+/// The water drop at a window point; none closed.
+pub fn water_drop_at(
+    window: i32,
+    dpi: u32,
+    progress: f32,
+    media: bool,
+    goal: u16,
+    at: (i32, i32),
+) -> Option<u8> {
+    (0..goal.min(u16::from(u8::MAX)) as u8).find(|&index| {
+        let target = scaled_bounds(water_drop(goal, index.into()).0, dpi);
+        on_slot(target, window, dpi, progress, media, at.0, at.1)
+    })
 }
 
 /// A message page's one button, on the press row under the message.
@@ -1409,16 +1421,27 @@ mod tests {
     }
 
     #[test]
-    fn the_today_tiles_sit_on_the_page_grid_with_the_plus_inside_the_water_tile() {
-        let [water, date, system] = TODAY_TILES;
-        assert_eq!(water.0, PAD);
-        assert_eq!(water.0 + water.2 + GUTTER, date.0);
-        assert_eq!(date.0 + date.2 + GUTTER, system.0);
-        assert_eq!(system.0 + system.2, NOTCH_EXPANDED.width - PAD);
-        assert!(water.1 + water.3 < NOTCH_EXPANDED.height);
-        let plus = TODAY_PLUS;
-        assert!(plus.0 >= water.0 && plus.0 + plus.2 <= water.0 + water.2);
-        assert!(plus.1 >= water.1 && plus.1 + plus.3 <= water.1 + water.3);
+    fn every_water_goal_keeps_its_drops_apart_and_inside_the_water_column() {
+        let [water, date, _] = TODAY_COLUMNS;
+        for goal in 1..=30 {
+            let drops: Vec<_> = (0..usize::from(goal))
+                .map(|index| water_drop(goal, index))
+                .collect();
+            for (index, &((x, y, w, h), d)) in drops.iter().enumerate() {
+                assert!(x >= water && x + w <= date, "{goal}: {x} {w}");
+                assert!(y >= BODY_Y && y + h < NOTCH_EXPANDED.height, "{goal}: {y}");
+                assert!(d > 3.0 && d <= w, "{goal}: {d}");
+                assert!(
+                    drops[..index]
+                        .iter()
+                        .all(|&((a, b, c, e), _)| a + c <= x + 0.01 || b + e <= y || x + w <= a),
+                    "{goal}: {index}"
+                );
+            }
+        }
+        // Eight glasses, as designed: two rows of four, twenty apart.
+        assert_eq!(water_drop(8, 0), ((24.0, 86.0, 20.0, 20.0), 12.0));
+        assert_eq!(water_drop(8, 7), ((84.0, 106.0, 20.0, 20.0), 12.0));
     }
 
     #[test]

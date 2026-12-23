@@ -871,8 +871,12 @@ Reminder",
     }
     /// "I drank a glass": today's count goes up and is stored.
     pub(super) fn water_drink(&mut self) {
+        self.water_set(self.water_today().saturating_add(1));
+    }
+    /// Today's glass count, stored.
+    pub(super) fn water_set(&mut self, glasses: u8) {
         let day = prayer_tab::day_number(prayer_os::local_now().ymd);
-        self.store.water = (day, self.water_today().saturating_add(1));
+        self.store.water = (day, glasses);
         self.pending.mark(Instant::now());
     }
     pub(super) fn sync_water(&self) {

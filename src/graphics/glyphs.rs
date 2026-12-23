@@ -1,7 +1,9 @@
-//! Every drawn icon (features I1, direction B "crisp line"): one 24-unit grid, 1.75-unit strokes with round
-//! caps and joins, no fills, one `DrawGeometry` per icon. Each glyph is one SVG-style path string; the cached
-//! geometry is cached per Direct2D factory and size. Most strokes snap to device pixels; media transport
+//! Every drawn icon: one 24-unit grid, 1.75-unit strokes with round caps and joins, and solid dots. Each glyph is
+//! one SVG-style path string and its dots (`icons.rs`), merged into one outline that is cached per Direct2D factory
+//! and size, so nothing shows twice where a line meets a dot. Most strokes snap to device pixels; media transport
 //! keeps fractional spacing and stroke widths. No raster, no icon font.
+
+mod icons;
 
 use super::*;
 use crate::weather::Icon;
@@ -9,8 +11,9 @@ use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::{
     Common::{
         D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
+        D2D1_FILL_MODE_WINDING,
     },
-    D2D1_ARC_SIZE_LARGE, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID,
+    D2D1_ARC_SIZE_LARGE, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_UNION, D2D1_DASH_STYLE_SOLID,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
     D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES, D2D1_STROKE_STYLE_PROPERTIES,
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Geometry, ID2D1RenderTarget,
@@ -117,8 +120,12 @@ pub enum Glyph {
     Power,
     /// The media panel's output button.
     Headphones,
+    /// Keep awake: an open eye.
+    Awake,
+    /// A drop of ink: the themes.
+    Theme,
 }
-const ALL: [Glyph; 70] = [
+pub(super) const ALL: [Glyph; 72] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -189,6 +196,8 @@ const ALL: [Glyph; 70] = [
     Glyph::Lock,
     Glyph::Power,
     Glyph::Headphones,
+    Glyph::Awake,
+    Glyph::Theme,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
@@ -231,6 +240,14 @@ impl Glyph {
             Icon::Storm => Glyph::Storm,
         }
     }
+    /// Where the icon's dot sits in a square `side` wide, from its corner, and how wide it is.
+    pub(super) fn light(self, side: f32) -> (f32, f32, f32) {
+        let k = side / GRID;
+        self.dot()
+            .map_or((side / 2.0, side / 2.0, 0.0), |(x, y, size, _)| {
+                (x * k, y * k, size * k)
+            })
+    }
     pub(super) fn is_transport(self) -> bool {
         matches!(
             self,
@@ -244,176 +261,11 @@ impl Glyph {
             stroke_pixels(side)
         }
     }
-    /// The glyph's path on the 24-unit grid (SVG syntax: M L H V A Z, absolute or relative).
-    fn path(self) -> &'static str {
-        match self {
-            // Lucide (lucide.dev, ISC licence) on the same 24 grid; circles and rounded rects are arcs.
-            Glyph::Close => "M18 6 6 18M6 6l12 12",
-            Glyph::Play => "M6 3L20 12L6 21L6 3z",
-            Glyph::Pause => {
-                "M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1zM7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1z"
-            }
-            Glyph::TransportPlay => "M6 3L20 12L6 21L6 3z",
-            Glyph::TransportPause => {
-                "M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1zM7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1z"
-            }
-            Glyph::Next => "M5 4L15 12L5 20L5 4zM19 5L19 19",
-            Glyph::Previous => "M19 20L9 12L19 4L19 20zM5 19L5 5",
-            Glyph::Speaker => {
-                "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0 -12.728"
-            }
-            Glyph::SpeakerLow => {
-                "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6"
-            }
-            Glyph::Muted => {
-                "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298zM22 9L16 15M16 9L22 15"
-            }
-            Glyph::Gear => {
-                "M21 4L14 4M10 4L3 4M21 12L12 12M8 12L3 12M21 20L16 20M12 20L3 20M14 2L14 6M8 10L8 14M16 18L16 22"
-            }
-            Glyph::Cog => {
-                "M12.22 2h-.44a2 2 0 0 0 -2 2v.18a2 2 0 0 1 -1 1.73l-.43 .25a2 2 0 0 1 -2 0l-.15 -.08a2 2 0 0 0 -2.73 .73l-.22 .38a2 2 0 0 0 .73 2.73l.15 .1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1 -1 1.74l-.15 .09a2 2 0 0 0 -.73 2.73l.22 .38a2 2 0 0 0 2.73 .73l.15 -.08a2 2 0 0 1 2 0l.43 .25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2 -2v-.18a2 2 0 0 1 1 -1.73l.43 -.25a2 2 0 0 1 2 0l.15 .08a2 2 0 0 0 2.73 -.73l.22 -.39a2 2 0 0 0 -.73 -2.73l-.15 -.08a2 2 0 0 1 -1 -1.74v-.5a2 2 0 0 1 1 -1.74l.15 -.09a2 2 0 0 0 .73 -2.73l-.22 -.38a2 2 0 0 0 -2.73 -.73l-.15 .08a2 2 0 0 1 -2 0l-.43 -.25a2 2 0 0 1 -1 -1.73V4a2 2 0 0 0 -2 -2zM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"
-            }
-            Glyph::Sun | Glyph::Clear => {
-                "M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
-            }
-            Glyph::PartlyCloudy => {
-                "M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.947 12.65a4 4 0 0 0 -5.925 -4.128M13 22H7a5 5 0 1 1 4.9 -6H13a3 3 0 0 1 0 6Z"
-            }
-            Glyph::Cloud => "M17.5 19H9a7 7 0 1 1 6.71 -9h1.79a4.5 4.5 0 1 1 0 9Z",
-            Glyph::Fog => {
-                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M16 17H7M17 21H9"
-            }
-            Glyph::Drizzle => {
-                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v1M8 14v1M16 19v1M16 14v1M12 21v1M12 16v1"
-            }
-            Glyph::Rain => {
-                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M16 14v6M8 14v6M12 16v6"
-            }
-            Glyph::Snow => {
-                "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 15h.01M8 19h.01M12 17h.01M12 21h.01M16 15h.01M16 19h.01"
-            }
-            Glyph::Storm => {
-                "M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973M13 12l-3 5h4l-3 5"
-            }
-            Glyph::Timer => "M10 2L14 2M12 14L15 11M4 14a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z",
-            Glyph::Focus => {
-                "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z"
-            }
-            Glyph::Shelf => {
-                "M22 12L16 12L14 15L10 15L8 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2 -2v-6l-3.45 -6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0 -1.79 1.11z"
-            }
-            Glyph::Apps => {
-                "M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z"
-            }
-            Glyph::Limits => "M12 14l4 -4M3.34 19a10 10 0 1 1 17.32 0",
-            Glyph::Search => "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0zM21 21l-4.3 -4.3",
-            Glyph::Bell => {
-                "M10.268 21a2 2 0 0 0 3.464 0M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74 -1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499 -1.411 5.956 -2.738 7.326"
-            }
-            Glyph::Clock => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 6L12 12L16 14",
-            Glyph::Chevron => "M18 15l-6 -6 -6 6",
-            Glyph::Hide => "M6 8l6 6 6 -6M6 19h12",
-            Glyph::Expand => "M6 9l6 6 6 -6",
-            Glyph::Back => "M15 18l-6 -6 6 -6",
-            Glyph::Forward => "M9 18l6 -6 -6 -6",
-            Glyph::WiFi => {
-                "M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.859a10 10 0 0 1 14 0M8.5 16.429a5 5 0 0 1 7 0"
-            }
-            Glyph::Bluetooth => "M7 7l10 10 -5 5V2l5 5L7 17",
-            Glyph::Airplane => {
-                "M17.8 19.2 16 11l3.5 -3.5C21 6 21.5 4 21 3c-1 -.5 -3 0 -4.5 1.5L13 8 4.8 6.2c-.5 -.1 -.9 .1 -1.1 .5l-.3 .5c-.2 .5 -.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1 -1v-3l3 -2 3.5 5.3c.3 .4 .8 .5 1.3 .3l.5 -.2c.4 -.3 .6 -.7 .5 -1.2z"
-            }
-            Glyph::Hotspot => {
-                "M4.9 16.1C1 12.2 1 5.8 4.9 1.9M7.8 4.7a6.14 6.14 0 0 0 -.8 7.5M10 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM16.2 4.8c2 2 2.26 5.11 .8 7.47M19.1 1.9a9.96 9.96 0 0 1 0 14.1M9.5 18h5M8 22l4 -11 4 11"
-            }
-            Glyph::MoonTheme => "M12 3a6 6 0 0 0 9 9 9 9 0 1 1 -9 -9Z",
-            Glyph::Sliders => {
-                "M4 21L4 14M4 10L4 3M12 21L12 12M12 8L12 3M20 21L20 16M20 12L20 3M2 14L6 14M10 8L14 8M18 16L22 16"
-            }
-            Glyph::Calendar => {
-                "M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 10h18"
-            }
-            Glyph::Undo => "M3 7v6h6M3 13a9 9 0 1 1 3 6",
-            Glyph::Text => "M4 6h16M4 12h16M4 18h10",
-            Glyph::Gauge => {
-                "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1zM15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"
-            }
-            Glyph::Refresh => "M21 12a9 9 0 1 1 -9 -9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
-            Glyph::Download => {
-                "M21 15v4a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2v-4M7 10L12 15L17 10M12 15L12 3"
-            }
-            Glyph::Check => "M20 6 9 17l-5 -5",
-            Glyph::Lock => {
-                "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4"
-            }
-            Glyph::Power => "M12 2v10M18.4 6.6a9 9 0 1 1 -12.77 .04",
-            Glyph::Headphones => {
-                "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2h3"
-            }
-            Glyph::Shuffle => {
-                "M18 14l4 4 -4 4M18 2l4 4 -4 4M2 18h1.973a4 4 0 0 0 3.3 -1.7l5.454 -8.6a4 4 0 0 1 3.3 -1.7H22M2 6h1.972a4 4 0 0 1 3.6 2.2M22 18h-6.041a4 4 0 0 1 -3.3 -1.8l-.359 -.45"
-            }
-            Glyph::Repeat => {
-                "M17 2l4 4 -4 4M3 11v-1a4 4 0 0 1 4 -4h14M7 22l-4 -4 4 -4M21 13v1a4 4 0 0 1 -4 4H3"
-            }
-            Glyph::RepeatOne => {
-                "M17 2l4 4 -4 4M3 11v-1a4 4 0 0 1 4 -4h14M7 22l-4 -4 4 -4M21 13v1a4 4 0 0 1 -4 4H3M11 10h1v4"
-            }
-            Glyph::Battery => {
-                "M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zM22 11L22 13"
-            }
-            Glyph::Charging => {
-                "M4 14a1 1 0 0 1 -.78 -1.63l9.9 -10.2a.5 .5 0 0 1 .86 .46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5 .5 0 0 1 -.86 -.46l1.92 -6.02A1 1 0 0 0 11 14z"
-            }
-            Glyph::Add => "M5 12h14M12 5v14",
-            Glyph::Share => "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-8M16 6L12 2L8 6M12 2L12 15",
-            Glyph::More => {
-                "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0zM18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0zM4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z"
-            }
-            Glyph::File => {
-                "M15 2H6a2 2 0 0 0 -2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2V7ZM14 2v4a2 2 0 0 0 2 2h4"
-            }
-            Glyph::Music => {
-                "M9 18V5l12 -2v13M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"
-            }
-            Glyph::Info => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0zM12 16v-4M12 8h.01",
-            Glyph::Drive => {
-                "M22 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2 -2v-6l-3.45 -6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0 -1.79 1.11zM6 16L6.01 16M10 16L10.01 16"
-            }
-            Glyph::Keys => {
-                "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z"
-            }
-            // The 20-grid spec scaled to 24: screen (2,4)-(18,16) r3, chevron, underscore.
-            Glyph::Prompt => {
-                "M6 4.8h12a3.6 3.6 0 0 1 3.6 3.6v7.2a3.6 3.6 0 0 1 -3.6 3.6h-12a3.6 3.6 0 0 1 -3.6 -3.6v-7.2a3.6 3.6 0 0 1 3.6 -3.6zM7.2 9.6l2.4 2.4 -2.4 2.4M12 14.4h4.8"
-            }
-            Glyph::Widgets => {
-                "M4 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z"
-            }
-            Glyph::Dhikr => {
-                "M17.9 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM14.15 18.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM6.65 18.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM2.9 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM6.65 5.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0zM14.15 5.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0z"
-            }
-            Glyph::Notch => {
-                "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 9h18M9 16l3 -3 3 3"
-            }
-            Glyph::Prayer => {
-                "M2 21V11l1.5 -3L5 11v10M19 21V11l1.5 -3L22 11v10M8 14a4 4 0 0 1 8 0M8 14v7M16 14v7M12 10V7M10.5 21v-3a1.5 1.5 0 0 1 3 0v3M2 21h20"
-            }
-            Glyph::TaskView => {
-                "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM4 16c-1.1 0 -2 -.9 -2 -2V4c0 -1.1 .9 -2 2 -2h10c1.1 0 2 .9 2 2"
-            }
-            // Lucide glass-water without its wave line: the live water surface is that line.
-            Glyph::Glass => {
-                "M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z"
-            }
-        }
-    }
 }
 
 /// One path command, absolute, on the grid. `A` is radius, large-arc, clockwise, then the end point.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Seg {
+pub(super) enum Seg {
     M(f32, f32),
     L(f32, f32),
     A(f32, bool, bool, f32, f32),
@@ -465,7 +317,7 @@ impl Scan<'_> {
 }
 
 /// Walks SVG path data (the `M L H V A C S Z` subset our glyphs use, arcs circular) as absolute segments.
-fn parse(path: &str, mut emit: impl FnMut(Seg)) {
+pub(super) fn parse(path: &str, mut emit: impl FnMut(Seg)) {
     let mut scan = Scan {
         text: path.as_bytes(),
         at: 0,
@@ -543,15 +395,75 @@ fn snap(value: f32, side: f32) -> f32 {
     (value * side / GRID - phase).round() + phase
 }
 
-/// Geometry and stroke style for one factory; rebuilt when the device (and its factory) is.
+/// One icon at one size, in pixels from its square's corner.
+#[derive(Clone)]
+struct Shape {
+    side: f32,
+    /// The line and the marks, as one outline.
+    line: ID2D1PathGeometry,
+    /// The same with the dot.
+    whole: ID2D1PathGeometry,
+    dot: Option<D2D1_ROUNDED_RECT>,
+}
+
+/// Icons, numerals and stroke style for one factory; rebuilt when the device (and its factory) is.
 struct Kit {
     factory: usize,
     style: ID2D1StrokeStyle,
-    shapes: [Vec<(f32, ID2D1PathGeometry)>; ALL.len()],
+    shapes: [Vec<Shape>; ALL.len()],
+    figures: Vec<(char, ID2D1PathGeometry)>,
 }
 thread_local! {
     // Two factories live on the host thread: the dock device's and the Settings DC target's.
     static KIT: RefCell<Vec<Kit>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The kit of `context`'s factory, made the first time it is asked for.
+fn with_kit<T>(
+    context: &ID2D1RenderTarget,
+    find: impl FnOnce(&ID2D1Factory, &mut Kit) -> Result<T>,
+) -> Result<T> {
+    // SAFETY: the render target is live and hands out its own factory.
+    let factory = unsafe { context.GetFactory()? };
+    let key = windows::core::Interface::as_raw(&factory) as usize;
+    KIT.with(|kit| {
+        let mut kits = kit.borrow_mut();
+        let at = match kits.iter().position(|held| held.factory == key) {
+            Some(at) => at,
+            None => {
+                kits.push(Kit {
+                    factory: key,
+                    style: stroke_style(&factory)?,
+                    shapes: std::array::from_fn(|_| Vec::new()),
+                    figures: Vec::new(),
+                });
+                kits.len() - 1
+            }
+        };
+        find(&factory, &mut kits[at])
+    })
+}
+
+/// A numeral's centre line on its box (`numerals.rs`) and the round pen that draws it.
+pub(super) fn figure(
+    context: &ID2D1RenderTarget,
+    figure: char,
+    path: &'static str,
+) -> Result<(ID2D1PathGeometry, ID2D1StrokeStyle)> {
+    with_kit(context, |factory, kit| {
+        let held = kit.figures.iter().find(|(held, _)| *held == figure);
+        let shape = match held {
+            Some((_, shape)) => shape.clone(),
+            None => {
+                let mut segments = Vec::new();
+                parse(path, |segment| segments.push(segment));
+                let shape = path_geometry(factory, segments, D2D1_FIGURE_BEGIN_HOLLOW)?;
+                kit.figures.push((figure, shape.clone()));
+                shape
+            }
+        };
+        Ok((shape, kit.style.clone()))
+    })
 }
 
 pub(super) fn stroke_style(factory: &ID2D1Factory) -> Result<ID2D1StrokeStyle> {
@@ -722,10 +634,84 @@ fn place(glyph: Glyph, side: f32) -> Vec<Seg> {
         .collect()
 }
 
-fn build(
+/// How far an icon's outline may stray from the true curve, in pixels.
+const STRAY: f32 = 0.02;
+
+fn shape(
     factory: &ID2D1Factory,
+    style: &ID2D1StrokeStyle,
     glyph: Glyph,
     side: f32,
+) -> Result<Shape> {
+    let k = side / GRID;
+    let place_at = |value: f32| {
+        if glyph.is_transport() {
+            value * k
+        } else {
+            snap(value, side)
+        }
+    };
+    let dot = |(x, y, w, h): icons::Dot| {
+        let (x, y, w, h) = (place_at(x), place_at(y), w * k / 2.0, h * k / 2.0);
+        let rect = D2D_RECT_F {
+            left: x - w,
+            top: y - h,
+            right: x + w,
+            bottom: y + h,
+        };
+        rounded(rect, w)
+    };
+    let marks = glyph.marks().iter().map(|&(x, y, d)| dot((x, y, d, d)));
+    let path = path_geometry(factory, place(glyph, side), D2D1_FIGURE_BEGIN_HOLLOW)?;
+    // SAFETY: as in `path_geometry`: every sink is closed before its geometry is read.
+    unsafe {
+        let stroke = factory.CreatePathGeometry()?;
+        let sink = stroke.Open()?;
+        sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+        path.Widen(glyph.stroke(side), style, None, STRAY, &sink)?;
+        sink.Close()?;
+        let line = with_dots(factory, &stroke, marks)?;
+        let dot = glyph.dot().map(dot);
+        Ok(Shape {
+            side,
+            whole: with_dots(factory, &line, dot.into_iter())?,
+            line,
+            dot,
+        })
+    }
+}
+
+/// `shape` and `dots` as one outline.
+fn with_dots(
+    factory: &ID2D1Factory,
+    shape: &ID2D1PathGeometry,
+    dots: impl Iterator<Item = D2D1_ROUNDED_RECT>,
+) -> Result<ID2D1PathGeometry> {
+    // SAFETY: as in `path_geometry`.
+    unsafe {
+        let dots = dots
+            .map(|dot| {
+                let dot = factory.CreateRoundedRectangleGeometry(&dot)?;
+                Ok(Some(dot.cast::<ID2D1Geometry>()?))
+            })
+            .collect::<Result<Vec<Option<ID2D1Geometry>>>>()?;
+        // Direct2D faults on a group of nothing.
+        if dots.is_empty() {
+            return Ok(shape.clone());
+        }
+        let dots = factory.CreateGeometryGroup(D2D1_FILL_MODE_WINDING, &dots)?;
+        let merged = factory.CreatePathGeometry()?;
+        let sink = merged.Open()?;
+        shape.CombineWithGeometry(&dots, D2D1_COMBINE_MODE_UNION, None, STRAY, &sink)?;
+        sink.Close()?;
+        Ok(merged)
+    }
+}
+
+/// `segments` as a path.
+pub(super) fn path_geometry(
+    factory: &ID2D1Factory,
+    segments: impl IntoIterator<Item = Seg>,
     begin: D2D1_FIGURE_BEGIN,
 ) -> Result<ID2D1PathGeometry> {
     // SAFETY: the geometry and sink are local COM objects; the sink is closed before the geometry is used.
@@ -733,7 +719,7 @@ fn build(
         let shape = factory.CreatePathGeometry()?;
         let sink = shape.Open()?;
         let mut open = false;
-        for segment in place(glyph, side) {
+        for segment in segments {
             match segment {
                 Seg::M(x, y) => {
                     if open {
@@ -794,16 +780,27 @@ pub(super) fn glass(
     draw(context, square, Glyph::Glass, stroke)
 }
 
-/// Strokes `glyph` in `square` (physical pixels) in `color`.
+/// Draws `glyph` in `square` (physical pixels) in `color`.
 pub(super) fn draw(
     context: &ID2D1RenderTarget,
     square: D2D_RECT_F,
     glyph: Glyph,
     color: D2D1_COLOR_F,
 ) -> Result<()> {
+    draw_lit(context, square, glyph, color, None)
+}
+
+/// The same, with the dot in `lit` when the thing is on.
+pub(super) fn draw_lit(
+    context: &ID2D1RenderTarget,
+    square: D2D_RECT_F,
+    glyph: Glyph,
+    color: D2D1_COLOR_F,
+    lit: Option<D2D1_COLOR_F>,
+) -> Result<()> {
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is local.
     let brush = unsafe { context.CreateSolidColorBrush(&color, None)? };
-    draw_with_brush(context, &brush, square, glyph, color)
+    draw_with_brush(context, &brush, square, glyph, (color, lit))
 }
 
 fn draw_with_brush(
@@ -811,7 +808,7 @@ fn draw_with_brush(
     brush: &ID2D1SolidColorBrush,
     square: D2D_RECT_F,
     glyph: Glyph,
-    color: D2D1_COLOR_F,
+    (color, lit): (D2D1_COLOR_F, Option<D2D1_COLOR_F>),
 ) -> Result<()> {
     let (width, height) = (square.right - square.left, square.bottom - square.top);
     let (side, left, top) = if glyph.is_transport() {
@@ -827,40 +824,31 @@ fn draw_with_brush(
     // SAFETY: context is live between BeginDraw/EndDraw; the cached geometry and style belong to this
     // thread's factory, the brush is live on `context`, and the transform is restored before returning.
     unsafe {
-        let factory = context.GetFactory()?;
-        let key = windows::core::Interface::as_raw(&factory) as usize;
-        let (shape, style) = KIT.with(|kit| -> Result<_> {
-            let mut kits = kit.borrow_mut();
-            let at = match kits.iter().position(|held| held.factory == key) {
-                Some(at) => at,
-                None => {
-                    let style = stroke_style(&factory)?;
-                    kits.push(Kit {
-                        factory: key,
-                        style,
-                        shapes: std::array::from_fn(|_| Vec::new()),
-                    });
-                    kits.len() - 1
-                }
-            };
-            let kit = &mut kits[at];
+        let shape = with_kit(context, |factory, kit| {
             let slot = &mut kit.shapes[glyph as usize];
-            if let Some((_, shape)) = slot.iter().find(|(size, _)| *size == side) {
-                return Ok((shape.clone(), kit.style.clone()));
+            if let Some(shape) = slot.iter().find(|shape| shape.side == side) {
+                return Ok(shape.clone());
             }
-            let shape = build(&factory, glyph, side, D2D1_FIGURE_BEGIN_HOLLOW)?;
+            let shape = shape(factory, &kit.style, glyph, side)?;
             if slot.len() == 4 {
                 slot.remove(0);
             }
-            slot.push((side, shape.clone()));
-            Ok((shape, kit.style.clone()))
+            slot.push(shape.clone());
+            Ok(shape)
         })?;
         brush.SetColor(&color);
         let mut before = Matrix3x2::identity();
         context.GetTransform(&mut before);
         // Keep the caller's hover/slide transform when placing the cached glyph geometry.
         context.SetTransform(&(Matrix3x2::translation(left, top) * before));
-        context.DrawGeometry(&shape, brush, glyph.stroke(side), Some(&style));
+        match (lit, shape.dot) {
+            (Some(lit), Some(dot)) => {
+                context.FillGeometry(&shape.line, brush, None);
+                brush.SetColor(&lit);
+                context.FillRoundedRectangle(&dot, brush);
+            }
+            _ => context.FillGeometry(&shape.whole, brush, None),
+        }
         context.SetTransform(&before);
     }
     Ok(())
@@ -1098,8 +1086,12 @@ pub(super) fn glass_fill(
                 bottom: side,
             },
             geometricMask: ManuallyDrop::new(Some(
-                build(&factory, Glyph::Glass, side, D2D1_FIGURE_BEGIN_FILLED)?
-                    .cast::<ID2D1Geometry>()?,
+                path_geometry(
+                    &factory,
+                    place(Glyph::Glass, side),
+                    D2D1_FIGURE_BEGIN_FILLED,
+                )?
+                .cast::<ID2D1Geometry>()?,
             )),
             maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             maskTransform: Matrix3x2::identity(),
@@ -1641,7 +1633,7 @@ impl GdiBatch<'_> {
             right: left + side,
             bottom: top + side,
         };
-        let _ = draw_with_brush(self.target, &self.brush, square, glyph, bgr(ink));
+        let _ = draw_with_brush(self.target, &self.brush, square, glyph, (bgr(ink), None));
     }
 }
 
@@ -1830,10 +1822,10 @@ mod tests {
         }
     }
 
-    /// A dock button's glyph, centred in its 52 DIP cell, inks 28 wide, so it sits 12 from a hairline on the cell's
-    /// edge like an app icon. Left as drawn: the chevron, the search loupe and the one-wave speaker, whose art is narrower.
+    /// A dock button's glyph is centred in its 52 DIP cell and keeps clear of its fill. Left as drawn: the chevron,
+    /// the search loupe and the one-wave speaker, whose art is narrower.
     #[test]
-    fn every_full_width_dock_glyph_sits_12_from_its_cell_edge() {
+    fn every_full_width_dock_glyph_sits_in_the_middle_of_its_cell() {
         for glyph in [
             Glyph::TaskView,
             Glyph::Sliders,
@@ -1860,7 +1852,9 @@ mod tests {
             let left = (0..cell).find(|&x| inked(x)).expect("ink");
             let right = cell - 1 - (0..cell).rev().find(|&x| inked(x)).expect("ink");
             assert!(
-                (11..=13).contains(&left) && (11..=13).contains(&right),
+                (16..=20).contains(&left)
+                    && (16..=20).contains(&right)
+                    && left.abs_diff(right) <= 2,
                 "{glyph:?}: {left} and {right} from the cell edges"
             );
         }
@@ -2122,13 +2116,19 @@ mod tests {
                 for dips in [16.0, 20.0, 24.0, 32.0] {
                     for scale in [1.0, 1.25, 1.5, 2.0] {
                         let side = (dips * scale as f32).round();
-                        let shape = build(&factory, glyph, side, D2D1_FIGURE_BEGIN_HOLLOW).unwrap();
-                        let bounds = shape
-                            .GetWidenedBounds(glyph.stroke(side), Some(&style), None, 0.01)
-                            .unwrap();
+                        let shape = shape(&factory, &style, glyph, side).unwrap();
+                        let bounds = shape.whole.GetBounds(None).unwrap();
                         assert!(
                             bounds.left <= bounds.right && bounds.top <= bounds.bottom,
                             "{glyph:?}: empty geometry"
+                        );
+                        // A part with its own light is a part of the whole.
+                        let line = shape.line.GetBounds(None).unwrap();
+                        assert!(
+                            line.left > line.right
+                                || (line.left >= bounds.left - 0.1
+                                    && line.right <= bounds.right + 0.1),
+                            "{glyph:?} at {side}"
                         );
                         // Half a pixel of slack: the cloud's snapped rails bow its arcs out a hair.
                         assert!(
@@ -2158,7 +2158,39 @@ mod tests {
                     );
                 }
             });
-            assert!(count >= 2, "{glyph:?} drew nothing");
+            let marks = glyph.marks();
+            assert!(count >= 2 || !marks.is_empty(), "{glyph:?} drew nothing");
+            let marks = marks.iter().map(|&(x, y, d)| (x, y, d, d));
+            for (x, y, w, h) in marks.chain(glyph.dot()) {
+                assert!(
+                    x - w / 2.0 >= 0.0 && x + w / 2.0 <= GRID,
+                    "{glyph:?}: a dot at {x}"
+                );
+                assert!(
+                    y - h / 2.0 >= 0.0 && y + h / 2.0 <= GRID,
+                    "{glyph:?}: a dot at {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_thing_that_can_be_on_has_a_dot_and_an_action_has_none() {
+        use crate::tabs::Tab;
+        for tab in Tab::ALL {
+            assert!(Glyph::tab(tab).dot().is_some(), "{tab:?}");
+        }
+        for glyph in [
+            Glyph::Close,
+            Glyph::Add,
+            Glyph::Undo,
+            Glyph::Share,
+            Glyph::Search,
+            Glyph::Back,
+            Glyph::Play,
+            Glyph::Refresh,
+        ] {
+            assert_eq!(glyph.dot(), None, "{glyph:?}");
         }
     }
 
@@ -2255,27 +2287,27 @@ mod tests {
                 let Seg::A(radius, ..) = battery[2] else {
                     panic!("corner")
                 };
-                assert!((radius - 2.0 * k).abs() < 1e-3);
+                assert!((radius - 3.4 * k).abs() < 1e-3);
                 let (a, b) = (end(battery[1]), end(battery[2]));
-                assert!((b.0 - a.0 - 2.0 * k).abs() < 1e-3 && (b.1 - a.1 - 2.0 * k).abs() < 1e-3);
+                assert!((b.0 - a.0 - 3.4 * k).abs() < 1e-3 && (b.1 - a.1 - 3.4 * k).abs() < 1e-3);
                 // A disc: its centre is on the stroke's phase grid, its radius whole px.
                 let info = place(Glyph::Info, side);
-                let (left, Seg::A(radius, ..)) = (end(info[0]), info[1]) else {
+                let (top, Seg::A(radius, ..)) = (end(info[0]), info[1]) else {
                     panic!("disc")
                 };
-                let right = end(info[1]);
+                let bottom = end(info[1]);
                 assert_eq!(radius, radius.round());
-                crisp((left.0 + right.0) / 2.0);
-                crisp(left.1);
-                // Limits: the needle starts on the dial's centre.
-                let limits = place(Glyph::Limits, side);
-                let Seg::A(radius, large, sweep, ..) = limits[3] else {
+                crisp((top.1 + bottom.1) / 2.0);
+                crisp(top.0);
+                // The clock: its hand starts on the dial's centre.
+                let clock = place(Glyph::Clock, side);
+                let Seg::A(radius, large, sweep, ..) = clock[1] else {
                     panic!("dial")
                 };
-                let pivot = centre(end(limits[2]), radius, large, sweep, end(limits[3]));
-                let needle = end(limits[0]);
+                let pivot = centre(end(clock[0]), radius, large, sweep, end(clock[1]));
+                let hand = end(clock[4]);
                 assert!(
-                    (pivot.0 - needle.0).abs() < 1e-3 && (pivot.1 - needle.1).abs() < 1e-3,
+                    (pivot.0 - hand.0).abs() < 1e-3 && (pivot.1 - hand.1).abs() < 1e-3,
                     "{side}"
                 );
             }

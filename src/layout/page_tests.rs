@@ -54,7 +54,11 @@ fn pages(dpi: u32) -> Vec<(&'static str, u16, Vec<Bounds>)> {
         ("reminders", reminders_height(REMIND_ROWS), reminders),
         ("timer, two controls", 164, running(2)),
         ("timer, three controls", 164, running(3)),
-        ("today", 164, TODAY_TILES.map(dips).into()),
+        (
+            "today",
+            164,
+            (0..8).map(|i| dips(water_drop(8, i).0)).collect(),
+        ),
         ("dhikr", THREE_ROWS, dhikr),
         ("a message", 164, vec![recovery_button(dpi)]),
     ]

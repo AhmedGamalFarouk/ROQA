@@ -3,7 +3,9 @@ use text_ink::{TextPaint, text_ink};
 mod card;
 mod dock_art;
 mod face;
+mod lines;
 mod list_row;
+mod numerals;
 mod readings;
 mod strip;
 use crate::theme::{ACCENT_WASH, DISABLED, HOVER, RAISED, SECONDARY, SELECTED, STRONG, TERTIARY};
@@ -204,7 +206,8 @@ pub struct Today {
     pub drank: u8,
     pub goal: u16,
     pub day: u8,
-    pub weekday: &'static str,
+    /// 0 is Sunday.
+    pub weekday: u8,
     pub month: &'static str,
     /// The Hijri date, empty without one.
     pub hijri: String,
@@ -260,8 +263,10 @@ impl Fx {
 
 pub struct NotchScene<'a> {
     pub time: &'a str,
+    /// The local hour, 0 to 23: the lit one of the Now page's 24 dots.
+    pub hour: u8,
     pub date: &'a str,
-    /// The Umm al-Qura date under the date line; empty when it is not known.
+    /// The Umm al-Qura date, the Now page's name in the tab row; empty when it is not known.
     pub hijri: &'a str,
     /// The media session's track, drawn in the wider media notch; `None` draws the plain clock notch.
     pub track: Option<&'a Track>,
@@ -1621,8 +1626,8 @@ fn paint_slots(
     Ok(())
 }
 
-/// The one box (DIPs) every dock button glyph is stroked in: a full-grid glyph inks 28, so it sits 12 from a hairline.
-const DOCK_GLYPH: i32 = 30;
+/// The one box (DIPs) every dock button glyph is drawn in, in the middle of its fill.
+const DOCK_GLYPH: i32 = 20;
 
 enum ButtonLayout {
     Inline,

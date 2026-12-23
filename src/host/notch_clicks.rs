@@ -667,9 +667,13 @@ impl Desktop {
             }
             return true;
         }
-        // Today: the `+1` capsule adds a glass, as the Water popup's button does.
-        if page == Tab::Widgets && layout::today_plus_at(width, dpi, progress, live, (x, y)) {
-            self.press_widget(dock_menu::WidgetAction::WaterAdd);
+        // Today: press a drop to fill up to it; press the last full one again to empty it.
+        if page == Tab::Widgets
+            && let Some(drop) =
+                layout::water_drop_at(width, dpi, progress, live, self.pages.today.goal, (x, y))
+        {
+            let glasses = drop.saturating_add(u8::from(self.water_today() != drop + 1));
+            self.press_widget(dock_menu::WidgetAction::WaterSet(glasses));
             return true;
         }
         // Prayer in Ramadan mode: the fasting tick chip (hidden before Imsak) flips today's tick.
@@ -988,7 +992,10 @@ impl Desktop {
                     stops.push(layout::shelf_action(dpi, true));
                 }
             }
-            (Tab::Widgets, _) => stops.push(at(layout::TODAY_PLUS)),
+            (Tab::Widgets, _) => {
+                let goal = self.pages.today.goal;
+                stops.extend((0..goal).map(|i| at(layout::water_drop(goal, i.into()).0)));
+            }
             (Tab::Dhikr, _) => {
                 if self.pages.practice.resets() {
                     stops.push(at(dhikr::RESET));

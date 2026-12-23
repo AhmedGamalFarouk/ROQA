@@ -518,6 +518,8 @@ pub struct View {
     pub rows: Vec<Row>,
     /// Where the sun is on the page's arc, 0 (Fajr) to 1 (Isha), moving through the five stops.
     pub sun: f32,
+    /// The share of the wait from the time before to the next one that has passed, 0 to 1.
+    pub passed: f32,
     /// The chip (an index into `rows`) the next target sits under: Fajr for Imsak, Maghrib for Iftar.
     pub chip: Option<usize>,
     /// Ramadan mode: the fasting strip in place of the sun arc.
@@ -825,6 +827,14 @@ pub fn view(
     });
     let left = (next.at - local.secs) as u32;
     let short = countdown(left);
+    let passed = line
+        .iter()
+        .rev()
+        .find(|e| e.at <= local.secs)
+        .map_or(0.0, |before| {
+            let wait = (next.at - before.at).max(1) as f32;
+            ((local.secs - before.at) as f32 / wait).clamp(0.0, 1.0)
+        });
     View {
         message: None,
         action: crate::weather::Action::None,
@@ -834,6 +844,7 @@ pub fn view(
         at: label(next.clock),
         hijri,
         sun: sun([fajr, dhuhr, asr, maghrib, isha].map(|e| e.at), local.secs),
+        passed,
         chip: FIVE.iter().position(|&p| p == next.prayer),
         fast,
         tracking: windows.map(|(days, sunday, slots)| {

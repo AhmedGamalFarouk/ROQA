@@ -49,29 +49,68 @@ pub fn glare_ink(alpha: f32, glare: f32) -> f32 {
     alpha + (firm - alpha) * glare
 }
 
-/// The one ROQA accent, Lamp, on every dark surface; Light takes the deeper `LAMP_LIGHT` (5:1 on its body).
+/// The one ROQA accent, Lamp, on every dark surface; Light takes the deeper `LAMP_LIGHT`. It is only ever a dot that
+/// says "live now", never text or a wide fill, so it needs the 3:1 of a mark (`design/two-dots`).
 const LAMP: Rgb = (255, 180, 84);
-const LAMP_LIGHT: Rgb = (154, 82, 0);
+const LAMP_LIGHT: Rgb = (168, 84, 0);
 
-// The tone ladder (cook/design/full-redesign.md): ink laid over the body, so depth is fill, never outline.
+// The tone ladder (`design/two-dots`): ink laid over the body, so depth is fill, never outline.
+/// The rail beside a page, one step off the body.
+pub const SIDE: f32 = 0.05;
 /// Tiles, cards and Settings groups at rest.
-pub const RAISED: f32 = 0.08;
+pub const RAISED: f32 = 0.09;
 /// A raised surface with the pointer over it.
-pub const HOVER: f32 = 0.12;
+pub const HOVER: f32 = 0.14;
 /// The chosen chip, tab or row.
-pub const SELECTED: f32 = 0.18;
+pub const SELECTED: f32 = 0.20;
 /// The accent laid over the body behind a selected rail name.
 pub const ACCENT_WASH: f32 = 0.22;
+/// The part of a line or a row of dots that is still to come; the part behind is full ink.
+pub const LINE: f32 = 0.22;
 /// Secondary and tertiary text; primary is 1.0.
-pub const SECONDARY: f32 = 0.62;
-pub const TERTIARY: f32 = 0.42;
+pub const SECONDARY: f32 = 0.70;
+pub const TERTIARY: f32 = 0.50;
 /// Body text and glyphs a step under primary, so the current item can be 1.0 (off-ladder on purpose).
-pub const STRONG: f32 = 0.85;
+pub const STRONG: f32 = 0.88;
 /// Opacity of a control that does not accept input now.
-pub const DISABLED: f32 = 0.30;
+pub const DISABLED: f32 = 0.32;
 
-/// Light's fills: slate over the body, so a card is a soft tint. Faint ink there makes a flat mid grey.
-const SLATE: Rgb = (24, 53, 86);
+/// The ladder's steps and what Light needs in their place: dark ink on a pale body reads weaker as text and
+/// stronger as a surface.
+const LIGHT_LADDER: [(f32, f32); 11] = [
+    (0.0, 0.0),
+    (SIDE, 0.035),
+    (RAISED, 0.07),
+    (HOVER, 0.12),
+    (SELECTED, 0.16),
+    (LINE, 0.20),
+    (DISABLED, 0.38),
+    (TERTIARY, 0.56),
+    (SECONDARY, 0.72),
+    (STRONG, 0.90),
+    (1.0, 1.0),
+];
+
+/// `alpha` on the dark ladder as Light needs it, straight between the steps.
+fn on_light(alpha: f32) -> f32 {
+    LIGHT_LADDER
+        .windows(2)
+        .find(|step| alpha <= step[1].0)
+        .map_or(1.0, |step| {
+            let ((from, low), (to, high)) = (step[0], step[1]);
+            low + (high - low) * ((alpha - from) / (to - from)).max(0.0)
+        })
+}
+
+/// What a dot in its own colour says. Everything else that is live wears the accent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    Water,
+    Microphone,
+    Camera,
+    /// Something needs a look: a full disk, a deletion.
+    Alert,
+}
 
 /// Where a control stands. The themes tell these apart by tone. High contrast has no tones: it uses the outline and,
 /// for a selected or primary control, ink under body-coloured text.
@@ -449,25 +488,37 @@ impl Palette {
     pub fn ink_alpha(&self, alpha: f32) -> f32 {
         if self.high_contrast.is_some() && alpha > 0.0 {
             1.0
-        } else if self.ink.0 < 128 {
-            // Dark ink on a light body (Light): faint text and glyphs read weaker there, so lift the curve.
-            alpha.powf(0.6)
+        } else if self.is_light() {
+            on_light(alpha)
         } else {
             alpha
         }
     }
-    /// A surface's fill at `strength` on the tone ladder, never text (`ink_alpha` lifts faint ink on Light). In high
-    /// contrast it is the body colour, and `outline` shows where the surface is.
+    /// Dark ink on a pale body.
+    fn is_light(&self) -> bool {
+        self.ink.0 < 128
+    }
+    /// A surface's fill at `strength` on the tone ladder. In high contrast it is the body colour, and `outline` shows
+    /// where the surface is.
     pub fn fill(&self, strength: f32) -> (Rgb, f32) {
         if self.high_contrast.is_some() {
             (self.on_ink, if strength > 0.0 { 1.0 } else { 0.0 })
-        } else if self.ink.0 < 128 {
-            // Fitted to the two chip tones on Light: (221, 225, 231) at RAISED and (207, 212, 220) at SELECTED.
-            let alpha = strength.min(RAISED) * 0.88 + (strength - RAISED).max(0.0) * 0.68;
-            (SLATE, alpha)
         } else {
-            (self.ink, strength)
+            (self.ink, self.ink_alpha(strength))
         }
+    }
+    /// The colour of a dot that says `signal`; high contrast has only its ink.
+    pub fn signal(&self, signal: Signal) -> Rgb {
+        if self.high_contrast.is_some() {
+            return self.ink;
+        }
+        let (dark, light) = match signal {
+            Signal::Water => ((109, 185, 255), (31, 104, 188)),
+            Signal::Microphone => ((255, 145, 66), (174, 70, 0)),
+            Signal::Camera => ((91, 217, 138), (23, 117, 63)),
+            Signal::Alert => ((255, 138, 124), (194, 54, 43)),
+        };
+        if self.is_light() { light } else { dark }
     }
     /// High contrast only: the outline of a surface, its colour and its width in DIPs.
     pub fn outline(&self, stand: Stand) -> Option<(Rgb, f32)> {
@@ -498,7 +549,7 @@ impl Palette {
     /// The 1 px edge alpha of a flat body: `base` on dark bodies, firmer on a light one that would merge
     /// with a white page.
     pub fn edge_alpha(&self, base: f32) -> f32 {
-        if self.ink.0 < 128 { base * 2.6 } else { base }
+        if self.is_light() { base * 2.6 } else { base }
     }
     /// A fill: the accent, or when `dim` (muted) the system grey-text colour in high contrast, where the
     /// accent is ink anyway.
@@ -989,8 +1040,8 @@ mod tests {
             // Glass bodies are translucent: judge them over the worse of a white and a black backdrop.
             for backdrop in [(255, 255, 255), (0, 0, 0)] {
                 let body = over((r, g, b), alpha, backdrop);
-                // Secondary text needs 4.5:1, tertiary 3:1; the accent glyph and the eyes need 3:1 (4.5:1 as text on Light).
-                let tiers = [(SECONDARY, 4.5), (TERTIARY, 3.0)];
+                // Secondary text needs 4.5:1, tertiary 3:1. The accent is only ever a mark (3:1), never text.
+                let tiers = [(STRONG, 7.0), (SECONDARY, 4.5), (TERTIARY, 3.0)];
                 for (tier, need) in tiers {
                     let faint = over(palette.ink, palette.ink_alpha(tier), body);
                     assert!(
@@ -998,10 +1049,46 @@ mod tests {
                         "{theme:?} ink {tier} on {backdrop:?}"
                     );
                 }
-                if theme != Theme::Frosted && theme != Theme::Liquid {
+                let glass = matches!(theme, Theme::Frosted | Theme::Liquid);
+                if !glass {
                     assert!(contrast(palette.accent, body) >= 4.5, "{theme:?} accent");
                 }
+                // A mark on the body and on the three surfaces it can sit on. Glass is judged over black: over
+                // white no mark can hold on it.
+                if glass && backdrop != (0, 0, 0) {
+                    continue;
+                }
+                let signals = [
+                    Signal::Water,
+                    Signal::Microphone,
+                    Signal::Camera,
+                    Signal::Alert,
+                ];
+                for mark in [palette.accent]
+                    .into_iter()
+                    .chain(signals.map(|s| palette.signal(s)))
+                {
+                    for tone in [0.0, RAISED, HOVER, SELECTED] {
+                        let (color, alpha) = palette.fill(tone);
+                        let under = over(color, alpha, body);
+                        assert!(contrast(mark, under) >= 3.0, "{theme:?} {mark:?} on {tone}");
+                    }
+                }
             }
+        }
+    }
+    #[test]
+    fn a_dot_has_its_own_colour_everywhere_but_in_high_contrast() {
+        let high = Palette::contrast((0, 0, 0), (255, 255, 0), (0, 0, 0), (128, 128, 128));
+        let (classic, light) = (Theme::Classic.palette(), Theme::Light.palette());
+        for signal in [
+            Signal::Water,
+            Signal::Microphone,
+            Signal::Camera,
+            Signal::Alert,
+        ] {
+            assert_ne!(classic.signal(signal), light.signal(signal), "{signal:?}");
+            assert_eq!(high.signal(signal), high.ink, "{signal:?}");
         }
     }
 
@@ -1049,16 +1136,19 @@ mod tests {
         assert_eq!(light.on(Stand::Selected), light);
     }
     #[test]
-    fn light_fills_are_the_prayer_tones_and_dark_fills_stay_faint_ink() {
+    fn light_has_its_own_ladder_and_dark_fills_stay_faint_ink() {
         let light = Theme::Light.palette();
         let on_body = |strength| {
             let (color, alpha) = light.fill(strength);
             over(color, alpha, (light.body.0, light.body.1, light.body.2))
         };
-        assert_eq!(on_body(RAISED), (221, 225, 231));
-        assert_eq!(on_body(SELECTED), (207, 212, 220));
-        let hover = on_body(HOVER);
-        assert!(hover.0 < 221 && hover.0 > 207, "{hover:?}");
+        // The Paper tones of `design/two-dots`: ink at 7, 12 and 16 in a hundred.
+        assert_eq!(on_body(RAISED), (221, 223, 227));
+        assert_eq!(on_body(HOVER), (210, 212, 216));
+        assert_eq!(on_body(SELECTED), (201, 203, 207));
+        for step in LIGHT_LADDER.windows(2) {
+            assert!(step[0].0 < step[1].0 && step[0].1 < step[1].1, "{step:?}");
+        }
         for theme in Theme::ALL
             .into_iter()
             .filter(|&theme| theme != Theme::Light)
@@ -1072,7 +1162,10 @@ mod tests {
     #[test]
     fn light_lifts_faint_ink_and_edge_while_dark_themes_keep_them() {
         let (light, classic) = (Theme::Light.palette(), Theme::Classic.palette());
-        assert!(light.ink_alpha(0.55) > 0.65 && light.ink_alpha(0.55) < 0.8);
+        for (dark, pale) in LIGHT_LADDER {
+            assert!((light.ink_alpha(dark) - pale).abs() < 1e-6, "{dark}");
+        }
+        assert!(light.ink_alpha(0.55) > 0.56 && light.ink_alpha(0.55) < 0.72);
         assert_eq!((light.ink_alpha(0.0), light.ink_alpha(1.0)), (0.0, 1.0));
         assert_eq!(classic.ink_alpha(0.55), 0.55);
         assert!(light.edge_alpha(0.10) > 0.2 && classic.edge_alpha(0.10) == 0.10);
@@ -1080,7 +1173,7 @@ mod tests {
     #[test]
     fn high_contrast_keeps_track_and_disabled_distinct_from_ink() {
         let p = Palette::contrast((1, 2, 3), (250, 251, 252), (4, 5, 6), (7, 8, 9));
-        assert_eq!(p.track(0.4), ((4, 5, 6), 1.0));
+        assert_eq!(p.track(LINE), ((4, 5, 6), 1.0));
         assert_ne!(p.track(0.4).0, p.ink);
         assert_eq!(p.ink_dim(true, 0.3), ((7, 8, 9), 1.0));
         assert_eq!(p.ink_dim(false, 0.3), (p.ink, 1.0));

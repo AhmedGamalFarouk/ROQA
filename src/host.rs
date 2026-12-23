@@ -988,6 +988,7 @@ impl Surface {
         let reading = pages.practice.read_view(now);
         let scene = NotchScene {
             time,
+            hour: pages.hour,
             date,
             hijri: &pages.hijri,
             track,

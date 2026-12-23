@@ -215,6 +215,7 @@ fn notch_glass_filters_the_flares_and_the_tab_row_together() {
 /// Reuse the blue test backdrop: the Weather tab's icon stays drawn while its disc fades in under it.
 fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
     let mut scene = NotchScene {
+        hour: 0,
         time: "9:50 pm",
         date: "Tuesday",
         hijri: "",

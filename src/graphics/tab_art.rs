@@ -6,10 +6,9 @@ mod prayer_log;
 mod reading;
 use super::*;
 use crate::tabs::Tab;
-use crate::theme::Stand;
+use crate::theme::{Signal, Stand};
 use forecast::weather_page;
 use windows::Win32::Graphics::Direct2D::{
-    Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN},
     D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
 };
 use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING;
@@ -50,6 +49,9 @@ pub(super) fn faded(
     drawn
 }
 
+/// A tab's icon while another page is shown.
+const RAIL_REST: f32 = 0.62;
+
 /// The tab row inside the page's top: still icons at the left, and at the right the shown tab's name, or the pointed
 /// one's.
 pub(super) fn rail(
@@ -72,7 +74,15 @@ pub(super) fn rail(
         p,
     };
     let rail = handle.layout;
-    for (index, &tab) in handle.tabs.iter().enumerate() {
+    let glyph_at = |index: usize| match handle.tabs.get(index) {
+        None => Glyph::Clock,
+        Some(Tab::Media) if scene.track.is_none() => Glyph::Clock,
+        Some(&tab) => Glyph::tab(tab),
+    };
+    let last = rail.count.saturating_sub(1) as f32;
+    let at = handle.ind.clamp(0.0, last);
+    let hops = p.high_contrast.is_none() && (at - rail.active as f32).abs() > 0.02;
+    for index in 0..handle.tabs.len() {
         let (x, y, w, h) = layout::rail_cell(index);
         let active = index == rail.active;
         let wash = handle
@@ -93,37 +103,42 @@ pub(super) fn rail(
         } else if wash > 0.0 {
             g.faded(wash).choice(disc, true, Stand::Hover)?;
         }
-        let glyph = if tab == Tab::Media && scene.track.is_none() {
-            Glyph::Clock
-        } else {
-            Glyph::tab(tab)
-        };
-        let ink = match (solid, active) {
-            (true, _) => p.on_ink,
-            (_, true) => p.accent_text_ink(),
-            _ => p.ink,
-        };
+        let glyph = glyph_at(index);
+        let ink = if solid { p.on_ink } else { p.ink };
         let strength = if active {
             1.0
         } else {
-            SECONDARY + (1.0 - SECONDARY) * wash
+            RAIL_REST + (1.0 - RAIL_REST) * wash
         };
-        glyphs::draw(
+        // The tab you are on is the one whose lamp is burning. High contrast shows it by its fill.
+        let lit = (active && !hops && !solid).then(|| g.accent(1.0));
+        glyphs::draw_lit(
             context,
             g.at(x + 6.0, y + 6.0, 18.0, 18.0),
             glyph,
             with_alpha(ink, p.ink_alpha(strength) * reveal),
+            lit,
         )?;
     }
-    if p.high_contrast.is_none() {
-        // The underline slides to the chosen tab; only it moves.
-        let (first, ..) = layout::rail_cell(0);
-        let (second, ..) = layout::rail_cell(1);
-        let at = handle.ind.clamp(0.0, (rail.count - 1) as f32);
-        let width = 12.0 * (1.06 - 0.06 * handle.pop);
-        let middle = first + (second - first) * at + 15.0;
+    if hops {
+        // The light goes from icon to icon, over the ones between.
+        let from = at.floor();
+        let part = at - from;
+        let dot = |index: f32| {
+            let index = index as usize;
+            let (x, y, ..) = layout::rail_cell(index);
+            let (dx, dy, size) = glyph_at(index).light(18.0);
+            (x + 6.0 + dx, y + 6.0 + dy, size)
+        };
+        let (a, b) = (dot(from), dot((from + 1.0).min(last)));
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        let size = mix(a.2, b.2) * (1.2 - 0.2 * handle.pop);
+        let (x, y) = (
+            mix(a.0, b.0),
+            mix(a.1, b.1) - 5.0 * (std::f32::consts::PI * part).sin(),
+        );
         g.fill(
-            g.at(middle - width / 2.0, 36.0, width, 2.0),
+            g.at(x - size / 2.0, y - size / 2.0, size, size),
             None,
             g.accent(1.0),
         )?;
@@ -155,7 +170,8 @@ fn rail_label<'a>(scene: &NotchScene<'a>, handle: &RailScene<'a>) -> &'a str {
     }
     let own = match scene.tab {
         Tab::Media if scene.track.is_some() => return "",
-        Tab::Media => crate::tabs::IDLE_NAME,
+        Tab::Media if scene.hijri.is_empty() => crate::tabs::IDLE_NAME,
+        Tab::Media => scene.hijri,
         Tab::Weather => scene.weather.map_or("", |view| view.title.as_str()),
         Tab::Prayer => scene
             .prayer
@@ -189,6 +205,14 @@ struct Page<'a> {
     p: &'a Palette,
 }
 
+/// A page's number: the top of its figures, and the gap before the small word after it.
+const FIGURE_Y: f32 = 60.0;
+const FIGURE_GAP: f32 = 7.0;
+/// The words beside the number, and the line under them: its left edge, its width and its middle.
+const BESIDE_X: f32 = 200.0;
+const BESIDE_W: f32 = 176.0;
+const LINE_Y: f32 = 83.0;
+
 const LEAD: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
 const MIDDLE: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_CENTER;
 const TRAIL: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_TRAILING;
@@ -201,20 +225,8 @@ impl Page<'_> {
         with_alpha(self.p.ink, self.p.ink_alpha(alpha) * self.reveal)
     }
     fn choice_fill(&self, selected: bool) -> D2D1_COLOR_F {
-        // Neutral surfaces have their own Light tones, independent of the faint-ink contrast lift.
-        let colours = match self.p.body {
-            crate::theme::Rgba(236, 238, 242, _) if self.p.high_contrast.is_none() => {
-                [(221, 225, 231), (207, 212, 220)]
-            }
-            crate::theme::Rgba(0, 0, 0, _) if self.p.high_contrast.is_none() => {
-                [(23, 23, 25), (41, 41, 45)]
-            }
-            _ => {
-                let (color, alpha) = self.p.fill(if selected { SELECTED } else { RAISED });
-                return with_alpha(color, alpha * self.reveal);
-            }
-        };
-        with_alpha(colours[usize::from(selected)], self.reveal)
+        let (color, alpha) = self.p.fill(if selected { SELECTED } else { RAISED });
+        with_alpha(color, alpha * self.reveal)
     }
     /// The page for a part that fades: contrast holds up the strength of a colour, never its fade.
     fn faded(&self, fade: f32) -> Self {
@@ -278,6 +290,94 @@ impl Page<'_> {
             designator: TIME_DESIGNATOR,
             ..self.font(size, weight, align)
         }
+    }
+    /// `text` in ROQA's numerals from (`x`, `y`), in DIPs off the body's corner. Returns its width in DIPs.
+    fn number(
+        &self,
+        text: &str,
+        size: numerals::Size,
+        (x, y): (f32, f32),
+        alpha: f32,
+    ) -> Result<f32> {
+        let at = (
+            self.body.left + x * self.scale,
+            self.body.top + y * self.scale,
+        );
+        let ink = self.text_ink(alpha, crate::theme::TextSurface::Body).color;
+        let wide = numerals::draw(self.context, text, size, at, self.scale, (ink, None))?;
+        Ok(wide / self.scale)
+    }
+    /// A page's number and the small word after it ("3:27" and "am"), fitted into `room` DIPs.
+    fn figure(&self, number: &str, word: &str, room: f32, alpha: f32) -> Result<()> {
+        let size = numerals::LARGE;
+        let caption = self.font(BODY, NORMAL, LEAD);
+        let after = if word.is_empty() {
+            0.0
+        } else {
+            FIGURE_GAP + text_width(word, &caption)? / self.scale
+        };
+        let shrink = ((room - after) / size.width(number).max(1.0)).clamp(0.5, 1.0);
+        let size = numerals::Size {
+            height: size.height * shrink,
+            pen: size.pen * shrink,
+            gap: size.gap * shrink,
+        };
+        // A smaller number keeps the line it stands on.
+        let top = FIGURE_Y + numerals::LARGE.height - size.height;
+        let wide = self.number(number, size, (layout::PAD, top), alpha)?;
+        self.text(
+            word,
+            &caption,
+            self.at(layout::PAD + wide + FIGURE_GAP, 69.0, after + 1.0, 16.0),
+            self.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+        )
+    }
+    /// The words beside a page's number.
+    fn words(&self, text: &str) -> Result<()> {
+        self.text(
+            text,
+            &self.fitted(text, self.font(LABEL, SEMI, LEAD), BESIDE_W)?,
+            self.at(BESIDE_X, 53.0, BESIDE_W, 20.0),
+            self.text_ink(1.0, crate::theme::TextSurface::Body),
+        )
+    }
+    /// The frame's line (`lines`), lit when what it shows moves by itself.
+    fn pen(&self, lit: bool) -> lines::Pen<'_> {
+        lines::Pen {
+            context: self.context,
+            scale: self.scale,
+            ink: lines::Ink::new(self.p, lit, self.reveal),
+        }
+    }
+    /// An amount: a line from `x`, its middle at `y`, `width` DIPs long.
+    fn amount(
+        &self,
+        (x, y, width): (f32, f32, f32),
+        part: f32,
+        weight: lines::Weight,
+        lit: bool,
+    ) -> Result<()> {
+        let at = (
+            self.body.left + x * self.scale,
+            self.body.top + y * self.scale,
+            width * self.scale,
+        );
+        self.pen(lit).track(at, part, weight)
+    }
+    /// A count: dots from the centre `x`, `y`, `pitch` DIPs apart, in `ink`.
+    fn count(
+        &self,
+        pen: lines::Pen,
+        (x, y): (f32, f32),
+        (count, pitch): (usize, f32),
+        size: (f32, f32),
+        at: (usize, Option<usize>),
+    ) -> Result<()> {
+        let from = (
+            self.body.left + x * self.scale,
+            self.body.top + y * self.scale,
+        );
+        pen.dots(from, (count, pitch * self.scale), size, at)
     }
     /// `font`, smaller when `text` would pass `room` DIPs: down to 0.7 of its size, past which the text trims.
     fn fitted(&self, text: &str, font: Font, room: f32) -> Result<Font> {
@@ -503,8 +603,8 @@ pub(super) fn page(
     }
 }
 
-/// The Now page's own content under its clock (`media::media_page`): the date at the right, and the press row with the
-/// one line that matters now, which opens its tab, or the media status.
+/// The Now page's own content under its clock (`media::media_page`): the date over the day's 24 hours, and the press row
+/// with the one line that matters now, which opens its tab, or the media status.
 pub(super) fn now_page(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -524,18 +624,15 @@ pub(super) fn now_page(
         dpi: scene.dpi,
         p,
     };
-    let plain = crate::theme::TextSurface::Body;
-    for (text, font, y, alpha) in [
-        (scene.date, g.font(LABEL, SEMI, TRAIL), 53.0, 1.0),
-        (scene.hijri, g.font(BODY, NORMAL, TRAIL), 73.0, SECONDARY),
-    ] {
-        g.text(
-            text,
-            &g.fitted(text, font, 176.0)?,
-            g.at(200.0, y, 176.0, 20.0),
-            g.text_ink(alpha, plain),
-        )?;
-    }
+    g.words(scene.date)?;
+    let hour = usize::from(scene.hour.min(23));
+    g.count(
+        g.pen(true),
+        (BESIDE_X + 2.0, LINE_Y),
+        (24, 172.0 / 23.0),
+        (3.0, 8.0),
+        (hour, Some(hour)),
+    )?;
     let (x, y, w, h) = layout::GLANCE;
     let row = g.at(x, y, w, h);
     g.choice(row, false, Stand::Rest)?;
@@ -549,153 +646,144 @@ pub(super) fn now_page(
     }
     glyphs::draw(
         context,
-        g.at(x + 12.0, y + 9.0, 18.0, 18.0),
+        g.at(x + 14.0, y + 9.0, 18.0, 18.0),
         Glyph::tab(status.tab),
-        g.icon(SECONDARY),
+        g.icon(STRONG),
     )?;
     let raised = crate::theme::TextSurface::Raised;
     g.text(
         status.text,
         &g.font(LABEL, SEMI, LEAD),
-        g.at(x + 40.0, y, 236.0, h),
+        g.at(x + 44.0, y, 212.0, h),
         g.text_ink(1.0, raised),
     )?;
     g.text(
         status.time,
         &g.font(LABEL, NORMAL, TRAIL),
-        g.at(x + 278.0, y, 60.0, h),
+        g.at(x + 258.0, y, 78.0, h),
         g.text_ink(SECONDARY, raised),
     )
 }
 
-/// The Today page: three soft tiles. Water shows the glasses against the goal and one `+1` Lamp capsule (the only
-/// press on the page); the date tile shows the day, the weekday and the Hijri date; System shows three meters
-/// (Lamp fills, read only while the page is open).
+/// The Today page: three columns, each a number and its line. The water column shows the glasses against the goal
+/// (press a drop to fill up to it), the date column the day, its place in the week and the Hijri date, and the
+/// system column its three meters (read only while the page is open).
 fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(today) = scene.today else {
         return Ok(());
     };
-    for (x, y, w, h) in layout::TODAY_TILES {
-        g.tile(g.at(x, y, w, h))?;
+    let body = crate::theme::TextSurface::Body;
+    let [water, date, system] = layout::TODAY_COLUMNS;
+    let count = format!("{}/{}", today.drank, today.goal);
+    g.number(&count, numerals::LARGE, (water, 54.0), 1.0)?;
+    let filled = with_alpha(g.p.signal(Signal::Water), g.reveal);
+    let empty = lines::Ink::new(g.p, false, g.reveal).rest;
+    for index in 0..usize::from(today.goal) {
+        let ((x, y, _, h), d) = layout::water_drop(today.goal, index);
+        let color = if index < usize::from(today.drank) {
+            filled
+        } else {
+            empty
+        };
+        g.fill(g.at(x, y + (h - d) / 2.0, d, d), None, color)?;
     }
-    let [(wx, wy, ..), (cx, cy, cw, _), (sx, sy, ..)] = layout::TODAY_TILES;
-    let water = format!("{}/{}", today.drank, today.goal);
     g.text(
-        "Water",
+        "glasses of water",
         &g.font(BODY, NORMAL, LEAD),
-        g.at(wx + 12.0, wy + 8.0, 60.0, 16.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
+        g.at(water, 125.0, 112.0, 16.0),
+        g.text_ink(SECONDARY, body),
+    )?;
+    g.number(&today.day.to_string(), numerals::LARGE, (date, 54.0), 1.0)?;
+    let weekday = usize::from(today.weekday.min(6));
+    g.count(
+        g.pen(true),
+        (date + 2.5, 88.0),
+        (7, 82.0 / 6.0),
+        (5.0, 8.0),
+        (weekday, Some(weekday)),
     )?;
     g.text(
-        &water,
-        &g.fitted(&water, g.display(HERO_M, BOLD, LEAD), 88.0)?,
-        g.at(wx + 12.0, wy + 26.0, 90.0, 28.0),
-        g.text_ink(1.0, crate::theme::TextSurface::Raised),
+        WEEKDAYS[weekday],
+        &g.font(LABEL, SEMI, LEAD),
+        g.at(date, 104.0, 120.0, 20.0),
+        g.text_ink(1.0, body),
     )?;
-    let bar = g.at(wx + 12.0, wy + 70.0, 40.0, 5.0);
-    g.track(bar, g.ink(SELECTED))?;
-    let share = (f32::from(today.drank) / f32::from(today.goal.max(1))).min(1.0);
-    if share > 0.0 {
-        let width = ((bar.right - bar.left) * share).max(5.0 * g.scale);
-        g.fill(
-            D2D_RECT_F {
-                right: bar.left + width,
-                ..bar
-            },
-            None,
-            g.accent(1.0),
-        )?;
-    }
-    let (px, py, pw, ph) = layout::TODAY_PLUS;
-    let plus = g.at(px, py, pw, ph);
-    g.fill(plus, None, g.accent(1.0))?;
-    g.text("+1", &g.font(BODY, SEMI, MIDDLE), plus, g.on_accent())?;
-    let date = format!("{}, {}", today.weekday, today.month);
+    let under = if today.hijri.is_empty() {
+        today.month
+    } else {
+        &today.hijri
+    };
     g.text(
-        &today.day.to_string(),
-        &g.display(DAY, BOLD, LEAD),
-        g.at(cx + 12.0, cy + 6.0, cw - 24.0, 34.0),
-        g.text_ink(1.0, crate::theme::TextSurface::Raised),
+        under,
+        &g.fitted(under, g.font(BODY, NORMAL, LEAD), 128.0)?,
+        g.at(date, 125.0, 128.0, 16.0),
+        g.text_ink(SECONDARY, body),
     )?;
-    g.text(
-        &date,
-        &g.fitted(&date, g.font(BODY, NORMAL, LEAD), cw - 20.0)?,
-        g.at(cx + 12.0, cy + 42.0, cw - 19.0, 16.0),
-        g.text_ink(STRONG, crate::theme::TextSurface::Raised),
-    )?;
-    g.text(
-        &today.hijri,
-        &g.fitted(&today.hijri, g.font(BODY, NORMAL, LEAD), cw - 20.0)?,
-        g.at(cx + 12.0, cy + 60.0, cw - 19.0, 16.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
-    )?;
+    let right = system + 88.0;
     for (row, (label, meter)) in ["CPU", "Memory", "Disk"]
-        .iter()
+        .into_iter()
         .zip(today.meters)
         .enumerate()
     {
-        let top = sy + 8.0 + 25.0 * row as f32;
-        let raised = crate::theme::TextSurface::Raised;
+        let top = layout::BODY_Y + 31.0 * row as f32;
         g.text(
             label,
             &g.font(BODY, NORMAL, LEAD),
-            g.at(sx + 12.0, top, 60.0, 16.0),
-            g.text_ink(SECONDARY, raised),
+            g.at(system, top, 56.0, 16.0),
+            g.text_ink(SECONDARY, body),
         )?;
-        // No sample yet: an ellipsis and no track, which would read as 0%.
-        let value = meter.map_or("\u{2026}".to_owned(), |percent| format!("{percent}%"));
-        g.text(
-            &value,
-            &g.font(BODY, SEMI, TRAIL),
-            g.at(sx + 56.0, top, 44.0, 16.0),
-            g.text_ink(1.0, raised),
-        )?;
-        let bar = g.at(sx + 12.0, top + 17.0, 88.0, 4.0);
-        let Some(width) = meter_width(meter, bar.right - bar.left, 4.0 * g.scale) else {
+        // No sample yet: an ellipsis and no line, which would read as 0%.
+        let Some(percent) = meter else {
+            g.text(
+                "\u{2026}",
+                &g.font(BODY, SEMI, TRAIL),
+                g.at(right - 40.0, top, 40.0, 16.0),
+                g.text_ink(1.0, body),
+            )?;
             continue;
         };
-        g.track(bar, g.ink(SELECTED))?;
-        if width > 0.0 {
-            g.fill(
-                D2D_RECT_F {
-                    right: bar.left + width,
-                    ..bar
-                },
-                None,
-                g.accent(1.0),
-            )?;
+        let value = format!("{percent}%");
+        let wide = numerals::SMALL.width(&value);
+        g.number(&value, numerals::SMALL, (right - wide, top + 3.0), 1.0)?;
+        let mut pen = g.pen(false);
+        if percent >= FULL {
+            pen.ink.head = with_alpha(g.p.signal(Signal::Alert), g.reveal);
         }
+        let at = (
+            g.body.left + system * g.scale,
+            g.body.top + (top + 22.0) * g.scale,
+            88.0 * g.scale,
+        );
+        pen.track(at, f32::from(percent.min(100)) / 100.0, lines::LOAD)?;
     }
     Ok(())
 }
 
-/// The date tile's day number.
-const DAY: f32 = 30.0;
-/// A Today meter's fill over a `track` wide bar: `None` before the first sample, 0 for a real 0% (the empty
-/// track), else at least `min` so a low reading still shows.
-fn meter_width(meter: Option<u8>, track: f32, min: f32) -> Option<f32> {
-    meter.map(|percent| match percent {
-        0 => 0.0,
-        _ => (track * f32::from(percent.min(100)) / 100.0).max(min),
-    })
-}
+/// The percent from which a meter's head turns to the alert colour.
+const FULL: u8 = 90;
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 
-/// The Timer page. Running or paused: the digits at the left, what they count and the progress right of them, the
-/// controls across the press row. Idle or just finished: the presets, then Focus, Remind and Stopwatch, then any
-/// reminders waiting.
+/// The Timer page. Running or paused: the number, what it counts beside it with the line under that, and the
+/// controls across the press row. Idle or just finished: the four lengths, then Focus, Remind and Stopwatch, then
+/// any reminders waiting.
 fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let body = crate::theme::TextSurface::Body;
     let Some(view) = scene.timer.filter(|view| !view.done) else {
         let controls = crate::timer::controls(scene.timer);
         for (index, control) in controls[..4].iter().enumerate() {
-            let rect = g.slot(layout::page_button(index, 0, scene.dpi));
-            g.choice(rect, true, Stand::Rest)?;
-            g.text(
-                &control.label(),
-                &g.font(14.0, SEMI, MIDDLE),
-                rect,
-                g.text_ink(1.0, crate::theme::TextSurface::Selected),
-            )?;
+            let slot = layout::page_button(index, 0, scene.dpi);
+            g.choice(g.slot(slot), false, Stand::Rest)?;
+            if let crate::timer::Ctl::Preset(minutes) = control {
+                preset(g, index, *minutes)?;
+            }
         }
         let focus = layout::page_button(4, 0, scene.dpi);
         g.icon_chip(g.slot(focus), Glyph::Focus, "Focus")?;
@@ -711,28 +799,26 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         )?;
         return reminder_rows(g, scene);
     };
-    g.text(
-        &view.panel,
-        &g.fitted(&view.panel, g.display(HERO_L, BOLD, LEAD), 132.0)?,
-        g.at(layout::PAD, layout::BODY_Y, 134.0, 40.0),
-        g.text_ink(if view.paused { SECONDARY } else { 1.0 }, body),
+    // "0:45 +2": the soonest countdown, then how many more wait.
+    let (digits, more) = view.panel.split_once(' ').unwrap_or((&view.panel, ""));
+    let room = BESIDE_X - FIGURE_GAP - layout::PAD;
+    g.figure(
+        digits,
+        more,
+        room,
+        if view.paused { SECONDARY } else { 1.0 },
     )?;
-    let cue = timer_cue(view);
-    g.text(
-        &cue,
-        &g.fitted(&cue, g.font(LABEL, SEMI, TRAIL), BAR_W)?,
-        g.at(BAR_X, 53.0, BAR_W, 18.0),
-        g.text_ink(1.0, body),
-    )?;
+    g.words(&timer_cue(view))?;
     if view.watch {
+        // The last lap times stay in words: dots alone would lose them.
         g.text(
             &view.laps,
-            &g.fitted(&view.laps, g.font(BODY, NORMAL, TRAIL), BAR_W)?,
-            g.at(BAR_X, 73.0, BAR_W, 18.0),
+            &g.fitted(&view.laps, g.font(BODY, NORMAL, LEAD), BESIDE_W)?,
+            g.at(BESIDE_X, 74.0, BESIDE_W, 18.0),
             g.text_ink(SECONDARY, body),
         )?;
     } else {
-        timer_bar(g, view)?;
+        timer_line(g, view)?;
     }
     let controls = crate::timer::controls(Some(view));
     for (index, control) in controls.iter().enumerate() {
@@ -742,9 +828,43 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     Ok(())
 }
 
-/// The progress capsule beside the digits, under the line that says what they count.
-const BAR_X: f32 = 164.0;
-const BAR_W: f32 = 212.0;
+/// One of the four lengths: its number and "min", centred together in its tile.
+fn preset(g: &Page, index: usize, minutes: u64) -> Result<()> {
+    let (size, number) = (numerals::MEDIUM, minutes.to_string());
+    let font = g.font(BODY, NORMAL, LEAD);
+    let unit = text_width("min", &font)? / g.scale;
+    let left = layout::PAD + 90.0 * index as f32 + (82.0 - size.width(&number) - 5.0 - unit) / 2.0;
+    let wide = g.number(&number, size, (left, layout::BODY_Y + 12.0), 1.0)?;
+    g.text(
+        "min",
+        &font,
+        g.at(left + wide + 5.0, layout::BODY_Y + 13.0, unit + 1.0, 16.0),
+        g.text_ink(SECONDARY, crate::theme::TextSurface::Raised),
+    )
+}
+
+/// The countdown's line: one dot pulled along its length, or a Pomodoro's rounds with the one it is in as the line
+/// (its breaks are small dots that fill when their turn comes).
+fn timer_line(g: &Page, view: &crate::timer::View) -> Result<()> {
+    let Some((at, count)) = view.cycle else {
+        return g.amount(
+            (BESIDE_X, LINE_Y, BESIDE_W),
+            view.elapsed(),
+            lines::PAGE,
+            !view.paused,
+        );
+    };
+    let from = (
+        g.body.left + BESIDE_X * g.scale,
+        g.body.top + LINE_Y * g.scale,
+        BESIDE_W * g.scale,
+    );
+    // Focus segments are the even ones; a break leaves its round done and the next one unstarted.
+    let now = usize::from(at.div_ceil(2));
+    let part = if at % 2 == 0 { view.elapsed() } else { 0.0 };
+    g.pen(!view.paused && at % 2 == 0)
+        .rounds(from, usize::from(count).div_ceil(2), (now, part))
+}
 
 /// What the running digits count: the round, the break, a plain timer's full length, or the stopwatch.
 fn timer_cue(view: &crate::timer::View) -> String {
@@ -770,62 +890,21 @@ fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
             right: row.left + right * g.scale,
             ..row
         };
-        glyph_in(g, Glyph::Bell, across(12.0, 28.0), 16.0, g.icon(SECONDARY))?;
+        glyph_in(g, Glyph::Bell, across(14.0, 32.0), 18.0, g.icon(SECONDARY))?;
         g.text(
             words,
-            &g.font(LABEL, NORMAL, LEAD),
-            across(40.0, 244.0),
-            g.text_ink(1.0, body),
+            &g.font(BODY, NORMAL, LEAD),
+            across(44.0, 224.0),
+            g.text_ink(STRONG, body),
         )?;
         g.text(
             time,
-            &g.font(LABEL, NORMAL, TRAIL),
-            across(248.0, 312.0),
-            g.text_ink(SECONDARY, body),
+            &g.font(BODY, SEMI, TRAIL),
+            across(236.0, 302.0),
+            g.text_ink(1.0, body),
         )?;
         let cancel = g.slot(layout::remind_cancel(index, scene.dpi));
         glyph_in(g, Glyph::Close, cancel, 14.0, g.icon(SECONDARY))?;
-    }
-    Ok(())
-}
-
-/// The countdown's capsule: one track with its fill, or for a Pomodoro the round's segments (focus 4 units, a
-/// short break 2, the closing long break 3) where finished ones are full, the current one fills with the time
-/// gone and the rest wait. Paused dims the fill.
-fn timer_bar(g: &Page, view: &crate::timer::View) -> Result<()> {
-    let (y, height, gap) = (80.0, 6.0, 4.0);
-    let elapsed = view.elapsed();
-    let (current, count) = view
-        .cycle
-        .map_or((0, 1), |(at, count)| (usize::from(at), usize::from(count)));
-    let weight = |index: usize| match (view.cycle, index) {
-        (None, _) => 1.0,
-        (_, index) if index % 2 == 0 => 4.0,
-        (_, index) if index + 1 == count => 3.0,
-        _ => 2.0,
-    };
-    let unit = (BAR_W - gap * (count - 1) as f32) / (0..count).map(weight).sum::<f32>();
-    let lit = g.accent(if view.paused { 0.5 } else { 1.0 });
-    let mut left = BAR_X;
-    for index in 0..count {
-        let segment = g.at(left, y, unit * weight(index), height);
-        g.track(segment, g.ink(SELECTED))?;
-        let share = match index.cmp(&current) {
-            std::cmp::Ordering::Less => 1.0,
-            std::cmp::Ordering::Equal => elapsed,
-            std::cmp::Ordering::Greater => 0.0,
-        };
-        // The running segment shows its start at once, so a fresh countdown never reads unstarted.
-        if share > 0.0 || index == current {
-            // A started segment never draws narrower than a capsule's own height.
-            let wide = (segment.right - segment.left) * share;
-            let part = D2D_RECT_F {
-                right: (segment.left + wide.max(height * g.scale)).min(segment.right),
-                ..segment
-            };
-            g.fill(part, None, lit)?;
-        }
-        left += unit * weight(index) + gap;
     }
     Ok(())
 }
@@ -1024,6 +1103,8 @@ fn choice_chip(g: &Page, rect: D2D_RECT_F, selected: bool) -> Result<Palette> {
     Ok(g.p.on(stand))
 }
 
+/// The Prayer page: the next time as the number, what is left and the wait as the line, then the five prayers. In
+/// Ramadan mode the number is the next Imsak or Iftar and the third row holds the fast.
 fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.prayer else {
         return Ok(());
@@ -1031,76 +1112,68 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     if let Some(message) = view.message {
         return g.message(message, view.action);
     }
-    let body = crate::theme::TextSurface::Body;
-    g.text(
-        &view.next,
-        &g.display(HERO_M, BOLD, LEAD),
-        g.at(layout::PAD, 46.0, 170.0, 32.0),
-        g.text_ink(1.0, body),
-    )?;
-    g.text(
-        &view.left,
-        &g.font(LABEL, NORMAL, LEAD),
-        g.at(layout::PAD, 75.0, 170.0, 17.0),
-        g.text_ink(STRONG, body),
-    )?;
-    match &view.fast {
-        Some(fast) => fast_strip(g, scene.dpi, fast, scene.fx.fast)?,
-        None => sun_arc(g, view)?,
+    // "5:15 AM": the time, then the small word after it where the locale writes one.
+    let (time, half) = view.at.split_once(' ').unwrap_or((&view.at, ""));
+    g.figure(time, half, BESIDE_X - FIGURE_GAP - layout::PAD, 1.0)?;
+    g.words(&format!("{} {}", view.next, view.left))?;
+    let passed = view.fast.as_ref().map_or(view.passed, |_| scene.fx.fast.0);
+    g.amount((BESIDE_X, LINE_Y, BESIDE_W), passed, lines::PAGE, true)?;
+    if let Some(fast) = &view.fast {
+        fast_row(g, scene.dpi, fast, scene.fx.fast.1)?;
     }
     for (index, row) in view.rows.iter().enumerate() {
         let chip = g.slot(layout::prayer_chip(index, scene.dpi));
         let next = view.chip == Some(index);
-        let on = choice_chip(g, chip, next)?;
-        let g = &Page { p: &on, ..*g };
-        let alpha = if next { 1.0 } else { SECONDARY };
-        let (left, top) = (chip.left, chip.top);
-        let line = |dy: f32, h: f32| D2D_RECT_F {
-            left,
-            top: top + dy * g.scale,
-            right: chip.right,
-            bottom: top + (dy + h) * g.scale,
+        let on = if next {
+            choice_chip(g, chip, true)?
+        } else {
+            g.p.on(Stand::Rest)
         };
+        let g = &Page { p: &on, ..*g };
+        let surface = if next {
+            crate::theme::TextSurface::Selected
+        } else {
+            crate::theme::TextSurface::Body
+        };
+        let line = |dy: f32, h: f32| D2D_RECT_F {
+            top: chip.top + dy * g.scale,
+            bottom: chip.top + (dy + h) * g.scale,
+            ..chip
+        };
+        let name = g.font(11.0, if next { SEMI } else { NORMAL }, MIDDLE);
         g.text(
             row.name,
-            &g.font(11.0, if next { SEMI } else { NORMAL }, MIDDLE),
+            &name,
             line(3.0, 15.0),
-            g.text_ink(alpha, crate::theme::TextSurface::Selected),
+            g.text_ink(if next { 1.0 } else { SECONDARY }, surface),
         )?;
         g.text(
             &row.time,
-            &g.display(LABEL, if next { BOLD } else { SEMI }, MIDDLE),
+            &g.font(BODY, SEMI, MIDDLE),
             line(17.0, 16.0),
-            g.text_ink(
-                if next || row.current { 1.0 } else { SECONDARY },
-                crate::theme::TextSurface::Selected,
-            ),
+            g.text_ink(if next || row.current { 1.0 } else { STRONG }, surface),
         )?;
         if let Some(mark) = row.mark {
-            // Left of the centred time, on its line (the name above stays clear).
-            let (x, y) = (
-                (chip.left + chip.right) / 2.0 - 23.0 * g.scale,
-                top + 25.0 * g.scale,
+            // Before the name, on its line.
+            let wide = text_width(row.name, &name)?;
+            let at = (
+                (chip.left + chip.right - wide) / 2.0 - 6.5 * g.scale,
+                chip.top + 10.5 * g.scale,
             );
-            track_mark(
-                g,
-                mark,
-                (x, y),
-                if row.current || next { 1.0 } else { STRONG },
-                if scene.fx.mark.0 == index {
-                    scene.fx.mark.1
-                } else {
-                    1.0
-                },
-            )?;
+            let pop = if scene.fx.mark.0 == index {
+                scene.fx.mark.1
+            } else {
+                1.0
+            };
+            track_mark(g, mark, at, 1.0, pop)?;
         }
     }
     Ok(())
 }
 
-/// Prayer tracking's mark, ink only, about 7 DIPs: a hollow ring while the window is open, a check when done (with
-/// a dot when late), a short dash when missed, a short slash when excused and a faint dot when nothing was recorded
-/// (never the missed dash); nothing before its window.
+/// Prayer tracking's mark, ink only, about 6 DIPs: a ring while the window is open, a full dot when done (with a
+/// small one beside it when late), a short dash when missed, a short slash when excused and a faint dot when nothing
+/// was recorded (never the missed dash); nothing before its window.
 fn track_mark(
     g: &Page,
     mark: crate::tracking::Mark,
@@ -1134,32 +1207,22 @@ fn track_mark(
             Mark::Open => g.context.DrawEllipse(
                 &D2D1_ELLIPSE {
                     point: point(0.0, 0.0),
-                    radiusX: 3.0 * grown,
-                    radiusY: 3.0 * grown,
+                    radiusX: 2.2 * grown,
+                    radiusY: 2.2 * grown,
                 },
                 &brush,
-                width,
+                1.25 * g.scale,
                 None,
             ),
             Mark::Done | Mark::Late => {
-                for (from, to) in [((-3.5, 0.5), (-1.0, 3.0)), ((-1.0, 3.0), (3.5, -2.5))] {
-                    g.context.DrawLine(
-                        point(from.0, from.1),
-                        point(to.0, to.1),
-                        &brush,
-                        width,
-                        Some(&style),
-                    );
-                }
+                let dot = |dx: f32, radius: f32| D2D1_ELLIPSE {
+                    point: point(dx, 0.0),
+                    radiusX: radius * grown,
+                    radiusY: radius * grown,
+                };
+                g.context.FillEllipse(&dot(0.0, 2.5), &brush);
                 if mark == Mark::Late {
-                    g.context.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: point(4.5, 3.0),
-                            radiusX: 1.2 * grown,
-                            radiusY: 1.2 * grown,
-                        },
-                        &brush,
-                    );
+                    g.context.FillEllipse(&dot(-4.5, 1.2), &brush);
                 }
             }
             Mark::Excused => g.context.DrawLine(
@@ -1352,54 +1415,29 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     Ok(())
 }
 
-/// Ramadan mode's strip in the sun arc's place: the Imsak and Iftar times over a track that fills with the fast
-/// (Lamp, the progress fill), the sun setting at its end in the last minute, and the tick chip under it (ink only).
-fn fast_strip(
-    g: &Page,
-    dpi: u32,
-    fast: &crate::prayer_tab::Fasting,
-    (share, pop): (f32, f32),
-) -> Result<()> {
-    let caption = |align, text: &str| {
-        g.text(
-            text,
-            &g.font(BODY, NORMAL, align),
-            g.at(216.0, 53.0, 160.0, 16.0),
-            g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-        )
-    };
-    if fast.began {
-        caption(LEAD, &format!("Imsak {}", fast.imsak))?;
-        caption(TRAIL, &format!("Iftar {}", fast.iftar))?;
-    } else {
-        caption(LEAD, &format!("Suhoor until {}", fast.imsak))?;
-    }
-    g.track(g.at(216.0, 78.0, 160.0, 6.0), g.choice_fill(true))?;
-    if share > 0.0 {
-        let width = (160.0 * share).max(6.0);
-        g.fill(g.at(216.0, 78.0, width, 6.0), None, g.accent(1.0))?;
-    }
-    if fast.sunset {
-        // The one moment of the sun: it sets on the track's end at Iftar.
-        // SAFETY: a brush and a shape on the frame's own device context.
-        unsafe {
-            let brush = g.context.CreateSolidColorBrush(&g.accent(1.0), None)?;
-            g.context.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 {
-                        X: g.body.left + 373.0 * g.scale,
-                        Y: g.body.top + 81.0 * g.scale,
-                    },
-                    radiusX: 5.0 * g.scale,
-                    radiusY: 5.0 * g.scale,
-                },
-                &brush,
-            );
-        }
-    }
+/// Ramadan mode's third row: the tick for today's fast, and the other end of the fast.
+fn fast_row(g: &Page, dpi: u32, fast: &crate::prayer_tab::Fasting, pop: f32) -> Result<()> {
     let Some(ticked) = fast.tick else {
         return Ok(());
     };
+    let (other, time) = if fast.to_imsak {
+        ("Iftar", &fast.iftar)
+    } else {
+        ("Imsak", &fast.imsak)
+    };
+    let body = crate::theme::TextSurface::Body;
+    g.text(
+        other,
+        &g.font(BODY, NORMAL, LEAD),
+        g.at(268.0, 156.0, 50.0, 20.0),
+        g.text_ink(SECONDARY, body),
+    )?;
+    g.text(
+        time,
+        &g.fitted(time, g.font(BODY, SEMI, TRAIL), 72.0)?,
+        g.at(304.0, 156.0, 72.0, 20.0),
+        g.text_ink(1.0, body),
+    )?;
     let chip = g.slot(layout::fast_tick(dpi));
     let stand = if ticked { Stand::Selected } else { Stand::Rest };
     let tone = RAISED + (SELECTED - RAISED) * pop.clamp(0.0, 1.0);
@@ -1469,55 +1507,6 @@ fn fast_strip(
     )
 }
 
-/// The sun follows the five prayer times across a shallow arc.
-fn sun_arc(g: &Page, view: &crate::prayer_tab::View) -> Result<()> {
-    let point = |u: f32| Vector2 {
-        X: g.body.left + (222.0 + u * 148.0) * g.scale,
-        Y: g.body.top + (86.0 - 30.0 * (1.0 - (2.0 * u - 1.0).powi(2))) * g.scale,
-    };
-    let sun = view.sun.clamp(0.0, 1.0);
-    let waiting = if g.p.high_contrast.is_some() {
-        g.quiet(1.0)
-    } else {
-        g.choice_fill(true)
-    };
-    // SAFETY: brushes and shapes live for this draw on the frame's own device context.
-    unsafe {
-        let (passed, ahead) = (
-            g.context.CreateSolidColorBrush(&g.accent(1.0), None)?,
-            g.context.CreateSolidColorBrush(&waiting, None)?,
-        );
-        // One round-capped stroke per part: separate flat-capped lines notch every bend of the curve.
-        let factory = g.context.GetFactory()?;
-        let style = glyphs::stroke_style(&factory)?;
-        for (from, to, brush) in [(0.0, sun, &passed), (sun, 1.0, &ahead)] {
-            if to <= from {
-                continue;
-            }
-            let path = factory.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            const STEPS: usize = 24;
-            sink.BeginFigure(point(from), D2D1_FIGURE_BEGIN_HOLLOW);
-            for step in 1..=STEPS {
-                sink.AddLine(point(from + (to - from) * step as f32 / STEPS as f32));
-            }
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            sink.Close()?;
-            g.context
-                .DrawGeometry(&path, brush, 2.0 * g.scale, Some(&style));
-        }
-        g.context.FillEllipse(
-            &D2D1_ELLIPSE {
-                point: point(sun),
-                radiusX: 6.0 * g.scale,
-                radiusY: 6.0 * g.scale,
-            },
-            &passed,
-        );
-    }
-    Ok(())
-}
-
 /// The low-battery bolt: a 10 DIP glyph inset 14 from the closed pill's left edge, fading out as the pill opens.
 /// Drawn only while the battery is low and the Widgets setting for it is on (`Glance::low`).
 pub(super) fn draw_low(
@@ -1561,17 +1550,13 @@ pub(super) fn draw_privacy(
         layout::notch_shape(scene.progress, scene.track.is_some()).height,
     );
     let (r, y) = (3.0 * scale, body.top + middle * scale);
-    // Amber for the microphone, green for the camera: signal colours, a deeper pair on a light body. A muted mic is a
-    // ring in the theme's accent in the mic's place (`privacy::mic_dot`), so it differs by shape too.
-    let (green, amber) = if p.ink.0 < 128 {
-        ((21, 128, 61), (180, 83, 9))
-    } else {
-        ((34, 197, 94), (245, 158, 11))
-    };
+    // Each has its own signal colour. A muted mic is a ring in the theme's accent in the mic's place
+    // (`privacy::mic_dot`), so it differs by shape too.
+    let (camera, microphone) = (p.signal(Signal::Camera), p.signal(Signal::Microphone));
     let muted = scene.privacy[2];
     for (inset, alpha, colour, ring) in [
-        (outer, scene.privacy[1], green, false),
-        (inner, scene.privacy[0] * (1.0 - muted), amber, false),
+        (outer, scene.privacy[1], camera, false),
+        (inner, scene.privacy[0] * (1.0 - muted), microphone, false),
         (inner, p.ink_alpha(muted), p.accent, true),
     ] {
         if alpha <= 0.0 {
@@ -1787,14 +1772,6 @@ mod tests {
         };
         assert_eq!(super::round_end(&rect(160.0, 6.0)), 3.0);
         assert_eq!(super::round_end(&rect(4.0, 208.0)), 2.0);
-    }
-
-    #[test]
-    fn a_meter_reads_measuring_until_sampled_and_zero_is_an_empty_track() {
-        assert_eq!(super::meter_width(None, 100.0, 4.0), None);
-        assert_eq!(super::meter_width(Some(0), 100.0, 4.0), Some(0.0));
-        assert_eq!(super::meter_width(Some(1), 100.0, 4.0), Some(4.0));
-        assert_eq!(super::meter_width(Some(150), 100.0, 4.0), Some(100.0));
     }
 
     use super::*;

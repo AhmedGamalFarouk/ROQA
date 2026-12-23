@@ -105,6 +105,7 @@ fn planned<'a>(
     volume: Option<Level>,
 ) -> MediaPlan<'a> {
     let scene = NotchScene {
+        hour: 0,
         time,
         date: "Tuesday",
         hijri: "",
@@ -166,6 +167,7 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
     };
     let planned = |progress| {
         let scene = NotchScene {
+            hour: 0,
             time: "9:50 pm",
             date: "Tuesday",
             hijri: "",
@@ -498,6 +500,7 @@ fn the_travelling_elapsed_label_never_paints_through_a_visible_artist() {
 fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
     let song = track("Song", "Artist", true);
     let scene = |progress| NotchScene {
+        hour: 0,
         time: "9:50 pm",
         date: "Tuesday",
         hijri: "",
@@ -575,6 +578,7 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
     assert_eq!(Glyph::speaker(100, false), Glyph::Speaker);
     let song = track("Song", "Artist", true);
     let mut scene = NotchScene {
+        hour: 0,
         time: "9:50 pm",
         date: "Tuesday",
         hijri: "",

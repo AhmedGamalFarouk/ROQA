@@ -29,6 +29,7 @@ const DPI: u32 = 192;
 
 pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
     NotchScene {
+        hour: 0,
         time: "9:50 pm",
         date: "Tuesday",
         hijri: "",
@@ -168,8 +169,10 @@ fn prayer() -> crate::prayer_tab::View {
         mark: Some(mark),
     };
     crate::prayer_tab::View {
-        next: "Maghrib 5:01".into(),
+        next: "Maghrib".into(),
+        at: "5:01".into(),
         left: "in 1 h 20 min".into(),
+        passed: 0.6,
         hijri: "13 Rajab 1448".into(),
         rows: vec![
             row("Fajr", Mark::Done),
@@ -274,7 +277,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         drank: 3,
         goal: 8,
         day: 22,
-        weekday: "Tue",
+        weekday: 2,
         month: "Dec",
         hijri: "13 Rajab".into(),
         meters: [Some(20), Some(55), None],
@@ -287,8 +290,12 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         p,
     );
     shot.still(&format!("{theme}-today"));
-    for (x, y, w, h) in layout::TODAY_TILES {
-        check(&shot, inside(dips(x, y, w, h)), "today tile");
+    for x in layout::TODAY_COLUMNS {
+        check(
+            &shot,
+            inside(dips(x, layout::BODY_Y, 88.0, 88.0)),
+            "today column",
+        );
     }
 
     let slot = |name, missing| ShelfSlot {
@@ -656,11 +663,11 @@ fn every_label_reads_on_its_own_fill_in_high_contrast() {
     }
 }
 
-/// The Weather, Shelf and Today cards are the soft tint Prayer uses, not a mid grey.
+/// The Shelf's card is the soft tint a resting button uses, not a mid grey.
 #[test]
 fn light_cards_share_one_soft_tint() {
     let p = Theme::Light.palette().with_text_contrast(true);
-    assert_eq!(tile_and_chip(&p), [(221, 225, 231); 2]);
+    assert_eq!(tile_and_chip(&p), [(220, 223, 227); 2]);
     notch_pages("light", &p, &|shot, area, what| {
         // The lit mode icon is the accent: it answers to the 3.0 limit for icons, not to the text limit.
         if what != "mode" {
@@ -706,8 +713,8 @@ fn privacy(p: &Palette, privacy: [f32; 4]) -> Shot {
 #[test]
 fn privacy_dots_read_and_a_muted_microphone_is_a_ring() {
     for (theme, camera, live) in [
-        (Theme::Classic, (34, 197, 94), (245, 158, 11)),
-        (Theme::Light, (21, 128, 61), (180, 83, 9)),
+        (Theme::Classic, (91, 217, 138), (255, 145, 66)),
+        (Theme::Light, (23, 117, 63), (174, 70, 0)),
     ] {
         let p = theme.palette();
         let Rgba(r, g, b, _) = p.body;
@@ -777,34 +784,21 @@ fn text_that_fades_is_gone_at_the_end_of_its_fade() {
     }
 }
 
-/// The black look is fixed: its hours strip and Prayer's chip keep the exact greys they had.
+/// The black look is fixed: a card and a resting button are the same neutral grey.
 #[test]
 fn classic_keeps_its_greys() {
     let p = Theme::Classic.palette().with_text_contrast(true);
-    assert_eq!(tile_and_chip(&p), [(23, 23, 25); 2]);
+    assert_eq!(tile_and_chip(&p), [(23, 23, 23); 2]);
     notch_pages("classic", &p, &|_, _, _| {});
     rows("classic", &p, &|_, _, _| {});
 }
 
-/// The Weather hours strip's ground and that of a resting Prayer chip.
+/// The empty Shelf card's ground and that of a resting Timer length.
 fn tile_and_chip(p: &Palette) -> [Rgb; 2] {
-    let (weather, prayer) = (weather(), prayer());
-    let tile = page(
-        &NotchScene {
-            weather: Some(&weather),
-            ..scene(Tab::Weather)
-        },
-        p,
-    );
-    let chip = page(
-        &NotchScene {
-            prayer: Some(&prayer),
-            ..scene(Tab::Prayer)
-        },
-        p,
-    );
+    let tile = page(&scene(Tab::Shelf), p);
+    let chip = page(&scene(Tab::Timer), p);
     [
-        ground(&tile, dips(32.0, 106.0, 330.0, 32.0)),
-        ground(&chip, inside(layout::prayer_chip(0, DPI))),
+        ground(&tile, dips(300.0, 120.0, 60.0, 30.0)),
+        ground(&chip, inside(layout::page_button(0, 0, DPI))),
     ]
 }
