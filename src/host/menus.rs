@@ -1532,7 +1532,7 @@ impl Desktop {
             | Item::Hours
             | Item::Glass(..)
             | Item::Ring(..)
-            | Item::Sun(_)
+            | Item::Wait(_)
             | Item::Slot(_)
             | Item::Month(_)
             | Item::Meter(_)

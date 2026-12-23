@@ -56,38 +56,14 @@ pub(super) fn paint(
             text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
         )?;
     }
-    let height = (4.0 * scale).round();
-    let bar_top = (cell.top + 23.0 * scale).round();
-    let track = D2D_RECT_F {
-        left,
-        top: bar_top,
-        right,
-        bottom: bar_top + height,
-    };
-    let faint = if percent.is_some() { SELECTED } else { RAISED };
-    draw_track(
+    let pen = lines::Pen {
         context,
-        p,
-        &rounded(track, height / 2.0),
-        p.ink_alpha(faint),
-    )?;
-    let Some(percent) = percent.filter(|&percent| percent > 0) else {
-        return Ok(());
+        scale,
+        ink: lines::Ink::new(p, false, if percent.is_some() { 1.0 } else { 0.4 }),
     };
-    let span = right - left;
-    let width = (span * f32::from(percent.min(100)) / 100.0)
-        .round()
-        .clamp(height, span);
-    let fill = D2D_RECT_F {
-        right: left + width,
-        ..track
-    };
-    // SAFETY: live draw context between BeginDraw/EndDraw; the brush is scoped to this draw.
-    unsafe {
-        let brush = context.CreateSolidColorBrush(&tint(p.accent_dim(false, 1.0)), None)?;
-        context.FillRoundedRectangle(&rounded(fill, height / 2.0), &brush);
-    }
-    Ok(())
+    let head = 3.5 * scale;
+    let at = (left + head, cell.top + 25.0 * scale, right - left - 2.0 * head);
+    pen.track(at, f32::from(percent.unwrap_or(0).min(100)) / 100.0, lines::LOAD)
 }
 
 /// A tool's header in `cell`: its name leading, its caption trailing ("name\tcaption").

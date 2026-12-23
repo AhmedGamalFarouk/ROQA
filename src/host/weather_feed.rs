@@ -292,8 +292,10 @@ pub(super) fn prayer_card(prayer: &prayer_tab::View) -> Vec<(Item, String)> {
     } else {
         format!("{} {}", prayer.next, prayer.left)
     };
-    rows.push((Item::Head, format!("{head}\t{}", prayer.hijri)));
-    rows.push((Item::Sun((prayer.sun * 1000.0) as u16), String::new()));
+    rows.push((
+        Item::Wait((prayer.passed * 1000.0) as u16),
+        format!("{}\t{head}\t{}", prayer.at, prayer.hijri),
+    ));
     let current = prayer.rows.iter().position(|row| row.current).unwrap_or(4);
     let mut states = slot_states(current, prayer.sun);
     // Ramadan mode: Imsak is the first slot, and while it is the target Fajr is no longer the next row.
@@ -558,15 +560,15 @@ mod tests {
             ..View::default()
         };
         let rows = prayer_card(&times);
-        assert_eq!(rows.len(), 7);
-        assert_eq!(rows[0].1, "Asr in 12 min\t");
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0].1, "\tAsr in 12 min\t");
         assert!(
             !rows
                 .iter()
                 .any(|(item, _)| matches!(item, Item::Refresh(_)))
         );
         let now = View { secs: 30, ..times };
-        assert_eq!(prayer_card(&now)[0].1, "Asr is now.\t");
+        assert_eq!(prayer_card(&now)[0].1, "\tAsr is now.\t");
     }
 
     #[test]

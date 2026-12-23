@@ -16,7 +16,7 @@ use crate::{
     theme::Palette,
     window_model::{Identity, WindowKey},
 };
-mod card;
+pub(crate) mod card;
 mod command;
 pub(crate) mod levels;
 mod name_box;
@@ -93,8 +93,9 @@ pub enum Item {
     Glass(u8, u8),
     /// The Timer card's ring: elapsed thousandths and whether it is paused; the time is in `Spec::titles`.
     Ring(u16, bool),
-    /// The Prayer card's day line: the sun's place in thousandths.
-    Sun(u16),
+    /// The Prayer card's hero: the next prayer's time over how much of the wait has passed, in thousandths;
+    /// "time\tcaption\tdate" in `Spec::titles`.
+    Wait(u16),
     /// A Prayer card row, 0 passed, 1 next, 2 later; "name\ttime" in `Spec::titles`.
     Slot(u8),
     /// The Calendar card's month bar (its title in `Spec::titles`), and whether it shows a month but today's.
@@ -300,7 +301,7 @@ impl Item {
             | Item::Hours
             | Item::Glass(..)
             | Item::Ring(..)
-            | Item::Sun(_)
+            | Item::Wait(_)
             | Item::Slot(_)
             | Item::Month(_)
             | Item::Meter(_)
@@ -2040,7 +2041,7 @@ mod tests {
             ],
         ]
         .concat();
-        let prayer = [vec![Item::Head, Item::Sun(500)], vec![Item::Slot(1); 5]].concat();
+        let prayer = [vec![Item::Head, Item::Wait(500)], vec![Item::Slot(1); 5]].concat();
         let water = vec![
             Item::Head,
             Item::Glass(3, 8),

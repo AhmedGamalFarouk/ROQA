@@ -718,7 +718,7 @@ impl Canvas {
                         cell,
                         (item, row.name),
                         scene.hover == Some(index),
-                        scene.water,
+                        scene.water.0,
                         scale,
                         &p,
                     )?;

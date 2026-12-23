@@ -3,6 +3,7 @@
 use super::stills::{Shot, offscreen};
 use super::*;
 use crate::dock_menu::Quick;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::theme::{Rgb, Theme, contrast};
 
 /// Two of the high-contrast themes shipped with Windows 11, a dark and a light one.
@@ -874,6 +875,82 @@ fn dock_readings_are_drawn_over_their_lines() {
                 height: 14,
             };
             assert_reads(&shot, area, "a dock number");
+        }
+    }
+}
+
+/// Every block of the dock's hover cards, drawn on the card's body in the lamp and paper themes.
+#[test]
+fn the_hover_cards_are_drawn() {
+    use crate::dock_menu::{Item, WidgetAction, card};
+    let cards: [(&str, Vec<(Item, &str)>); 5] = [
+        (
+            "weather",
+            vec![
+                (Item::Head, "Weather\tUpdated now"),
+                (Item::Hero(crate::weather::Icon::PartlyCloudy), "24\u{b0}\tCairo\tPartly cloudy"),
+                (Item::Hours, "4 am\t24\u{b0}\t1\n5 am\t23\u{b0}\t1\n6 am\t24\u{b0}\t0"),
+                (Item::Widget(WidgetAction::SetCity), "Set city"),
+            ],
+        ),
+        (
+            "prayer",
+            vec![
+                (Item::Wait(820), "5:15 am\tFajr in 1 h 48 min\t14 Rajab"),
+                (Item::Slot(1), "Fajr\t5:15"),
+                (Item::Slot(2), "Dhuhr\t11:55"),
+                (Item::Widget(WidgetAction::PrayerLog), "This week 12 of 16 prayed"),
+            ],
+        ),
+        (
+            "water",
+            vec![
+                (Item::Head, "Water\t250 ml"),
+                (Item::Glass(5, 8), "Next glass at 4:30"),
+                (Item::Note, "Three to go"),
+                (Item::Widget(WidgetAction::WaterAdd), "Add a glass"),
+                (Item::Widget(WidgetAction::WaterRemove), "Remove one"),
+            ],
+        ),
+        (
+            "timer",
+            vec![
+                (Item::Head, "Timer\tFocus"),
+                (Item::Ring(250, false), "18:42"),
+                (Item::Widget(WidgetAction::TimerPause), "Pause"),
+                (Item::Widget(WidgetAction::TimerExtend), "Add 5 min"),
+            ],
+        ),
+        (
+            "system",
+            vec![
+                (Item::Head, "System\tAt rest"),
+                (Item::Meter(Some(12)), "Processor\t12%"),
+                (Item::Meter(Some(86)), "Memory\t86% \u{b7} 13.7 of 16 GB"),
+                (Item::Meter(None), "Disk\tUnavailable"),
+                (Item::Pair, "Network\tDown 1.2 MB/s, up 0.3 MB/s"),
+            ],
+        ),
+    ];
+    for theme in [Theme::Classic, Theme::Light] {
+        let p = theme.palette();
+        for (name, rows) in &cards {
+            let items: Vec<Item> = rows.iter().map(|&(item, _)| item).collect();
+            let (size, _, rects) = card::layout(DPI, &items);
+            let shot = offscreen((size.0 as u32, size.1 as u32), &p, |context, _| {
+                for (&(item, text), rect) in rows.iter().zip(&rects) {
+                    let cell = D2D_RECT_F {
+                        left: rect.x as f32,
+                        top: rect.y as f32,
+                        right: (rect.x + rect.width) as f32,
+                        bottom: (rect.y + rect.height) as f32,
+                    };
+                    super::card::draw(context, cell, (item, text), false, 0.625, SCALE, &p)?;
+                }
+                Ok(())
+            });
+            shot.still(&format!("{}-card-{name}", theme.key()));
+            assert_reads(&shot, rects[0], name);
         }
     }
 }

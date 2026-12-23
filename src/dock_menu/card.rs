@@ -19,7 +19,7 @@ const WATER_ADD: i32 = 44;
 pub fn is_card(items: &[Item]) -> bool {
     matches!(
         items.first(),
-        Some(Item::Head | Item::Hero(_) | Item::Month(_))
+        Some(Item::Head | Item::Hero(_) | Item::Month(_) | Item::Wait(_))
     )
 }
 
@@ -33,7 +33,7 @@ pub fn inert(item: Item) -> bool {
             | Item::Hours
             | Item::Glass(..)
             | Item::Ring(..)
-            | Item::Sun(_)
+            | Item::Wait(_)
             | Item::Slot(_)
             | Item::Meter(_)
     )
@@ -52,11 +52,11 @@ fn button(item: Item) -> i32 {
 fn height(item: Item) -> i32 {
     match item {
         Item::Head => 30,
-        Item::Hero(_) => 56,
+        Item::Hero(_) => 72,
         Item::Hours => 62, // band 6 down, 56 tall; the card's bottom or a button row's gap follows
         Item::Glass(..) => 92,
-        Item::Ring(..) => 112,
-        Item::Sun(_) => 28,
+        Item::Ring(..) => 58,
+        Item::Wait(_) => 76,
         Item::CalendarWeek(_, _, band) if band & super::TWO_DATES != 0 => 36,
         Item::Slot(_) | Item::CalendarWeek(..) | Item::Pair => 32,
         Item::Month(_) | Item::Tile(_) => 44,

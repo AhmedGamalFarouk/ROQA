@@ -1,6 +1,6 @@
-//! The dock widget popups' blocks (`cook/design/widgets-mixed.md`): a header, a hero, the Water glass, a ring, meters, a month
-//! bar and buttons, each drawn in the rectangle `dock_menu::card` gave it. Lamp only where the brand allows it: the
-//! one primary button, progress fills, today and the prayer sun.
+//! The dock widget popups' blocks (`design/two-dots`, "Cards"): a header or a number in ROQA's figures, its line,
+//! meters, a month bar and buttons, each drawn in the rectangle `dock_menu::card` gave it. Lamp only marks what is
+//! live: today, the head of a wait or a running timer, and the next prayer. A load is never lit.
 
 use super::*;
 use crate::dock::Button;
@@ -45,6 +45,55 @@ fn fill(context: &ID2D1DeviceContext, rect: D2D_RECT_F, color: D2D1_COLOR_F) -> 
     Ok(())
 }
 
+/// A card's number at (`x`, `y`): ROQA's figures, with am or pm small beside them; words it has no figures for
+/// are set in the display face.
+fn figure(
+    context: &ID2D1DeviceContext,
+    value: &str,
+    (x, y): (f32, f32),
+    scale: f32,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    let line = |left: f32, top: f32| D2D_RECT_F {
+        left,
+        right: left + 220.0 * scale,
+        top,
+        bottom: top + 34.0 * scale,
+    };
+    let (time, half) = crate::prayer_tab::split_half(value);
+    if !numerals::draws(time) {
+        let big = font(
+            DISPLAY_FONT,
+            HERO_S * scale,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        );
+        return draw_text(context, value, &big, line(x, y), color);
+    }
+    let size = numerals::CARD;
+    let wide = numerals::draw(context, time, size, (x, y), scale, (color, None))?;
+    if half.is_empty() {
+        return Ok(());
+    }
+    let small = font(
+        TEXT_FONT,
+        BODY * scale,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+    );
+    let at = line(x + wide + 4.0 * scale, y + 12.0 * scale);
+    draw_text(context, half, &small, at, color)
+}
+
+/// The pen for a card's lines; `lit` when the head moves by itself.
+fn pen<'a>(context: &'a ID2D1DeviceContext, p: &Palette, scale: f32, lit: bool) -> lines::Pen<'a> {
+    lines::Pen {
+        context,
+        scale,
+        ink: lines::Ink::new(p, lit, 1.0),
+    }
+}
+
 fn lamp(p: &Palette) -> D2D1_COLOR_F {
     tint(p.accent_dim(false, 1.0))
 }
@@ -65,7 +114,7 @@ pub(super) fn draw(
     cell: D2D_RECT_F,
     (item, text): (Item, &str),
     hover: bool,
-    (level, ripple): (f32, glyphs::Ripple),
+    level: f32,
     scale: f32,
     p: &Palette,
 ) -> Result<()> {
@@ -123,42 +172,33 @@ pub(super) fn draw(
             )?;
         }
         Item::Hero(icon) => {
-            let side = 28.0 * scale;
-            let top = cell.top + 4.0 * scale;
-            glyphs::draw(
-                context,
-                pixel_square(cell.left, top + 4.0 * scale, side),
-                Glyph::weather(icon),
-                ink(1.0),
-            )?;
             let mut parts = text.split('\t');
             let (temp, place, sky) = (
                 parts.next().unwrap_or(""),
                 parts.next().unwrap_or(""),
                 parts.next().unwrap_or(""),
             );
-            let temp_box = band(cell, scale, (40.0, 120.0), (0.0, 44.0));
-            draw_text(
+            figure(context, temp, (cell.left, cell.top + 2.0 * scale), scale, ink(1.0))?;
+            let side = 28.0 * scale;
+            glyphs::draw(
                 context,
-                temp,
-                &font(DISPLAY_FONT, 28.0 * scale, bold, leading),
-                temp_box,
-                text_color(1.0),
+                pixel_square(cell.right - side, cell.top + 4.0 * scale, side),
+                Glyph::weather(icon),
+                ink(1.0),
             )?;
-            let side_box = band(cell, scale, (120.0, 0.0), (4.0, 20.0));
-            draw_text(
-                context,
-                place,
-                &font(TEXT_FONT, LABEL * scale, bold, trailing),
-                side_box,
-                text_color(1.0),
-            )?;
-            let sky_box = band(cell, scale, (120.0, 0.0), (24.0, 18.0));
+            let line = band(cell, scale, (0.0, 0.0), (46.0, 18.0));
             draw_text(
                 context,
                 sky,
+                &font(TEXT_FONT, BODY * scale, medium, leading),
+                line,
+                text_color(1.0),
+            )?;
+            draw_text(
+                context,
+                place,
                 &font(TEXT_FONT, CAPTION * scale, normal, trailing),
-                sky_box,
+                line,
                 text_color(SECONDARY),
             )?;
         }
@@ -211,145 +251,84 @@ pub(super) fn draw(
             }
         }
         Item::Glass(drank, goal) => {
-            // The live glass (the dock tile's, at 68 DIPs) with the count, the progress and the next reminder beside it.
+            // The count over the goal, when the next glass is due, then one drop a glass (a line past twelve).
             let goal = goal.max(1);
-            let side = 68.0 * scale;
-            glyphs::glass(
-                context,
-                pixel_square(cell.left, cell.top + 12.0 * scale, side),
-                level,
-                ripple,
-                (p, true),
-                with_alpha(p.glyph, 1.0),
-            )?;
-            let count = drank.min(99).to_string();
-            let big = font(DISPLAY_FONT, HERO_L * scale, bold, leading);
-            let column = band(cell, scale, (84.0, 0.0), (8.0, 38.0));
-            draw_text(context, &count, &big, column, text_color(1.0))?;
-            let noun = if goal == 1 { "glass" } else { "glasses" };
+            let count = format!("{}/{goal}", drank.min(99));
+            figure(context, &count, (cell.left, cell.top + 4.0 * scale), scale, ink(1.0))?;
             draw_text(
                 context,
-                &format!("of {goal} {noun}"),
-                &font(TEXT_FONT, BODY * scale, normal, leading),
-                D2D_RECT_F {
-                    left: column.left + text_width(&count, &big)? + 8.0 * scale,
-                    ..band(cell, scale, (84.0, 0.0), (25.0, 20.0))
-                },
+                text,
+                &font(TEXT_FONT, BODY * scale, medium, leading),
+                band(cell, scale, (0.0, 0.0), (46.0, 18.0)),
                 text_color(SECONDARY),
             )?;
             let water = glyphs::water_colors(p).0;
             let water = rgba(water[0], water[1], water[2], 1.0);
-            let bar = band(cell, scale, (84.0, 0.0), (56.0, 8.0));
-            let width = bar.right - bar.left;
+            let mut drops = pen(context, p, scale, false);
+            (drops.ink.full, drops.ink.head) = (water, water);
+            let y = cell.top + 78.0 * scale;
+            // The eased level fills the newest drop as it arrives.
+            let filled = level.clamp(0.0, 1.0) * f32::from(goal);
             if goal <= 12 {
-                let gap = 4.0 * scale;
-                let pip = (22.0 * scale).min((width - gap * f32::from(goal - 1)) / f32::from(goal));
+                let width = (cell.right - cell.left) / scale;
+                let pitch = (width / f32::from(goal)).min(22.0);
+                let across = (pitch - 4.0).min(16.0);
                 for index in 0..goal {
-                    let x = bar.left + (pip + gap) * f32::from(index);
-                    let rect = D2D_RECT_F {
-                        left: x,
-                        right: x + pip,
-                        ..bar
-                    };
-                    if index < drank {
-                        fill(context, rect, water)?;
-                    } else {
-                        // The next glass to fill reads a little firmer than the rest.
-                        // off-ladder: pips need to read over a card that is already raised
-                        let alpha = if index == drank { 0.28 } else { 0.16 };
-                        faint(context, p, rect, (rect.bottom - rect.top) / 2.0, alpha)?;
+                    let x = cell.left + (across / 2.0 + pitch * f32::from(index)) * scale;
+                    let part = (filled - f32::from(index)).clamp(0.0, 1.0);
+                    if part < 1.0 {
+                        drops.dots((x, y), (1, 0.0), (across, across), (0, None))?;
+                    }
+                    if part > 0.0 {
+                        let wide = across * part;
+                        drops.dots((x, y), (1, 0.0), (wide, wide), (1, None))?;
                     }
                 }
             } else {
-                faint(context, p, bar, 4.0 * scale, SELECTED)?;
-                let share = (f32::from(drank) / f32::from(goal)).min(1.0);
-                if share > 0.0 {
-                    let right = bar.left + width * share;
-                    fill(context, D2D_RECT_F { right, ..bar }, water)?;
-                }
+                let width = cell.right - cell.left - 12.0 * scale;
+                let at = (cell.left + 6.0 * scale, y, width);
+                drops.track(at, level.clamp(0.0, 1.0), lines::PAGE)?;
             }
-            draw_text(
-                context,
-                text,
-                &font(TEXT_FONT, CAPTION * scale, medium, leading),
-                band(cell, scale, (84.0, 0.0), (72.0, 16.0)),
-                text_color(SECONDARY),
-            )?;
         }
         Item::Ring(thousandths, paused) => {
             let dim = if paused { 0.6 } else { 1.0 };
-            let radius = 44.0 * scale;
-            let mid = ((cell.left + cell.right) / 2.0, cell.top + 56.0 * scale);
-            glyphs::ring(
-                context,
-                mid,
-                radius,
-                8.0 * scale,
-                (
-                    tint(p.track(SELECTED * dim)),
-                    tint(p.accent_dim(paused, dim)),
-                ),
-                f32::from(thousandths) / 1000.0,
-            )?;
-            let line = D2D_RECT_F {
-                left: mid.0 - 40.0 * scale,
-                right: mid.0 + 40.0 * scale,
-                top: mid.1 - 16.0 * scale,
-                bottom: mid.1 + 16.0 * scale,
-            };
+            figure(context, text, (cell.left, cell.top + 2.0 * scale), scale, ink(dim))?;
+            let at = (
+                cell.left + 6.0 * scale,
+                cell.top + 46.0 * scale,
+                cell.right - cell.left - 12.0 * scale,
+            );
+            pen(context, p, scale, !paused).track(at, f32::from(thousandths) / 1000.0, lines::PAGE)?;
+        }
+        Item::Wait(thousandths) => {
+            let mut parts = text.split('\t');
+            let (time, caption, date) = (
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+            );
+            figure(context, time, (cell.left, cell.top + 2.0 * scale), scale, ink(1.0))?;
+            let line = band(cell, scale, (0.0, 0.0), (42.0, 18.0));
             draw_text(
                 context,
-                text,
-                &font(DISPLAY_FONT, HERO_S * scale, bold, centre),
+                caption,
+                &font(TEXT_FONT, BODY * scale, medium, leading),
                 line,
-                text_color(dim),
+                text_color(1.0),
             )?;
-        }
-        Item::Sun(thousandths) => {
-            let mid = (cell.top + cell.bottom) / 2.0;
-            let (left, right) = (cell.left + 6.0 * scale, cell.right - 6.0 * scale);
-            faint(
+            draw_text(
                 context,
-                p,
-                D2D_RECT_F {
-                    left,
-                    right,
-                    top: mid - 3.0 * scale,
-                    bottom: mid + 3.0 * scale,
-                },
-                3.0 * scale,
-                HOVER,
+                date,
+                &font(TEXT_FONT, CAPTION * scale, normal, trailing),
+                line,
+                text_color(SECONDARY),
             )?;
-            let at = |share: f32| left + (right - left) * share;
-            let sun = f32::from(thousandths) / 1000.0;
-            for stop in 0..5 {
-                let share = stop as f32 / 4.0;
-                let x = at(share);
-                let dot = D2D_RECT_F {
-                    left: x - 4.0 * scale,
-                    right: x + 4.0 * scale,
-                    top: mid - 4.0 * scale,
-                    bottom: mid + 4.0 * scale,
-                };
-                faint(
-                    context,
-                    p,
-                    dot,
-                    4.0 * scale,
-                    if share <= sun { SECONDARY } else { SELECTED },
-                )?;
-            }
-            let x = at(sun);
-            fill(
-                context,
-                D2D_RECT_F {
-                    left: x - 6.0 * scale,
-                    right: x + 6.0 * scale,
-                    top: mid - 6.0 * scale,
-                    bottom: mid + 6.0 * scale,
-                },
-                lamp(p),
-            )?;
+            let at = (
+                cell.left + 6.0 * scale,
+                cell.top + 68.0 * scale,
+                cell.right - cell.left - 12.0 * scale,
+            );
+            pen(context, p, scale, true).track(at, f32::from(thousandths) / 1000.0, lines::PAGE)?;
         }
         Item::Slot(state) => {
             // 0 passed (faint), 1 next (raised, with the Lamp dot), 2 later.
@@ -502,19 +481,13 @@ pub(super) fn draw(
                 band(cell, scale, (0.0, 0.0), (0.0, 20.0)),
                 text_color(if percent.is_some() { 1.0 } else { SECONDARY }),
             )?;
-            let bar = band(cell, scale, (0.0, 0.0), (24.0, 6.0));
-            faint(context, p, bar, 3.0 * scale, SELECTED)?;
-            if let Some(percent) = percent.filter(|&percent| percent > 0) {
-                let width = (bar.right - bar.left) * f32::from(percent.min(100)) / 100.0;
-                fill(
-                    context,
-                    D2D_RECT_F {
-                        right: bar.left + width.max(6.0 * scale),
-                        ..bar
-                    },
-                    lamp(p),
-                )?;
-            }
+            let at = (
+                cell.left + 4.0 * scale,
+                cell.top + 27.0 * scale,
+                cell.right - cell.left - 8.0 * scale,
+            );
+            let part = f32::from(percent.unwrap_or(0).min(100)) / 100.0;
+            pen(context, p, scale, false).track(at, part, lines::LOAD)?;
         }
         Item::CalendarWeek(today, ends, band) => {
             week(context, cell, text, (today, ends, band), 1.0, scale, p)?

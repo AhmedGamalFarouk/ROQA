@@ -21,6 +21,8 @@ const fn size(height: f32, pen: f32, gap: f32) -> Size {
 pub(super) const SMALL: Size = size(11.0, 2.0, 1.6);
 /// A dock reading, a timer's length.
 pub(super) const MEDIUM: Size = size(16.0, 2.5, 2.4);
+/// A dock card's number.
+pub(super) const CARD: Size = size(32.0, 4.4, 4.2);
 /// A page's number.
 pub(super) const LARGE: Size = size(25.0, 3.6, 3.4);
 
