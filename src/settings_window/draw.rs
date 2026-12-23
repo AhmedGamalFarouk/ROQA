@@ -246,7 +246,7 @@ fn is_push(h: HWND) -> bool {
     kind == BS_PUSHBUTTON as u32 || kind == BS_DEFPUSHBUTTON as u32
 }
 
-/// A push button as a capsule: the few starting actions are solid accent with dark ink, the rest a quiet fill;
+/// A push button as a capsule: the few starting actions are solid ink, the rest a quiet fill;
 /// lighter under the pointer, an ink ring while focused, dim text when disabled.
 fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let h = note.hdr.hwndFrom;
@@ -298,7 +298,7 @@ fn push_face(note: &NMCUSTOMDRAW, p: &Paint, primary: bool, back: u32) {
     let theme = if !live {
         (p.pal.sel, p.pal.disabled)
     } else if primary {
-        (p.pal.accent, p.pal.on_accent)
+        (p.pal.text, p.pal.content)
     } else if over {
         (p.pal.field, p.pal.text)
     } else {

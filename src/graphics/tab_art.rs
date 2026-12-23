@@ -245,6 +245,10 @@ impl Page<'_> {
         with_alpha(self.p.accent, self.p.ink_alpha(alpha) * self.reveal)
     }
     fn on_accent(&self) -> TextPaint {
+        with_alpha(self.p.ink_on_accent(), self.p.ink_alpha(1.0) * self.reveal).into()
+    }
+    /// The words on the main button, which is filled with `ink(1.0)`.
+    fn on_main(&self) -> TextPaint {
         text_ink(
             self.p,
             1.0,
@@ -449,8 +453,8 @@ impl Page<'_> {
     /// capsule with dark ink; the others are a quiet fill with ink text.
     fn chip(&self, rect: D2D_RECT_F, label: &str) -> Result<()> {
         let ink = if matches!(label, "Pause" | "Resume") {
-            self.fill(rect, None, self.accent(1.0))?;
-            self.on_accent()
+            self.fill(rect, None, self.ink(1.0))?;
+            self.on_main()
         } else {
             self.choice(rect, false, Stand::Rest)?;
             self.text_ink(1.0, crate::theme::TextSurface::Selected)

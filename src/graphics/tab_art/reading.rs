@@ -188,16 +188,14 @@ fn options(g: &Page, view: &ReadView) -> Result<()> {
 fn counter(g: &Page, view: &ReadView) -> Result<()> {
     let press = view.press.clamp(0.0, 1.0);
     let slot = g.at(COUNT.0, COUNT.1, COUNT.2, COUNT.3);
-    g.fill(slot, None, g.accent(1.0))?;
-    if press > 0.0 {
-        g.fill(slot, None, g.ink(0.12 * press))?;
-    }
+    // Held down, the ink fill gives a little.
+    g.fill(slot, None, g.ink(1.0 - 0.26 * press))?;
     let action = if view.n >= view.target { "✓" } else { "+" };
     g.text(
         &format!("{action}    {} / {}", view.n, view.target),
         &g.display(16.0, SEMI, MIDDLE),
         slot,
-        g.on_accent(),
+        g.on_main(),
     )
 }
 
@@ -333,7 +331,7 @@ fn done_card(g: &Page, view: &ReadView) -> Result<()> {
         g.text_ink(SECONDARY, body),
     )?;
     let more = g.at(MORE.0, MORE.1, MORE.2, MORE.3);
-    g.fill(more, None, g.accent(1.0))?;
+    g.fill(more, None, g.ink(1.0))?;
     g.text(
         if view.more {
             "Back to the daily list"
@@ -342,7 +340,7 @@ fn done_card(g: &Page, view: &ReadView) -> Result<()> {
         },
         &g.font(BODY, SEMI, MIDDLE),
         more,
-        g.on_accent(),
+        g.on_main(),
     )
 }
 

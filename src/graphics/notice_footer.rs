@@ -305,7 +305,7 @@ pub(super) fn draw(
             (
                 Stand::Selected,
                 text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Primary, false),
-                p.ink_on_accent(),
+                p.main_button().1,
             )
         };
         let button = |slot: Option<Bounds>,
@@ -325,7 +325,7 @@ pub(super) fn draw(
             };
             let shape = rounded(slot, radius);
             if stand == Stand::Selected {
-                fill(slot, radius, fade(with_alpha(p.accent, 1.0)))?;
+                fill(slot, radius, fade(with_alpha(p.main_button().0, 1.0)))?;
             } else {
                 let shown = (fade(with_alpha(p.ink, 1.0)).a, scale);
                 face::surface(context, p, &shape, (SELECTED, stand), shown)?;

@@ -461,6 +461,12 @@ impl Palette {
         )
     }
 
+    /// The one main button: its fill, and the words or glyph on it. Ink, so that the accent only ever means
+    /// something is on.
+    pub fn main_button(&self) -> (Rgb, Rgb) {
+        (self.ink, self.contrasting_ink(self.ink, self.on_ink))
+    }
+
     pub fn accent_text_ink(&self) -> Rgb {
         self.text
             .as_ref()
@@ -750,9 +756,9 @@ impl Palette {
                     TextSurface::Quick => over(self.ink, self.ink_alpha(0.35), body),
                     TextSurface::Stacked => tone(SELECTED, tone(RAISED, body)),
                     TextSurface::Primary => match index {
-                        0 => self.accent,
-                        1 => over(self.on_ink, HOVER, self.accent),
-                        _ => over(self.accent, 0.92, backdrop),
+                        0 => self.ink,
+                        1 => over(self.on_ink, HOVER, self.ink),
+                        _ => over(self.ink, 0.92, backdrop),
                     },
                     TextSurface::Tile => {
                         over((self.tile.0, self.tile.1, self.tile.2), self.tile.3, body)
@@ -788,7 +794,7 @@ impl Palette {
         disabled: bool,
     ) -> (Rgb, f32) {
         if matches!(surface, TextSurface::Primary) && self.text.is_none() {
-            return (self.ink_on_accent(), self.ink_alpha(alpha) * fade);
+            return (self.main_button().1, self.ink_alpha(alpha) * fade);
         }
         if disabled || self.text.is_none() {
             let (ink, alpha) = self.ink_dim(disabled, alpha);
@@ -920,7 +926,7 @@ mod tests {
         let authored = Theme::Classic.palette();
         assert_eq!(
             authored.text_ink(1.0, 1.0, TextSurface::Primary, false).0,
-            authored.ink_on_accent()
+            authored.main_button().1
         );
     }
     #[test]

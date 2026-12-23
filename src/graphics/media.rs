@@ -1041,9 +1041,9 @@ fn media_text(
         ));
         if chip.capsule {
             let shape = rounded(chip.rect, (chip.rect.bottom - chip.rect.top) / 2.0);
-            // The primary play/pause is a solid accent capsule, the others a faint ink one.
+            // The primary play/pause is a solid ink capsule, the others a faint ink one.
             if chip.filled {
-                let fill = with_alpha(p.accent, p.ink_alpha(chip.alpha));
+                let fill = with_alpha(p.main_button().0, p.ink_alpha(chip.alpha));
                 // SAFETY: as above.
                 unsafe {
                     let circle = context.CreateSolidColorBrush(&fill, None)?;
@@ -1060,7 +1060,7 @@ fn media_text(
                 context,
                 chip.glyph,
                 chip.shape,
-                with_alpha(p.ink_on_accent(), p.ink_alpha(chip.alpha)),
+                with_alpha(p.main_button().1, p.ink_alpha(chip.alpha)),
             )?;
         } else if chip.lit == Some(true) {
             // High contrast has no accent to tell on from off, so the icon sits on a chosen disc there.

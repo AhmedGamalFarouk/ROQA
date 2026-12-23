@@ -597,8 +597,8 @@ pub(super) fn draw(
             );
             let radius = (cell.bottom - cell.top) / 2.0;
             if primary {
-                // The one Lamp fill of the card; hover lifts it a little.
-                let brush = lamp(p);
+                // The one ink fill of the card; hover lifts it a little.
+                let brush = tint((p.main_button().0, 1.0));
                 fill(
                     context,
                     cell,

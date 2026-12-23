@@ -1252,7 +1252,7 @@ fn notice_text(
         if primary {
             // SAFETY: context is live between surface BeginDraw/EndDraw; the brush is scoped to this draw.
             unsafe {
-                let fill = with_alpha(p.accent, p.ink_alpha(alpha));
+                let fill = with_alpha(p.main_button().0, p.ink_alpha(alpha));
                 let fill = context.CreateSolidColorBrush(&fill, None)?;
                 context.FillRoundedRectangle(&shape, &fill);
             }
