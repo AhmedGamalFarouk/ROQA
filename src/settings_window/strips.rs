@@ -240,6 +240,10 @@ unsafe extern "system" fn tile_proc(
                 let (x, y) = cursor();
                 let (dx, dy) = (x - press.at.0, y - press.at.1);
                 // SAFETY: a scalar system metric.
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the drag threshold, not a monitor's size"
+                )]
                 let slop = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4);
                 if press.dragging || dx.abs() > slop || dy.abs() > slop {
                     press.dragging = true;

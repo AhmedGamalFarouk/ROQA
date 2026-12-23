@@ -2308,7 +2308,8 @@ mod muslim;
 mod pictures;
 mod pins;
 mod prayers;
-pub use pins::Pinned;
+#[cfg(test)]
+use pins::Pinned;
 mod ramadan;
 mod sohrus;
 mod strips;
