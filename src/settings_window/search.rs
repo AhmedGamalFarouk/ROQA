@@ -370,7 +370,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                 }
                 let aliases = match row.id {
                     THEME => {
-                        "dark light mode classic midnight ember moss frosted tint liquid glass"
+                        "dark light mode lampblack paper indigo walnut verdigris vellum water classic midnight ember moss frosted tint liquid glass"
                     }
                     MATCH_ACCENT => "color",
                     AUTOSTART => "launch login sign in",
@@ -382,6 +382,7 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     DOCK_RESERVE => "work area maximize",
                     EDGE_VOLUME => "sound audio mixer speakers",
                     CLIP => "clipboard history",
+                    PCFG..=191 | PSTART | PSKIP => "pomodoro",
                     SYSBAR => "cpu ram memory disk network",
                     PILLPRAY => "salah pill clock time countdown",
                     EYES => "mascot eyes face character",

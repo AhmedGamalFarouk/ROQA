@@ -120,9 +120,15 @@ impl Pen<'_> {
         count: usize,
         (now, part): (usize, f32),
     ) -> Result<()> {
-        let (line, round, pause, long) = (60.0, 8.0, 4.0, 16.0);
         let count = count.max(1);
-        let sizes = line + (round + pause) * (count - 1) as f32 + long;
+        let (mut line, mut round, mut pause, mut long) = (60.0, 8.0, 4.0, 16.0);
+        // Many rounds shrink together, so that 2 stays between them.
+        let wanted = line + (round + pause) * (count - 1) as f32 + long;
+        let fit = (width / self.scale / (wanted + 2.0 * (2 * count - 1) as f32)).min(1.0);
+        for size in [&mut line, &mut round, &mut pause, &mut long] {
+            *size *= fit;
+        }
+        let sizes = wanted * fit;
         let gap = (width / self.scale - sizes) / (2 * count - 1) as f32;
         let mut at = x;
         for index in 0..count {

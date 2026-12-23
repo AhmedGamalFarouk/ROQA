@@ -304,6 +304,15 @@ impl Page<'_> {
             self.body.left + x * self.scale,
             self.body.top + y * self.scale,
         );
+        // A time the figures cannot write ("17 h 15") is set in Segoe.
+        if !numerals::draws(text) {
+            let font = self.display(size.height, SEMI, LEAD);
+            let wide = text_width(text, &font)? / self.scale;
+            let slot = self.at(x, y - 4.0, wide + 1.0, size.height + 8.0);
+            let ink = self.text_ink(alpha, crate::theme::TextSurface::Body);
+            self.text(text, &font, slot, ink)?;
+            return Ok(wide);
+        }
         let ink = self.text_ink(alpha, crate::theme::TextSurface::Body).color;
         let wide = numerals::draw(self.context, text, size, at, self.scale, (ink, None))?;
         Ok(wide / self.scale)
@@ -1114,7 +1123,7 @@ fn prayer_page(g: &Page, scene: &NotchScene) -> Result<()> {
         return g.message(message, view.action);
     }
     // "5:15 AM": the time, then the small word after it where the locale writes one.
-    let (time, half) = view.at.split_once(' ').unwrap_or((&view.at, ""));
+    let (time, half) = crate::prayer_tab::split_half(&view.at);
     g.figure(time, half, BESIDE_X - FIGURE_GAP - layout::PAD, 1.0)?;
     g.words(&format!("{} {}", view.next, view.left))?;
     let passed = view.fast.as_ref().map_or(view.passed, |_| scene.fx.fast.0);

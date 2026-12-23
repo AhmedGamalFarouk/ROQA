@@ -295,7 +295,7 @@ impl Desktop {
                 Button::Weather | Button::Water | Button::Timer => text[index].clone(),
                 // "5:15" of "5:15 AM": the dots under it say which prayer.
                 Button::Prayer if text[index] != "--" => {
-                    prayer.at.split(' ').next().unwrap_or_default().to_owned()
+                    prayer_tab::split_half(&prayer.at).0.to_owned()
                 }
                 Button::Prayer => text[index].clone(),
                 Button::Calendar => calendar_day.to_string(),

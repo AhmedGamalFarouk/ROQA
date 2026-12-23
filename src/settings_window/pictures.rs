@@ -18,6 +18,8 @@ pub(super) struct Pick {
     pub id: usize,
     pub row: usize,
     pub chosen: bool,
+    /// Its list takes a choice; a greyed one dims its pictures.
+    pub live: bool,
 }
 
 /// How tall the pictures above list `id` are in DIPs, and how many there are; `None` for a list without any.
@@ -36,7 +38,7 @@ pub(super) fn place(
     (left, right): (i32, i32),
     y: i32,
     scale: f64,
-    current: &Settings,
+    (current, live): (&Settings, bool),
 ) -> impl Iterator<Item = Pick> {
     let px = move |v: i32| (f64::from(v) * scale).round() as i32;
     let (height, count) = room(id).unwrap_or((0, 0));
@@ -60,6 +62,7 @@ pub(super) fn place(
             id,
             row,
             chosen: chosen == Some(row),
+            live,
         }
     })
 }
@@ -112,11 +115,11 @@ pub(super) fn paint(dc: HDC, dirty: RECT, pick: &Pick, p: &Paint, theme: Theme) 
                 rect.bottom + by,
             )
         };
-        if pick.chosen {
+        if pick.chosen && pick.live {
             round(out(screen, px(3)), px(13), p.pal.accent);
             round(out(screen, px(1)), px(11), p.pal.card);
         }
-        round(screen, px(10), WALL);
+        round(screen, px(10), if pick.live { WALL } else { p.pal.sel });
         // Nuqta: a drop of the theme with its two dots.
         let nuqta = |x: i32, y: i32| {
             round(
@@ -183,7 +186,11 @@ pub(super) fn paint(dc: HDC, dirty: RECT, pick: &Pick, p: &Paint, theme: Theme) 
         _ => ["In the notch", "On the dock"][pick.row],
     };
     let under = at(r.left, r.bottom - px(19), r.right, r.bottom);
-    let ink = if pick.chosen { p.pal.text } else { p.pal.dim };
+    let ink = match (pick.live, pick.chosen) {
+        (false, _) => p.pal.disabled,
+        (true, true) => p.pal.text,
+        (true, false) => p.pal.dim,
+    };
     // SAFETY: the caller's live page DC and the window's own font.
     unsafe {
         SelectObject(dc, p.font.into());
@@ -219,7 +226,8 @@ mod tests {
 
     #[test]
     fn a_click_on_a_picture_picks_that_row_of_its_list() {
-        let picks: Vec<_> = place(DOCKSTYLE, (18, 618), 0, 1.0, &Settings::default()).collect();
+        let picks: Vec<_> =
+            place(DOCKSTYLE, (18, 618), 0, 1.0, (&Settings::default(), true)).collect();
         assert_eq!(picks.iter().filter(|p| p.chosen).count(), 1);
         let second = picks[1].rect;
         assert_eq!(hit(&picks, second.left, second.top), Some((DOCKSTYLE, 1)));

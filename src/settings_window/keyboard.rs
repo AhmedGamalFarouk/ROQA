@@ -74,7 +74,8 @@ pub(super) fn faced_in(
     p: &Paint,
 ) {
     let radius = (r.bottom - r.top) / 2;
-    if !p.pal.contrast {
+    // The main button is the ring's own ink: its ring stands off it, as in high contrast.
+    if !(p.pal.contrast || focused && fill == p.pal.text) {
         return ringed_in(b, r, radius, fill, focused, p);
     }
     let gap = if focused {

@@ -23,7 +23,8 @@ fn draw_clock(
     color: impl Into<TextPaint>,
     lamp: Option<D2D1_COLOR_F>,
 ) -> Result<()> {
-    let Some((lamp, at)) = lamp.zip(time.find(':')) else {
+    // ':' in most places, '.' in some.
+    let Some((lamp, at)) = lamp.zip(time.find([':', '.'])) else {
         return draw_text(context, time, font, rect, color);
     };
     let Ok(layout) = text_layout(time, font, rect.right - rect.left, rect.bottom - rect.top) else {

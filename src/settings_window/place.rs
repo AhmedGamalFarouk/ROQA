@@ -231,9 +231,12 @@ impl SettingsWindow {
                 }
                 if let Some((height, _)) = pictures::room(item.id) {
                     let sides = (px(18), width - px(18));
+                    // SAFETY: a scalar query of our own child.
+                    let live = unsafe { IsWindowEnabled(item.h) }.as_bool();
+                    let look = (&self.current, live);
                     geometry
                         .picks
-                        .extend(pictures::place(item.id, sides, y, scale, &self.current));
+                        .extend(pictures::place(item.id, sides, y, scale, look));
                     y += px(height);
                 }
                 if item.id == PLINE {

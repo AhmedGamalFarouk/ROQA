@@ -18,6 +18,10 @@ impl SettingsWindow {
         self.extras.mascot = away;
         select(self.h(MASCOT_HOME), Some(usize::from(dock)));
         self.grey_dependents(&self.current);
+        // The chosen picture moves with it.
+        if let Err(error) = self.layout() {
+            eprintln!("Settings: {error}");
+        }
     }
 }
 
