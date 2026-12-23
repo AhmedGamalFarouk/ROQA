@@ -203,7 +203,7 @@ pub(super) const PAGES: &[Page] = &[
                         THEME,
                         Kind::Combo(170),
                         "Theme",
-                        "Liquid glass samples the desktop locally. Its panels stay out of screen captures.",
+                        "Water samples your desktop, only on this PC. It stays out of screenshots.",
                     ),
                     r(
                         TEXT_CONTRAST,
