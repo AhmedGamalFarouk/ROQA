@@ -131,8 +131,8 @@ pub struct View {
     pub counting: bool,
     /// The count just cleared can come back: Undo stands in Reset's place.
     pub undo: bool,
-    /// The phrase has a target, so the bead has a progress track.
-    pub track: bool,
+    /// How many the phrase is said, for its beads; 0 counts without a target.
+    pub target: u32,
     pub press: f32,
     pub fill: f32,
     /// The count and helper this one replaces, fading out as `swap` goes 0 to 1 (1 at rest).
@@ -155,7 +155,7 @@ impl Count {
             chosen: usize::from(self.phrase),
             counting: self.n > 0,
             undo: false,
-            track: self.target() > 0,
+            target: self.target(),
             press,
             fill,
         }

@@ -8,9 +8,7 @@ use super::*;
 use crate::tabs::Tab;
 use crate::theme::{Signal, Stand};
 use forecast::weather_page;
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-};
+use windows::Win32::Graphics::Direct2D::{D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1};
 use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING;
 
 /// Draws `draw` at `opacity` (a layer), or directly at full opacity. The layer exists only for the open and
@@ -218,7 +216,6 @@ const MIDDLE: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_CENTER;
 const TRAIL: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_TRAILING;
 const NORMAL: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
 const SEMI: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
-const BOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_BOLD;
 
 impl Page<'_> {
     fn ink(&self, alpha: f32) -> D2D1_COLOR_F {
@@ -1273,14 +1270,13 @@ fn glyph_in(
     )
 }
 
-/// The Dhikr page: the count and its target at the left, one bead capsule (a tap counts; its fill lightens on the
-/// press and a Lamp track inside its foot shows the target), Reset once counting (Undo after it), and the four phrase chips.
+/// The Dhikr page: the count, the pad that takes a tap with its beads, Reset once counting (Undo after it), the four
+/// phrases and the two reading lists.
 fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     use crate::layout::dhikr::{BEAD, RESET, chip};
     let Some(view) = scene.dhikr else {
         return Ok(());
     };
-    let on = crate::theme::TextSurface::Body;
     let swap = view.swap.clamp(0.0, 1.0);
     let fade = |same| {
         if same || swap >= 1.0 {
@@ -1291,29 +1287,9 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     };
     let counts = [&view.old_count, &view.count];
     for (text, alpha) in counts.into_iter().zip(fade(view.old_count == view.count)) {
-        if alpha == 0.0 {
-            continue;
+        if alpha > 0.0 {
+            dhikr_count(&g.faded(alpha), text, &view.caption)?;
         }
-        // Long counts (up to 99,999) put the goal below the number, clear of the bead.
-        let stacked = text.len() >= 4 || (!view.track && text.len() == 3);
-        let big = g.display(if stacked { HERO_M } else { HERO_L }, BOLD, LEAD);
-        let (number, goal) = if stacked {
-            (g.at(24.0, 48.0, 94.0, 28.0), g.at(24.0, 75.0, 94.0, 17.0))
-        } else {
-            let after = super::text_width(text, &big)? / g.scale + 6.0;
-            (
-                g.at(24.0, 52.0, 94.0, 40.0),
-                g.at(24.0 + after, 63.0, 94.0 - after, 20.0),
-            )
-        };
-        let g = &g.faded(alpha);
-        g.text(text, &big, number, g.text_ink(1.0, on))?;
-        g.text(
-            &view.caption,
-            &g.font(LABEL, NORMAL, LEAD),
-            goal,
-            g.text_ink(SECONDARY, on),
-        )?;
     }
     let bead = g.at(BEAD.0, BEAD.1, BEAD.2, BEAD.3);
     let pressed = g.p.high_contrast.is_some() && view.press > 0.0;
@@ -1329,16 +1305,12 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     }
     let raised = crate::theme::TextSurface::Raised;
     let helper_visible = !view.helper.is_empty() || (!view.old_helper.is_empty() && swap < 1.0);
+    let beads = view.target > 0 && !helper_visible;
     g.text(
         view.name,
-        &g.font(14.0, SEMI, MIDDLE),
-        if view.track || helper_visible {
-            g.at(
-                BEAD.0,
-                BEAD.1 + 2.0,
-                BEAD.2,
-                if helper_visible { 20.0 } else { 26.0 },
-            )
+        &g.font(BODY, SEMI, MIDDLE),
+        if beads || helper_visible {
+            g.at(BEAD.0, BEAD.1 + 5.0, BEAD.2, 20.0)
         } else {
             bead
         },
@@ -1353,43 +1325,39 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             g.text(
                 text,
                 &g.font(CAPTION, NORMAL, MIDDLE),
-                g.at(BEAD.0, BEAD.1 + 22.0, BEAD.2, 14.0),
+                g.at(BEAD.0, BEAD.1 + 25.0, BEAD.2, 14.0),
                 g.faded(alpha).text_ink(SECONDARY, raised),
             )?;
         }
     }
-    if view.track && !helper_visible {
-        let track = g.at(BEAD.0 + 36.0, BEAD.1 + 29.0, BEAD.2 - 72.0, 3.0);
-        g.track(track, g.choice_fill(true))?;
-        let width = (track.right - track.left) * view.fill.clamp(0.0, 1.0);
-        if width > 0.0 {
-            g.fill(
-                D2D_RECT_F {
-                    right: track.left + width.max(3.0 * g.scale),
-                    ..track
-                },
-                None,
-                g.accent(1.0),
-            )?;
-        }
+    if beads {
+        dhikr_beads(g, view.target, view.fill)?;
     }
     if view.counting || view.undo {
         let reset = g.at(RESET.0, RESET.1, RESET.2, RESET.3);
         g.choice(reset, false, Stand::Rest)?;
-        g.text(
-            if view.undo { "Undo" } else { "Reset" },
-            &g.font(BODY, SEMI, MIDDLE),
-            reset,
-            g.text_ink(STRONG, raised),
-        )?;
+        let glyph = if view.undo {
+            Glyph::Undo
+        } else {
+            Glyph::Refresh
+        };
+        glyph_in(g, glyph, reset, 18.0, g.icon(STRONG))?;
     }
     reading::dhikr_entry(g, &view.entry)?;
     for (index, (name, target)) in crate::dhikr::PHRASES.iter().enumerate() {
         let (x, y, w, h) = chip(index);
         let chosen = index == view.chosen;
-        let on = choice_chip(g, g.at(x, y, w, h), chosen)?;
+        let on = if chosen {
+            choice_chip(g, g.at(x, y, w, h), true)?
+        } else {
+            g.p.on(Stand::Rest)
+        };
         let g = &Page { p: &on, ..*g };
-        let selected = crate::theme::TextSurface::Selected;
+        let surface = if chosen {
+            crate::theme::TextSurface::Selected
+        } else {
+            crate::theme::TextSurface::Body
+        };
         g.text(
             name,
             &g.fitted(
@@ -1398,7 +1366,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 w - 8.0,
             )?,
             g.at(x, y + 3.0, w, 15.0),
-            g.text_ink(1.0, selected),
+            g.text_ink(if chosen { 1.0 } else { SECONDARY }, surface),
         )?;
         let target = if *target == 0 {
             "Any".to_owned()
@@ -1407,12 +1375,53 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         };
         g.text(
             &target,
-            &g.font(LABEL, SEMI, MIDDLE),
+            &g.font(BODY, SEMI, MIDDLE),
             g.at(x, y + 17.0, w, 16.0),
-            g.text_ink(if chosen { 1.0 } else { STRONG }, selected),
+            g.text_ink(if chosen { 1.0 } else { STRONG }, surface),
         )?;
     }
     Ok(())
+}
+
+/// The count and "of 33" beside it, or under it once the two no longer fit left of the pad.
+fn dhikr_count(g: &Page, count: &str, caption: &str) -> Result<()> {
+    let room = crate::layout::dhikr::BEAD.0 - 8.0 - layout::PAD;
+    let font = g.font(BODY, NORMAL, LEAD);
+    let after = text_width(caption, &font)? / g.scale + FIGURE_GAP;
+    if numerals::LARGE.width(count) + after <= room {
+        return g.figure(count, caption, room, 1.0);
+    }
+    let size = numerals::MEDIUM;
+    let shrink = (room / size.width(count).max(1.0)).min(1.0);
+    let size = numerals::Size {
+        height: size.height * shrink,
+        pen: size.pen * shrink,
+        gap: size.gap * shrink,
+    };
+    g.number(count, size, (layout::PAD, 56.0), 1.0)?;
+    g.text(
+        caption,
+        &font,
+        g.at(layout::PAD, 77.0, room, 16.0),
+        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
+    )
+}
+
+/// One bead for each time the phrase is said, along the foot of the pad; `fill` of the way is done.
+fn dhikr_beads(g: &Page, target: u32, fill: f32) -> Result<()> {
+    let (x, y, width) = (crate::layout::dhikr::BEAD.0 + 20.0, 81.0, 176.0);
+    let beads = target as usize;
+    if !(2..=40).contains(&beads) {
+        return g.amount((x, y, width), fill, lines::PAGE, true);
+    }
+    let done = (fill.clamp(0.0, 1.0) * beads as f32).round() as usize;
+    g.count(
+        g.pen(true),
+        (x, y),
+        (beads, width / (beads - 1) as f32),
+        (3.2, 8.0),
+        (done, (done < beads).then_some(done)),
+    )
 }
 
 /// Ramadan mode's third row: the tick for today's fast, and the other end of the fast.

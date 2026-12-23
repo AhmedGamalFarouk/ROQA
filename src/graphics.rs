@@ -418,7 +418,6 @@ const BODY: f32 = 12.0;
 const LABEL: f32 = 13.0;
 const TITLE: f32 = 15.0;
 const HERO_S: f32 = 22.0;
-const HERO_M: f32 = 24.0;
 const HERO_L: f32 = 34.0;
 /// The time's digits lead; "pm" and similar designators sit smaller beside them.
 const TIME_DESIGNATOR: f32 = 0.72;

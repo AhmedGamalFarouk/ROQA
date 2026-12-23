@@ -1,8 +1,8 @@
 //! Dhikr controls in DIPs from the body's corner, shared by painting, pointer hits and keyboard focus.
 use super::{PAD, ROW_H, ROW_Y, THIRD_Y, on_slot, scaled_bounds};
 
-pub const BEAD: Rect = (120.0, 52.0, 192.0, 40.0);
-pub const RESET: Rect = (320.0, 52.0, 56.0, 40.0);
+pub const BEAD: Rect = (112.0, 52.0, 216.0, 44.0);
+pub const RESET: Rect = (340.0, 54.0, 36.0, 36.0);
 /// The two reading lists on the third row, always there: Morning, then Evening.
 pub const MORNING: Rect = (PAD, THIRD_Y, 172.0, ROW_H);
 pub const EVENING: Rect = (204.0, THIRD_Y, 172.0, ROW_H);

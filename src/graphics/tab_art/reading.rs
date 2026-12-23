@@ -381,12 +381,20 @@ pub(super) fn dhikr_entry(g: &Page, entry: &crate::dhikr::Entry) -> Result<()> {
         let slot = g.at(x, y, w, h);
         let due = entry.due == Some(evening);
         g.choice(slot, false, Stand::Rest)?;
+        // "Morning 3/12": the list's name, then how far it is, at the other end.
+        let label = &entry.labels[usize::from(evening)];
+        let (list, count) = label.split_once(' ').unwrap_or((label, ""));
         g.text(
-            // "Morning 3/12" reads "Morning adhkar 3/12" where there is room for it.
-            &entry.labels[usize::from(evening)].replacen(' ', " adhkar  ", 1),
-            &g.font(LABEL, if due { SEMI } else { NORMAL }, MIDDLE),
-            slot,
+            &format!("{list} adhkar"),
+            &g.font(BODY, SEMI, LEAD),
+            g.at(x + 16.0, y + 8.0, 106.0, 20.0),
             g.text_ink(if due { 1.0 } else { STRONG }, TextSurface::Raised),
+        )?;
+        g.text(
+            count,
+            &g.font(BODY, NORMAL, TRAIL),
+            g.at(x + w - 56.0, y + 8.0, 40.0, 20.0),
+            g.text_ink(SECONDARY, TextSurface::Raised),
         )?;
     }
     Ok(())
