@@ -2128,28 +2128,24 @@ fn draw_slot(
             }
         }
         if slot.active || slot.running {
-            // Focus is a full Lamp capsule (the selected indicator); other running groups a softer ink dot.
-            let (half, bottom) = (px(if slot.active { 6 } else { 2 }), cell.bottom - px(4));
-            let colour = if slot.active {
-                p.accent_dim(false, 1.0)
-            } else {
-                p.ink_dim(false, SECONDARY)
-            };
-            let brush = context.CreateSolidColorBrush(&tint(colour), None)?;
-            let dots = if slot.active {
-                1
-            } else {
-                slot.windows.clamp(1, 3)
-            };
+            // One dot per window, up to three; in the app you are in the first is lit.
+            let lit = tint(p.accent_dim(false, 1.0));
+            let brush = context.CreateSolidColorBrush(&lit, None)?;
+            let rest = context.CreateSolidColorBrush(&tint(p.ink_dim(false, SECONDARY)), None)?;
+            let dots = slot.windows.clamp(1, 3);
             for dot in 0..dots {
+                let here = slot.active && dot == 0;
                 let x = center_x + (dot as f32 - (dots - 1) as f32 / 2.0) * px(6);
-                let pill = D2D_RECT_F {
-                    left: x - half,
-                    top: bottom - px(3),
-                    right: x + half,
-                    bottom,
+                let y = cell.bottom - px(6);
+                let radius = if here { px(5) } else { px(3) } / 2.0;
+                let mark = D2D_RECT_F {
+                    left: x - radius,
+                    top: y - radius,
+                    right: x + radius,
+                    bottom: y + radius,
                 };
-                context.FillRoundedRectangle(&rounded(pill, px(3) / 2.0), &brush);
+                let ink = if here { &brush } else { &rest };
+                context.FillRoundedRectangle(&rounded(mark, radius), ink);
             }
         }
     }
