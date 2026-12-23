@@ -410,13 +410,13 @@ pub(super) const PAGES: &[Page] = &[
                     r(
                         EYES,
                         C,
-                        "Mascot",
+                        "Show Nuqta",
                         "Stroke it, or drag it between the notch and the dock.",
                     ),
                     r(
                         MASCOT_HOME,
                         Kind::Combo(120),
-                        "Mascot lives",
+                        "Nuqta lives",
                         "Choosing brings it to this display.",
                     ),
                     r(

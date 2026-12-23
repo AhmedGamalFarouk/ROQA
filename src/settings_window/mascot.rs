@@ -60,6 +60,6 @@ mod tests {
         // Switched off, it says why it does nothing.
         w.current.eyes = false;
         w.grey_dependents(&w.current);
-        assert_eq!(caption(&w), "Turn on Mascot above.");
+        assert_eq!(caption(&w), "Turn on Show Nuqta above.");
     }
 }

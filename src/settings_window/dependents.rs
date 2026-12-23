@@ -40,7 +40,12 @@ impl SettingsWindow {
                 "Turn on the Media tab first.",
             ),
             (PTEST, sound, PSOUND, "Choose a sound to test."),
-            (MASCOT_HOME, settings.eyes, EYES, "Turn on Mascot above."),
+            (
+                MASCOT_HOME,
+                settings.eyes,
+                EYES,
+                "Turn on Show Nuqta above.",
+            ),
         ];
         let mut wait = |ids: &[usize], live: bool, source: usize, reason: &'static str| {
             rules.extend(ids.iter().map(|&id| (id, live, source, reason)));
