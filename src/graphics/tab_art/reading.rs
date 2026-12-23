@@ -31,28 +31,22 @@ pub(super) fn reading_page(g: &Page, view: &ReadView) -> Result<()> {
             if view.confirm { "Confirm" } else { "Reset" },
         )?;
     }
-    // One segment per reading. Skipping ahead must leave unfinished readings visible.
+    // One dot per reading, the one in front lit. Skipping ahead leaves unfinished readings faint.
     let total = crate::dhikr::items(view.evening, view.more).len();
-    let pitch = 356.0 / total as f32;
+    let pitch = 16.0;
+    let first = layout::PAD + (352.0 - pitch * total.saturating_sub(1) as f32) / 2.0;
+    let pen = lines::Pen {
+        context: g.context,
+        scale: g.scale,
+        ink: lines::Ink::new(g.p, true, g.reveal),
+    };
     for i in 0..total {
-        let current = i == view.current;
-        let colour = if view.completed & (1 << i) != 0 {
-            g.accent(1.0)
-        } else if current {
-            g.ink(STRONG)
-        } else {
-            g.quiet(SELECTED)
-        };
-        let height = if current { 4.0 } else { 2.0 };
-        g.fill(
-            g.at(
-                layout::PAD + pitch * i as f32,
-                80.0 - height / 2.0,
-                pitch - 4.0,
-                height,
-            ),
-            Some(1.0),
-            colour,
+        let done = usize::from(view.completed & (1 << i) != 0);
+        pen.dots(
+            ((first + pitch * i as f32) * g.scale, 80.0 * g.scale),
+            (1, 0.0),
+            (5.0, 8.0),
+            (done, (i == view.current).then_some(0)),
         )?;
     }
     // An item change slides the pane's content in from the side of the chevron.
@@ -190,12 +184,51 @@ fn counter(g: &Page, view: &ReadView) -> Result<()> {
     let slot = g.at(COUNT.0, COUNT.1, COUNT.2, COUNT.3);
     // Held down, the ink fill gives a little.
     g.fill(slot, None, g.ink(1.0 - 0.26 * press))?;
-    let action = if view.n >= view.target { "✓" } else { "+" };
+    let done = view.n >= view.target;
+    let words = match (done, view.target) {
+        (false, 1) => "Say it".to_owned(),
+        (true, 1) => "Said".to_owned(),
+        (false, target) => format!("Say it, {} of {target}", view.n + 1),
+        (true, target) => format!("Said, {target} of {target}"),
+    };
+    // A few repeats are also a row of dots at the button's far end; a long count is its words alone.
+    let dotted = (2..=7).contains(&view.target);
+    let (x, y, w, h) = COUNT;
+    let words_at = if dotted {
+        g.at(x + 22.0, y, w - 22.0, h)
+    } else {
+        slot
+    };
     g.text(
-        &format!("{action}    {} / {}", view.n, view.target),
-        &g.display(16.0, SEMI, MIDDLE),
-        slot,
+        &words,
+        &g.font(BODY, SEMI, if dotted { LEAD } else { MIDDLE }),
+        words_at,
         g.on_main(),
+    )?;
+    if !dotted {
+        return Ok(());
+    }
+    let ink = g.on_main().color;
+    let pen = lines::Pen {
+        context: g.context,
+        scale: g.scale,
+        ink: lines::Ink {
+            full: ink,
+            rest: D2D1_COLOR_F {
+                a: ink.a * 0.3,
+                ..ink
+            },
+            head: ink,
+        },
+    };
+    let (count, said) = (view.target as usize, view.n.min(view.target) as usize);
+    let pitch = 11.0;
+    let first = x + w - 22.0 - pitch * (count - 1) as f32;
+    pen.dots(
+        (first * g.scale, (y + h / 2.0) * g.scale),
+        (count, pitch * g.scale),
+        (5.0, 8.0),
+        (said, (!done).then_some(said)),
     )
 }
 
