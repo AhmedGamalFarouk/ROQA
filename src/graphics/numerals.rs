@@ -168,6 +168,11 @@ pub(super) fn draw(
     }
 }
 
+/// How wide the name is at `x_height`.
+pub(super) fn wordmark_width(x_height: f32) -> f32 {
+    x_height / 48.0 * 216.5
+}
+
 /// The name, drawn by the same pen: r, o, q and a on their centre lines with an x-height of 48, and two dots over
 /// the q, lit (`design/two-dots`, "The story of the q"). (`x`, `y`) is its top left and `x_height` is in pixels.
 pub(super) fn wordmark(

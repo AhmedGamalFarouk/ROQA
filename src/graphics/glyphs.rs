@@ -1426,6 +1426,8 @@ pub struct GdiBatch<'a> {
     target: &'a ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
     origin: (f32, f32),
+    /// The DC is mirrored (right-to-left Windows): what reads one way is drawn flipped back.
+    mirrored: bool,
     /// Labels on glass carry their own shadow; the value is the glass's glare.
     glass_labels: Cell<Option<f32>>,
 }
@@ -1541,7 +1543,33 @@ impl GdiBatch<'_> {
             rect.left as f32 - self.origin.0,
             rect.top as f32 - self.origin.1,
         );
-        let _ = super::numerals::wordmark(self.target, at, x_height, (bgr(ink), bgr(dot)));
+        let middle = at.0 + super::numerals::wordmark_width(x_height) / 2.0;
+        self.upright(middle, || {
+            let _ = super::numerals::wordmark(self.target, at, x_height, (bgr(ink), bgr(dot)));
+        });
+    }
+
+    /// Draws `draw`, which has its middle at `x`, the right way round on a mirrored DC.
+    fn upright(&self, x: f32, draw: impl FnOnce()) {
+        if !self.mirrored {
+            return draw();
+        }
+        // SAFETY: reads, changes and restores the transform of this live batch.
+        unsafe {
+            let mut before = Matrix3x2::identity();
+            self.target.GetTransform(&mut before);
+            let flip = Matrix3x2 {
+                M11: -1.0,
+                M12: 0.0,
+                M21: 0.0,
+                M22: 1.0,
+                M31: 2.0 * x,
+                M32: 0.0,
+            };
+            self.target.SetTransform(&(flip * before));
+            draw();
+            self.target.SetTransform(&before);
+        }
     }
 
     /// One of today's glasses as a dot across `rect`: water's blue once drunk, else `rest` (a COLORREF).
@@ -1584,13 +1612,15 @@ impl GdiBatch<'_> {
                 .target
                 .CreateBitmap(size, pixels, icon.width * 4, &properties)
             {
-                self.target.DrawBitmap(
-                    &bitmap,
-                    Some(&at),
-                    1.0,
-                    windows::Win32::Graphics::Direct2D::D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                    None,
-                );
+                self.upright((at.left + at.right) / 2.0, || {
+                    self.target.DrawBitmap(
+                        &bitmap,
+                        Some(&at),
+                        1.0,
+                        windows::Win32::Graphics::Direct2D::D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                });
             }
         }
     }
@@ -1609,7 +1639,9 @@ impl GdiBatch<'_> {
         let middle = (rect.left + rect.right) as f32 / 2.0 - self.origin.0;
         let top = rect.top as f32 - self.origin.1;
         let at = (middle - size.width(value) * scale / 2.0, top);
-        let _ = numerals::draw(self.target, value, size, at, scale, (bgr(ink), None));
+        self.upright(middle, || {
+            let _ = numerals::draw(self.target, value, size, at, scale, (bgr(ink), None));
+        });
         let pen = lines::Pen {
             context: self.target,
             scale,
@@ -1742,6 +1774,10 @@ pub fn batch_gdi(
             target,
             brush,
             origin: (rect.left as f32, rect.top as f32),
+            // SAFETY: a scalar query of the caller's live DC.
+            mirrored: unsafe { windows::Win32::Graphics::Gdi::GetLayout(dc) }
+                & windows::Win32::Graphics::Gdi::LAYOUT_RTL.0
+                != 0,
             glass_labels: Cell::default(),
         };
         f(&batch);

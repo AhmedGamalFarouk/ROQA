@@ -342,6 +342,8 @@ unsafe extern "system" fn page_proc(
         if drawn.is_some() {
             return LRESULT(1);
         }
+    } else if message == WM_CAPTURECHANGED {
+        pins::lost();
     } else if message == WM_LBUTTONDOWN || message == WM_LBUTTONUP {
         let x = i32::from(lparam.0 as i16);
         let y = i32::from((lparam.0 >> 16) as i16);

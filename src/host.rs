@@ -2971,6 +2971,10 @@ impl Desktop {
         }
         if icons_arrived {
             self.fill_stack_icons();
+            // Settings pictures the pins with these.
+            if let Some(window) = &self.settings_window {
+                self.sync_settings_pin_pictures(window.pin_selection());
+            }
         }
         if self.dock_generation == Some(model.generation) && !icons_arrived {
             return Ok(());

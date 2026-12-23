@@ -113,6 +113,11 @@ thread_local! {
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
+/// The capture went elsewhere (Alt+Tab): the press is over, and the next click is not its end.
+pub(super) fn lost() {
+    PRESSED.set(None);
+}
+
 /// The page's left button over the pins; `true` when the message was one of theirs.
 pub(super) fn mouse(page: HWND, message: u32, at: Option<usize>) -> bool {
     match (message, PRESSED.get(), at) {

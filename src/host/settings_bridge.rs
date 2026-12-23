@@ -195,7 +195,8 @@ impl Desktop {
             window.set_hotkeys(&self.hotkeys.notes());
         }
     }
-    pub(super) fn sync_settings_pins(&self, selected: usize) {
+    /// The pins with the icons the dock has loaded so far.
+    pub(super) fn sync_settings_pin_pictures(&self, selected: usize) {
         if let Some(window) = &self.settings_window {
             window.set_pins(
                 self.pins
@@ -205,6 +206,11 @@ impl Desktop {
                     .collect(),
                 selected,
             );
+        }
+    }
+    pub(super) fn sync_settings_pins(&self, selected: usize) {
+        self.sync_settings_pin_pictures(selected);
+        if let Some(window) = &self.settings_window {
             window.set_hidden(
                 &self
                     .pins
