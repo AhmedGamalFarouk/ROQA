@@ -18,6 +18,8 @@ pub(super) struct Geometry {
     pub rounds: Option<(RECT, crate::pomo::Config)>,
     /// Where the About page draws ROQA's name.
     pub brand: Option<RECT>,
+    /// The choices drawn as pictures.
+    pub picks: Vec<pictures::Pick>,
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
@@ -226,6 +228,13 @@ impl SettingsWindow {
                     }
                     item.row.set((0, 0));
                     continue;
+                }
+                if let Some((height, _)) = pictures::room(item.id) {
+                    let sides = (px(18), width - px(18));
+                    geometry
+                        .picks
+                        .extend(pictures::place(item.id, sides, y, scale, &self.current));
+                    y += px(height);
                 }
                 if item.id == PLINE {
                     let config = self.current.pomo_cfg;

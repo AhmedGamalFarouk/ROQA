@@ -311,6 +311,7 @@ struct Pal {
 /// What the window's own erase handlers draw: the fixed frame on the dialog, the page on its content window.
 struct Paint {
     pal: Pal,
+    theme: Theme,
     scale: f64,
     font: HFONT,
     title_font: HFONT,
@@ -1935,6 +1936,7 @@ Other hooks stay. A copy of the file is kept.",
             }
             RELAYOUT => self.relayout()?,
             search::OPEN => self.open_search_hit(Some((message.wParam.0, message.lParam.0)))?,
+            pictures::PICK => self.pick_picture(message.wParam.0, message.lParam.0 as usize)?,
             SCROLL => self.scroll_message(message.wParam.0, message.lParam.0 as i32)?,
             _ => return Ok(false),
         }
@@ -2224,6 +2226,7 @@ Other hooks stay. A copy of the file is kept.",
             PAINT.with(|p| {
                 p.replace(Some(Paint {
                     pal: self.pal.general(&self.current),
+                    theme: self.current.theme,
                     scale,
                     font: handle,
                     title_font,
@@ -2348,6 +2351,7 @@ mod dependents;
 mod displays;
 mod mascot;
 mod muslim;
+mod pictures;
 mod ramadan;
 mod sohrus;
 use mascot::*;

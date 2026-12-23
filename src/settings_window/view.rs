@@ -343,7 +343,25 @@ unsafe extern "system" fn page_proc(
             return LRESULT(1);
         }
     } else if message == WM_LBUTTONUP {
+        let x = i32::from(lparam.0 as i16);
         let y = i32::from((lparam.0 >> 16) as i16);
+        let picture = PAINT.with(|cell| {
+            let guard = cell.try_borrow().ok()?;
+            let p = guard.as_ref()?;
+            pictures::hit(&p.geometry.picks, x, y).filter(|_| p.results.is_none())
+        });
+        if let Some((id, row)) = picture {
+            // SAFETY: our own dialog receives two scalars.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(dialog_of(hwnd)),
+                    pictures::PICK,
+                    WPARAM(id),
+                    LPARAM(row as isize),
+                );
+            }
+            return LRESULT(0);
+        }
         let hit = PAINT.with(|cell| {
             cell.try_borrow()
                 .ok()?

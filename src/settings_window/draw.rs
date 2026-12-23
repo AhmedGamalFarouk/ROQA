@@ -676,6 +676,7 @@ impl Look {
     pub(crate) fn new(settings: &Settings, font: HFONT, scale: f64) -> Self {
         Self(Paint {
             pal: palette(settings),
+            theme: settings.theme,
             scale,
             font,
             title_font: font,
