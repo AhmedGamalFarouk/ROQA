@@ -112,6 +112,8 @@ const PSTART: usize = 192;
 const PSKIP: usize = 193;
 /// The line under the four numbers: one session drawn to scale, and how long it lasts.
 const PLINE: usize = 195;
+const READ_NOTE: usize = 197;
+const TIMER_NOTE: usize = 198;
 /// The About page's room for ROQA's name.
 const PNAME: usize = 196;
 /// The Limits page's "Copy" button for the statusline command.
@@ -1030,6 +1032,18 @@ Other hooks stay. A copy of the file is kept.",
         let (mut label, mut cap) = (none, none);
         let tall = !caption.is_empty();
         let h = match kind {
+            Kind::Check if strips::of(id).is_some() => {
+                let tile = control(
+                    window,
+                    w!("Button"),
+                    title,
+                    id,
+                    BS_AUTOCHECKBOX as u32 | clip,
+                    flat,
+                )?;
+                strips::subclass(tile);
+                tile
+            }
             Kind::Check => control(
                 window,
                 w!("Button"),
@@ -1735,17 +1749,19 @@ Other hooks stay. A copy of the file is kept.",
         self.show(&self.current.reset());
         self.commit()?;
         let start = Settings::default();
-        let next = Settings {
+        let mut next = Settings {
             page_order: start.page_order,
             prayer_sound: start.prayer_sound,
             prayer_sounds: start.prayer_sounds,
             ..self.current.clone()
         };
+        next.dock_buttons.order = start.dock_buttons.order;
         if next != self.current {
             self.show(&next);
             self.current = next.clone();
             self.change = Some(next);
             self.refresh_page_order()?;
+            self.layout()?;
         }
         Ok(())
     }
@@ -1937,6 +1953,7 @@ Other hooks stay. A copy of the file is kept.",
             RELAYOUT => self.relayout()?,
             search::OPEN => self.open_search_hit(Some((message.wParam.0, message.lParam.0)))?,
             pictures::PICK => self.pick_picture(message.wParam.0, message.lParam.0 as usize)?,
+            strips::MOVE => self.move_tile(message.wParam.0, message.lParam.0 as usize)?,
             SCROLL => self.scroll_message(message.wParam.0, message.lParam.0 as i32)?,
             _ => return Ok(false),
         }
@@ -2354,6 +2371,7 @@ mod muslim;
 mod pictures;
 mod ramadan;
 mod sohrus;
+mod strips;
 use mascot::*;
 use muslim::*;
 use sohrus::*;

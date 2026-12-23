@@ -524,13 +524,10 @@ impl SettingsWindow {
         }
         self.note(
             PAGE_SUMMARY,
-            &if tabs.is_empty() {
-                "No tabs on.".into()
+            if tabs.is_empty() {
+                "No tabs on."
             } else {
-                tabs.iter()
-                    .map(|t| t.name())
-                    .collect::<Vec<_>>()
-                    .join(" · ")
+                "Drag a tab, or use the buttons."
             },
         )?;
         let h = self.h(PAGE_PICK);
@@ -580,6 +577,7 @@ impl SettingsWindow {
                     ) {
                         self.change = Some(self.current.clone());
                         self.refresh_page_order()?;
+                        self.layout()?;
                         let v = Visible::ordered(self.current.tabs, self.current.page_order);
                         self.say(&format!(
                             "{} moved to {} of {}.",

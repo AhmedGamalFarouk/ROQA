@@ -2,6 +2,7 @@
 //! the controls' messages: the dialog's (colours, custom draw) and the drop-down subclass.
 
 use super::*;
+use crate::tabs::Tab;
 
 /// A rail row: a 38 high capsule (12 in from each side) with the destination's glyph and name; the selected one
 /// is a lighter fill with its glyph in the accent.
@@ -118,6 +119,74 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
         SelectObject(dc, p.font.into());
         let ink = if live { p.pal.text } else { p.pal.disabled };
         write(dc, &text(h, 256), title, ink, DT_LEFT);
+    }
+}
+
+/// A reading as its tile pictures it: a value in ROQA's figures and how far along its line is.
+const READINGS: [(&str, f32); 6] = [
+    ("24\u{b0}", 0.62),
+    ("5:15", 0.8),
+    ("23", 0.7),
+    ("5/8", 0.62),
+    ("41%", 0.41),
+    ("18:42", 0.35),
+];
+
+/// A strip's tile: its picture, its name and its switch. A dragged or hovered one is lifted.
+fn draw_tile(note: &NMCUSTOMDRAW, p: &Paint, strip: strips::Strip) {
+    let px = |v: i32| (v as f64 * p.scale).round() as i32;
+    let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
+    let id = note.hdr.idFrom;
+    let on = checked(h);
+    // SAFETY: scalar query of a live child.
+    let live = unsafe { IsWindowEnabled(h) }.as_bool();
+    let lifted = note.uItemState.0 & CDIS_HOT.0 != 0 || strips::dragged(h);
+    let middle = (r.left + r.right) / 2;
+    let ink = if on && live { p.pal.text } else { p.pal.disabled };
+    let pill = switch_rect(middle + px(20), r.bottom - px(16), p.scale);
+    // SAFETY: the DC and rectangle come from this custom-draw notification.
+    unsafe {
+        fill(dc, r, p.pal.card);
+        batch_gdi(dc, r, |b| {
+            if lifted {
+                b.round(r, px(16), swap(p.pal.field), swap(p.pal.field));
+            }
+            match strip {
+                strips::Strip::Tabs => {
+                    let icon = RECT {
+                        left: middle - px(10),
+                        top: r.top + px(10),
+                        right: middle + px(10),
+                        bottom: r.top + px(30),
+                    };
+                    b.glyph(icon, Glyph::tab(Tab::ALL[id - TAB]), swap(ink));
+                }
+                strips::Strip::Readings => {
+                    let (value, part) = READINGS[id - WIDGET_FIRST];
+                    let at = RECT {
+                        top: r.top + px(8),
+                        ..r
+                    };
+                    let inks = (swap(ink), swap(p.pal.disabled));
+                    b.reading(at, (value, part), p.scale as f32, inks);
+                }
+            }
+            switch(b, pill, h, on, live, focus_ring(h), p);
+        });
+        SetBkMode(dc, TRANSPARENT);
+        SelectObject(dc, p.font.into());
+        let name = RECT {
+            left: r.left + px(2),
+            top: r.top + px(40),
+            right: r.right - px(2),
+            bottom: r.top + px(60),
+        };
+        let words = match strip {
+            strips::Strip::Tabs => Tab::ALL[id - TAB].name().to_owned(),
+            strips::Strip::Readings => text(h, 64),
+        };
+        let flags = DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+        write(dc, &words, name, ink, flags);
     }
 }
 
@@ -451,6 +520,8 @@ pub(super) unsafe extern "system" fn settings_proc(
                     draw_push(note, p);
                 } else if is_tab(from) {
                     draw_tab(note, p);
+                } else if let Some(strip) = strips::of(note.hdr.idFrom) {
+                    draw_tile(note, p, strip);
                 } else if let Some(face) = p
                     .geometry
                     .displays

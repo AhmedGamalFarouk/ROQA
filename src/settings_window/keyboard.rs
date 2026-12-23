@@ -8,7 +8,8 @@ use super::*;
 use windows::Win32::{
     Foundation::POINT,
     UI::Input::KeyboardAndMouse::{
-        GetFocus, GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR,
+        GetFocus, GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR,
+        VK_RIGHT,
         VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
     },
 };
@@ -208,6 +209,18 @@ impl SettingsWindow {
                 Some(k) if paged && (k == VK_PRIOR.0 || k == VK_NEXT.0) => {
                     self.scroll_message(scroll::PAGE, if k == VK_PRIOR.0 { -1 } else { 1 })?;
                     return Ok(true);
+                }
+                Some(k) if ctrl && plain && (k == VK_LEFT.0 || k == VK_RIGHT.0) => {
+                    let id = self.items.iter().find(|i| i.h == h).map(|i| i.id);
+                    if let Some(id) = id.filter(|&id| strips::of(id).is_some()) {
+                        // A mirrored window reads from the right.
+                        let mirrored = GetWindowLongPtrW(self.window, GWL_EXSTYLE) as u32
+                            & WS_EX_LAYOUTRTL.0
+                            != 0;
+                        self.nudge_tile(id, (k == VK_RIGHT.0) != mirrored)?;
+                        let _ = SetFocus(Some(h));
+                        return Ok(true);
+                    }
                 }
                 Some(k) if ctrl && plain && (k == VK_HOME.0 || k == VK_END.0) => {
                     self.jump(if k == VK_HOME.0 { 0 } else { self.scroll_max })?;

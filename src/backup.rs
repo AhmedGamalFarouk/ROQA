@@ -61,6 +61,7 @@ const KEYS: &[(&str, &str)] = &[
     ("clickkey", "Click-through key"),
     ("dlpill", "Say when downloads finish"),
     ("dockwidgets", "Dock widgets"),
+    ("dockorder", "Order of dock widgets"),
     ("dockwidgetlimit", "Maximum visible widgets"),
     ("netbits", "Network speed"),
     ("weeksun", "Week starts on"),
@@ -866,6 +867,14 @@ fn display(key: &str, value: &str) -> String {
     if SOUND_KEYS.contains(&key) && !matches!(value, "" | crate::prayer_tab::SILENT) {
         return isolate(value);
     }
+    if key == "dockorder" {
+        let names = ["Weather", "Prayer", "Calendar", "Water", "System", "Timer"];
+        return value
+            .split(',')
+            .filter_map(|part| names.get(part.parse::<usize>().ok()?).copied())
+            .collect::<Vec<_>>()
+            .join(" · ");
+    }
     if key == "pageorder" {
         return value
             .split(',')
@@ -1629,6 +1638,7 @@ mod tests {
     fn review_values_name_each_choice_in_masks_and_configs_and_keep_false_and_empty_explicit() {
         assert_eq!(display("dockwidgets", "17"), "Weather · System");
         assert_eq!(display("dockwidgets", "0"), "None");
+        assert_eq!(display("dockorder", "3,0"), "Water · Weather");
         assert_eq!(display("eyes", "0"), "Off");
         assert_eq!(display("mascotdock", "1"), "Dock");
         assert_eq!(display("city", ""), "None");

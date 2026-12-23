@@ -215,7 +215,7 @@ impl Glyph {
         }
     }
     /// The tab's icon on the handle: the one stroke style, the accent when selected.
-    pub(super) fn tab(tab: crate::tabs::Tab) -> Glyph {
+    pub(crate) fn tab(tab: crate::tabs::Tab) -> Glyph {
         use crate::tabs::Tab;
         match tab {
             Tab::Media => Glyph::Music,
@@ -1542,6 +1542,35 @@ impl GdiBatch<'_> {
             rect.top as f32 - self.origin.1,
         );
         let _ = super::numerals::wordmark(self.target, at, x_height, (bgr(ink), bgr(dot)));
+    }
+
+    /// A dock reading as Settings pictures it: `value` in ROQA's figures over its line, `part` of the way, across
+    /// the middle of `rect`; `ink` and the faint `rest` are COLORREFs.
+    pub fn reading(
+        &self,
+        rect: RECT,
+        (value, part): (&str, f32),
+        scale: f32,
+        (ink, rest): (u32, u32),
+    ) {
+        use super::{lines, numerals};
+        let size = numerals::MEDIUM;
+        let middle = (rect.left + rect.right) as f32 / 2.0 - self.origin.0;
+        let top = rect.top as f32 - self.origin.1;
+        let at = (middle - size.width(value) * scale / 2.0, top);
+        let _ = numerals::draw(self.target, value, size, at, scale, (bgr(ink), None));
+        let pen = lines::Pen {
+            context: self.target,
+            scale,
+            ink: lines::Ink {
+                full: bgr(ink),
+                rest: bgr(rest),
+                head: bgr(ink),
+            },
+        };
+        let width = 32.0 * scale;
+        let y = top + (size.height + 7.0) * scale;
+        let _ = pen.track((middle - width / 2.0, y, width), part, lines::DOCK);
     }
 
     /// A palette fill without an outline; Direct2D premultiplies its alpha for the DC.

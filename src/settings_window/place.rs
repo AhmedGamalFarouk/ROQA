@@ -229,6 +229,19 @@ impl SettingsWindow {
                     item.row.set((0, 0));
                     continue;
                 }
+                if let Some(strip) = strips::of(item.id) {
+                    // The first of them lays the whole strip out, in its own order.
+                    if matches!(item.id, TAB | WIDGET_FIRST) {
+                        let before = self.items.iter().position(|i| i.id == item.id);
+                        let previous = before
+                            .and_then(|at| self.items[..at].last())
+                            .filter(|i| usize::from(i.page) == page)
+                            .map_or(HWND_TOP, |i| i.h);
+                        let sides = (px(18), width - px(18));
+                        y += self.place_strip(strip, (sides, y + px(8), scale), previous)? + px(12);
+                    }
+                    continue;
+                }
                 if let Some((height, _)) = pictures::room(item.id) {
                     let sides = (px(18), width - px(18));
                     // SAFETY: a scalar query of our own child.

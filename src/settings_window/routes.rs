@@ -319,20 +319,22 @@ pub(super) const PAGES: &[Page] = &[
         route: 2,
         name: "Widgets",
         cards: &[Card {
-            label: "Dock widgets",
+            label: "Readings on the dock",
             rows: &[
+                r(WIDGET_FIRST, C, "Weather", ""),
+                r(WIDGET_FIRST + 1, C, "Prayer", ""),
+                r(WIDGET_FIRST + 2, C, "Calendar", ""),
+                r(WIDGET_FIRST + 3, C, "Water", ""),
+                r(WIDGET_FIRST + 4, C, "System", ""),
+                r(WIDGET_FIRST + 5, C, "Timer", ""),
+                r(READ_NOTE, Kind::Note, "Drag to move, or use Ctrl+arrows.", ""),
+                r(TIMER_NOTE, Kind::Note, "The timer shows only while running.", ""),
                 r(
                     WIDGET_LIMIT,
                     Kind::Combo(120),
                     "Maximum visible widgets",
                     "In order, up to this many.",
                 ),
-                r(WIDGET_FIRST, C, "Weather", ""),
-                r(WIDGET_FIRST + 1, C, "Prayer", ""),
-                r(WIDGET_FIRST + 2, C, "Calendar", ""),
-                r(WIDGET_FIRST + 3, C, "Water", ""),
-                r(WIDGET_FIRST + 4, C, "System", ""),
-                r(WIDGET_FIRST + 5, C, "Timer", "While a countdown runs."),
                 r(DOCK_GROUP, C, "Group widgets", "One button opens them."),
                 r(GROUP_STYLE, Kind::Combo(120), "Group style", ""),
                 r(
@@ -467,7 +469,7 @@ pub(super) const PAGES: &[Page] = &[
         name: "Tabs and tiles",
         cards: &[
             Card {
-                label: "Tabs",
+                label: "Tabs, in order",
                 rows: &[
                     r(TAB, C, "Media tab", ""),
                     r(TAB + 1, C, "Weather tab", ""),
@@ -476,11 +478,6 @@ pub(super) const PAGES: &[Page] = &[
                     r(TAB + 4, C, "Shelf tab", ""),
                     r(TAB + 6, C, "Today tab", ""),
                     r(TAB + 7, C, "Dhikr tab", ""),
-                ],
-            },
-            Card {
-                label: "Tab order",
-                rows: &[
                     r(PAGE_SUMMARY, Kind::Note, "", ""),
                     r(PAGE_PICK, Kind::Combo(216), "Tab to move", ""),
                     r(
@@ -1204,9 +1201,9 @@ mod tests {
                         HIDE_TASKBAR,
                     ],
                     range(DBTN, 8),
-                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5, WIDGET_LIMIT],
+                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5],
                     range(WIDGET_FIRST, 6),
-                    vec![DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
+                    vec![WIDGET_LIMIT, DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
                     vec![PIN, EARLIER, LATER, HIDDEN, SHOW],
                 ]),
             ),
