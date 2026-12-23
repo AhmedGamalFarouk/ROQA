@@ -55,6 +55,7 @@ pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         clips: false,
         clips_paused: false,
         low_battery: false,
+        nuqta_home: false,
         tab,
         rail: None,
         ring: None,
@@ -728,6 +729,31 @@ fn privacy_dots_read_and_a_muted_microphone_is_a_ring() {
         assert_eq!(muted.at(137, 15), body, "the ring is hollow");
         assert!(contrast(muted.at(139, 15), body) >= 3.0, "the ring shows");
     }
+}
+
+/// The closed clock's colon is the accent only while Nuqta is home in it.
+#[test]
+fn the_clock_colon_lights_when_nuqta_is_home() {
+    let p = Theme::Classic.palette();
+    let pill = |nuqta_home| {
+        let scene = NotchScene {
+            progress: 0.0,
+            nuqta_home,
+            ..scene(Tab::Media)
+        };
+        let shot = offscreen((150, 30), &p, |context, body| {
+            media::media_page(context, &scene, &body, 1.0, None, None, &p)
+        });
+        let (r, _, b) = p.accent;
+        // Antialiased amber: much more red than blue, which no grey text has.
+        assert!(r > b);
+        shot.pixels
+            .chunks(4)
+            .filter(|c| i16::from(c[2]) - i16::from(c[0]) > 80)
+            .count()
+    };
+    assert_eq!(pill(false), 0);
+    assert!(pill(true) > 0);
 }
 
 /// With Match accent on, a heading takes the accent only where it reads.

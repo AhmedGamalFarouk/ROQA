@@ -466,7 +466,10 @@ impl Desktop {
         let full = self.fullscreen.iter().any(|(_, d)| *d == monitor.device);
         // Its surface is about to come back (a new theme, a lost graphics device): it waits for it.
         let waits = self.mascot.body.settled() && self.mascot_surface(place).is_none();
-        let away = self.hidden || place == Place::Notch && self.notch_away.is_some();
+        // In a call it goes home into the clock (`NotchScene::nuqta_home`).
+        let away = self.hidden
+            || self.pages.dots.used().mic
+            || place == Place::Notch && self.notch_away.is_some();
         (!full && !waits && !away).then_some(monitor)
     }
     /// The home it should have, from the settings and the monitors alone.

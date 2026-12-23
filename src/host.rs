@@ -1019,6 +1019,7 @@ impl Surface {
             tab: page,
             log: pages.practice.track.log.as_ref().map(|log| &log.1),
             low_battery: low,
+            nuqta_home: pages.eyes.is_some() && pages.dots.used().mic,
             rail: rail.map(|layout| RailScene {
                 layout,
                 tabs: visible.as_slice(),

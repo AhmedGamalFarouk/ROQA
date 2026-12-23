@@ -14,6 +14,33 @@ pub struct NextPrayer<'a> {
     pub shown: f32,
 }
 
+/// The clock, its colon in `lamp` when one is given: Nuqta has gone home into it.
+fn draw_clock(
+    context: &ID2D1DeviceContext,
+    time: &str,
+    font: &Font,
+    rect: D2D_RECT_F,
+    color: impl Into<TextPaint>,
+    lamp: Option<D2D1_COLOR_F>,
+) -> Result<()> {
+    let Some((lamp, at)) = lamp.zip(time.find(':')) else {
+        return draw_text(context, time, font, rect, color);
+    };
+    let Ok(layout) = text_layout(time, font, rect.right - rect.left, rect.bottom - rect.top) else {
+        return Ok(());
+    };
+    let colon = DWRITE_TEXT_RANGE {
+        startPosition: time[..at].encode_utf16().count() as u32,
+        length: 1,
+    };
+    // SAFETY: context is live between surface BeginDraw/EndDraw; the layout holds the brush for this one draw.
+    unsafe {
+        let brush = context.CreateSolidColorBrush(&lamp, None)?;
+        layout.SetDrawingEffect(&brush, colon)?;
+    }
+    draw_layout(context, &layout, rect, color)
+}
+
 /// The pill clock's font, `open` of the way to the Now page's.
 fn plain_clock(open: f32, scale: f32) -> Font {
     let size = TITLE + (HERO_L - TITLE) * open;
@@ -102,7 +129,7 @@ pub(super) fn media_page(
     let closed = centred + ((margin - 1.0) * scale - centred) * beside;
     let left = body.left + closed + ((layout::PAD - 1.0) * scale - closed) * open;
     let middle = body.top + (15.0 + (layout::BODY_Y + 5.0) * open) * scale;
-    draw_text(
+    draw_clock(
         context,
         scene.time,
         &clock,
@@ -113,6 +140,9 @@ pub(super) fn media_page(
             bottom: middle + 24.0 * scale,
         },
         text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Body, false),
+        scene
+            .nuqta_home
+            .then(|| with_alpha(p.accent, p.ink_alpha(1.0))),
     )?;
     let fade = (1.0 - open / 0.4).max(0.0);
     if let Some(next) = next.filter(|_| fade > 0.0) {
@@ -348,6 +378,8 @@ struct MediaPlan<'a> {
     playing: bool,
     /// Glyph opacity, and a factor of the title's: 1 playing, 0.6 paused.
     dim: f32,
+    /// The line whose colon is lit: the clock's, while Nuqta is home in it.
+    lit_clock: Option<*const u8>,
     lines: Vec<Line<'a>>,
     /// The progress bar's track and filled part, and their opacity.
     bar: Option<([D2D1_ROUNDED_RECT; 2], f32)>,
@@ -750,6 +782,8 @@ fn media_plan<'a>(
         glyph: pixel_square(cover.left + inset, cover.top + inset, glyph),
         playing: track.playing,
         dim,
+        // The clock is the one line borrowed from the scene's own time.
+        lit_clock: scene.nuqta_home.then(|| scene.time.as_ptr()),
         lines: lines
             .into_iter()
             .filter(|line| line.alpha > 0.0 && !line.text.is_empty())
@@ -989,7 +1023,8 @@ fn media_text(
         pen.track((track.rect.left, middle, whole), part, lines::PAGE)?;
     }
     for line in &plan.lines {
-        draw_text(
+        let clock = plan.lit_clock == Some(line.text.as_ptr());
+        draw_clock(
             context,
             &line.text,
             &line.font,
@@ -1001,6 +1036,7 @@ fn media_text(
                 crate::theme::TextSurface::Body,
                 false,
             ),
+            clock.then(|| with_alpha(p.accent, p.ink_alpha(1.0) * line.alpha)),
         )?;
     }
     if !plan.band.is_empty() {

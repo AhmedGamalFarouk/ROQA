@@ -308,6 +308,8 @@ pub struct NotchScene<'a> {
     /// The page the open panel shows. Media is the media and clock panel; the others draw their own content.
     pub tab: Tab,
     pub low_battery: bool,
+    /// Nuqta left the screen for a call and is home in the clock: its colon stays lit.
+    pub nuqta_home: bool,
     pub rail: Option<RailScene<'a>>,
     /// The keyboard focus ring's control in window pixels (`media::focus_ring`); none without keys.
     pub ring: Option<Bounds>,
