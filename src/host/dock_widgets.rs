@@ -168,9 +168,13 @@ impl Desktop {
             shown[5] &= timer_chip(&self.pages, &self.timers, now).is_some()
                 || self.pages.widget_readings.chip_shown(now);
             let limit = self.settings.widget_limit;
+            let order = self.settings.dock_buttons.order;
             let grouped = self.settings.dock_group
-                || self.slots_overflow(dock_group::limit_widgets(shown, limit, false));
-            (dock_group::limit_widgets(shown, limit, grouped), grouped)
+                || self.slots_overflow(dock_group::limit_widgets(shown, order, limit, false));
+            (
+                dock_group::limit_widgets(shown, order, limit, grouped),
+                grouped,
+            )
         } else {
             ([false; 6], false)
         };

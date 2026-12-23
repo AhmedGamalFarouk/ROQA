@@ -45,17 +45,18 @@ pub enum Event {
 /// from the end (the dock's own rule); `None` when none are left.
 pub fn layout(
     tiles: [bool; 5],
-    rtl: bool,
+    (rtl, order): (bool, [u8; 6]),
     (dock, centre, work, dpi): (Bounds, i32, Bounds, u32),
 ) -> Option<(Buttons, Bounds)> {
     let margin = dock::px(GAP_DIPS, dpi);
     let mut buttons = Buttons {
         rtl,
+        order,
         ..Buttons::of([false; 8])
     };
     buttons.widgets[..5].copy_from_slice(&tiles);
     let width = |buttons| dock::strip_width_px(buttons, dpi);
-    for index in (0..5).rev() {
+    for index in order.into_iter().rev().map(usize::from).filter(|&i| i < 5) {
         if width(buttons) <= (work.width - 2 * margin).max(1) {
             break;
         }
@@ -319,7 +320,7 @@ mod tests {
             // Near the left edge, the middle and the right edge of the second monitor.
             for centre in [work.x + 5, work.x + 960, work.x + work.width - 5] {
                 let (buttons, strip) =
-                    layout([true; 5], false, (dock, centre, work, dpi)).expect("fits");
+                    layout([true; 5], (false, dock::ORDER), (dock, centre, work, dpi)).expect("fits");
                 assert_eq!(buttons.widgets, [true, true, true, true, true, false]);
                 let margin = dock::px(GAP_DIPS, dpi);
                 assert!(
@@ -336,11 +337,11 @@ mod tests {
     fn tiles_that_do_not_fit_drop_from_the_end_and_none_means_no_strip() {
         let work = monitor(0, 400);
         let dock = dock_at(work, 96);
-        let (buttons, strip) = layout([true; 5], false, (dock, 200, work, 96)).expect("some fit");
+        let (buttons, strip) = layout([true; 5], (false, dock::ORDER), (dock, 200, work, 96)).expect("some fit");
         assert!(buttons.widgets[0] && !buttons.widgets[4]);
         assert!(strip.width <= work.width - 2 * dock::px(GAP_DIPS, 96));
-        assert!(layout([false; 5], false, (dock, 200, work, 96)).is_none());
-        assert!(layout([true; 5], false, (dock, 20, monitor(0, 30), 96)).is_none());
+        assert!(layout([false; 5], (false, dock::ORDER), (dock, 200, work, 96)).is_none());
+        assert!(layout([true; 5], (false, dock::ORDER), (dock, 20, monitor(0, 30), 96)).is_none());
     }
 
     #[test]
@@ -351,7 +352,7 @@ mod tests {
                 for mask in 1..32 {
                     let tiles = std::array::from_fn(|i| mask & (1 << i) != 0);
                     let (buttons, strip) =
-                        layout(tiles, rtl, (dock_at(work, dpi), 960, work, dpi)).unwrap();
+                        layout(tiles, (rtl, dock::ORDER), (dock_at(work, dpi), 960, work, dpi)).unwrap();
                     let mut left = strip.width;
                     let mut right = 0;
                     for button in Button::WIDGETS.into_iter().filter(|&b| buttons.on(b)) {
@@ -376,7 +377,7 @@ mod tests {
             let work = monitor(0, 1920);
             let (buttons, strip) = layout(
                 [true, false, true, true, false],
-                rtl,
+                (rtl, dock::ORDER),
                 (dock_at(work, 96), 960, work, 96),
             )
             .expect("fits");

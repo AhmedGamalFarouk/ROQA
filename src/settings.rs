@@ -647,6 +647,9 @@ impl Settings {
                 self.dock_buttons.widgets = std::array::from_fn(|index| mask & (1 << index) != 0);
                 true
             }
+            "dockorder" => crate::dock::parse_order(value)
+                .map(|order| self.dock_buttons.order = order)
+                .is_some(),
             "netbits" => flag(value).map(|v| self.widgets.net_bits = v).is_some(),
             "weeksun" => flag(value).map(|v| self.widgets.week_sunday = v).is_some(),
             "weeknum" => flag(value).map(|v| self.widgets.week_numbers = v).is_some(),
@@ -724,6 +727,8 @@ impl Settings {
             .fold(0u8, |mask, (index, shown)| {
                 mask | (u8::from(*shown) << index)
             });
+        let order = self.dock_buttons.order.map(|index| index.to_string());
+        out.push_str(&format!("dockorder={}\n", order.join(",")));
         out.push_str(&format!(
             "dockwidgets={mask}\ndockwidgetlimit={}\ndockgroup={}\ndockgroupstyle={}\ndockgroupopen={}\n",
             self.widget_limit,
@@ -1132,6 +1137,7 @@ mod tests {
     fn dock_widgets_round_trip_and_ignore_retired_slots() {
         let mut settings = Settings::default();
         assert!(settings.set("dockwidgets", "21") && settings.set("dockwidgetlimit", "4"));
+        assert!(settings.set("dockorder", "3,0,1,2,4,5") && !settings.set("dockorder", "3,3"));
         assert!(!settings.set("dockwidgets", "64") && !settings.set("dockwidgetlimit", "0"));
         assert!(!settings.set("widgetleft", "battery"));
         assert!(settings.set("diskdrive", "D"));
@@ -1151,6 +1157,7 @@ mod tests {
             [true, false, true, false, true, false]
         );
         assert_eq!(restored.widget_limit, 4);
+        assert_eq!(restored.dock_buttons.order, [3, 0, 1, 2, 4, 5]);
     }
 
     #[test]

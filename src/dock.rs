@@ -457,6 +457,20 @@ impl Button {
     }
 }
 
+/// The reading tiles' order until the user drags one: `Button::WIDGETS`' own.
+pub const ORDER: [u8; 6] = [0, 1, 2, 3, 4, 5];
+
+/// "4,0,1,2,3,5" as an order; `None` unless it names every tile once.
+pub fn parse_order(text: &str) -> Option<[u8; 6]> {
+    let mut order = ORDER;
+    let mut parts = text.split(',');
+    for slot in &mut order {
+        *slot = parts.next()?.parse().ok().filter(|&index| index < 6)?;
+    }
+    let every = ORDER.iter().all(|index| order.contains(index));
+    (parts.next().is_none() && every).then_some(order)
+}
+
 /// Which buttons are on, and the dock's reading direction. Default: Start, Search, quick settings, the hidden-icons chevron, the notifications bell and show-desktop; Task View and Places off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Buttons {
@@ -472,6 +486,8 @@ pub struct Buttons {
     pub volume: bool,
     pub brightness: bool,
     pub widgets: [bool; 6],
+    /// The order the reading tiles stand in, as indices into `Button::WIDGETS`; dragged in Settings.
+    pub order: [u8; 6],
     /// The group button takes this tile's place; `widgets` then leaves the grouped tiles out.
     pub group: Option<Button>,
     /// The Timer tile's width in DIPs: 0 to `TIMER_DIPS` (or `TIMER_LONG_DIPS`) while its chip grows or leaves.
@@ -502,6 +518,7 @@ impl Buttons {
             volume: false,
             brightness: false,
             widgets: [false; 6],
+            order: ORDER,
             group: None,
             timer_dips: TIMER_DIPS,
             timer_full: TIMER_DIPS,
@@ -519,7 +536,7 @@ impl Buttons {
     pub fn fit_widgets(mut self, width: i32, dpi: u32) -> Self {
         // The Timer tile counts at its full width, so a growing chip never drops another tile or slot.
         let dips = std::mem::replace(&mut self.timer_dips, self.timer_full);
-        for index in (0..self.widgets.len()).rev() {
+        for index in self.order.into_iter().rev().map(usize::from) {
             if width_px(self, 1, dpi) <= width {
                 break;
             }
@@ -571,14 +588,12 @@ impl Buttons {
     }
     /// Glanceable readings, device controls, then Windows shortcuts.
     fn tail(self) -> impl Iterator<Item = Button> {
-        [
-            Button::Weather,
-            Button::Prayer,
-            Button::Calendar,
-            Button::Moon,
-            Button::Water,
-            Button::System,
-            Button::Timer,
+        // The moon stays after the calendar wherever that goes.
+        let readings = self.order.map(|index| {
+            let reading = Button::WIDGETS[usize::from(index)];
+            [Some(reading), (reading == Button::Calendar).then_some(Button::Moon)]
+        });
+        let controls = [
             Button::Limits,
             Button::Quick,
             Button::Volume,
@@ -589,9 +604,8 @@ impl Buttons {
             Button::Settings,
             Button::Hide,
             Button::Desktop,
-        ]
-        .into_iter()
-        .filter_map(move |b| {
+        ];
+        readings.into_iter().flatten().flatten().chain(controls).filter_map(move |b| {
             if self.group == Some(b) {
                 Some(Button::Group)
             } else {

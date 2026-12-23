@@ -6,12 +6,18 @@ use crate::dock_strip::{self, Strip};
 
 /// The widget tiles that count against the dock's visible-tile limit: with the group on, only the Timer, since the
 /// group button is one button and the grouped tiles are not on the dock.
-pub(super) fn limit_widgets(mut shown: [bool; 6], limit: usize, grouped: bool) -> [bool; 6] {
+pub(super) fn limit_widgets(
+    mut shown: [bool; 6],
+    order: [u8; 6],
+    limit: usize,
+    grouped: bool,
+) -> [bool; 6] {
     let mut remaining = limit;
-    for (index, show) in shown.iter_mut().enumerate() {
+    for index in order.map(usize::from) {
         if grouped && index < 5 {
             continue;
         }
+        let show = &mut shown[index];
         *show &= remaining > 0;
         remaining -= usize::from(*show);
     }
@@ -20,8 +26,16 @@ pub(super) fn limit_widgets(mut shown: [bool; 6], limit: usize, grouped: bool) -
 
 /// The tiles that stay on the dock and the tile whose slot the group button takes (the first grouped one). With the
 /// group off, or none of its five ticked, nothing changes.
-pub(super) fn split_group(shown: [bool; 6], grouped: bool) -> ([bool; 6], Option<Button>) {
-    let first = shown[..5].iter().position(|&on| on).filter(|_| grouped);
+pub(super) fn split_group(
+    shown: [bool; 6],
+    order: [u8; 6],
+    grouped: bool,
+) -> ([bool; 6], Option<Button>) {
+    let first = order
+        .map(usize::from)
+        .into_iter()
+        .find(|&index| index < 5 && shown[index])
+        .filter(|_| grouped);
     let mut dock = shown;
     if first.is_some() {
         dock[..5].fill(false);
@@ -35,7 +49,7 @@ impl Desktop {
     /// What the docks lay out: the visible tiles less the grouped ones, and the group's place.
     pub(super) fn grouped_widgets(&self) -> ([bool; 6], Option<Button>) {
         let (shown, grouped) = self.dock_widget_state();
-        split_group(shown, grouped)
+        split_group(shown, self.settings.dock_buttons.order, grouped)
     }
 
     /// With these tiles on the dock, some dock cannot show every app slot (the wheel would scroll them).
@@ -118,7 +132,8 @@ impl Desktop {
     pub(super) fn group_rows(&self) -> (Vec<Item>, Vec<String>) {
         let (shown, read) = (self.visible_dock_widgets(), &self.pages.widget_readings);
         let mut rows = vec![(Item::Head, "Widgets\t".to_owned())];
-        for index in (0..5).filter(|&index| shown[index]) {
+        let order = self.settings.dock_buttons.order.map(usize::from);
+        for index in order.into_iter().filter(|&index| index < 5 && shown[index]) {
             let button = Button::WIDGETS[index];
             let reading = match button {
                 Button::Calendar => format!("{} {}", read.text[index], read.day),
@@ -180,7 +195,7 @@ impl Desktop {
         let centre = dock.center_x(Hit::Button(Button::Group));
         let Some((buttons, bounds)) = dock_strip::layout(
             tiles,
-            dock.dock_buttons.rtl,
+            (dock.dock_buttons.rtl, dock.dock_buttons.order),
             (dock.bounds, centre, work, dock.dpi),
         ) else {
             return;
@@ -359,25 +374,25 @@ mod tests {
 
     #[test]
     fn off_leaves_every_tile_on_the_dock() {
-        assert_eq!(split_group(ALL, false), (ALL, None));
+        assert_eq!(split_group(ALL, dock::ORDER, false), (ALL, None));
         let some = [true, false, true, false, false, true];
-        assert_eq!(split_group(some, false), (some, None));
+        assert_eq!(split_group(some, dock::ORDER, false), (some, None));
     }
 
     #[test]
     fn on_takes_the_five_tiles_into_one_button_and_keeps_the_timer() {
-        let (dock, group) = split_group(ALL, true);
+        let (dock, group) = split_group(ALL, dock::ORDER, true);
         assert_eq!(dock, [false, false, false, false, false, true]);
         assert_eq!(group, Some(Button::Weather));
         // The button takes the slot of the first ticked tile.
-        let (dock, group) = split_group([false, false, true, true, false, false], true);
+        let (dock, group) = split_group([false, false, true, true, false, false], dock::ORDER, true);
         assert_eq!((dock, group), ([false; 6], Some(Button::Calendar)));
     }
 
     #[test]
     fn with_none_ticked_there_is_no_button_and_the_timer_stays() {
         assert_eq!(
-            split_group([false, false, false, false, false, true], true),
+            split_group([false, false, false, false, false, true], dock::ORDER, true),
             ([false, false, false, false, false, true], None)
         );
     }
@@ -385,20 +400,20 @@ mod tests {
     #[test]
     fn grouped_tiles_cap_nothing_and_off_caps_as_before() {
         assert_eq!(
-            limit_widgets(ALL, 2, false),
+            limit_widgets(ALL, dock::ORDER, 2, false),
             [true, true, false, false, false, false]
         );
         assert_eq!(
-            limit_widgets(ALL, 1, true),
+            limit_widgets(ALL, dock::ORDER, 1, true),
             [true, true, true, true, true, true]
         );
-        assert_eq!(limit_widgets(ALL, 6, true), ALL);
+        assert_eq!(limit_widgets(ALL, dock::ORDER, 6, true), ALL);
     }
 
     #[test]
     fn the_group_button_is_a_dock_cell_with_its_own_hit_in_both_directions() {
         for rtl in [false, true] {
-            let (widgets, group) = split_group(ALL, true);
+            let (widgets, group) = split_group(ALL, dock::ORDER, true);
             let buttons = Buttons {
                 rtl,
                 widgets,
@@ -422,8 +437,35 @@ mod tests {
     }
 
     #[test]
+    fn a_dragged_order_decides_the_places_the_limit_and_the_group() {
+        // Water first, then the Timer, then the rest.
+        let order = dock::parse_order("3,5,0,1,2,4").expect("an order");
+        assert_eq!(
+            limit_widgets(ALL, order, 2, false),
+            [false, false, false, true, false, true]
+        );
+        assert_eq!(split_group(ALL, order, true).1, Some(Button::Water));
+        let buttons = Buttons {
+            widgets: [true; 6],
+            order,
+            ..Buttons::of([false; 8])
+        };
+        let width = dock::width_px(buttons, 0, 96);
+        let left = |button| dock::span(buttons, width, 96, Hit::Button(button)).0;
+        assert!(left(Button::Water) < left(Button::Timer));
+        assert!(left(Button::Timer) < left(Button::Weather));
+        assert!(left(Button::Calendar) < left(Button::System));
+        // A narrow dock drops from the end of that order: System goes first, Water stays.
+        let fits = buttons.fit_widgets(width - 1, 96);
+        assert!(!fits.on(Button::System) && fits.on(Button::Water));
+        for bad in ["", "0,1,2,3,4", "0,1,2,3,4,4", "0,1,2,3,4,5,0", "a,1,2,3,4,5"] {
+            assert_eq!(dock::parse_order(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn grouped_off_the_layout_is_the_one_the_dock_always_had() {
-        let (widgets, group) = split_group([true, true, false, true, false, true], false);
+        let (widgets, group) = split_group([true, true, false, true, false, true], dock::ORDER, false);
         let plain = Buttons {
             widgets: [true, true, false, true, false, true],
             ..Buttons::default()
