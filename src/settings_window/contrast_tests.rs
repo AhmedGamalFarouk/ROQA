@@ -117,6 +117,26 @@ fn every_button_and_drop_down_reads_in_high_contrast() {
 }
 
 #[test]
+fn every_page_draws_in_the_lamp_and_paper_themes() {
+    for (name, theme) in [("lampblack", Theme::Classic), ("paper", Theme::Light)] {
+        let settings = Settings {
+            theme,
+            ..Settings::default()
+        };
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            width: 1100,
+            height: 900,
+        };
+        let mut window = SettingsWindow::open(&settings, &[], 1.0, bounds).expect("builds");
+        pages(&mut window, name, None, &|_, shot, page| {
+            assert!(shot.pixels.iter().any(|&b| b != 0), "{name} page {page}");
+        });
+    }
+}
+
+#[test]
 fn every_button_state_is_a_system_pair_that_reads() {
     let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
     for (theme, pal) in themes() {
