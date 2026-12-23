@@ -1,5 +1,5 @@
 use super::*;
-use crate::{weather::Icon, widgets};
+use crate::{graphics::Under, weather::Icon, widgets};
 
 /// The Hijri text kept for `key` (the day and the adjustment); `read` runs only when the key changes.
 fn cached_hijri(
@@ -283,8 +283,64 @@ impl Desktop {
                 day = date as u8;
             }
         }
+        let calendar_day = day;
+        let weekday = (prayer_tab::day_number(today) + 4).rem_euclid(7) as u8;
+        let goal = self.settings.water_cfg[0];
+        let drank = self.water_today();
+        let figure = std::array::from_fn(|index| {
+            if !shown[index] {
+                return String::new();
+            }
+            match Button::WIDGETS[index] {
+                Button::Weather | Button::Water | Button::Timer => text[index].clone(),
+                // "5:15" of "5:15 AM": the dots under it say which prayer.
+                Button::Prayer if text[index] != "--" => {
+                    prayer.at.split(' ').next().unwrap_or_default().to_owned()
+                }
+                Button::Prayer => text[index].clone(),
+                Button::Calendar => calendar_day.to_string(),
+                _ => String::new(),
+            }
+        });
+        let under = std::array::from_fn(|index| {
+            let figure: &String = &figure[index];
+            if figure.is_empty() || figure == "--" {
+                return None;
+            }
+            match Button::WIDGETS[index] {
+                Button::Weather => {
+                    let (_, _, at) = self.pages.weather.span()?;
+                    Some(Under::Track((at * 1000.0) as u16))
+                }
+                Button::Prayer => Some(Under::Dots {
+                    count: 5,
+                    done: 0,
+                    now: prayer.chip.map(|chip| chip as u8),
+                    water: false,
+                }),
+                Button::Calendar => Some(Under::Dots {
+                    count: 7,
+                    done: weekday,
+                    now: Some(weekday),
+                    water: false,
+                }),
+                Button::Water if goal <= 10 => Some(Under::Dots {
+                    count: goal as u8,
+                    done: drank,
+                    now: None,
+                    water: true,
+                }),
+                Button::Water => Some(Under::Track(thousandths(u32::from(drank), u32::from(goal)))),
+                Button::Timer => chip
+                    .as_ref()
+                    .map(|view| Under::Track((view.elapsed() * 1000.0) as u16)),
+                _ => None,
+            }
+        });
         let reads = crate::graphics::Readings {
             text,
+            figure,
+            under,
             timer_paused: chip.as_ref().is_some_and(|view| view.paused),
             timer_on: shown[5] && chip.is_some(),
             timer_long: chip

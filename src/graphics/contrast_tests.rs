@@ -802,3 +802,52 @@ fn tile_and_chip(p: &Palette) -> [Rgb; 2] {
         ground(&chip, inside(layout::page_button(0, 0, DPI))),
     ]
 }
+
+/// The dock's readings, one cell each: the number over its line, on the bar's own fill.
+#[test]
+fn dock_readings_are_drawn_over_their_lines() {
+    use crate::{dock::Button, graphics::Under};
+    let dots = |count, done, now, water| {
+        Some(Under::Dots {
+            count,
+            done,
+            now,
+            water,
+        })
+    };
+    let readings = [
+        (Button::Weather, "24°", Some(Under::Track(600))),
+        (Button::Prayer, "5:15", dots(5, 0, Some(0), false)),
+        (Button::Calendar, "23", dots(7, 3, Some(3), false)),
+        (Button::Water, "5/8", dots(8, 5, None, true)),
+        (Button::Timer, "18:42", Some(Under::Track(250))),
+    ];
+    let mut read = Readings::default();
+    for (index, (button, figure, under)) in readings.iter().enumerate() {
+        assert_eq!(button.widget(), Some([0, 1, 2, 3, 5][index]));
+        let at = button.widget().unwrap_or_default();
+        (read.figure[at], read.under[at]) = ((*figure).to_owned(), *under);
+    }
+    for theme in [Theme::Classic, Theme::Light] {
+        let p = theme.palette();
+        let shot = offscreen((320, 48), &p, |context, _| {
+            for (slot, (button, ..)) in readings.iter().enumerate() {
+                let at = (32.0 + 64.0 * slot as f32, 24.0);
+                let index = button.widget().unwrap_or_default();
+                let cell = (at, (index, *button), (0.0, 1.0));
+                dock_figure(context, cell, (&read, 96, 0.1), &p)?;
+            }
+            Ok(())
+        });
+        shot.still(&format!("{}-dock-readings", theme.key()));
+        for slot in 0..5 {
+            let area = Bounds {
+                x: 64 * slot + 8,
+                y: 12,
+                width: 48,
+                height: 14,
+            };
+            assert_reads(&shot, area, "a dock number");
+        }
+    }
+}

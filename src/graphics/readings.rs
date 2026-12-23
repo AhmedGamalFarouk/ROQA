@@ -6,11 +6,27 @@ use crate::{
 };
 use std::time::Instant;
 
+/// What a dock reading's line says: how far along something is, or which of a few it is (`done` of `count`, the
+/// head at `now`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Under {
+    Track(u16),
+    Dots {
+        count: u8,
+        done: u8,
+        now: Option<u8>,
+        water: bool,
+    },
+}
+
 /// The dock widgets' readings and what their glyphs show: the Weather picture (and whether it is night), the Water
 /// glass level and the Timer ring (both in thousandths), the day number on the Calendar leaf, the Prayer sun
 /// turning Lamp, and whether the Timer chip's countdown is paused (drawn at 0.60 ink).
 pub struct Readings {
     pub text: [String; 6],
+    /// Each tile's number as the dock writes it over its line; empty where the tile keeps its icon and words.
+    pub figure: [String; 6],
+    pub under: [Option<Under>; 6],
     pub timer_paused: bool,
     /// A timer chip exists, and its countdown is an hour or more (`h:mm:ss`, a wider tile).
     pub timer_on: bool,
@@ -64,6 +80,8 @@ impl Default for Readings {
     fn default() -> Self {
         Self {
             text: Default::default(),
+            figure: Default::default(),
+            under: [None; 6],
             timer_paused: false,
             timer_on: false,
             timer_long: false,
@@ -89,6 +107,8 @@ impl Default for Readings {
 impl PartialEq for Readings {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text
+            && self.figure == other.figure
+            && self.under == other.under
             && self.timer_paused == other.timer_paused
             && self.timer_on == other.timer_on
             && self.timer_long == other.timer_long

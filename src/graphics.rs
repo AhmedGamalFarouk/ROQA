@@ -22,7 +22,7 @@ use crate::{
     theme::{Palette, Rgba, Sheen},
     timer,
 };
-pub use readings::Readings;
+pub use readings::{Readings, Under};
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -1633,6 +1633,94 @@ enum ButtonLayout {
     Stacked,
 }
 
+/// A dock reading: its number over the line that places it. It grows under the pointer as an icon does, and a
+/// changed number leaves upwards while the new one arrives from below.
+fn dock_figure(
+    context: &ID2D1DeviceContext,
+    ((x, y), (index, button), (hover, ink)): ((f32, f32), (usize, dock::Button), (f32, f32)),
+    (read, dpi, grow): (&Readings, u32, f32),
+    p: &Palette,
+) -> Result<()> {
+    let scale = dpi as f32 / 96.0;
+    let side = dock::px(DOCK_GLYPH, dpi) as f32;
+    let (size, lift) = icon_metrics(hover.max(0.0), side, dpi, grow);
+    let pressed = read.press_value(index, Instant::now()) * hover.clamp(0.0, 1.0);
+    let k = (size * (1.0 - pressed) + side * 0.92 * pressed) / side;
+    let mut before = Matrix3x2::identity();
+    // SAFETY: a transform for this reading alone; restored even when a draw fails.
+    unsafe {
+        context.GetTransform(&mut before);
+        context.SetTransform(
+            &(Matrix3x2::scale_around(k, k, Vector2 { X: x, Y: y })
+                * Matrix3x2::translation(0.0, -lift)
+                * before),
+        );
+    }
+    let drawn = (|| {
+        let number = numerals::SMALL;
+        let slid = read.slide_value(index, Instant::now());
+        let travel = if motion::calm() { 0.0 } else { 4.0 * scale };
+        let top = y - 10.0 * scale;
+        let write = |text: &str, dy: f32, alpha: f32| {
+            let color = text_ink(p, ink, alpha, crate::theme::TextSurface::Dock, false).color;
+            let at = (x - number.width(text) * scale / 2.0, top + dy);
+            numerals::draw(context, text, number, at, scale, (color, None))
+        };
+        if slid < 1.0 && numerals::draws(&read.old[index]) {
+            write(&read.old[index], -travel * slid, 1.0 - slid)?;
+            write(&read.figure[index], travel * (1.0 - slid), slid)?;
+        } else {
+            write(&read.figure[index], 0.0, 1.0)?;
+        }
+        let Some(under) = read.under[index] else {
+            return Ok(());
+        };
+        // Lit for what is live now: a running timer, today, and a prayer that is nearly here.
+        let lit = match button {
+            dock::Button::Timer => !read.timer_paused,
+            dock::Button::Prayer => read.prayer_soon,
+            dock::Button::Calendar => true,
+            _ => false,
+        };
+        let mut pen = lines::Pen {
+            context,
+            scale,
+            ink: lines::Ink::new(p, lit, 1.0),
+        };
+        let line = y + 8.0 * scale;
+        match under {
+            Under::Track(part) => pen.track(
+                (x - 11.0 * scale, line, 22.0 * scale),
+                f32::from(part) / 1000.0,
+                lines::DOCK,
+            ),
+            Under::Dots {
+                count,
+                done,
+                now,
+                water,
+            } => {
+                if water {
+                    let (r, g, b) = p.signal(crate::theme::Signal::Water);
+                    pen.ink.full = rgba(r, g, b, 1.0);
+                }
+                let count = usize::from(count);
+                let pitch = (28.0 / count.max(1) as f32).min(5.0);
+                let from = x - pitch * scale * count.saturating_sub(1) as f32 / 2.0;
+                pen.dots(
+                    (from, line),
+                    (count, pitch * scale),
+                    (pitch.min(4.0) * 0.65, 4.0),
+                    (usize::from(done), now.map(usize::from)),
+                )
+            }
+        }
+    })();
+    // SAFETY: balances the transform set above.
+    unsafe { context.SetTransform(&before) };
+    drawn
+}
+
 /// The dock and its strip share the live glyphs and reading transitions.
 fn draw_button(
     context: &ID2D1DeviceContext,
@@ -1681,6 +1769,15 @@ fn draw_button(
         };
         (side, pixel_square(left, centre.1 - side / 2.0, side))
     };
+    if !stacked
+        && let Some(index) = button.widget()
+        && !read.figure[index].is_empty()
+        && numerals::draws(&read.figure[index])
+    {
+        let grow = if scene.magnify { dock::MAGNIFY } else { 0.1 };
+        let at = (centre, (index, button), (hover, ink));
+        return dock_figure(context, at, (read, scene.dpi, grow), p);
+    }
     if let Some(text) = reading.filter(|_| has_reading) {
         let (font, room) = if stacked {
             strip::caption(*cell, scene.dpi)
