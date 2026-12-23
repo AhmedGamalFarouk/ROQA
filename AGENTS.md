@@ -1,6 +1,6 @@
 # ROQA: read this first
 
-ROQA is a notch, a dock and a small mascot for Windows 11: one Rust program on Win32, Direct2D and DirectComposition, with no web parts. The owner is Ahmed (they/them), who does not read code.
+ROQA is a notch, a dock and a small mascot, Nuqta, for Windows 11: one Rust program on Win32, Direct2D and DirectComposition, with no web parts. The owner is Ahmed (they/them), who does not read code.
 
 This file wins over skills, `CLAUDE.md`, briefs and old comments, unless a brief quotes the owner. A date in brackets is the day the owner decided that line; ask before going against one. `CLAUDE.md` lists which skill fits which job.
 
@@ -80,15 +80,16 @@ Priorities, in order: light and fast, the smallest complete change, one consiste
 - Pictures first. Anything new on screen, or a changed layout, starts as pictures in its own folder under `design/`. Build it after the owner says yes, and build what the pictures show (2026-11-23).
 - Approved: the notch in `design/notch/`, with exact positions in its `kit.js` (2026-12-23). Tabs sit on top and never move; the open notch is 400 wide with a 24 margin and 8 gaps; a 40 row to read at y 52, a 36 row to press at y 104; pages grow downward only.
 - Approved: every Settings page uses General's Glance layout (2026-12-22).
-- Not approved, so do not build from them: `design/ROQA/` is an earlier direction, and `design/two-dots/` is a proposal waiting for the owner.
+- `design/two-dots/` is built on branch `two-dots` (2026-12-23), on the owner's word to implement the plans; they have not seen it run, and it is not merged. It keeps the notch's approved layout.
+- Do not build from `design/ROQA/`: it is an earlier direction.
 - FigCraft (the `figcraft` tools) can read the owner's design files and saves only inside `design/`.
 
 The look:
 
 - Capsules: the radius is half the height. The open notch has a 40 radius and its tiles 16. No sharp corners, no hairline boxes.
-- One accent, Lamp: `#FFB454`, or `#9A5200` on Light. Use it only for ROQA's eyes, the one main button, whatever is on, selected or running, progress and levels, today, and the prayer sun. Water is blue, the one exception (2026-12-06). "Match Windows accent colour" in Settings replaces Lamp and is off by default.
+- One accent, Lamp: `#FFB454`, or `#A85400` on Light. Use it only for Nuqta's eyes and the name's two dots, whatever is on, selected or running, progress and levels, today, and the prayer sun. The one main button is ink, not Lamp. Water is blue, the one exception (2026-12-06). "Match Windows accent colour" in Settings replaces Lamp and is off by default.
 - Outline icons with round ends, 1.75 thick, in `src/graphics/glyphs.rs`.
-- Segoe UI Variable, only in the sizes listed in `src/graphics.rs`. Arabic uses the fonts in `assets/fonts`.
+- Numbers of 11 DIPs and up are ROQA's own figures (`src/graphics/numerals.rs`). Text is Segoe UI Variable, only in the sizes listed in `src/graphics.rs`. Arabic uses the fonts in `assets/fonts`.
 - Three curves in `src/motion.rs`: settle, pop and slide. The notch itself opens and closes on springs.
 - The seven themes change surfaces and text colours only.
 - Never purple gradients, glowing orbs or decorative particles.
