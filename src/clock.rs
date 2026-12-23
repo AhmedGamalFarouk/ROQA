@@ -1,8 +1,8 @@
 use windows::{
     Win32::{
         Globalization::{
-            DATE_MONTHDAY, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx,
-            TIME_NOSECONDS,
+            ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx,
+            LOCALE_SMONTHDAY, TIME_NOSECONDS,
         },
         System::SystemInformation::GetLocalTime,
     },
@@ -42,13 +42,13 @@ pub fn now(hijri: bool) -> Clock {
     let text = |buffer: &[u16], length: i32| {
         String::from_utf16_lossy(&buffer[..(length.max(1) as usize - 1).min(buffer.len())])
     };
-    let date = |flags: ENUM_DATE_FORMATS_FLAGS, picture: PCWSTR| {
+    let date = |picture: PCWSTR| {
         let mut date = [0u16; 128];
         // SAFETY: as above; the picture is a static string or NULL.
         let length = unsafe {
             GetDateFormatEx(
                 PCWSTR::null(),
-                flags,
+                ENUM_DATE_FORMATS_FLAGS(0),
                 Some(&local),
                 picture,
                 Some(&mut date),
@@ -57,10 +57,14 @@ pub fn now(hijri: bool) -> Clock {
         };
         text(&date, length)
     };
-    let weekday = date(ENUM_DATE_FORMATS_FLAGS(0), w!("dddd"));
+    let weekday = date(w!("dddd"));
+    // The user's own day-and-month picture: Windows refuses the DATE_MONTHDAY flag on some builds.
+    let mut month_day = [0u16; 80];
+    // SAFETY: NULL locale = user default; the call writes a NUL-terminated string into the bounded slice.
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SMONTHDAY, Some(&mut month_day)) };
     Clock {
         time: text(&time, time_len),
-        date: format!("{weekday}, {}", date(DATE_MONTHDAY, PCWSTR::null())),
+        date: format!("{weekday}, {}", date(PCWSTR(month_day.as_ptr()))),
         next_minute_ms: next_minute_ms(local.wSecond, local.wMilliseconds),
         hour: local.wHour.min(23) as u8,
         minute: local.wMinute.min(59) as u8,
@@ -81,6 +85,14 @@ fn next_minute_ms(second: u16, millisecond: u16) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_date_names_the_weekday_and_then_the_day_of_the_month() {
+        let date = super::now(false).date;
+        let (weekday, day) = date.split_once(", ").expect("a comma");
+        assert!(!weekday.is_empty());
+        assert!(day.chars().any(char::is_numeric), "{date}");
+    }
+
     #[test]
     fn wakes_just_after_each_minute_boundary() {
         assert_eq!(super::next_minute_ms(0, 0), 60_020);
