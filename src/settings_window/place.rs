@@ -16,6 +16,8 @@ pub(super) struct Geometry {
     pub display_note: Option<(RECT, &'static str)>,
     /// Where the focus session's line goes, and the numbers it is drawn from.
     pub rounds: Option<(RECT, crate::pomo::Config)>,
+    /// Where the About page draws ROQA's name.
+    pub brand: Option<RECT>,
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
@@ -208,6 +210,22 @@ impl SettingsWindow {
                     };
                     geometry.inner_labels.push((heading, title));
                     y += heading_height + px(10);
+                }
+                if item.id == PNAME {
+                    geometry.brand = Some(RECT {
+                        left: px(18),
+                        top: y + px(14),
+                        right: width - px(18),
+                        bottom: y + px(84),
+                    });
+                    y += px(84);
+                    // Nothing to read in this row: its empty static must not paint over the name.
+                    // SAFETY: our own static, sized away without activating anything.
+                    unsafe {
+                        SetWindowPos(item.label, None, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE)?;
+                    }
+                    item.row.set((0, 0));
+                    continue;
                 }
                 if item.id == PLINE {
                     let config = self.current.pomo_cfg;

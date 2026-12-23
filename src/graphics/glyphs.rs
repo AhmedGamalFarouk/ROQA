@@ -1535,6 +1535,15 @@ impl GdiBatch<'_> {
         }
     }
 
+    /// ROQA's name with its top left at `rect`'s, `x_height` pixels high between the letters' centre lines.
+    pub fn wordmark(&self, rect: RECT, x_height: f32, ink: u32, dot: u32) {
+        let at = (
+            rect.left as f32 - self.origin.0,
+            rect.top as f32 - self.origin.1,
+        );
+        let _ = super::numerals::wordmark(self.target, at, x_height, (bgr(ink), bgr(dot)));
+    }
+
     /// A palette fill without an outline; Direct2D premultiplies its alpha for the DC.
     pub fn round_rgba(&self, rect: RECT, radius: i32, fill: crate::theme::Rgba) {
         let shape = self.rounded(rect, radius as f32);

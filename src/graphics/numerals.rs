@@ -177,6 +177,61 @@ pub(super) fn draw(
     }
 }
 
+/// The name, drawn by the same pen: r, o, q and a on their centre lines with an x-height of 48, and two dots over
+/// the q, lit (`design/two-dots`, "The story of the q"). (`x`, `y`) is its top left and `x_height` is in pixels.
+pub(super) fn wordmark(
+    context: &ID2D1RenderTarget,
+    (x, y): (f32, f32),
+    x_height: f32,
+    (ink, dot): (D2D1_COLOR_F, D2D1_COLOR_F),
+) -> Result<()> {
+    const PEN: f32 = 11.0;
+    const LETTERS: [(char, f32, &str); 4] = [
+        ('r', 0.0, "M0 48V17C0 6.5 6.5 0 16 0"),
+        ('o', 30.5, "M48 24A24 24 0 1 1 0 24A24 24 0 1 1 48 24Z"),
+        (
+            'q',
+            94.0,
+            "M48 24A24 24 0 1 1 0 24A24 24 0 1 1 48 24ZM48 24V70",
+        ),
+        (
+            'a',
+            157.5,
+            "M48 24A24 24 0 1 1 0 24A24 24 0 1 1 48 24ZM48 24V48",
+        ),
+    ];
+    let u = x_height / 48.0;
+    // SAFETY: live draw context between BeginDraw/EndDraw; the brushes are scoped to this call and the transform is
+    // put back after the letters.
+    unsafe {
+        let brush = context.CreateSolidColorBrush(&ink, None)?;
+        let mut before = Matrix3x2::identity();
+        context.GetTransform(&mut before);
+        for (letter, at, path) in LETTERS {
+            let (shape, style) = glyphs::figure(context, letter, path)?;
+            let place =
+                Matrix3x2::translation(x + (PEN / 2.0 + at) * u, y + (PEN / 2.0 + 24.0) * u);
+            context.SetTransform(&(Matrix3x2::scale(u, u) * place * before));
+            context.DrawGeometry(&shape, &brush, PEN, &style);
+        }
+        context.SetTransform(&before);
+        let brush = context.CreateSolidColorBrush(&dot, None)?;
+        let radius = 7.25 * u;
+        for centre in [106.0, 130.0] {
+            let ellipse = D2D1_ELLIPSE {
+                point: Vector2 {
+                    X: x + (PEN / 2.0 + centre) * u,
+                    Y: y + radius,
+                },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            context.FillEllipse(&ellipse, &brush);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

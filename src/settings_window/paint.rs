@@ -175,26 +175,21 @@ pub(super) fn paint(dc: HDC, window: HWND, p: &Paint) {
                 dirty,
             )
         {
-            // The brand: two still eyes and the name, in the rail's top.
-            let eye = |x: i32| RECT {
-                left: px(x),
-                top: px(26),
-                right: px(x + 9),
-                bottom: px(44),
+            // The name, in the rail's top.
+            let at = RECT {
+                left: px(24),
+                top: px(21),
+                right: f.rail.right,
+                bottom: f.rail.top,
             };
             batch_gdi(dc, dirty, |b| {
-                for x in [24, 48] {
-                    b.round(eye(x), px(5), swap(p.pal.accent), swap(p.pal.accent));
-                }
+                b.wordmark(
+                    at,
+                    (17.0 * p.scale) as f32,
+                    swap(p.pal.text),
+                    swap(p.pal.accent),
+                );
             });
-            SelectObject(dc, p.brand_font.into());
-            let name = RECT {
-                left: px(69),
-                top: px(20),
-                right: f.rail.right,
-                bottom: px(50),
-            };
-            write(dc, "roqa", name, p.pal.text, DT_LEFT | DT_NOPREFIX);
         }
         if touches(f.title, dirty) && !f.compact {
             SelectObject(dc, p.title_font.into());
@@ -293,6 +288,16 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                     DT_LEFT | DT_NOPREFIX | DT_WORDBREAK,
                 );
             }
+        }
+        if let Some(at) = p.geometry.brand.filter(|at| touches(*at, dirty)) {
+            batch_gdi(dc, dirty, |b| {
+                b.wordmark(
+                    at,
+                    (32.0 * p.scale) as f32,
+                    swap(p.pal.text),
+                    swap(p.pal.accent),
+                );
+            });
         }
         if let Some((line, config)) = p.geometry.rounds.filter(|(line, _)| touches(*line, dirty)) {
             // To scale: each part is as wide as its minutes, with 6 between them.

@@ -681,7 +681,6 @@ impl Look {
             title_font: font,
             bold: font,
             display_meta: font,
-            brand_font: font,
             title: "",
             caption: "",
             frame: Default::default(),

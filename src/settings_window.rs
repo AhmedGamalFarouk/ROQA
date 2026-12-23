@@ -112,6 +112,8 @@ const PSTART: usize = 192;
 const PSKIP: usize = 193;
 /// The line under the four numbers: one session drawn to scale, and how long it lasts.
 const PLINE: usize = 195;
+/// The About page's room for ROQA's name.
+const PNAME: usize = 196;
 /// The Limits page's "Copy" button for the statusline command.
 const LIMCOPY: usize = 194;
 const WIDGET_LIMIT: usize = 310;
@@ -315,7 +317,6 @@ struct Paint {
     /// The body font in semibold (group headings and display names).
     bold: HFONT,
     display_meta: HFONT,
-    brand_font: HFONT,
     /// The destination's name and caption, under the eyes' rail.
     title: &'static str,
     caption: &'static str,
@@ -2190,16 +2191,13 @@ Other hooks stay. A copy of the file is kept.",
             self.place_foot()?;
             // The title font is made once per body font (a scroll never needs it).
             let old = PAINT.with(|p| p.take());
-            let (title_font, bold, display_meta, brand_font) = match &old {
-                Some(old) if old.font == handle => {
-                    (old.title_font, old.bold, old.display_meta, old.brand_font)
-                }
+            let (title_font, bold, display_meta) = match &old {
+                Some(old) if old.font == handle => (old.title_font, old.bold, old.display_meta),
                 _ => {
                     if let Some(old) = &old {
                         let _ = DeleteObject(old.title_font.into());
                         let _ = DeleteObject(old.bold.into());
                         let _ = DeleteObject(old.display_meta.into());
-                        let _ = DeleteObject(old.brand_font.into());
                     }
                     let mut face = LOGFONTW::default();
                     GetObjectW(
@@ -2216,12 +2214,10 @@ Other hooks stay. A copy of the file is kept.",
                     face.lfHeight = -px(13);
                     let display_meta = CreateFontIndirectW(&face);
                     face.lfWeight = 600;
-                    face.lfHeight = -px(20);
-                    let brand_font = CreateFontIndirectW(&face);
                     face.lfHeight = -px(15);
                     let bold = CreateFontIndirectW(&face);
                     face.lfHeight = -px(28);
-                    (CreateFontIndirectW(&face), bold, display_meta, brand_font)
+                    (CreateFontIndirectW(&face), bold, display_meta)
                 }
             };
             let route = &ROUTES[self.route];
@@ -2233,7 +2229,6 @@ Other hooks stay. A copy of the file is kept.",
                     title_font,
                     bold,
                     display_meta,
-                    brand_font,
                     title: route.name,
                     caption: route.caption,
                     frame,
@@ -2250,12 +2245,7 @@ Other hooks stay. A copy of the file is kept.",
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
         if let Some(paint) = PAINT.with(|p| p.take()) {
-            for font in [
-                paint.title_font,
-                paint.bold,
-                paint.display_meta,
-                paint.brand_font,
-            ] {
+            for font in [paint.title_font, paint.bold, paint.display_meta] {
                 // SAFETY: this owned font is no longer available to the painter.
                 let _ = unsafe { DeleteObject(font.into()) };
             }

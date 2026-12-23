@@ -1023,6 +1023,7 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "ROQA",
                 rows: &[
+                    r(PNAME, Kind::Note, "", ""),
                     r(
                         LABEL,
                         Kind::Note,
