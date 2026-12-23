@@ -482,8 +482,7 @@ use routes::*;
 /// A combo row kept inside `len` items; `CB_ERR` (no selection) becomes the first row.
 /// The dock's buttons and the other things that sit on it, pictured two across.
 fn is_dock_button(id: usize) -> bool {
-    (DBTN..DBTN + 8).contains(&id)
-        || [EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5].contains(&id)
+    (DBTN..DBTN + 8).contains(&id) || [EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5].contains(&id)
 }
 
 fn clamp_selection(row: isize, len: usize) -> usize {
@@ -1830,7 +1829,9 @@ Other hooks stay. A copy of the file is kept.",
                             SoundAction::Browse
                         });
                     }
-                    (EARLIER | LATER, _) if notification == BN_CLICKED => self.step_pin(id == LATER),
+                    (EARLIER | LATER, _) if notification == BN_CLICKED => {
+                        self.step_pin(id == LATER)
+                    }
                     (SHOW, _) if notification == BN_CLICKED => {
                         self.show_hidden = chosen_row(self.h(HIDDEN));
                     }

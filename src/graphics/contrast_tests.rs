@@ -3,8 +3,8 @@
 use super::stills::{Shot, offscreen};
 use super::*;
 use crate::dock_menu::Quick;
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::theme::{Rgb, Theme, contrast};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 /// Two of the high-contrast themes shipped with Windows 11, a dark and a light one.
 fn system_palettes() -> [(&'static str, Palette); 2] {
@@ -888,8 +888,14 @@ fn the_hover_cards_are_drawn() {
             "weather",
             vec![
                 (Item::Head, "Weather\tUpdated now"),
-                (Item::Hero(crate::weather::Icon::PartlyCloudy), "24\u{b0}\tCairo\tPartly cloudy"),
-                (Item::Hours, "4 am\t24\u{b0}\t1\n5 am\t23\u{b0}\t1\n6 am\t24\u{b0}\t0"),
+                (
+                    Item::Hero(crate::weather::Icon::PartlyCloudy),
+                    "24\u{b0}\tCairo\tPartly cloudy",
+                ),
+                (
+                    Item::Hours,
+                    "4 am\t24\u{b0}\t1\n5 am\t23\u{b0}\t1\n6 am\t24\u{b0}\t0",
+                ),
                 (Item::Widget(WidgetAction::SetCity), "Set city"),
             ],
         ),
@@ -899,7 +905,10 @@ fn the_hover_cards_are_drawn() {
                 (Item::Wait(820), "5:15 am\tFajr in 1 h 48 min\t14 Rajab"),
                 (Item::Slot(1), "Fajr\t5:15"),
                 (Item::Slot(2), "Dhuhr\t11:55"),
-                (Item::Widget(WidgetAction::PrayerLog), "This week 12 of 16 prayed"),
+                (
+                    Item::Widget(WidgetAction::PrayerLog),
+                    "This week 12 of 16 prayed",
+                ),
             ],
         ),
         (

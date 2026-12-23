@@ -327,8 +327,18 @@ pub(super) const PAGES: &[Page] = &[
                 r(WIDGET_FIRST + 3, C, "Water", ""),
                 r(WIDGET_FIRST + 4, C, "System", ""),
                 r(WIDGET_FIRST + 5, C, "Timer", ""),
-                r(READ_NOTE, Kind::Note, "Drag to move, or use Ctrl+arrows.", ""),
-                r(TIMER_NOTE, Kind::Note, "The timer shows only while running.", ""),
+                r(
+                    READ_NOTE,
+                    Kind::Note,
+                    "Drag to move, or use Ctrl+arrows.",
+                    "",
+                ),
+                r(
+                    TIMER_NOTE,
+                    Kind::Note,
+                    "The timer shows only while running.",
+                    "",
+                ),
                 r(
                     WIDGET_LIMIT,
                     Kind::Combo(120),

@@ -178,7 +178,13 @@ pub(super) fn draw(
                 parts.next().unwrap_or(""),
                 parts.next().unwrap_or(""),
             );
-            figure(context, temp, (cell.left, cell.top + 2.0 * scale), scale, ink(1.0))?;
+            figure(
+                context,
+                temp,
+                (cell.left, cell.top + 2.0 * scale),
+                scale,
+                ink(1.0),
+            )?;
             let side = 28.0 * scale;
             glyphs::draw(
                 context,
@@ -254,7 +260,13 @@ pub(super) fn draw(
             // The count over the goal, when the next glass is due, then one drop a glass (a line past twelve).
             let goal = goal.max(1);
             let count = format!("{}/{goal}", drank.min(99));
-            figure(context, &count, (cell.left, cell.top + 4.0 * scale), scale, ink(1.0))?;
+            figure(
+                context,
+                &count,
+                (cell.left, cell.top + 4.0 * scale),
+                scale,
+                ink(1.0),
+            )?;
             draw_text(
                 context,
                 text,
@@ -292,13 +304,23 @@ pub(super) fn draw(
         }
         Item::Ring(thousandths, paused) => {
             let dim = if paused { 0.6 } else { 1.0 };
-            figure(context, text, (cell.left, cell.top + 2.0 * scale), scale, ink(dim))?;
+            figure(
+                context,
+                text,
+                (cell.left, cell.top + 2.0 * scale),
+                scale,
+                ink(dim),
+            )?;
             let at = (
                 cell.left + 6.0 * scale,
                 cell.top + 46.0 * scale,
                 cell.right - cell.left - 12.0 * scale,
             );
-            pen(context, p, scale, !paused).track(at, f32::from(thousandths) / 1000.0, lines::PAGE)?;
+            pen(context, p, scale, !paused).track(
+                at,
+                f32::from(thousandths) / 1000.0,
+                lines::PAGE,
+            )?;
         }
         Item::Wait(thousandths) => {
             let mut parts = text.split('\t');
@@ -307,7 +329,13 @@ pub(super) fn draw(
                 parts.next().unwrap_or(""),
                 parts.next().unwrap_or(""),
             );
-            figure(context, time, (cell.left, cell.top + 2.0 * scale), scale, ink(1.0))?;
+            figure(
+                context,
+                time,
+                (cell.left, cell.top + 2.0 * scale),
+                scale,
+                ink(1.0),
+            )?;
             let line = band(cell, scale, (0.0, 0.0), (42.0, 18.0));
             draw_text(
                 context,

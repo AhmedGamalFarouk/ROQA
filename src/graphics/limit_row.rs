@@ -62,8 +62,16 @@ pub(super) fn paint(
         ink: lines::Ink::new(p, false, if percent.is_some() { 1.0 } else { 0.4 }),
     };
     let head = 3.5 * scale;
-    let at = (left + head, cell.top + 25.0 * scale, right - left - 2.0 * head);
-    pen.track(at, f32::from(percent.unwrap_or(0).min(100)) / 100.0, lines::LOAD)
+    let at = (
+        left + head,
+        cell.top + 25.0 * scale,
+        right - left - 2.0 * head,
+    );
+    pen.track(
+        at,
+        f32::from(percent.unwrap_or(0).min(100)) / 100.0,
+        lines::LOAD,
+    )
 }
 
 /// A tool's header in `cell`: its name leading, its caption trailing ("name\tcaption").

@@ -385,7 +385,8 @@ mod tests {
         assert_eq!(dock, [false, false, false, false, false, true]);
         assert_eq!(group, Some(Button::Weather));
         // The button takes the slot of the first ticked tile.
-        let (dock, group) = split_group([false, false, true, true, false, false], dock::ORDER, true);
+        let (dock, group) =
+            split_group([false, false, true, true, false, false], dock::ORDER, true);
         assert_eq!((dock, group), ([false; 6], Some(Button::Calendar)));
     }
 
@@ -458,14 +459,21 @@ mod tests {
         // A narrow dock drops from the end of that order: System goes first, Water stays.
         let fits = buttons.fit_widgets(width - 1, 96);
         assert!(!fits.on(Button::System) && fits.on(Button::Water));
-        for bad in ["", "0,1,2,3,4", "0,1,2,3,4,4", "0,1,2,3,4,5,0", "a,1,2,3,4,5"] {
+        for bad in [
+            "",
+            "0,1,2,3,4",
+            "0,1,2,3,4,4",
+            "0,1,2,3,4,5,0",
+            "a,1,2,3,4,5",
+        ] {
             assert_eq!(dock::parse_order(bad), None, "{bad}");
         }
     }
 
     #[test]
     fn grouped_off_the_layout_is_the_one_the_dock_always_had() {
-        let (widgets, group) = split_group([true, true, false, true, false, true], dock::ORDER, false);
+        let (widgets, group) =
+            split_group([true, true, false, true, false, true], dock::ORDER, false);
         let plain = Buttons {
             widgets: [true, true, false, true, false, true],
             ..Buttons::default()

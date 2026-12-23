@@ -8,9 +8,8 @@ use super::*;
 use windows::Win32::{
     Foundation::POINT,
     UI::Input::KeyboardAndMouse::{
-        GetFocus, GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR,
-        VK_RIGHT,
-        VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
+        GetFocus, GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
+        VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
     },
 };
 

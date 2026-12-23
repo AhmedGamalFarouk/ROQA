@@ -217,7 +217,11 @@ fn draw_tile(note: &NMCUSTOMDRAW, p: &Paint, strip: strips::Strip) {
     let live = unsafe { IsWindowEnabled(h) }.as_bool();
     let lifted = note.uItemState.0 & CDIS_HOT.0 != 0 || strips::dragged(h);
     let middle = (r.left + r.right) / 2;
-    let ink = if on && live { p.pal.text } else { p.pal.disabled };
+    let ink = if on && live {
+        p.pal.text
+    } else {
+        p.pal.disabled
+    };
     let pill = switch_rect(middle + px(20), r.bottom - px(16), p.scale);
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {

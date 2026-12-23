@@ -591,7 +591,10 @@ impl Buttons {
         // The moon stays after the calendar wherever that goes.
         let readings = self.order.map(|index| {
             let reading = Button::WIDGETS[usize::from(index)];
-            [Some(reading), (reading == Button::Calendar).then_some(Button::Moon)]
+            [
+                Some(reading),
+                (reading == Button::Calendar).then_some(Button::Moon),
+            ]
         });
         let controls = [
             Button::Limits,
@@ -605,13 +608,18 @@ impl Buttons {
             Button::Hide,
             Button::Desktop,
         ];
-        readings.into_iter().flatten().flatten().chain(controls).filter_map(move |b| {
-            if self.group == Some(b) {
-                Some(Button::Group)
-            } else {
-                self.on(b).then_some(b)
-            }
-        })
+        readings
+            .into_iter()
+            .flatten()
+            .flatten()
+            .chain(controls)
+            .filter_map(move |b| {
+                if self.group == Some(b) {
+                    Some(Button::Group)
+                } else {
+                    self.on(b).then_some(b)
+                }
+            })
     }
 }
 impl Default for Buttons {

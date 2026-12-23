@@ -1580,9 +1580,9 @@ impl GdiBatch<'_> {
         // bitmap is drawn on the target that made it, in this live batch.
         unsafe {
             let pixels = Some(icon.pixels.as_ptr().cast());
-            if let Ok(bitmap) =
-                self.target
-                    .CreateBitmap(size, pixels, icon.width * 4, &properties)
+            if let Ok(bitmap) = self
+                .target
+                .CreateBitmap(size, pixels, icon.width * 4, &properties)
             {
                 self.target.DrawBitmap(
                     &bitmap,

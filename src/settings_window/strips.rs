@@ -320,11 +320,7 @@ impl SettingsWindow {
         let Some(at) = ids(strip, &self.current).iter().position(|&i| i == id) else {
             return Ok(());
         };
-        let to = if later {
-            at + 1
-        } else {
-            at.saturating_sub(1)
-        };
+        let to = if later { at + 1 } else { at.saturating_sub(1) };
         self.move_tile(id, to)
     }
 
@@ -406,7 +402,10 @@ mod tests {
         let change = window.take_change().expect("saved");
         assert_eq!(change.page_order[1], Tab::Media);
         window.nudge_tile(TAB, false).expect("moves back");
-        assert_eq!(window.take_change().expect("saved").page_order[0], Tab::Media);
+        assert_eq!(
+            window.take_change().expect("saved").page_order[0],
+            Tab::Media
+        );
         window
             .show_page(
                 PAGES
