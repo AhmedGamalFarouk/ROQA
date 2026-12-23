@@ -52,7 +52,7 @@ const KEYS: &[(&str, &str)] = &[
     ("pshift", "Time adjustments"),
     ("water", "Water reminders"),
     ("wcfg", "Water schedule"),
-    ("pcfg", "Pomodoro timing"),
+    ("pcfg", "Focus round timing"),
     ("matchaccent", "Match Windows accent colour"),
     ("hidecapture", "Hide from screen sharing"),
     ("capspill", "Caps Lock pill"),

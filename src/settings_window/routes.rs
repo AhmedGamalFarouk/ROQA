@@ -530,11 +530,12 @@ pub(super) const PAGES: &[Page] = &[
     },
     Page {
         route: 4,
-        name: "Pomodoro",
+        name: "Focus rounds",
         cards: &[
             Card {
                 label: "Timing",
                 rows: &[
+                    r(PLINE, Kind::Note, "", ""),
                     r(PCFG, Kind::Edit(70), pomo::LABELS[0], "1 to 120"),
                     r(PCFG + 1, Kind::Edit(70), pomo::LABELS[1], "1 to 60"),
                     r(PCFG + 2, Kind::Edit(70), pomo::LABELS[2], "1 to 120"),
@@ -542,7 +543,7 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
-                label: "Pomodoro",
+                label: "Now",
                 rows: &[
                     r(
                         PSTART,

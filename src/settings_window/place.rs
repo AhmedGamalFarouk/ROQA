@@ -14,6 +14,8 @@ pub(super) struct Geometry {
     pub display_hint: Option<RECT>,
     pub display_empty: Option<RECT>,
     pub display_note: Option<(RECT, &'static str)>,
+    /// Where the focus session's line goes, and the numbers it is drawn from.
+    pub rounds: Option<(RECT, crate::pomo::Config)>,
 }
 
 /// DIPs: a closed drop-down's height, the edit boxes' and the buttons', and a list row's.
@@ -206,6 +208,18 @@ impl SettingsWindow {
                     };
                     geometry.inner_labels.push((heading, title));
                     y += heading_height + px(10);
+                }
+                if item.id == PLINE {
+                    let config = self.current.pomo_cfg;
+                    set_text(item.label, &crate::pomo::session_summary(config))?;
+                    let line = RECT {
+                        left: px(18),
+                        top: y + px(18),
+                        right: width - px(18),
+                        bottom: y + px(32),
+                    };
+                    geometry.rounds = Some((line, config));
+                    y += px(28);
                 }
                 let (height, field) = self.row(item, scale, (px(18), width - px(18)), y, dc)?;
                 item.row.set((y, y + height));

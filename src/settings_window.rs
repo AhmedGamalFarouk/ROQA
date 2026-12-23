@@ -110,6 +110,8 @@ const WDRANK: usize = 187;
 const PCFG: usize = 188;
 const PSTART: usize = 192;
 const PSKIP: usize = 193;
+/// The line under the four numbers: one session drawn to scale, and how long it lasts.
+const PLINE: usize = 195;
 /// The Limits page's "Copy" button for the statusline command.
 const LIMCOPY: usize = 194;
 const WIDGET_LIMIT: usize = 310;
@@ -2308,7 +2310,7 @@ fn edit_number(settings: &Settings, id: usize) -> (String, i64) {
     match id {
         SHELF => ("Shelf size".to_owned(), settings.shelf_cap as i64),
         // The long label would break the footer's seven-word limit.
-        id if id == PCFG + 3 => ("Focus sessions".to_owned(), settings.pomo_cfg[3].into()),
+        id if id == PCFG + 3 => ("Rounds".to_owned(), settings.pomo_cfg[3].into()),
         PCFG..=191 => (
             plain(crate::pomo::LABELS[id - PCFG]),
             settings.pomo_cfg[id - PCFG].into(),

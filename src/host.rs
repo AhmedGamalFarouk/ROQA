@@ -2773,7 +2773,7 @@ impl Desktop {
             self.pages.pomo.left = left;
             self.write_timers(now);
             self.request_notches(Repaint::Full, |_| true);
-            return "Pomodoro paused.".to_owned();
+            return "Focus round paused.".to_owned();
         }
         self.pomo_start(now)
     }
@@ -2840,7 +2840,7 @@ impl Desktop {
                 if view.as_ref().is_some_and(|view| view.tagged) {
                     self.timers.stop_pomo(now);
                     self.pages.pomo = pomo::Pomo::default();
-                    "Pomodoro cancelled.".to_owned()
+                    "Focus rounds cancelled.".to_owned()
                 } else if view.is_some_and(|view| view.paused) {
                     self.pages.held = None;
                     "Timer cancelled.".to_owned()
@@ -2852,7 +2852,7 @@ impl Desktop {
         };
         self.write_timers(now);
         // A phase starting shows in the page's title line, so it needs no notice of its own, and an earlier
-        // notice ("Pomodoro paused.") is stale by then.
+        // notice ("Focus round paused.") is stale by then.
         if pomo::is_start_status(&status) {
             self.clear_notice();
         } else {

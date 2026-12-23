@@ -294,6 +294,34 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                 );
             }
         }
+        if let Some((line, config)) = p.geometry.rounds.filter(|(line, _)| touches(*line, dirty)) {
+            // To scale: each part is as wide as its minutes, with 6 between them.
+            let parts: Vec<_> = crate::pomo::session(config).collect();
+            let minutes: i32 = parts.iter().map(|&(m, _)| i32::from(m)).sum();
+            let gap = px(6);
+            let room = line.right - line.left - gap * (parts.len() as i32 - 1);
+            batch_gdi(dc, dirty, |b| {
+                let mut done = 0;
+                for (index, &(length, rest)) in parts.iter().enumerate() {
+                    let left = line.left + gap * index as i32 + room * done / minutes.max(1);
+                    done += i32::from(length);
+                    let right = line.left + gap * index as i32 + room * done / minutes.max(1);
+                    let (ink, high) = if rest {
+                        (p.pal.dim, px(5))
+                    } else {
+                        (p.pal.text, px(8))
+                    };
+                    let top = (line.top + line.bottom - high) / 2;
+                    let part = RECT {
+                        left,
+                        top,
+                        right: right.max(left + px(2)),
+                        bottom: top + high,
+                    };
+                    b.round(part, high / 2, swap(ink), swap(ink));
+                }
+            });
+        }
         if let Some((mut rect, note)) = p.geometry.display_note {
             let icon = RECT {
                 left: rect.left - px(28),

@@ -13,8 +13,32 @@ pub const LABELS: [&str; 4] = [
     "Focus (minutes)",
     "Short break (minutes)",
     "Long break (minutes)",
-    "Focus sessions before a long break",
+    "Rounds before a long break",
 ];
+
+/// One session in order, as (minutes, whether it is a break): each focus round and the break after it, the long
+/// one last.
+pub fn session([work, rest, long, rounds]: Config) -> impl Iterator<Item = (u16, bool)> {
+    (1..=rounds).flat_map(move |round| {
+        let pause = if round == rounds { long } else { rest };
+        [(work, false), (pause, true)]
+    })
+}
+
+/// How long one session is, from the first focus round to the long break.
+pub fn session_summary(config: Config) -> String {
+    let parts = 2 * usize::from(config[3].max(1)) - 1; // the long break is not counted
+    let total: u32 = session(config)
+        .take(parts)
+        .map(|(minutes, _)| u32::from(minutes))
+        .sum();
+    let length = match (total / 60, total % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    };
+    format!("{length}, then a long break.")
+}
 
 pub fn clamp(c: &mut Config) {
     c[0] = c[0].clamp(1, 120);
@@ -150,6 +174,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_session_ends_on_the_long_break_and_says_how_long_it_lasts_before_it() {
+        let parts: Vec<_> = session(DEFAULT).collect();
+        assert_eq!(parts.len(), 8);
+        assert_eq!(parts[6..], [(25, false), (15, true)]);
+        assert_eq!(session_summary(DEFAULT), "1 h 55 min, then a long break.");
+        assert_eq!(
+            session_summary([45, 5, 15, 1]),
+            "45 min, then a long break."
+        );
+        assert_eq!(
+            session_summary([30, 10, 15, 3]),
+            "1 h 50 min, then a long break."
+        );
+        assert_eq!(session_summary([25, 10, 15, 2]), "1 h, then a long break.");
+    }
+
+    #[test]
     fn focus_summary_uses_the_configured_work_and_short_break() {
         assert_eq!(focus_summary([120, 60, 90, 3]), "120 min work, 60 min rest");
     }
@@ -215,8 +256,8 @@ mod tests {
             assert!(is_start_status(line), "{line}");
         }
         for line in [
-            "Pomodoro paused.",
-            "Pomodoro cancelled.",
+            "Focus round paused.",
+            "Focus rounds cancelled.",
             "3 timers are already running.",
             "Focus done.",
         ] {

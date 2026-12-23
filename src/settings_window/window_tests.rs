@@ -1062,7 +1062,7 @@ fn a_corrected_number_says_which_box_and_the_value_used() {
     // A start hour that drags the end with it names both, and the long Pomodoro label is cut for the footer.
     set_text(w.h(WCFG + 3), "21").unwrap();
     assert_eq!(say(&mut w, WCFG + 2, "99"), "Active hours: 23 to 24.");
-    assert_eq!(say(&mut w, PCFG + 3, "99"), "Focus sessions: using 12.");
+    assert_eq!(say(&mut w, PCFG + 3, "99"), "Rounds: using 12.");
 }
 
 #[test]

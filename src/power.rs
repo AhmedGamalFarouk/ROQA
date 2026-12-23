@@ -800,7 +800,7 @@ mod tests {
         let now = Instant::now();
         let mut power = Power::new(raw(0, 1, 60));
         assert!(!power.clear(), "nothing to clear");
-        power.announce("Pomodoro paused.".to_owned(), now, NOTICE, Extra::None);
+        power.announce("Focus round paused.".to_owned(), now, NOTICE, Extra::None);
         assert!(power.clear());
         assert_eq!((power.text(), power.deadline()), (None, None));
         assert!(!power.clear());
@@ -1018,7 +1018,7 @@ mod tests {
         assert_eq!(power.extra(), Extra::Ask(1));
         // A plain stale notice does clear.
         assert!(power.clear());
-        power.announce("Pomodoro paused.".into(), now, NOTICE, Extra::None);
+        power.announce("Focus round paused.".into(), now, NOTICE, Extra::None);
         assert!(power.clear_plain() && power.text().is_none());
     }
 
