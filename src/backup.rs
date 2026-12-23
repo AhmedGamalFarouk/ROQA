@@ -1455,7 +1455,7 @@ mod tests {
             "Brightness: 0%",
             "Keep awake: Off",
             "Start a timer: 25 min",
-            "ROQA theme: Light",
+            "ROQA theme: Paper",
         ] {
             assert!(text.contains(value), "{value}");
         }

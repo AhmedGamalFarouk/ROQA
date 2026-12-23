@@ -207,13 +207,13 @@ impl Theme {
     /// The name the settings window shows.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Classic => "Classic (black)",
-            Self::Light => "Light",
-            Self::Midnight => "Midnight",
-            Self::Ember => "Ember",
-            Self::Moss => "Moss",
-            Self::Frosted => "Frosted tint",
-            Self::Liquid => "Liquid glass",
+            Self::Classic => "Lampblack",
+            Self::Light => "Paper",
+            Self::Midnight => "Indigo",
+            Self::Ember => "Walnut",
+            Self::Moss => "Verdigris",
+            Self::Frosted => "Vellum",
+            Self::Liquid => "Water",
         }
     }
 
@@ -272,13 +272,13 @@ impl Theme {
             Self::Midnight => Palette {
                 high_contrast: None,
                 text: None,
-                body: Rgba(11, 16, 32, 1.0),
-                dock_hover: Rgba(22, 30, 56, 1.0),
-                ink: (232, 238, 255),
+                body: Rgba(17, 25, 54, 1.0),
+                dock_hover: Rgba(29, 40, 76, 1.0),
+                ink: (234, 238, 255),
                 accent: LAMP,
-                on_ink: (11, 16, 32),
+                on_ink: (17, 25, 54),
                 glyph: (190, 205, 255),
-                tile: Rgba(40, 50, 84, 1.0),
+                tile: Rgba(48, 60, 100, 1.0),
                 shadow: 0.9,
                 rim: None,
                 sheen: None,
@@ -286,13 +286,13 @@ impl Theme {
             Self::Ember => Palette {
                 high_contrast: None,
                 text: None,
-                body: Rgba(23, 17, 13, 1.0),
-                dock_hover: Rgba(36, 26, 20, 1.0),
-                ink: (246, 235, 221),
+                body: Rgba(36, 23, 15, 1.0),
+                dock_hover: Rgba(52, 35, 24, 1.0),
+                ink: (248, 236, 221),
                 accent: LAMP,
-                on_ink: (23, 17, 13),
+                on_ink: (36, 23, 15),
                 glyph: (230, 214, 194),
-                tile: Rgba(59, 44, 34, 1.0),
+                tile: Rgba(74, 52, 38, 1.0),
                 shadow: 0.9,
                 rim: None,
                 sheen: None,
@@ -300,13 +300,13 @@ impl Theme {
             Self::Moss => Palette {
                 high_contrast: None,
                 text: None,
-                body: Rgba(14, 23, 18, 1.0),
-                dock_hover: Rgba(24, 38, 30, 1.0),
-                ink: (228, 241, 232),
+                body: Rgba(11, 39, 35, 1.0),
+                dock_hover: Rgba(18, 56, 50, 1.0),
+                ink: (227, 244, 238),
                 accent: LAMP,
-                on_ink: (14, 23, 18),
+                on_ink: (11, 39, 35),
                 glyph: (194, 220, 203),
-                tile: Rgba(42, 61, 50, 1.0),
+                tile: Rgba(34, 74, 66, 1.0),
                 shadow: 0.9,
                 rim: None,
                 sheen: None,
@@ -595,7 +595,7 @@ impl Palette {
         let reads = |&(wash, track): &(f32, f32)| {
             bodies.iter().all(|&body| {
                 let level = over(self.accent, wash, over(self.ink, track, body));
-                contrast(over(label.0, label.1, level), level) >= 4.55 // rounding room
+                contrast(over(label.0, label.1, level), level) >= 4.65 // room for how text is drawn
             })
         };
         let down = |from: f32, to: u8| {
@@ -1211,7 +1211,7 @@ mod tests {
     fn keys_round_trip_and_unknown_names_are_refused() {
         assert_eq!(Theme::from_key("glass"), Some(Theme::Frosted));
         assert_eq!(Theme::Frosted.key(), "frosted-tint");
-        assert_eq!(Theme::Frosted.label(), "Frosted tint");
+        assert_eq!(Theme::Frosted.label(), "Vellum");
         for theme in Theme::ALL {
             assert_eq!(Theme::from_key(theme.key()), Some(theme));
             assert!(!theme.label().is_empty());
@@ -1356,7 +1356,7 @@ mod tests {
     #[test]
     fn liquid_glass_keeps_text_readable_at_peak_reflection() {
         assert_eq!(Theme::from_key("liquid-glass"), Some(Theme::Liquid));
-        assert_eq!(Theme::Liquid.label(), "Liquid glass");
+        assert_eq!(Theme::Liquid.label(), "Water");
         assert_ne!(Theme::Liquid.palette(), Theme::Frosted.palette());
         assert!(Theme::Frosted.palette().sheen.is_some_and(|s| s.frost));
         let p = Theme::Liquid.palette();

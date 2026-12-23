@@ -566,7 +566,7 @@ mod tests {
                 "Brightness\t0%",
                 "Keep awake\tOff",
                 "Start a timer\t25 min",
-                "ROQA theme\tLight",
+                "ROQA theme\tPaper",
             ]
         );
         let (_, titles) = page(None, &Routine::new(1), (&[], &[]), offer(0));
