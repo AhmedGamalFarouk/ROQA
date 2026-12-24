@@ -158,7 +158,7 @@ impl SettingsWindow {
                 &if prayer_tab::missing(sound) {
                     format!("{label} (file missing)")
                 } else {
-                    label.to_owned()
+                    label.into_owned()
                 },
             );
         }

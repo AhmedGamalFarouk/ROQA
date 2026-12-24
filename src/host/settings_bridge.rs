@@ -224,7 +224,7 @@ impl Desktop {
     }
     /// Takes what the settings window produced in its last message: a change to apply live and a timer to
     /// start. The window is told how the timer went.
-    pub(super) fn settings_changed(&mut self, catalog: &mut Catalog) -> Result<()> {
+    pub(super) fn settings_changed(&mut self, catalog: &Catalog) -> Result<()> {
         self.shown_widgets.take(); // a setting may change what shows
         let Some(window) = &mut self.settings_window else {
             return Ok(());
@@ -277,13 +277,13 @@ impl Desktop {
             .and_then(SettingsWindow::take_foot);
         let changed = change.is_some();
         if let Some(next) = change {
-            self.apply_settings(next, catalog)?;
+            self.apply_settings(next)?;
         }
         if let Some(extra) = extra {
             self.preference_action(extra, catalog)?;
         }
         if let Some(action) = foot {
-            self.foot_action(action, catalog)?;
+            self.foot_action(action)?;
         }
         if drank {
             self.water_drink();
@@ -343,8 +343,8 @@ impl Desktop {
         }
     }
     /// Applies new settings live: creates and destroys exactly the surfaces `settings::surface_diff` names,
-    /// trims the shelf to its cap, repoints the diagnostics report and marks the store dirty once.
-    pub(super) fn apply_settings(&mut self, next: Settings, catalog: &mut Catalog) -> Result<()> {
+    /// trims the shelf to its cap and marks the store dirty once.
+    pub(super) fn apply_settings(&mut self, next: Settings) -> Result<()> {
         let devices: Vec<String> = self.monitors.iter().map(|m| m.device.clone()).collect();
         let next = next.clamped().keep_active_monitor(&devices, &self.settings);
         if next == self.settings {
@@ -555,15 +555,6 @@ impl Desktop {
         }
         let cap = self.settings.shelf_cap;
         self.change_shelf(|shelf| shelf.set_cap(cap));
-        // Only an edited path repoints the report, so a `--diagnostics <path>` run keeps its own.
-        if old.diagnostics != self.settings.diagnostics {
-            catalog.set_diagnostics(
-                self.settings
-                    .diagnostics
-                    .as_ref()
-                    .map(std::path::PathBuf::from),
-            );
-        }
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
-//! "Add hook" for each coding agent: puts the one-line report (`roqa.exe agent <name> <state>`) into the agent's own
+//! "Connect" for each coding agent: puts the one-line report (`roqa.exe agent <name> <state>`) into the agent's own
 //! hook file, only after the user has seen exactly what is added, with a timestamped backup next to the file.
-//! A hook file shared with other tools is merged, never replaced; "Undo" removes only ROQA's lines. Each
+//! A hook file shared with other tools is merged, never replaced; "Disconnect" removes only ROQA's lines. Each
 //! mechanism below was read from the agent's own documentation (Claude Code, Codex, Gemini CLI, Antigravity, Cursor,
 //! GitHub Copilot CLI hooks pages; opencode's plugin types) and checked against the local installs.
 //! There is no JSON library in the program, so a small one lives here: it keeps key order and rewrites the
@@ -461,10 +461,7 @@ fn shell_path(exe: &Path) -> Result<String, String> {
     {
         Ok(text)
     } else {
-        Err(
-            "ROQA sits in a folder name the hook cannot use. Move roqa.exe to a plain folder."
-                .into(),
-        )
+        Err("This doesn't work from ROQA's folder. Move roqa.exe to a plainly named one.".into())
     }
 }
 
@@ -684,7 +681,7 @@ pub fn project(input: &str) -> Option<(String, bool)> {
     }
 }
 
-/// "Add all" adds only the hooks that report: the Allow/Deny questions hook changes what an agent may do, so it is
+/// "Connect all" adds only the hooks that report: the Allow/Deny questions hook changes what an agent may do, so it is
 /// added on its own, on purpose.
 pub fn in_add_all(spec: &Spec) -> bool {
     spec.id != "ask"
@@ -777,7 +774,7 @@ pub fn plan(spec: &Spec, home: &Path, exe: &Path, add: bool) -> Result<Plan, Str
     let found = strip(&mut json, spec.id);
     if !add {
         if !found {
-            return Err("ROQA has no hook there.".into());
+            return Err("ROQA isn't connected there.".into());
         }
         return Ok(Plan {
             shown: format!("ROQA removes only its own lines from {}.", path.display()),

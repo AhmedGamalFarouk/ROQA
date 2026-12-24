@@ -1,5 +1,5 @@
-//! Opt-in redacted diagnostics report (`--diagnostics <path>`). Privacy rule: integers, booleans and fixed
-//! words only, never a title, path, track, file or user string. The builder takes numbers (the catalog's
+//! Opt-in redacted diagnostics report (About's "Save report", or `--diagnostics <path>`). Privacy rule: integers,
+//! booleans, ROQA's version and fixed words only, never a title, path, track, file or user string. The builder takes numbers (the catalog's
 //! window list only contributes handles, process ids and a title *length*), and a test fails if any other
 //! string appears in the output. Counters are process statics bumped where the work already happens.
 use crate::window_model::{Identity, SourceStats, WindowModel};
@@ -203,7 +203,9 @@ pub fn report(catalog: &CatalogView, c: &Counters, stopped: bool) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"generation\":{},\"complete\":{},\"groups\":{},\"full_scans\":{},\"delta_batches\":{},\"inspected\":{},\"scans\":{},\"discarded\":{},\"invalidations\":{},\"reconciliations\":{},\"hooks_live\":{},\"stopped\":{},\"windows\":[{}],\"counters\":{{\"store_writes\":{},\"media_wakes\":{},\"media_refreshes\":{},\"paints\":{},\"sensor_wakes\":{},\"icon_cache\":{},\"handles\":{},\"gdi\":{},\"user\":{},\"private_bytes\":{},\"monitors\":{}}},\"budgets\":[{}]}}\n",
+        "{{\"version\":\"{}\",\"commit\":\"{}\",\"generation\":{},\"complete\":{},\"groups\":{},\"full_scans\":{},\"delta_batches\":{},\"inspected\":{},\"scans\":{},\"discarded\":{},\"invalidations\":{},\"reconciliations\":{},\"hooks_live\":{},\"stopped\":{},\"windows\":[{}],\"counters\":{{\"store_writes\":{},\"media_wakes\":{},\"media_refreshes\":{},\"paints\":{},\"sensor_wakes\":{},\"icon_cache\":{},\"handles\":{},\"gdi\":{},\"user\":{},\"private_bytes\":{},\"monitors\":{}}},\"budgets\":[{}]}}\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("ROQA_COMMIT"),
         model.generation,
         model.incomplete.is_none(),
         model.groups().len(),
@@ -334,6 +336,10 @@ mod tests {
         let model = model();
         let output = report(&view(&model), &counters(), true);
         let allowed = [
+            "version",
+            env!("CARGO_PKG_VERSION"),
+            "commit",
+            env!("ROQA_COMMIT"),
             "generation",
             "complete",
             "groups",
@@ -395,7 +401,8 @@ mod tests {
             ..counters()
         };
         assert!(report(&view(&model), &unwired, false).contains("\"store_writes\":null"));
-        assert!(output.ends_with("]}\n") && !output.contains('.'));
+        let (_, numbers) = output.split_once("\"generation\"").unwrap();
+        assert!(numbers.ends_with("]}\n") && !numbers.contains('.'));
     }
 
     #[test]

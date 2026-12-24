@@ -55,21 +55,21 @@ const KEYS: &[(&str, &str)] = &[
     ("pcfg", "Focus round timing"),
     ("matchaccent", "Match Windows accent colour"),
     ("hidecapture", "Hide from screen sharing"),
-    ("capspill", "Caps Lock pill"),
+    ("capspill", "Caps Lock on the notch"),
     ("hidetaskbar", "Hide Windows taskbar"),
     ("clickthru", "Click through while holding a key"),
     ("clickkey", "Click-through key"),
     ("dlpill", "Say when downloads finish"),
-    ("dockwidgets", "Dock widgets"),
-    ("dockorder", "Order of dock widgets"),
-    ("dockwidgetlimit", "Maximum visible widgets"),
+    ("dockwidgets", "Readings on the dock"),
+    ("dockorder", "Order of dock readings"),
+    ("dockwidgetlimit", "How many readings to show"),
     ("netbits", "Network speed"),
     ("weeksun", "Week starts on"),
     ("weeknum", "Week numbers"),
     ("caldate", "Calendar dates"),
-    ("pilllow", "Low battery bolt in the pill"),
+    ("pilllow", "Low battery bolt when closed"),
     ("lowat", "Low battery at"),
-    ("diskdrive", "Disk tile"),
+    ("diskdrive", "Disk to show"),
     ("pageorder", "Tab order"),
     ("tabmedia", "Media tab"),
     ("tabweather", "Weather tab"),
@@ -81,7 +81,7 @@ const KEYS: &[(&str, &str)] = &[
     ("dbstart", "Start button"),
     ("dbsearch", "Search button"),
     ("dbtask", "Task View button"),
-    ("dbdesk", "Show desktop pill"),
+    ("dbdesk", "Show desktop button"),
     ("dbquick", "Command center button"),
     ("dbplaces", "Drives and Recycle Bin button"),
     ("dbtray", "Hidden icons button"),
@@ -92,7 +92,7 @@ const KEYS: &[(&str, &str)] = &[
     ("hktray", "Open hidden icons"),
     ("hkmic", "Mute the microphone"),
     ("hkocr", "Copy text from screen"),
-    ("noticegrace", "Protect notice dismissal"),
+    ("noticegrace", "Stay closed after I dismiss"),
     ("pillpray", "Next prayer when closed"),
     ("textcontrast", "Improve text contrast"),
     ("ramadan", "Ramadan mode"),
@@ -122,7 +122,7 @@ const KEYS: &[(&str, &str)] = &[
     ("psound5", "Isha sound"),
     ("tabdhikr", "Dhikr tab"),
     ("hanafi", "Asr time"),
-    ("dockgroup", "Group widgets"),
+    ("dockgroup", "Group readings"),
     ("dockgroupstyle", "Group style"),
     ("dockgroupopen", "Group opens on"),
 ];
@@ -135,7 +135,6 @@ fn transfers(key: &str) -> bool {
 const LOCAL: &[&str] = &[
     "autostart",
     "off",
-    "diag",
     "lyrics",
     "sysbar",
     "updchk",
@@ -671,7 +670,7 @@ impl Preview {
         for note in notes {
             text.push_str(&format!("\n{note}\n"));
         }
-        text.push_str("\nYour display choices stay.\nStartup and diagnostics stay.\nTool permissions stay.\nUndo lasts until ROQA quits.");
+        text.push_str("\nYour display choices stay.\nStartup stays.\nTool permissions stay.\nUndo lasts until ROQA quits.");
         if !self.changed() {
             text.push_str("\nThis backup matches your settings.");
         }
@@ -1007,7 +1006,6 @@ mod tests {
         let mut lines = String::new();
         let listed = Settings {
             off_monitors: vec!["projector".into()],
-            diagnostics: Some("diag.log".into()),
             ..Settings::default()
         };
         listed.write_lines(&mut lines);
@@ -1094,7 +1092,6 @@ mod tests {
         let current = Settings {
             city: "Cairo".into(),
             autostart: true,
-            diagnostics: Some("report.txt".into()),
             limits_codex: true,
             limits_agy: true,
             off_monitors: vec!["other".into()],
@@ -1112,7 +1109,6 @@ mod tests {
     #[test]
     fn export_is_allowlisted_and_explicit_even_for_empty_preferences() {
         let settings = Settings {
-            diagnostics: Some("secret".into()),
             off_monitors: vec!["display".into()],
             autostart: true,
             limits_codex: true,
@@ -1125,7 +1121,6 @@ mod tests {
             .unwrap();
         for forbidden in [
             "autostart=",
-            "diag=",
             "off=",
             "limcodex=",
             "limagy=",

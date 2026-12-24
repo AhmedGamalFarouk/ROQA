@@ -292,7 +292,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn press_command(&mut self, action: Quick, catalog: &mut Catalog) {
+    pub(super) fn press_command(&mut self, action: Quick) {
         let busy = |desktop: &mut Self| {
             desktop.show_notice("Still busy. Try again.".into(), Instant::now())
         };
@@ -375,10 +375,10 @@ impl Desktop {
                 } else {
                     crate::theme::Theme::Light
                 };
-                return self.use_theme(theme, catalog);
+                return self.use_theme(theme);
             }
             Quick::ThemePage => self.center.themes = true,
-            Quick::PickTheme(theme) => return self.use_theme(theme, catalog),
+            Quick::PickTheme(theme) => return self.use_theme(theme),
             Quick::Lock | Quick::Sleep => {
                 self.hover_popup = None;
                 if action == Quick::Lock {
@@ -395,12 +395,12 @@ impl Desktop {
 
 impl Desktop {
     /// Applies `theme` as the settings window would; the rebuilt surfaces close this popup.
-    pub(super) fn use_theme(&mut self, theme: crate::theme::Theme, catalog: &mut Catalog) {
+    pub(super) fn use_theme(&mut self, theme: crate::theme::Theme) {
         let next = Settings {
             theme,
             ..self.settings.clone()
         };
-        if let Err(error) = self.apply_settings(next, catalog) {
+        if let Err(error) = self.apply_settings(next) {
             eprintln!("Theme: {error}");
         }
         if let Some(window) = &mut self.settings_window {

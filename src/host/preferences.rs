@@ -103,6 +103,8 @@ pub(super) struct Preferences {
     result: String,
     export_status: String,
     undo_target: Option<(Settings, PinConfig, Vec<String>)>,
+    /// The problem report's Save dialog, while it is open.
+    report: Option<Job>,
     /// Remove ROQA while its worker runs: the steps, and the store path held back so nothing saves meanwhile.
     /// `true`: the settings go too.
     removal: Option<(removal::Job, Vec<Step>, bool, Option<std::path::PathBuf>)>,
@@ -123,6 +125,7 @@ impl Preferences {
             result: String::new(),
             export_status: String::new(),
             undo_target: None,
+            report: None,
             removal: None,
         }
     }
@@ -423,7 +426,7 @@ impl Desktop {
     pub(super) fn preference_action(
         &mut self,
         action: ExtraAction,
-        catalog: &mut Catalog,
+        catalog: &Catalog,
     ) -> Result<()> {
         self.preferences.dirty = true;
         match action {
@@ -434,6 +437,7 @@ impl Desktop {
             ExtraAction::MascotHere => self.call_mascot(),
             ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
             ExtraAction::Licences => crate::launch::open_notices(),
+            ExtraAction::Report => self.save_report(catalog.report(false)),
             ExtraAction::Update => self.update_click(),
             ExtraAction::Remove if self.preferences.removal.is_none() => self.start_removal()?,
             ExtraAction::QuitAnyway => {
@@ -502,9 +506,34 @@ impl Desktop {
             | ExtraAction::PrayerClear => self.prayer_log_action(action),
             _ => {}
         }
-        // Apply always completes through the same host pass as its validated worker result.
-        let _ = catalog;
         Ok(())
+    }
+    /// About's "Save report": one report, as things are now, where the person picks.
+    fn save_report(&mut self, text: String) {
+        let Some(window) = &self.settings_window else {
+            return;
+        };
+        if self.preferences.report.is_none() {
+            let (id, hwnd) = (window.owner_id(), window.owner_hwnd());
+            match Job::start(0, id, hwnd, Task::Report(text)) {
+                Ok(job) => self.preferences.report = Some(job),
+                Err(error) => {
+                    eprintln!("Report worker: {error}");
+                    self.say_in_settings("Couldn't save the report.");
+                }
+            }
+        }
+    }
+    fn poll_report(&mut self) {
+        let Some(done) = self.preferences.report.as_ref().and_then(Job::take) else {
+            return;
+        };
+        self.preferences.report = None;
+        match done {
+            Ok(Some(_)) => self.say_in_settings("Report saved."),
+            Ok(None) => {}
+            Err(_) => self.say_in_settings("Couldn't save. Choose another location."),
+        }
     }
     /// Remove ROQA (`cook/design/remove-roqa.md`): the steps Settings asked for run on one short worker.
     fn start_removal(&mut self) -> Result<()> {
@@ -561,7 +590,7 @@ impl Desktop {
     /// The worker finished. What it undid is kept in the settings (a kept store must not put startup or the hidden
     /// taskbar back on the next start), the taskbar comes back here, and ROQA quits when every step finished, unless a
     /// copy of the prayer record was kept: then Settings says where, and its button quits.
-    fn finish_removal(&mut self, catalog: &mut Catalog) -> Result<()> {
+    fn finish_removal(&mut self) -> Result<()> {
         let Some(outcome) = self
             .preferences
             .removal
@@ -581,7 +610,7 @@ impl Desktop {
         next.autostart &= !ok(Step::Startup);
         next.hide_taskbar &= !ok(Step::Taskbar);
         let (autostart, hide) = (next.autostart, next.hide_taskbar);
-        let applied = self.apply_settings(next, catalog); // the results show first, whatever this says
+        let applied = self.apply_settings(next); // the results show first, whatever this says
         if let Some(window) = &mut self.settings_window {
             window.set_autostart(autostart);
             window.set_hide_taskbar(hide);
@@ -599,9 +628,10 @@ impl Desktop {
         }
         applied
     }
-    pub(super) fn poll_preferences(&mut self, catalog: &mut Catalog) -> Result<()> {
-        self.finish_removal(catalog)?;
+    pub(super) fn poll_preferences(&mut self) -> Result<()> {
+        self.finish_removal()?;
         self.poll_prayer_log();
+        self.poll_report();
         // Owner identity survives HWND reuse. Closing Settings cancels a reader and discards only its preview.
         let owner = self
             .settings_window
@@ -677,7 +707,7 @@ impl Desktop {
                     self.sync_preferences(true)?;
                 }
                 Ok(Some(Done::Validated(facts))) if purpose == Purpose::Undo => {
-                    self.finish_undo(facts, catalog)?
+                    self.finish_undo(facts)?
                 }
                 Ok(Some(Done::Validated(facts))) => {
                     if purpose == Purpose::Refresh {
@@ -692,7 +722,7 @@ impl Desktop {
                     } else if purpose == Purpose::Apply {
                         let valid = self.preferences.reviewed(&facts);
                         if valid {
-                            self.finish_import(catalog)?;
+                            self.finish_import()?;
                         } else {
                             self.preferences.changed();
                             self.sync_preferences(true)?;
@@ -705,7 +735,7 @@ impl Desktop {
         }
         self.sync_preferences(false)
     }
-    fn finish_import(&mut self, catalog: &mut Catalog) -> Result<()> {
+    fn finish_import(&mut self) -> Result<()> {
         if self.preferences.undo.is_some() {
             return Ok(());
         }
@@ -722,7 +752,7 @@ impl Desktop {
             return Ok(());
         }
         // Hold the before image before any fallible live operation. Even device loss leaves Undo available.
-        let result = self.apply_settings(settings.clone(), catalog);
+        let result = self.apply_settings(settings.clone());
         self.replace_backup_pins(&pins);
         let actual = backup::values(&self.settings);
         let mut refused: Vec<String> = backup::values(&settings)
@@ -730,8 +760,7 @@ impl Desktop {
             .filter(|(k, v)| actual.get(k) != Some(v))
             .map(|(k, _)| backup::setting_name(&k))
             .collect();
-        let result =
-            result.and(self.restore_refused_hotkeys(&settings, &before, &mut refused, catalog));
+        let result = result.and(self.restore_refused_hotkeys(&settings, &before, &mut refused));
         if let Some(undo) = &mut self.preferences.undo {
             undo.applied = self.settings.clone();
             undo.pins_applied = PinConfig::from_pins(&self.pins);
@@ -773,16 +802,16 @@ impl Desktop {
         proposed: &Settings,
         before: &Settings,
         refused: &mut Vec<String>,
-        catalog: &mut Catalog,
     ) -> Result<()> {
         let mut actual = self.settings.clone();
         for (i, clash) in self.hotkeys.conflicts().into_iter().enumerate() {
             if clash && proposed.hotkeys[i] != before.hotkeys[i] {
                 actual.hotkeys[i] = before.hotkeys[i];
-                refused.push(format!("{} shortcut is taken.", hotkeys::KEYS[i]));
+                let key = format!("hk{}", hotkeys::KEYS[i]);
+                refused.push(format!("Shortcut taken: {}.", backup::setting_name(&key)));
             }
         }
-        self.apply_settings(actual, catalog)
+        self.apply_settings(actual)
     }
     fn replace_backup_pins(&mut self, pins: &PinConfig) {
         let pins = pins.to_pins();
@@ -795,7 +824,7 @@ impl Desktop {
             }
         });
     }
-    fn finish_undo(&mut self, facts: backup::Facts, catalog: &mut Catalog) -> Result<()> {
+    fn finish_undo(&mut self, facts: backup::Facts) -> Result<()> {
         let Some(undo) = &self.preferences.undo else {
             return Ok(());
         };
@@ -816,8 +845,8 @@ impl Desktop {
             next.prayer_sound = self.settings.prayer_sound.clone();
         }
         let before = self.settings.clone();
-        let result = self.apply_settings(next.clone(), catalog);
-        let result = result.and(self.restore_refused_hotkeys(&next, &before, &mut kept, catalog));
+        let result = self.apply_settings(next.clone());
+        let result = result.and(self.restore_refused_hotkeys(&next, &before, &mut kept));
         self.replace_backup_pins(&pins);
         if result.is_err() {
             self.preferences.result = "Couldn't finish Undo. Try again.".into();

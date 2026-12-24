@@ -46,7 +46,7 @@ pub fn review(steps: &[Step], delete: bool, history: bool) -> String {
     let mut lines: Vec<String> = first
         .into_iter()
         .chain(steps.iter().map(|step| match step {
-            Step::Hooks(i) => format!("Undo {} hooks.", AGENTS[*i].label),
+            Step::Hooks(i) => format!("Disconnect {}.", AGENTS[*i].label),
             Step::Startup => "Stop starting with Windows.".into(),
             Step::Shortcut => "Remove the Start menu shortcut.".into(),
             Step::Taskbar => "Show the Windows taskbar.".into(),
@@ -81,8 +81,8 @@ pub fn results(done: &[(Step, bool)], delete: bool, copies: Option<&[PathBuf]>) 
         lines.push("Prayer history cleared.".into());
     }
     lines.extend(done.iter().map(|&(step, ok)| match (step, ok) {
-        (Step::Hooks(i), true) => format!("{} hooks undone.", AGENTS[i].label),
-        (Step::Hooks(i), false) => format!("Couldn't undo {} hooks.", AGENTS[i].label),
+        (Step::Hooks(i), true) => format!("{} disconnected.", AGENTS[i].label),
+        (Step::Hooks(i), false) => format!("Couldn't disconnect {}.", AGENTS[i].label),
         (Step::Startup, true) => "Startup off.".into(),
         (Step::Startup, false) => "Couldn't turn startup off.".into(),
         (Step::Shortcut, true) => "Start menu shortcut removed.".into(),
@@ -308,7 +308,7 @@ mod tests {
         assert!(store.exists(), "kept by default");
         assert_eq!(
             results(&done, false, Some(&[])),
-            "Claude Code hooks undone.\nCouldn't turn startup off.\nSettings and pins kept.\nROQA is still running."
+            "Claude Code disconnected.\nCouldn't turn startup off.\nSettings and pins kept.\nROQA is still running."
         );
         at.delete = true;
         let outcome = run(&[Step::Settings], &at);
@@ -392,12 +392,12 @@ mod tests {
         let todo = [Step::Hooks(7), Step::Taskbar, Step::Settings];
         assert_eq!(
             review(&todo, false, false),
-            "Undo Claude Code questions hooks.\nShow the Windows taskbar.\nKeep your settings and pins.\nQuit ROQA.\nThen delete roqa.exe yourself."
+            "Disconnect Claude Code questions.\nShow the Windows taskbar.\nKeep your settings and pins.\nQuit ROQA.\nThen delete roqa.exe yourself."
         );
         assert!(review(&todo, true, false).contains("Delete your settings and pins."));
         assert!(
             review(&todo, true, true)
-                .starts_with("Delete your prayer history.\nUndo Claude Code questions hooks.\n")
+                .starts_with("Delete your prayer history.\nDisconnect Claude Code questions.\n")
         );
         assert!(review(&todo, false, true).contains("\nKeep settings, pins and prayer history.\n"));
     }

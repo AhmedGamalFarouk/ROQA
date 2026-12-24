@@ -52,6 +52,8 @@ pub enum ExtraAction {
     Hello,
     /// Opens the open-source notices.
     Licences,
+    /// Saves one problem report where the person picks.
+    Report,
     /// The About update row's button: Update, Cancel, Restart or Open release page.
     Update,
     /// Remove ROQA's pending steps (`remove_request`).
@@ -206,7 +208,7 @@ impl SettingsWindow {
         );
         for path in &self.sounds[known..] {
             for list in [PSOUND, ISOUND] {
-                add_row(self.h(list), prayer_tab::label(path));
+                add_row(self.h(list), &prayer_tab::label(path));
             }
         }
         self.show(settings);
@@ -608,6 +610,7 @@ impl SettingsWindow {
                 self.say("The hello plays when Settings closes.")?;
             }
             LICENCES => self.extras.action = Some(ExtraAction::Licences),
+            DIAGNOSTICS => self.extras.action = Some(ExtraAction::Report),
             UPD_BTN => self.extras.action = Some(ExtraAction::Update),
             PLOG_EXPORT..=PLOG_CLEAR_YES if self.extras.log.busy => {}
             PLOG_EXPORT | PLOG_IMPORT | PLOG_KEEP | PLOG_RESTORE => {

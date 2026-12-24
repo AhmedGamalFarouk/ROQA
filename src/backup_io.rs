@@ -1,4 +1,4 @@
-//! One user-requested backup job. The existing picker cancellation events own the native dialog.
+//! One user-requested file job: a settings backup, a prayer record or a problem report. The existing picker cancellation events own the native dialog.
 use crate::{
     backup::{self, Document, Facts},
     shelf_os::{DialogEvents, DialogState, Sta},
@@ -21,6 +21,8 @@ pub enum Task {
     /// The prayer record: save this text where the person picks, or read the record they pick.
     PrayerExport(String),
     PrayerImport,
+    /// Save this problem report where the person picks.
+    Report(String),
     /// Keep a copy of this prayer record beside the store at this path, under this stamp. No dialog.
     PrayerKeep(std::path::PathBuf, crate::tracking::History, String),
 }
@@ -68,32 +70,37 @@ impl Job {
                                 backup::Error::Io
                             })
                     }
-                    Task::PrayerImport => pick(&cancel, hwnd, false, true).and_then(|path| {
-                        path.map(|path| {
-                            let history = read_prayers(std::path::Path::new(&path))?;
-                            let name = std::path::Path::new(&path)
-                                .file_name()
-                                .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-                            Ok(Done::Prayers(name, history))
+                    Task::PrayerImport => {
+                        pick(&cancel, hwnd, false, File::Prayers).and_then(|path| {
+                            path.map(|path| {
+                                let history = read_prayers(std::path::Path::new(&path))?;
+                                let name = std::path::Path::new(&path)
+                                    .file_name()
+                                    .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                                Ok(Done::Prayers(name, history))
+                            })
+                            .transpose()
                         })
-                        .transpose()
-                    }),
-                    Task::PrayerExport(text) => pick(&cancel, hwnd, true, true).and_then(|path| {
-                        path.map(|path| {
-                            let path = std::path::Path::new(&path);
-                            // Saving over the live record would replace it with this copy.
-                            let live = crate::store::default_path()
-                                .is_some_and(|store| crate::store::history_path(&store) == path);
-                            if live || !backup::local_file(path) {
-                                return Err(backup::Error::Io);
-                            }
-                            crate::store::write_capped(path, &text, crate::store::HISTORY_MAX)
-                                .map_err(|_| backup::Error::Io)?;
-                            Ok(Done::Saved(Vec::new()))
+                    }
+                    Task::PrayerExport(text) => {
+                        pick(&cancel, hwnd, true, File::Prayers).and_then(|path| {
+                            path.map(|path| {
+                                let path = std::path::Path::new(&path);
+                                // Saving over the live record would replace it with this copy.
+                                let live = crate::store::default_path().is_some_and(|store| {
+                                    crate::store::history_path(&store) == path
+                                });
+                                if live || !backup::local_file(path) {
+                                    return Err(backup::Error::Io);
+                                }
+                                crate::store::write_capped(path, &text, crate::store::HISTORY_MAX)
+                                    .map_err(|_| backup::Error::Io)?;
+                                Ok(Done::Saved(Vec::new()))
+                            })
+                            .transpose()
                         })
-                        .transpose()
-                    }),
-                    Task::Import => pick(&cancel, hwnd, false, false).and_then(|path| {
+                    }
+                    Task::Import => pick(&cancel, hwnd, false, File::Backup).and_then(|path| {
                         path.map(|path| {
                             let doc = backup::read(std::path::Path::new(&path))?;
                             let facts = Facts::check(&doc);
@@ -101,20 +108,32 @@ impl Job {
                         })
                         .transpose()
                     }),
-                    Task::Export(snapshot) => pick(&cancel, hwnd, true, false).and_then(|path| {
-                        path.map(|path| {
-                            // Saving over the live store would replace it with a backup file.
-                            if crate::store::default_path()
-                                .is_some_and(|live| live == std::path::Path::new(&path))
-                            {
-                                return Err(backup::Error::Io);
-                            }
-                            let (doc, left) = Document::export(&snapshot.0, &snapshot.1);
-                            backup::write(std::path::Path::new(&path), &doc)?;
-                            Ok(Done::Saved(left))
+                    Task::Report(text) => {
+                        pick(&cancel, hwnd, true, File::Report).and_then(|path| {
+                            path.map(|path| {
+                                crate::diagnostics::write(std::path::Path::new(&path), text)
+                                    .map(|()| Done::Saved(Vec::new()))
+                                    .map_err(|_| backup::Error::Io)
+                            })
+                            .transpose()
                         })
-                        .transpose()
-                    }),
+                    }
+                    Task::Export(snapshot) => {
+                        pick(&cancel, hwnd, true, File::Backup).and_then(|path| {
+                            path.map(|path| {
+                                // Saving over the live store would replace it with a backup file.
+                                if crate::store::default_path()
+                                    .is_some_and(|live| live == std::path::Path::new(&path))
+                                {
+                                    return Err(backup::Error::Io);
+                                }
+                                let (doc, left) = Document::export(&snapshot.0, &snapshot.1);
+                                backup::write(std::path::Path::new(&path), &doc)?;
+                                Ok(Done::Saved(left))
+                            })
+                            .transpose()
+                        })
+                    }
                 };
                 if let Ok(mut state) = cancel.lock() {
                     state.hwnd = 0;
@@ -178,12 +197,19 @@ fn read_prayers(path: &std::path::Path) -> Result<crate::tracking::History, back
     })
 }
 
-/// The native Open or Save dialog for a settings backup, or with `prayers` a prayer record file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum File {
+    Backup,
+    Prayers,
+    Report,
+}
+
+/// The native Open or Save dialog for one kind of file.
 fn pick(
     cancel: &Arc<Mutex<DialogState>>,
     owner: isize,
     save: bool,
-    prayers: bool,
+    kind: File,
 ) -> Result<Option<String>, backup::Error> {
     let run = || -> windows::core::Result<Option<String>> {
         let _sta = Sta::enter()?;
@@ -216,20 +242,29 @@ fn pick(
                         FOS_FILEMUSTEXIST
                     },
             )?;
-            let (name, spec, extension, stem) = if prayers {
-                (
+            let (name, spec, extension, stem, ext) = match kind {
+                File::Prayers => (
                     w!("ROQA prayer history (*.roqa-prayers)"),
                     w!("*.roqa-prayers"),
                     w!("roqa-prayers"),
                     "ROQA-prayers",
-                )
-            } else {
-                (
+                    "roqa-prayers",
+                ),
+                File::Backup => (
                     w!("ROQA backup (*.roqa-backup)"),
                     w!("*.roqa-backup"),
                     w!("roqa-backup"),
                     "ROQA",
-                )
+                    "roqa-backup",
+                ),
+                // Plain text, so it opens in Notepad and any mail or web form takes it.
+                File::Report => (
+                    w!("ROQA report (*.txt)"),
+                    w!("*.txt"),
+                    w!("txt"),
+                    "ROQA-report",
+                    "txt",
+                ),
             };
             dialog.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC {
                 pszName: name,
@@ -237,7 +272,7 @@ fn pick(
             }])?;
             dialog.SetDefaultExtension(extension)?;
             // Restore opens where the kept copies are, when there is one.
-            if prayers
+            if kind == File::Prayers
                 && !save
                 && let Some(store) = crate::store::default_path()
                 && let Some(folder) = store.parent()
@@ -253,11 +288,6 @@ fn pick(
             }
             if save {
                 let now = windows::Win32::System::SystemInformation::GetLocalTime();
-                let ext = if prayers {
-                    "roqa-prayers"
-                } else {
-                    "roqa-backup"
-                };
                 let filename = crate::dialog::wide(&format!(
                     "{stem}-{:04}-{:02}-{:02}-{:02}{:02}{:02}.{ext}",
                     now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond

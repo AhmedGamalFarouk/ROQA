@@ -83,7 +83,7 @@ impl Desktop {
         }
         Ok(())
     }
-    pub(super) fn hover_popup_message(&mut self, message: &MSG, catalog: &mut Catalog) -> bool {
+    pub(super) fn hover_popup_message(&mut self, message: &MSG) -> bool {
         let Some(popup) = &mut self.hover_popup else {
             return false;
         };
@@ -147,7 +147,7 @@ impl Desktop {
                 true
             }
             Event::Choose(Item::Quick(action)) => {
-                self.press_command(action, catalog);
+                self.press_command(action);
                 true
             }
             Event::Choose(Item::Widget(action)) => {
@@ -881,6 +881,7 @@ impl Desktop {
                 if let Err(error) = self.apply_visibility() {
                     eprintln!("Hide dock: {error}");
                 }
+                self.show_notice(dock_hidden(self.hotkeys.working(2)), Instant::now());
             }
             (Button::Group, _) => self.open_group(hwnd),
             (button, _) if keeps_glance(button) => {
@@ -1712,6 +1713,14 @@ pub(super) fn add_pin(pins: &mut Pins, identity: Identity, full: &mut bool) -> b
         }
     }
 }
+/// What the notch says once the Hide button has put the dock away: its shortcut while that works, else the pill that
+/// stands where the dock was (`dock_pill.rs`).
+fn dock_hidden(keys: Option<String>) -> String {
+    match keys {
+        Some(keys) => format!("Dock hidden\n{keys} brings it back."),
+        None => "Dock hidden\nThe small arrow below brings it back.".into(),
+    }
+}
 /// Ends a menu `hand_over_menu` took out: once a new menu holds the foreground it just closes; otherwise the
 /// foreground goes back where it came from.
 fn hand_back(old: Option<dock_menu::Menu>, return_to: Option<WindowKey>, opened: bool) {
@@ -1723,12 +1732,25 @@ fn hand_back(old: Option<dock_menu::Menu>, return_to: Option<WindowKey>, opened:
 #[cfg(test)]
 mod tests {
     use super::{
-        Identity, Pins, add_pin, keeps_glance, quote_path, shows, toggle_press, toggled_by,
+        Identity, Pins, add_pin, dock_hidden, keeps_glance, quote_path, shows, toggle_press,
+        toggled_by,
     };
     use crate::dock::{Button, Hit};
     use crate::dock_menu::{Item, Quick};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_LBUTTONDOWN, WM_RBUTTONDOWN};
+
+    #[test]
+    fn hiding_the_dock_names_a_way_back_that_works() {
+        for (keys, way) in [
+            (Some("Ctrl+Alt+D".to_owned()), "Ctrl+Alt+D brings it back."),
+            (None, "The small arrow below brings it back."),
+        ] {
+            let said = dock_hidden(keys);
+            assert_eq!(said, format!("Dock hidden\n{way}"));
+            assert!(way.split_whitespace().count() <= 7);
+        }
+    }
 
     #[test]
     fn a_second_press_on_the_same_button_closes_its_popup() {

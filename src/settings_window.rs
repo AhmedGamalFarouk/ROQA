@@ -19,7 +19,7 @@ use crate::{
     prayer::Method,
     prayer_os,
     prayer_tab::{self, IMSAKS, LEADS, SILENT, SUHOORS},
-    settings::{DOCK_SIZES, MAX_OFF, MAX_PATH, MAX_SHIFT, NOTCH_SIZES, Settings, parse_timer},
+    settings::{DOCK_SIZES, MAX_OFF, MAX_SHIFT, NOTCH_SIZES, Settings, parse_timer},
     theme::Theme,
     topology::Monitor,
     water,
@@ -153,8 +153,10 @@ const ASK_BTN: usize = 236;
 const NOTIFS: usize = 237;
 const CAPS_PILL: usize = 238;
 const HIDE_TASKBAR: usize = 239;
-/// "Add all" in the Agent status card: every detected agent that has no hook yet.
+/// "Connect all" in the Agent status card: every agent found that ROQA is not in yet.
 const ADD_ALL: usize = 240;
+/// Codex runs a new hook only once the person trusts it there.
+const TRUST_CODEX: &str = "Connected.\nIn Codex, type /hooks and trust it.";
 /// Click through while holding a key: the switch and the key list.
 const CLICK_THRU: usize = 241;
 const CLICK_KEY: usize = 242;
@@ -768,13 +770,11 @@ impl SettingsWindow {
             .map_or(HWND::default(), |i| i.h)
     }
 
-    /// Each shortcut row's caption: its keys, or which of them another app already holds.
+    /// Under each shortcut row: why one of its keys does not work, nothing when they all do (its keys are drawn on it).
     pub fn set_hotkeys(&mut self, notes: &[String; hotkeys::COUNT]) {
         for (i, note) in notes.iter().enumerate() {
             if let Some(item) = self.items.iter().find(|item| item.id == HOTKEY + i) {
-                // The keys are drawn on the row; words are only for a key another app holds.
-                let clash = note.ends_with("another app.");
-                let _ = set_text(item.cap, if clash { note } else { "" });
+                let _ = set_text(item.cap, note);
             }
         }
         let _ = self.layout();
@@ -798,9 +798,9 @@ impl SettingsWindow {
             };
             let status = agent_hooks::status(spec, &home);
             let (words, button) = match status {
-                agent_hooks::Status::NotInstalled => ("", "Add hook"),
-                agent_hooks::Status::Ready => ("detected", "Add hook"),
-                agent_hooks::Status::Added => ("hook added", "Undo"),
+                agent_hooks::Status::NotInstalled => ("", "Connect"),
+                agent_hooks::Status::Ready => ("found", "Connect"),
+                agent_hooks::Status::Added => ("connected", "Disconnect"),
             };
             let installed = status != agent_hooks::Status::NotInstalled;
             let _ = set_text(
@@ -821,7 +821,7 @@ impl SettingsWindow {
         }
     }
 
-    /// "Add hook" or "Undo" for agent `i`: shows exactly what will change, and writes only on OK.
+    /// "Connect" or "Disconnect" for agent `i`: shows exactly what will change, and writes only on OK.
     fn agent_click(&self, i: usize) {
         let spec = &agent_hooks::AGENTS[i];
         let Some(home) = agent_hooks::home() else {
@@ -851,7 +851,7 @@ A copy of the file is kept next to it.",
             format!(
                 "{}
 
-Other hooks stay. A copy of the file is kept.",
+Everything else stays. A copy of the file is kept.",
                 plan.shown
             )
         };
@@ -863,9 +863,7 @@ Other hooks stay. A copy of the file is kept.",
                 _ => Err("The file changed. Try again.".to_owned()),
             };
             match result {
-                Ok(()) if spec.id == "codex" && add => {
-                    self.notify("Added. Trust it in Codex: /hooks.", MB_ICONINFORMATION)
-                }
+                Ok(()) if spec.id == "codex" && add => self.notify(TRUST_CODEX, MB_ICONINFORMATION),
                 Ok(()) => {}
                 Err(message) => self.notify(&message, MB_ICONWARNING),
             }
@@ -873,7 +871,7 @@ Other hooks stay. A copy of the file is kept.",
         self.refresh_agents();
     }
 
-    /// "Add all": one confirmation, then the status hook of every detected agent that has none. Each is planned right
+    /// "Connect all": one confirmation, then the status hook of every agent found that has none. Each is planned right
     /// before it is written. The questions hook is left out (`agent_hooks::in_add_all`): it is added on its own.
     fn agent_add_all(&self) {
         let (Some(home), Ok(exe)) = (agent_hooks::home(), std::env::current_exe()) else {
@@ -888,10 +886,10 @@ Other hooks stay. A copy of the file is kept.",
             .collect();
         let labels: Vec<_> = todo.iter().map(|spec| spec.label).collect();
         let body = format!(
-            "ROQA adds its hook to:\n\n{}\n\nA copy of each file is kept next to it.",
+            "ROQA adds itself to the settings of:\n\n{}\n\nA copy of each file is kept next to it.",
             labels.join("\n")
         );
-        if todo.is_empty() || !self.ask("Add all hooks", &body) {
+        if todo.is_empty() || !self.ask("Connect all", &body) {
             return;
         }
         let stamp = prayer_os::stamp();
@@ -906,7 +904,7 @@ Other hooks stay. A copy of the file is kept.",
         if !problems.is_empty() {
             self.notify(&problems.join("\n"), MB_ICONWARNING);
         } else if todo.iter().any(|spec| spec.id == "codex") {
-            self.notify("Added. Trust it in Codex: /hooks.", MB_ICONINFORMATION);
+            self.notify(TRUST_CODEX, MB_ICONINFORMATION);
         }
         self.refresh_agents();
     }
@@ -1039,7 +1037,6 @@ Other hooks stay. A copy of the file is kept.",
             SHELF => 3,
             CITY => MAX_CITY,
             PSHIFT..=174 | WCFG..=186 | PCFG..=191 => 4,
-            DIAGNOSTICS => MAX_PATH,
             TIMER => 8,
             _ => 0,
         };
@@ -1468,7 +1465,6 @@ Other hooks stay. A copy of the file is kept.",
                         WCFG..=186 => set_text(h, &settings.water_cfg[item.id - WCFG].to_string()),
                         PCFG..=191 => set_text(h, &settings.pomo_cfg[item.id - PCFG].to_string()),
                         CITY => set_text(h, &settings.city),
-                        DIAGNOSTICS => set_text(h, settings.diagnostics.as_deref().unwrap_or("")),
                         _ => Ok(()),
                     };
                 }
@@ -1622,7 +1618,6 @@ Other hooks stay. A copy of the file is kept.",
                             fixed = fixed.or(Some(item.id));
                         }
                     }
-                    DIAGNOSTICS => next.diagnostics = Some(text(h, MAX_PATH)),
                     _ => {}
                 },
                 _ => {}

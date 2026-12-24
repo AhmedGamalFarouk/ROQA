@@ -717,7 +717,7 @@ impl Desktop {
         self.say_in_settings(&words);
     }
 
-    fn say_in_settings(&self, words: &str) {
+    pub(super) fn say_in_settings(&self, words: &str) {
         if let Some(window) = &self.settings_window {
             let _ = window.say(words);
         }

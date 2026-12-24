@@ -131,7 +131,7 @@ impl Desktop {
     /// The card style's list: a header and one row per grouped tile with its reading.
     pub(super) fn group_rows(&self) -> (Vec<Item>, Vec<String>) {
         let (shown, read) = (self.visible_dock_widgets(), &self.pages.widget_readings);
-        let mut rows = vec![(Item::Head, "Widgets\t".to_owned())];
+        let mut rows = vec![(Item::Head, "Readings\t".to_owned())];
         let order = self.settings.dock_buttons.order.map(usize::from);
         for index in order.into_iter().filter(|&index| index < 5 && shown[index]) {
             let button = Button::WIDGETS[index];

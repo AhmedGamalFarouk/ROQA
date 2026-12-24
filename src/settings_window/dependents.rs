@@ -23,7 +23,7 @@ impl SettingsWindow {
                 GROUP_STYLE,
                 settings.dock_group,
                 DOCK_GROUP,
-                "Turn on Group widgets.",
+                "Turn on Group readings.",
             ),
             (NWAIT, !settings.open_click, NOPEN, hover),
             (NGRACE, !settings.open_click, NOPEN, hover),

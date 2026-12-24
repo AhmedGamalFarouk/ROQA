@@ -945,13 +945,19 @@ fn is_short_takbir(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("takbeer-short")
 }
 
-/// The list text of a file: its name, or "Takbeer (short)" for the short takbir.
-pub fn label(path: &str) -> &str {
+/// The list text of a file: "Takbeer", "Takbeer 1" or "Takbeer (short)" for the takbeers ROQA brings, else its name.
+pub fn label(path: &str) -> std::borrow::Cow<'_, str> {
     let name = file_name(path);
     if is_short_takbir(name) {
-        "Takbeer (short)"
-    } else {
-        name
+        return "Takbeer (short)".into();
+    }
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    match stem.to_ascii_lowercase().strip_prefix("takbeer") {
+        Some("") => "Takbeer".into(),
+        Some(number) if number.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("Takbeer {number}").into()
+        }
+        _ => name.into(),
     }
 }
 
@@ -2032,7 +2038,9 @@ mod tests {
             .map(String::from)
             .into();
         assert_eq!(label(&found[0]), "Takbeer (short)");
-        assert_eq!(label(&found[1]), "takbeer.mp3");
+        assert_eq!(label(&found[1]), "Takbeer");
+        assert_eq!(label(r"C:\x\assets\takbeer1.mp3"), "Takbeer 1");
+        assert_eq!(label(r"C:\mine\Takbeer Makkah.mp3"), "Takbeer Makkah.mp3");
         assert_eq!(default_sound(&found), Some(found[1].as_str()));
         assert_eq!(
             default_sound(&found[..1]),

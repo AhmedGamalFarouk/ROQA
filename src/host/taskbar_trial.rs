@@ -180,7 +180,7 @@ impl Desktop {
     }
 
     /// A footer button (or Escape during a trial) was pressed.
-    pub(super) fn foot_action(&mut self, action: FootAction, catalog: &mut Catalog) -> Result<()> {
+    pub(super) fn foot_action(&mut self, action: FootAction) -> Result<()> {
         let now = Instant::now();
         match action {
             FootAction::Restore => {
@@ -205,7 +205,7 @@ impl Desktop {
             FootAction::ShowTaskbar => {
                 let mut next = self.settings.clone();
                 next.hide_taskbar = false;
-                self.apply_settings(next, catalog)?;
+                self.apply_settings(next)?;
                 self.safety.saving = self.store_path.is_some();
                 if let Some(window) = &mut self.settings_window {
                     window.set_hide_taskbar(false);

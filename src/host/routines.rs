@@ -271,9 +271,9 @@ impl Desktop {
         true
     }
     /// The theme of the routine just run. It rebuilds the surfaces, so it waits for the host's own pass.
-    pub(super) fn finish_routine(&mut self, catalog: &mut Catalog) {
+    pub(super) fn finish_routine(&mut self) {
         if let Some(theme) = self.running.theme.take() {
-            self.use_theme(theme, catalog);
+            self.use_theme(theme);
         }
     }
     /// Asks every screen for its brightness first: one that answers takes the new level (`routine_readings`).

@@ -167,6 +167,30 @@ mod tests {
     }
 
     #[test]
+    fn renamed_rows_are_still_found_by_their_old_names() {
+        for (query, setting) in [
+            ("maximum visible widgets", WIDGET_LIMIT),
+            ("group widgets", DOCK_GROUP),
+            ("weather widgets", WIDGET_FIRST),
+            ("protect notice dismissal", NGRACE),
+            ("caps lock pill", CAPS_PILL),
+            ("show desktop pill", DBTN + 3),
+            ("disk tile", DISKD),
+            ("hotkeys mute", HOTKEY + 4),
+            ("add all hooks", ADD_ALL),
+            ("claude code hook", AGENT_BTN),
+            ("diagnostics", DIAGNOSTICS),
+        ] {
+            assert!(
+                matches(query, &[])
+                    .iter()
+                    .any(|hit| hit.target == Target::Setting(setting)),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
     fn the_notch_shortcut_row_is_found_by_its_words() {
         let hits = matches("open or close the notch", &[]);
         assert!(
@@ -391,7 +415,8 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     UNITS => "fahrenheit celsius temperature",
                     PSOUND => "adhan azan",
                     ASR => "hanafi shafi madhab school juristic",
-                    id if id == HOTKEY + 5 => "ocr",
+                    id if id == HOTKEY + 5 => "hotkeys ocr",
+                    HOTKEY..=226 => "hotkeys",
                     BACKUP_IMPORT => "backup export import restore settings pins",
                     BACKUP_EXPORT => "backup export settings pins",
                     PTRACK | PTLEAD | PTSTREAK => "prayer tracker habit record log calendar",
@@ -402,13 +427,22 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                     PLOC => "city place prayer",
                     LICENCES => "license third party credits",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
+                    // Names these rows had before.
+                    WIDGET_LIMIT => "maximum visible widgets",
+                    WIDGET_FIRST..=316 | DOCK_GROUP | GROUP_STYLE | GROUP_OPEN => "widgets",
+                    NGRACE => "protect notice dismissal",
+                    CAPS_PILL | PILLLOW => "pill",
+                    DISKD => "disk tile drive",
+                    id if id == DBTN + 3 => "pill",
+                    ADD_ALL => "add all hooks",
+                    DIAGNOSTICS => "diagnostics file",
                     _ => "",
                 };
                 let target = Target::Setting(row.id);
                 match row.kind {
-                    // The hook buttons all read "Add hook": the agent's name tells them apart.
+                    // The agents' buttons all read "Connect": the agent's name tells them apart.
                     _ if matches!(row.id, AGENT_BTN..=221 | ASK_BTN) => {
-                        add(target, &format!("{} hook", row.title), aliases);
+                        add(target, &format!("Connect {}", row.title), "add hook");
                     }
                     _ if (HOTKEY..HOTKEY + 6).contains(&row.id) => {
                         add(target, row.title, &format!("{} {aliases}", row.caption));

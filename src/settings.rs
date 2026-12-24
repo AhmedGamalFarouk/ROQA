@@ -17,7 +17,7 @@ use crate::{
 };
 
 const KINDS: [SurfaceKind; 2] = [SurfaceKind::Notch, SurfaceKind::Dock];
-/// Monitors remembered as off, and the longest device name or diagnostics path kept.
+/// Monitors remembered as off, and the longest device name or file path kept.
 pub const MAX_OFF: usize = 8;
 const MAX_DEVICE: usize = 64;
 pub const MAX_PATH: usize = 512;
@@ -39,7 +39,6 @@ pub struct Settings {
     /// File-shelf entries kept, `1..=shelf::MAX`.
     pub shelf_cap: usize,
     /// Opt-in report file the catalog writes; `None` is off.
-    pub diagnostics: Option<String>,
     /// Colours of both surfaces (`theme.rs`).
     pub theme: Theme,
     /// The last theme other than Light: the Command Center's theme tile returns to it (`clamped` keeps it current).
@@ -212,7 +211,6 @@ impl Default for Settings {
             off_monitors: Vec::new(),
             timer_sound: true,
             shelf_cap: shelf::MAX,
-            diagnostics: None,
             theme: Theme::Classic,
             dark_theme: Theme::Classic,
             dock_style: DockStyle::Floating,
@@ -297,7 +295,7 @@ impl Default for Settings {
             water_cfg: water::DEFAULT,
             pomo_cfg: pomo::DEFAULT,
             match_accent: false,
-            hotkeys: [false, false, true, true, false, false],
+            hotkeys: [false, false, true, false, false, false],
             autostart: false,
             hide_capture: false,
             caps_pill: true,
@@ -409,12 +407,6 @@ impl Settings {
         {
             self.iftar_sound.clear();
         }
-        self.diagnostics = self
-            .diagnostics
-            .map(|p| p.trim().trim_matches('"').trim().to_owned())
-            .filter(|p| {
-                !p.is_empty() && p.chars().count() <= MAX_PATH && !p.contains(char::is_control)
-            });
         self
     }
 
@@ -701,10 +693,6 @@ impl Settings {
                 .map(|v| self.middle_click = v)
                 .is_some(),
             "docksize" => value.parse().map(|v| self.dock_size = v).is_ok(),
-            "diag" if !value.is_empty() => {
-                self.diagnostics = Some(value.to_owned());
-                true
-            }
             "off" if !value.is_empty() => {
                 self.off_monitors.push(value.to_owned());
                 true
@@ -966,9 +954,6 @@ pcfg={},{},{},{}
         for device in self.off_monitors.iter().filter(one_line) {
             out.push_str(&format!("off={device}\n"));
         }
-        for path in self.diagnostics.iter().filter(one_line) {
-            out.push_str(&format!("diag={path}\n"));
-        }
     }
 }
 
@@ -1184,12 +1169,13 @@ mod tests {
     }
 
     #[test]
-    fn hotkeys_default_off_round_trip_and_ignore_unknown_groups() {
+    fn only_the_dock_shortcut_starts_on_and_the_switches_round_trip() {
         let mut settings = Settings::default();
-        assert_eq!(settings.hotkeys, [false, false, true, true, false, false]);
+        // Ctrl+Alt+D brings a hidden dock back. The others wait to be asked for: another app may use them.
+        assert_eq!(settings.hotkeys, [false, false, true, false, false, false]);
         assert!(settings.set("hkapps", "1") && settings.set("hkmic", "1"));
         assert!(!settings.set("hkfuture", "1") && !settings.set("hknotch", "2"));
-        assert_eq!(settings.hotkeys, [false, true, true, true, true, false]);
+        assert_eq!(settings.hotkeys, [false, true, true, false, true, false]);
         let mut text = String::new();
         settings.write_lines(&mut text);
         assert!(text.lines().any(|l| l == "hkapps=1") && text.lines().any(|l| l == "hknotch=0"));
@@ -1252,7 +1238,6 @@ mod tests {
         assert!(defaults.dock && defaults.notch && defaults.timer_sound && !defaults.desktop_only);
         assert!(!defaults.edge_volume && !defaults.edge_brightness);
         assert_eq!(defaults.shelf_cap, shelf::MAX);
-        assert_eq!(defaults.diagnostics, None);
         assert_eq!(defaults.clone().clamped(), defaults);
     }
 
@@ -1264,7 +1249,6 @@ mod tests {
             off_monitors: names(&["b", "", "a", "b", "x\ny", &"d".repeat(MAX_DEVICE + 1)]),
             timer_sound: false,
             shelf_cap: 999,
-            diagnostics: Some("  \"C:\\logs\\roqa.json\"  ".into()),
             theme: Theme::Frosted,
             dock_style: DockStyle::Attached,
             dock_buttons: Buttons::of([false, true, true, true, true, false, true, false]),
@@ -1329,7 +1313,6 @@ mod tests {
             "Light is never the dark one"
         );
         assert!(wild.desktop_only && !wild.edge_volume && !wild.edge_brightness);
-        assert_eq!(wild.diagnostics.as_deref(), Some(r"C:\logs\roqa.json"));
         assert_eq!(
             (wild.city.as_str(), wild.detect, wild.units),
             ("Cairo", true, Units::Fahrenheit)
@@ -1345,13 +1328,6 @@ mod tests {
         }
         .clamped();
         assert_eq!(low.shelf_cap, 1);
-        for bad in ["", "  ", "\"\"", "a\nb", &"p".repeat(MAX_PATH + 1)] {
-            let s = Settings {
-                diagnostics: Some(bad.into()),
-                ..Settings::default()
-            };
-            assert_eq!(s.clamped().diagnostics, None, "{bad:?}");
-        }
         let many: Vec<String> = (0..20).map(|n| format!("m{n:02}")).collect();
         let s = Settings {
             off_monitors: many,
@@ -1611,7 +1587,6 @@ mod tests {
             off_monitors: names(&["D2"]),
             timer_sound: false,
             shelf_cap: 4,
-            diagnostics: Some("C:\\r.json".into()),
             theme: Theme::Frosted,
             ..Settings::default()
         };
@@ -1636,7 +1611,6 @@ mod tests {
             off_monitors: names(&["\\\\.\\DISPLAY2"]),
             timer_sound: false,
             shelf_cap: 5,
-            diagnostics: Some("C:\\a=b\\r.json".into()),
             theme: Theme::Light,
             dark_theme: Theme::Midnight,
             dock_style: DockStyle::Attached,
@@ -1674,7 +1648,7 @@ mod tests {
             ("shelfcap", "x"),
             ("theme", "dark"),
             ("theme", ""),
-            ("diag", ""),
+            ("diag", "C:\\old.json"),
             ("off", ""),
             ("pin", "a"),
             ("future", "1"),
@@ -1699,7 +1673,6 @@ mod tests {
             off_monitors: names(&["\\\\.\\DISPLAY3"]),
             timer_sound: false,
             shelf_cap: 3,
-            diagnostics: Some("C:\\d\\r.json".into()),
             theme: Theme::Light,
             dark_theme: Theme::Liquid,
             dock_style: DockStyle::Attached,

@@ -4384,14 +4384,7 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
             );
         }
     }
-    let report = diagnostics.or_else(|| {
-        desktop
-            .settings
-            .diagnostics
-            .as_ref()
-            .map(std::path::PathBuf::from)
-    });
-    let mut catalog = Catalog::create(report)?;
+    let mut catalog = Catalog::create(diagnostics)?;
     // Explorer re-shows a second monitor's taskbar right after the first hide, before the catalog heard it.
     crate::taskbar::hide_again();
     desktop.startup_notice();
@@ -4418,11 +4411,11 @@ fn event_loop(controls: &Controls, desktop: &mut Desktop, catalog: &mut Catalog)
         events.truncate(base);
         events.extend(desktop.pages.watch.as_ref().map(privacy::Watch::handle));
         catalog.service()?;
-        let preferences = desktop.poll_preferences(catalog);
+        let preferences = desktop.poll_preferences();
         desktop.survive(preferences, ())?;
         desktop.flush_store();
         desktop.refresh_graphics()?;
-        desktop.finish_routine(catalog);
+        desktop.finish_routine();
         let pass = desktop.update(catalog.model());
         let (clock_wait, animating) = desktop.survive(pass, (INFINITE, false))?;
         let timeout = catalog
@@ -4622,7 +4615,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             }
             if desktop.mascot_message(&message)
                 || desktop.group_message(&message)
-                || desktop.hover_popup_message(&message, catalog)
+                || desktop.hover_popup_message(&message)
                 || desktop.menu_message(&message)
             {
                 continue;

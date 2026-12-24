@@ -113,7 +113,7 @@ pub(super) const ROUTES: [Route; 12] = [
         glyph: Glyph::Prayer,
     },
     Route {
-        name: "Limits",
+        name: "AI limits",
         caption: "See your AI usage limits",
         glyph: Glyph::Limits,
     },
@@ -123,7 +123,7 @@ pub(super) const ROUTES: [Route; 12] = [
         glyph: Glyph::Prompt,
     },
     Route {
-        name: "Hotkeys",
+        name: "Shortcuts",
         caption: "Choose which shortcuts ROQA uses",
         glyph: Glyph::Keys,
     },
@@ -213,7 +213,7 @@ pub(super) const PAGES: &[Page] = &[
                         THEME,
                         Kind::Combo(170),
                         "Theme",
-                        "Water samples your desktop, only on this PC. It stays out of screenshots.",
+                        "The Water theme samples your desktop, only on this PC. It stays out of screenshots.",
                     ),
                     r(
                         TEXT_CONTRAST,
@@ -313,7 +313,7 @@ pub(super) const PAGES: &[Page] = &[
                 r(DBTN, C, "Start button", ""),
                 r(DBTN + 1, C, "Search button", ""),
                 r(DBTN + 2, C, "Task View button", ""),
-                r(DBTN + 3, C, "Show desktop pill", ""),
+                r(DBTN + 3, C, "Show desktop button", ""),
                 r(DBTN + 4, C, "Command center button", ""),
                 r(DBTN + 5, C, "Drives and Recycle Bin button", ""),
                 r(DBTN + 6, C, "Hidden icons button", ""),
@@ -327,7 +327,7 @@ pub(super) const PAGES: &[Page] = &[
     },
     Page {
         route: 2,
-        name: "Widgets",
+        name: "Readings",
         cards: &[Card {
             label: "Readings on the dock",
             rows: &[
@@ -352,16 +352,16 @@ pub(super) const PAGES: &[Page] = &[
                 r(
                     WIDGET_LIMIT,
                     Kind::Combo(120),
-                    "Maximum visible widgets",
+                    "How many readings to show",
                     "In order, up to this many.",
                 ),
-                r(DOCK_GROUP, C, "Group widgets", "One button opens them."),
+                r(DOCK_GROUP, C, "Group readings", "One button opens them."),
                 r(GROUP_STYLE, Kind::Combo(120), "Group style", ""),
                 r(
                     GROUP_OPEN,
                     Kind::Combo(120),
                     "Group opens on",
-                    "Also applies when widgets group automatically.",
+                    "Also when they group by themselves.",
                 ),
             ],
         }],
@@ -415,8 +415,8 @@ pub(super) const PAGES: &[Page] = &[
                     r(
                         NGRACE,
                         C,
-                        "Protect notice dismissal",
-                        "Keeps hover closed for 1.8 seconds.",
+                        "Stay closed after I dismiss",
+                        "Hovering waits 1.8 seconds before opening again.",
                     ),
                     r(
                         NOTCH_HIDE,
@@ -461,7 +461,7 @@ pub(super) const PAGES: &[Page] = &[
                         "Synced lyrics",
                         "Sends song, artist, album and length.",
                     ),
-                    r(CAPS_PILL, C, "Caps Lock pill", ""),
+                    r(CAPS_PILL, C, "Caps Lock on the notch", ""),
                     r(
                         DOWNLOADS,
                         C,
@@ -518,12 +518,12 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Calendar, system and battery",
                 rows: &[
                     r(NETU, Kind::Combo(160), "Network speed", ""),
-                    r(DISKD, Kind::Combo(160), "Disk tile", ""),
+                    r(DISKD, Kind::Combo(160), "Disk to show", ""),
                     r(WEEK1, Kind::Combo(160), "Week starts on", ""),
                     r(WEEKNO, C, "Week numbers", ""),
                     r(CALDATE, Kind::Combo(170), "Calendar dates", ""),
                     r(LOWAT, Kind::Combo(160), "Low battery at", ""),
-                    r(PILLLOW, C, "Low battery bolt in the pill", ""),
+                    r(PILLLOW, C, "Low battery bolt when closed", ""),
                 ],
             },
         ],
@@ -962,7 +962,7 @@ pub(super) const PAGES: &[Page] = &[
         route: 9,
         name: "",
         cards: &[Card {
-            label: "Hooks",
+            label: "Connect your agents",
             rows: &[
                 r(
                     AGENT_ON,
@@ -972,18 +972,18 @@ pub(super) const PAGES: &[Page] = &[
                 ),
                 r(
                     ADD_ALL,
-                    Kind::Btn("Add all"),
-                    "Every detected agent",
-                    "Adds the status hook to each.",
+                    Kind::Btn("Connect all"),
+                    "Every agent found",
+                    "Each tells ROQA when it works.",
                 ),
-                r(AGENT_BTN, Kind::Btn("Add hook"), "Claude Code", ""),
-                r(AGENT_BTN + 1, Kind::Btn("Add hook"), "Codex", ""),
-                r(AGENT_BTN + 2, Kind::Btn("Add hook"), "Gemini CLI", ""),
-                r(AGENT_BTN + 3, Kind::Btn("Add hook"), "Antigravity", ""),
-                r(AGENT_BTN + 4, Kind::Btn("Add hook"), "Cursor", ""),
-                r(AGENT_BTN + 5, Kind::Btn("Add hook"), "Copilot CLI", ""),
-                r(AGENT_BTN + 6, Kind::Btn("Add hook"), "opencode", ""),
-                r(ASK_BTN, Kind::Btn("Add hook"), "Claude Code questions", ""),
+                r(AGENT_BTN, Kind::Btn("Connect"), "Claude Code", ""),
+                r(AGENT_BTN + 1, Kind::Btn("Connect"), "Codex", ""),
+                r(AGENT_BTN + 2, Kind::Btn("Connect"), "Gemini CLI", ""),
+                r(AGENT_BTN + 3, Kind::Btn("Connect"), "Antigravity", ""),
+                r(AGENT_BTN + 4, Kind::Btn("Connect"), "Cursor", ""),
+                r(AGENT_BTN + 5, Kind::Btn("Connect"), "Copilot CLI", ""),
+                r(AGENT_BTN + 6, Kind::Btn("Connect"), "opencode", ""),
+                r(ASK_BTN, Kind::Btn("Connect"), "Claude Code questions", ""),
             ],
         }],
     },
@@ -1051,7 +1051,7 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[r(
                     LABEL,
                     Kind::Note,
-                    "Weather, Limits, lyrics and updates go online.",
+                    "Only weather, AI limits, lyrics and updates.",
                     "",
                 )],
             },
@@ -1089,12 +1089,12 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
-                label: "Diagnostics",
+                label: "Help",
                 rows: &[r(
                     DIAGNOSTICS,
-                    Kind::Edit(220),
-                    "Report file",
-                    "Leave empty to turn off.",
+                    Kind::Btn("Save report"),
+                    "Problem report",
+                    "Numbers only. No names, titles or files.",
                 )],
             },
             Card {
@@ -1256,12 +1256,15 @@ mod tests {
                     range(PLOG_EXPORT, 7),
                 ]),
             ),
-            ("Limits", vec![LIMCODEX, LIMAGY, LIMGROUP, LIMSNIP, LIMCOPY]),
+            (
+                "AI limits",
+                vec![LIMCODEX, LIMAGY, LIMGROUP, LIMSNIP, LIMCOPY],
+            ),
             (
                 "Agents",
                 cat(&[vec![AGENT_ON, ADD_ALL], range(AGENT_BTN, 7), vec![ASK_BTN]]),
             ),
-            ("Hotkeys", range(HOTKEY, 6)),
+            ("Shortcuts", range(HOTKEY, 6)),
             (
                 "About",
                 vec![

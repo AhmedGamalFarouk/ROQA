@@ -934,7 +934,6 @@ mod tests {
                 off_monitors: vec![r"\\.\DISPLAY2".into()],
                 timer_sound: false,
                 shelf_cap: 6,
-                diagnostics: Some(r"C:\logs\run=1.json".into()),
                 // A tab switched off and the mascot off survive a restart.
                 tabs: [true, true, true, false, true, true, true, false],
                 eyes: false,
@@ -1450,10 +1449,7 @@ mod tests {
             (v1.pins, v1.settings),
             (vec!["a".to_string()], Settings::default())
         );
-        let v2 = parse(
-            "version=2\ndock=0\nnotch=0\nshelfcap=999\nsound=0\noff=D2\ndiag= \"C:\\d.json\" \nend\n",
-        )
-        .unwrap();
+        let v2 = parse("version=2\ndock=0\nnotch=0\nshelfcap=999\nsound=0\noff=D2\nend\n").unwrap();
         assert_eq!(
             v2.settings,
             Settings {
@@ -1462,7 +1458,6 @@ mod tests {
                 timer_sound: false,
                 shelf_cap: crate::shelf::MAX,
                 off_monitors: vec!["D2".into()],
-                diagnostics: Some(r"C:\d.json".into()),
                 ..Settings::default()
             }
         );

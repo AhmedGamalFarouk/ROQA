@@ -451,10 +451,6 @@ impl Catalog {
         }
         Ok(())
     }
-    /// Settings changed the opt-in report file (`None` stops writing it).
-    pub fn set_diagnostics(&mut self, path: Option<PathBuf>) {
-        self.diagnostics = path;
-    }
     pub fn shutdown(&mut self) -> Result<()> {
         TARGET.store(0, Ordering::Relaxed);
         let mut failure = None;
@@ -479,11 +475,14 @@ impl Catalog {
         }
         self.write_diagnostics(true)
     }
+    /// Explicit opt-in only (`--diagnostics <path>`).
     fn write_diagnostics(&self, stopped: bool) -> Result<()> {
-        let Some(path) = &self.diagnostics else {
-            return Ok(());
-        };
-        // Explicit opt-in only; the redacted format lives in `diagnostics`.
+        self.diagnostics.as_ref().map_or(Ok(()), |path| {
+            diagnostics::write(path, self.report(stopped))
+        })
+    }
+    /// The report as it stands; the redacted format lives in `diagnostics`.
+    pub fn report(&self, stopped: bool) -> String {
         let view = diagnostics::CatalogView {
             model: &self.model,
             stats: self.source_stats,
@@ -493,10 +492,7 @@ impl Catalog {
             reconciliations: self.reconciliations,
             hooks: self.hooks.len(),
         };
-        diagnostics::write(
-            path,
-            diagnostics::report(&view, &diagnostics::Counters::read(), stopped),
-        )
+        diagnostics::report(&view, &diagnostics::Counters::read(), stopped)
     }
 }
 impl Drop for Catalog {
