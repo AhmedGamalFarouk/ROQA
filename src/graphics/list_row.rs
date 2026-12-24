@@ -59,8 +59,8 @@ pub(super) fn draw(
     }
     if hovered {
         let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-        let over = (HOVER, crate::theme::Stand::Hover);
-        face::surface(context, p, &shape, over, (1.0, scale))?;
+        // High contrast draws the outline alone, so a level under it still shows.
+        face::wash(context, p, &shape, (p.ink, HOVER), (1.0, scale))?;
     }
     if row.current {
         let shape = D2D_RECT_F {
