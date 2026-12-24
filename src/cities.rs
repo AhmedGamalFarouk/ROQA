@@ -18,8 +18,18 @@ const COUNTRIES: &str = include_str!("../assets/cities/countries.txt");
 /// A city on the PC's own clock counts as this many times its size: a PC in Lebanon means its own Tripoli, and still no
 /// village stands before Riyadh.
 const NEAR: u64 = 50;
-/// So does a city found by its main name and not by another spelling.
-const MAIN: u64 = 4;
+
+/// So many times its size a city counts for the spelling that was typed, `whole` or only its start, its `main` name or
+/// another. GeoNames keeps old and foreign names too: "cai" is the whole of one of Cadiz's and starts one of Haifa's,
+/// and means Cairo.
+const fn worth(whole: bool, main: bool) -> u64 {
+    match (whole, main) {
+        (true, true) => 8000,
+        (true, false) => 2000,
+        (false, true) => 400,
+        (false, false) => 1,
+    }
+}
 
 /// A place in 1e-4 degrees (about 11 m), and whether the device located it (else it was looked up by name).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -227,17 +237,19 @@ fn key(plain: &str) -> String {
     key
 }
 
-/// The cities `typed` may mean, the likeliest first and at most `most`: one spelled so before one that only starts so,
-/// then by size (`NEAR`, `MAIN`). What follows a comma ("Paris, Texas") names the region or country it is in, and puts
-/// those first. `typed` has its accents split off, as for `key`.
+/// The cities `typed` may mean, whole or half typed, the likeliest first and at most `most`: by size (`NEAR`,
+/// `worth`). What follows a comma ("Paris, Texas") names the region or country it is in, and puts those first. `typed`
+/// has its accents split off, as for `key`.
 pub fn find(list: &str, typed: &str, pc: PcClock, most: usize) -> Vec<Place> {
     let mut parts = typed.split([',', '،']).map(key);
     let wanted = parts.next().unwrap_or_default();
     let within: Vec<String> = parts.filter(|part| !part.is_empty()).collect();
     let mut found = search(list, &wanted, &within, pc);
-    // "Elmansoura": the article joined to the name.
+    // "Elmansoura" and "القا": the article joined to the name, or to too little of it for `key` to drop.
     if found.is_empty()
-        && let Some(rest) = wanted.strip_prefix("el").or(wanted.strip_prefix("al"))
+        && let Some(rest) = ["el", "al", "ال"]
+            .iter()
+            .find_map(|the| wanted.strip_prefix(the))
         && rest.len() > 3
     {
         found = search(list, rest, &within, pc);
@@ -260,12 +272,7 @@ pub fn find(list: &str, typed: &str, pc: PcClock, most: usize) -> Vec<Place> {
 /// `ZONES`), then a line per city: its name (ending in `;` where its country has the name twice, so the region shows),
 /// hundredths of a degree north and east, thousands of people, and its spellings as `key` folds them, the main one
 /// first; all parted by tabs.
-fn search(
-    list: &str,
-    wanted: &str,
-    within: &[String],
-    pc: PcClock,
-) -> Vec<((bool, bool, u64), Place)> {
+fn search(list: &str, wanted: &str, within: &[String], pc: PcClock) -> Vec<((bool, u64), Place)> {
     let mut found = Vec::new();
     if wanted.chars().count() < 2 {
         return found;
@@ -291,15 +298,15 @@ fn search(
         };
         let spelled = fields.enumerate().filter_map(|(at, spelling)| {
             let rest = spelling.strip_prefix(wanted)?;
-            Some((rest.is_empty(), at == 0))
+            Some(worth(rest.is_empty(), at == 0))
         });
-        let Some((exact, main)) = spelled.max() else {
+        let Some(spelled) = spelled.max() else {
             continue;
         };
         let inside = |part: &String| [region, land].iter().any(|area| key(area).contains(part));
         let people = people.parse::<u64>().unwrap_or(0).max(1);
-        let weight = people * if near { NEAR } else { 1 } * if main { MAIN } else { 1 };
-        let rank = (within.iter().all(inside), exact, weight);
+        let weight = people * spelled * if near { NEAR } else { 1 };
+        let rank = (within.iter().all(inside), weight);
         let (name, region) = name
             .strip_suffix(';')
             .map_or((name, ""), |name| (name, region));
@@ -438,8 +445,25 @@ mod tests {
 
     #[test]
     fn a_part_of_a_name_finds_the_near_city_and_nonsense_finds_nothing() {
-        assert_eq!(first("mansou", EGYPT), "Al Mansurah, Egypt");
-        assert_eq!(first("Alexan", EGYPT), "Alexandria, Egypt");
+        for (typed, expected) in [
+            ("mansou", "Al Mansurah, Egypt"),
+            ("Alexan", "Alexandria, Egypt"),
+            // Each is another city's whole name too, in one spelling or another.
+            ("cai", "Cairo, Egypt"),
+            ("mans", "Al Mansurah, Egypt"),
+            ("al man", "Al Mansurah, Egypt"),
+            ("lon", "London, United Kingdom"),
+            ("القا", "Cairo, Egypt"),
+            ("المن", "Al Mansurah, Egypt"),
+        ] {
+            assert_eq!(first(typed, EGYPT), expected, "{typed}");
+        }
+        for typed in ["cai", "sha", "lon", "new"] {
+            for city in find(typed, EGYPT, 2) {
+                let name = key(&split_accents(&city.name));
+                assert!(name.starts_with(typed), "{typed}: {}", city.name);
+            }
+        }
         for typed in ["", " ", "a", ",", "Qqqzzz", "Dokki", "开罗", "Каир"] {
             assert_eq!(first(typed, EGYPT), "", "{typed}");
         }
