@@ -125,16 +125,14 @@ fn catch_up(history: &History, clock: &Clock) -> (usize, Option<i64>) {
     (open, first)
 }
 
-/// "Asr ends in 15 min": the reminder's words, with the record's day when it is last night's Isha.
-fn reminder_words(prayer: usize, minutes: i32, last_night: bool) -> String {
+/// "Asr" over "15 min left": beside the reminder's three buttons there is room for no more.
+fn reminder_words(prayer: usize, minutes: i32) -> String {
     let name = tracking::NAMES[prayer];
-    let when = if minutes <= 1 {
-        "ends in a minute".to_owned()
+    if minutes <= 1 {
+        format!("{name}\nA minute left")
     } else {
-        format!("ends in {minutes} min")
-    };
-    let night = if last_night { " (last night)" } else { "" };
-    format!("{name}{night} {when}\nRecord it when you've prayed.")
+        format!("{name}\n{minutes} min left")
+    }
 }
 
 /// The after-sleep line; its Record button (or a click on the row) opens the calendar.
@@ -500,14 +498,14 @@ impl Desktop {
                 None => local.secs >= at && !run.asked.contains(&key),
             };
             if ready && due.is_none() {
-                due = Some((key, slot.end - local.secs, slot.day < 0));
+                due = Some((key, slot.end - local.secs));
             } else if later.is_none() && local.secs < at {
                 wait = wait.min(at - local.secs);
             } else if let Some(when) = later.filter(|&when| now < when) {
                 wait = wait.min(when.saturating_duration_since(now).as_secs() as i32 + 1);
             }
         }
-        if let Some((key, left, last_night)) = due {
+        if let Some((key, left)) = due {
             // A newer reminder supersedes one still showing or waiting: never two, never Prayed on the wrong one.
             if showing.is_some() {
                 self.retire_track_notice();
@@ -518,7 +516,7 @@ impl Desktop {
                 run.later = None;
             }
             run.showing = Some(key);
-            let text = reminder_words(key.1, (left + 59) / 60, last_night);
+            let text = reminder_words(key.1, (left + 59) / 60);
             let extra = power::Extra::Track(asks_again(left));
             if self.power.announce(text, now, TRACK_NOTICE, extra) {
                 if self.settings.reminder_plays() {
@@ -934,14 +932,8 @@ mod tests {
 
     #[test]
     fn the_reminder_and_record_rows_speak_plainly() {
-        assert_eq!(
-            reminder_words(2, 15, false),
-            "Asr ends in 15 min\nRecord it when you've prayed."
-        );
-        assert_eq!(
-            reminder_words(4, 1, true),
-            "Isha (last night) ends in a minute\nRecord it when you've prayed."
-        );
+        assert_eq!(reminder_words(3, 15), "Maghrib\n15 min left");
+        assert_eq!(reminder_words(4, 1), "Isha\nA minute left");
         let today = crate::prayer_tab::day_number((2026, 12, 20));
         let mut h = History::default();
         assert_eq!(log_text(&h, true, today), "No prayers recorded yet.");
