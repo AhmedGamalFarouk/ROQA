@@ -1,5 +1,8 @@
 //! A plain list row: a device, a stack's file, a folder member, or a mixer app with its level.
-use super::*;
+use super::{
+    lines::{Ink, PAGE, Pen},
+    *,
+};
 
 pub(super) fn draw(
     context: &ID2D1DeviceContext,
@@ -47,6 +50,9 @@ pub(super) fn draw(
     }
     if row.grid {
         return grid(context, cell, row, hovered, scale, p);
+    }
+    if let Some((right, part)) = row.gauge {
+        return gauge(context, cell, row, (right, part), hovered, scale, p);
     }
     if row.heading {
         let quiet = text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false);
@@ -181,9 +187,13 @@ fn grid(
         };
         return draw_text(context, row.name, &font, cell, ink);
     }
-    if hovered {
-        let shape = rounded(cell, 16.0 * scale);
-        face::wash(context, p, &shape, (p.ink, HOVER), (1.0, scale))?;
+    // The eject button shows its disc at rest.
+    let button = row.glyph == Some(Glyph::Eject);
+    if hovered || button {
+        let radius = if button { 18.0 } else { 16.0 };
+        let shape = rounded(cell, radius * scale);
+        let alpha = if hovered && button { SELECTED } else { HOVER };
+        face::wash(context, p, &shape, (p.ink, alpha), (1.0, scale))?;
     }
     let centred = |side: f32| {
         pixel_square(
@@ -210,3 +220,96 @@ fn grid(
     }
     Ok(())
 }
+
+/// A drive's or a device's row: its icon, name and figure, over its line. Without a line (the Recycle Bin, a note)
+/// it is one line.
+fn gauge(
+    context: &ID2D1DeviceContext,
+    cell: D2D_RECT_F,
+    row: &ListRow,
+    (right, part): (&str, Option<u8>),
+    hovered: bool,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let px = |dips: f32| dips * scale;
+    let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Body, false);
+    let quiet = text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false);
+    let font = |size, align| Font {
+        family: TEXT_FONT,
+        size: px(size),
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align,
+    };
+    if hovered {
+        let shape = rounded(cell, px(16.0));
+        face::wash(context, p, &shape, (p.ink, HOVER), (1.0, scale))?;
+    }
+    // A row that gave room to an eject button ends closer to it.
+    let short = cell.right - cell.left < px(280.0);
+    let end = cell.right - px(if short { 6.0 } else { 16.0 });
+    let top = if part.is_none() {
+        (cell.top + cell.bottom) / 2.0 - px(10.0)
+    } else {
+        cell.top + px(6.0)
+    };
+    if let Some(glyph) = row.glyph {
+        let middle = if part.is_none() {
+            top + px(10.0)
+        } else {
+            cell.top + px(24.0)
+        };
+        let place = pixel_square(cell.left + px(16.0), middle - px(9.0), px(18.0));
+        glyphs::draw(context, place, glyph, ink.color)?;
+    }
+    let line = D2D_RECT_F {
+        left: cell.left + px(46.0),
+        top,
+        right: end,
+        bottom: top + px(20.0),
+    };
+    let name = D2D_RECT_F {
+        right: end - px(if right.is_empty() { 0.0 } else { 80.0 }),
+        ..line
+    };
+    let leading = font(LABEL, DWRITE_TEXT_ALIGNMENT_LEADING);
+    draw_text(context, row.name, &leading, name, ink)?;
+    if right.ends_with('%') {
+        let at = (
+            end - numerals::SMALL.width(right) * scale,
+            top + px(10.0 - numerals::SMALL.height / 2.0),
+        );
+        numerals::draw(
+            context,
+            right,
+            numerals::SMALL,
+            at,
+            scale,
+            (ink.color, None),
+        )?;
+    } else {
+        let trailing = font(BODY, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        draw_text(context, right, &trailing, line, quiet)?;
+    }
+    let Some(part) = part else { return Ok(()) };
+    let mut ink = Ink::new(p, false, 1.0);
+    // A device nearly empty says so with its head.
+    if right.ends_with('%') && part <= NEARLY_EMPTY && p.high_contrast.is_none() {
+        ink.head = tint((RED, 1.0));
+    }
+    Pen {
+        context,
+        scale,
+        ink,
+    }
+    .track(
+        (line.left, cell.top + px(35.0), end - line.left),
+        f32::from(part.min(100)) / 100.0,
+        PAGE,
+    )
+}
+
+/// The percent a device's head turns red at, and that red (`design/two-dots`).
+const NEARLY_EMPTY: u8 = 20;
+const RED: crate::theme::Rgb = (0xff, 0x8a, 0x7c);

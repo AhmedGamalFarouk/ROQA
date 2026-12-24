@@ -61,8 +61,10 @@ pub struct ListRow<'a> {
     pub glyph: Option<crate::graphics::Glyph>,
     /// The quiet line over a menu's first group, or a folder's name.
     pub heading: bool,
-    /// A folder's cell: an icon or a glyph alone, centred.
+    /// A folder's cell or a round button: an icon or a glyph alone, centred.
     pub grid: bool,
+    /// A drive's or a device's row: the words or the percent at its right, and its line's done part.
+    pub gauge: Option<(&'a str, Option<u8>)>,
     pub rect: Bounds,
 }
 
@@ -88,6 +90,7 @@ impl ListRow<'_> {
             glyph: None,
             heading: false,
             grid: false,
+            gauge: None,
             rect,
         }
     }

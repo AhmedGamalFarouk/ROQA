@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use windows::{
     Win32::{
-        Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
+        Storage::FileSystem::{
+            GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+        },
         System::Com::CoTaskMemFree,
         UI::Shell::{
             FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath, SHQUERYRBINFO,
@@ -228,9 +230,9 @@ pub struct Place {
 /// The Recycle Bin's row text: how many items it holds.
 fn bin_text(items: i64) -> String {
     match items {
-        0 => "Recycle Bin, empty".into(),
-        1 => "Recycle Bin, 1 item".into(),
-        n => format!("Recycle Bin, {n} items"),
+        0 => "Recycle Bin\tempty".into(),
+        1 => "Recycle Bin\t1 item".into(),
+        n => format!("Recycle Bin\t{n} items"),
     }
 }
 
@@ -238,6 +240,30 @@ fn bin_text(items: i64) -> String {
 fn drive_text(label: &str, letter: char) -> String {
     let name = if label.is_empty() { "Drive" } else { label };
     format!("{name} ({letter}:)")
+}
+
+/// A drive's free space, as its row says it.
+fn free_text(bytes: u64) -> String {
+    let gigabytes = bytes >> 30;
+    if gigabytes < 1000 {
+        format!("{gigabytes} GB free")
+    } else {
+        format!("{:.1} TB free", gigabytes as f64 / 1024.0)
+    }
+}
+
+/// A drive's row: its name, its free space and the percent in use; the name alone when Windows will not say.
+fn drive_row(label: &str, letter: char) -> String {
+    let name = drive_text(label, letter);
+    let root = HSTRING::from(format!("{letter}:\\"));
+    let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: `root` and both out values outlive the call.
+    let read = unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None) };
+    if read.is_err() || total == 0 {
+        return name;
+    }
+    let used = total.saturating_sub(free) * 100 / total;
+    format!("{name}\t{}\t{used}", free_text(free))
 }
 
 /// The popup's rows: every place, with an Eject row directly after each place that carries an identity.
@@ -262,11 +288,7 @@ pub fn list() -> Vec<Place> {
     // SAFETY: `info` is a live, sized out value; a null root asks for every drive's bin.
     let items =
         unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.map_or(0, |()| info.i64NumItems);
-    let mut places = vec![Place {
-        text: bin_text(items),
-        target: "shell:RecycleBinFolder".into(),
-        eject: None,
-    }];
+    let mut places = Vec::new();
     // SAFETY: a scalar query of the logical drive bitmask.
     let mask = unsafe { GetLogicalDrives() };
     for index in 0..26u8 {
@@ -289,11 +311,17 @@ pub fn list() -> Vec<Place> {
         let label =
             String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(0)]);
         places.push(Place {
-            text: drive_text(&label, letter),
+            text: drive_row(&label, letter),
             target: root.to_string(),
             eject: crate::system_os::usb_volume(letter),
         });
     }
+    // The Recycle Bin comes last, under the drives (`dock_menu::gauges`).
+    places.push(Place {
+        text: bin_text(items),
+        target: "shell:RecycleBinFolder".into(),
+        eject: None,
+    });
     places
 }
 
@@ -367,9 +395,11 @@ mod tests {
     }
     #[test]
     fn rows_read_plainly() {
-        assert_eq!(bin_text(0), "Recycle Bin, empty");
-        assert_eq!(bin_text(1), "Recycle Bin, 1 item");
-        assert_eq!(bin_text(12), "Recycle Bin, 12 items");
+        assert_eq!(bin_text(0), "Recycle Bin\tempty");
+        assert_eq!(bin_text(1), "Recycle Bin\t1 item");
+        assert_eq!(bin_text(12), "Recycle Bin\t12 items");
+        assert_eq!(free_text(312 << 30), "312 GB free");
+        assert_eq!(free_text(1_229 << 30), "1.2 TB free");
         assert_eq!(drive_text("", 'C'), "Drive (C:)");
         assert_eq!(drive_text("Data", 'D'), "Data (D:)");
     }
@@ -461,7 +491,7 @@ mod tests {
         assert_eq!(titles[2], "Eject E:");
     }
     #[test]
-    fn the_bin_comes_first() {
-        assert_eq!(list()[0].target, "shell:RecycleBinFolder");
+    fn the_bin_comes_last() {
+        assert_eq!(list().pop().unwrap().target, "shell:RecycleBinFolder");
     }
 }

@@ -991,3 +991,59 @@ fn the_folder_popup_is_drawn() {
     })
     .still("classic-folder");
 }
+
+/// The Drives and Device batteries popups, drawn for review beside their design (`ROQA_STILLS`).
+#[test]
+fn the_gauge_popups_are_drawn() {
+    use crate::{graphics, theme::Theme};
+    const DPI: u32 = 192;
+    let drives = [
+        (Item::Place(0), "Windows (C:)\t312 GB free\t63"),
+        (Item::Place(1), "Data (D:)\t1.2 TB free\t38"),
+        (Item::Place(2), "USB stick (E:)\t12 GB free\t81"),
+        (Item::Eject(2), "Eject E:"),
+        (Item::Place(3), "Recycle Bin\t3 items"),
+    ];
+    let devices = [
+        (Item::Battery, "Headphones  \u{b7}  64%"),
+        (Item::Battery, "Mouse  \u{b7}  15%"),
+        (Item::Battery, "Keyboard  \u{b7}  92%"),
+    ];
+    for (name, popup) in [("drives", &drives[..]), ("devices", &devices)] {
+        let items: Vec<Item> = popup.iter().map(|row| row.0).collect();
+        let titles: Vec<String> = popup.iter().map(|row| row.1.into()).collect();
+        let (size, panel) = popup_layout(DPI, items.len(), &items);
+        let flow = gauges::rects(DPI, panel, &items);
+        let rows = list_rows(&Shown {
+            items: &items,
+            titles: &titles,
+            icons: &[],
+            offset: 0,
+            visible: items.len(),
+            dpi: DPI,
+            panel,
+            cards: None,
+            flow: Some(&flow),
+            heading: "",
+        });
+        let scene = graphics::ListScene {
+            card: false,
+            command: false,
+            reveal: 1.0,
+            dpi: DPI,
+            panel,
+            rows: &rows,
+            hover: None,
+            water: (
+                0.0,
+                crate::graphics::Readings::default().wave(Instant::now()),
+            ),
+            weeks: None,
+        };
+        let p = Theme::Classic.palette();
+        graphics::stills::offscreen((size.0 as u32, size.1 as u32), &p, |context, body| {
+            graphics::list_rows(context, body, &scene, &p)
+        })
+        .still(&format!("classic-{name}"));
+    }
+}

@@ -19,6 +19,7 @@ use crate::{
 pub(crate) mod card;
 mod command;
 mod folder;
+mod gauges;
 pub(crate) mod levels;
 mod name_box;
 pub use command::{REFUSED, SLIDER_LEFT, SLIDER_RIGHT};
@@ -786,8 +787,8 @@ fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
 }
 
 fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
-    if card::is_card(items) || folder::is(items) {
-        return items.len(); // a card or a folder never scrolls
+    if card::is_card(items) || folder::is(items) || gauges::is(items) {
+        return items.len(); // a card, a folder and the drives and devices never scroll
     }
     if command::is(items) {
         let page = command::page(items);
@@ -810,6 +811,9 @@ fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds
     let (mut size, mut panel) = list_layout(dpi, visible);
     if folder::is(items) {
         return folder::layout(dpi, panel.x, items);
+    }
+    if gauges::is(items) {
+        return gauges::layout(dpi, panel.x, items);
     }
     if command::is(items) {
         let width = dock::px(command::WIDTH, dpi);
@@ -907,6 +911,48 @@ fn drops(dpi: u32, items: &[Item], visible: usize) -> Vec<i32> {
         .collect()
 }
 
+/// A drive's or a device's row: its name, what stands at the right, and how much of its line is done.
+fn gauge(item: Item, title: &str) -> (&str, &str, Option<u8>) {
+    match item {
+        // "Windows (C:)\t312 GB free\t63"; the bin has no line.
+        Item::Place(_) => {
+            let mut parts = title.split('\t');
+            let name = parts.next().unwrap_or_default();
+            let right = parts.next().unwrap_or_default();
+            (name, right, parts.next().and_then(|used| used.parse().ok()))
+        }
+        // "Mouse  ·  82%"
+        _ => title
+            .split_once("  \u{b7}  ")
+            .map_or((title, "", None), |(name, right)| {
+                (name, right, right.trim_end_matches('%').parse().ok())
+            }),
+    }
+}
+
+/// The icon of a drive's, a button's or a device's row.
+fn gauge_glyph(item: Item, name: &str, part: Option<u8>) -> crate::graphics::Glyph {
+    use crate::graphics::Glyph;
+    match item {
+        Item::Eject(_) => Glyph::Eject,
+        Item::Place(_) if part.is_none() => Glyph::Trash,
+        Item::Place(_) => Glyph::Drive,
+        _ => {
+            let name = name.to_lowercase();
+            let named = |words: &[&str]| words.iter().any(|word| name.contains(word));
+            if named(&["mouse"]) {
+                Glyph::Mouse
+            } else if named(&["keyboard", "keys"]) {
+                Glyph::Keys
+            } else if named(&["head", "ear", "buds"]) {
+                Glyph::Headphones
+            } else {
+                Glyph::Bluetooth
+            }
+        }
+    }
+}
+
 /// What a popup shows, apart from its window.
 struct Shown<'a> {
     items: &'a [Item],
@@ -938,6 +984,7 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
     } = *shown;
     let command = command::is(items);
     let grid = folder::is(items);
+    let gauged = gauges::is(items);
     let hero = hero(items, dpi);
     let drops = drops(dpi, items, visible);
     let app_menu = items.contains(&Item::NewInstance);
@@ -949,8 +996,10 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
         .map(|(index, &item)| {
             let title = row_label(items, titles, index);
             let split = || titles.get(index)?.split_once('\t').map(|(_, value)| value);
+            let gauge = gauged.then(|| gauge(item, title));
             ListRow {
                 name: match (item, title) {
+                    _ if gauge.is_some() => gauge.map_or("", |(name, ..)| name),
                     (Item::Pair, text) if cards.is_none() => {
                         text.split_once('\t').map_or(text, |(label, _)| label)
                     }
@@ -999,8 +1048,14 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                 value: (item == Item::Pair && cards.is_none())
                     .then(split)
                     .flatten(),
-                glyph: mark(item, app_menu).and_then(|(_, glyph)| glyph),
-                grid,
+                glyph: match gauge {
+                    Some((name, _, part)) => Some(gauge_glyph(item, name, part)),
+                    None => mark(item, app_menu).and_then(|(_, glyph)| glyph),
+                },
+                gauge: gauge
+                    .filter(|_| !matches!(item, Item::Eject(_)))
+                    .map(|(_, right, part)| (right, part)),
+                grid: grid || matches!(item, Item::Eject(_)),
                 heading: grid && index == 0,
                 rect: match (cards, flow) {
                     (Some(rects), _) => rects[index],
@@ -1015,6 +1070,18 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
         })
         .collect();
     // Last, so the hovered row's number stays its item's.
+    if gauged {
+        let mut rect = panel;
+        rect.x += dock::px(24, dpi);
+        rect.y += dock::px(12, dpi);
+        (rect.width, rect.height) = (dock::px(200, dpi), dock::px(32, dpi));
+        rows.push(ListRow {
+            name: gauges::title(items),
+            grid: true,
+            heading: true,
+            ..ListRow::plain(rect)
+        });
+    }
     if headed(items) && drops.first().is_some_and(|&drop| drop > 0) {
         let mut rect = popup_row(dpi, panel, 0, 0);
         rect.height = dock::px(HEADING_H, dpi);
@@ -1381,6 +1448,9 @@ impl Menu {
         Ok(())
     }
     fn flow(&self, panel: Bounds) -> Option<Vec<Bounds>> {
+        if gauges::is(&self.items) {
+            return Some(gauges::rects(self.dpi, panel, &self.items));
+        }
         if folder::is(&self.items) {
             return Some(folder::rects(self.dpi, panel, &self.items));
         }

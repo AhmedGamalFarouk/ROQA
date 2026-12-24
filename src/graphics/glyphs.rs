@@ -133,8 +133,12 @@ pub enum Glyph {
     Minus,
     Display,
     Pencil,
+    /// The Drives and Device batteries popups.
+    Mouse,
+    Trash,
+    Eject,
 }
-pub(super) const ALL: [Glyph; 80] = [
+pub(super) const ALL: [Glyph; 83] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -215,6 +219,9 @@ pub(super) const ALL: [Glyph; 80] = [
     Glyph::Minus,
     Glyph::Display,
     Glyph::Pencil,
+    Glyph::Mouse,
+    Glyph::Trash,
+    Glyph::Eject,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;
