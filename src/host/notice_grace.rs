@@ -56,7 +56,6 @@ impl Desktop {
             .filter(|_| eligible)
             .map(|start| (start, self.power.extra()));
         let owners = self.interaction_owners();
-        let media = self.pages.track(&self.media).is_some();
         let mut next: Option<Instant> = None;
         for surface in &mut self.surfaces {
             let limits = surface.notice_limits_glance();
@@ -103,7 +102,6 @@ impl Desktop {
                 } && layout::notice_glance_at(
                     surface.bounds.width,
                     surface.dpi,
-                    media,
                     (at.x - bounds.left, at.y - bounds.top),
                 );
                 // Geometry changes can invalidate an entry, but cannot manufacture new pointer intent.

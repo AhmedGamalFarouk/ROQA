@@ -859,6 +859,7 @@ impl Surface {
         layout::set_notice_tall(
             extra.mark() == power::Mark::Beads && notice.is_some_and(|text| text.contains('\n')),
         );
+        layout::set_notice_hint(matches!(extra, power::Extra::Hello(_)));
         layout::set_notice_footer(
             track.is_some(),
             (notice.is_some() && extra.footer()).then(|| pages.widget_readings.buttons(extra, now)),
@@ -3849,7 +3850,7 @@ impl Desktop {
                     layout::set_slim(surface.slim(now));
                     let over = layout::notch_hit(width, surface.dpi, progress, media, x, y);
                     // While a menu is open the notch does not open under it.
-                    surface.notice_hover(over && self.menu.is_none(), media, message);
+                    surface.notice_hover(over && self.menu.is_none(), message);
                     self.pages.touch();
                     if volume_ui {
                         let bar = layout::volume_at(width, surface.dpi, progress, x, y).is_some();

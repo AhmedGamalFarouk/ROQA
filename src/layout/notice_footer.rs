@@ -1,5 +1,5 @@
 use super::*;
-use crate::power::{THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON};
+use crate::power::{STOP_NOTICE_BUTTON, THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON};
 
 const PLATE_HEIGHT: f32 = 44.0;
 const INSET: f32 = super::PAD;
@@ -7,11 +7,17 @@ const PRIMARY_WIDTH: f32 = 64.0;
 const QUIET_WIDTH: f32 = 72.0;
 /// The third button's Dismiss, leftmost.
 const DISMISS_WIDTH: f32 = 64.0;
+/// The prayer notice's "Stop sound".
+const STOP_WIDTH: f32 = 92.0;
 const BUTTON_HEIGHT: f32 = 28.0;
-/// Between the two buttons, and from the text to the leftmost one.
-const GAP: f32 = 8.0;
-const COMPACT_ROW_HEIGHT: f32 = 40.0;
-/// The adhkar row holds an Arabic line over its meaning, so it is 12 DIP taller.
+/// Between two buttons, and from the text to the leftmost one.
+const GAP: f32 = 6.0;
+/// The closed notch with a notice (`design/two-dots`, "Notices"): the row, this far under the screen's edge and as far
+/// above the panel's lower edge, and this far in from its sides.
+const COMPACT_TOP: f32 = 8.0;
+const COMPACT_SIDE: f32 = 12.0;
+const COMPACT_ROW_HEIGHT: f32 = 44.0;
+/// The adhkar row holds an Arabic line over its meaning, so it is 8 DIP taller.
 const TALL_ROW_HEIGHT: f32 = 52.0;
 static TALL: AtomicBool = AtomicBool::new(false);
 /// Set by the host with the notice: whether the compact row is the 52 high adhkar row.
@@ -30,12 +36,18 @@ static TOP: AtomicU16 = AtomicU16::new(0);
 /// Dismiss left of the pair).
 static BUTTONS: AtomicU8 = AtomicU8::new(0);
 
-/// The compact row's width for a notice with `buttons`.
+/// Set by the host with the notice: the first-run hint, which hovering it opens.
+static HINT: AtomicBool = AtomicBool::new(false);
+pub fn set_notice_hint(hint: bool) {
+    HINT.store(hint, Relaxed);
+}
+
+/// The closed notch's width with a notice of `buttons`.
 fn compact_width(buttons: u8) -> f32 {
     match buttons {
         THREE_NOTICE_BUTTONS => 420.0,
-        2 | WIDE_NOTICE_BUTTON => 360.0,
-        _ => 320.0,
+        0 => 320.0,
+        _ => 376.0,
     }
 }
 
@@ -53,10 +65,12 @@ pub(super) fn grow_glance(from: NotchShape, shown: f32) -> NotchShape {
     if !active() {
         return from;
     }
+    let height = row_height() + 2.0 * COMPACT_TOP;
+    let toward = |from: f32, to: f32| from + (to - from) * shown;
     NotchShape {
-        width: from.width + (compact_width(BUTTONS.load(Relaxed)) - from.width).max(0.0) * shown,
-        height: from.height + (row_height() + 4.0) * shown,
-        radius: from.radius + (row_height() + 4.0) / 2.0 * shown,
+        width: toward(from.width, compact_width(BUTTONS.load(Relaxed))),
+        height: toward(from.height, height),
+        radius: toward(from.radius, height / 2.0),
         ..from
     }
 }
@@ -110,7 +124,7 @@ impl NoticeFooter {
         let body = notch_body(window_width, dpi, shape);
         let compact = motion::reveal(progress) == 0.0;
         let top = if compact {
-            glance_row_top(track) + 14.0 * motion::smooth(progress / 0.35)
+            COMPACT_TOP + 14.0 * motion::smooth(progress / 0.35)
         } else {
             f32::from(top) - 90.0 * (1.0 - progress).max(0.0)
         };
@@ -136,7 +150,7 @@ impl NoticeFooter {
         buttons: u8,
     ) -> Self {
         let (inset, height, padding) = if compact {
-            (8.0, row_height(), 8.0)
+            (COMPACT_SIDE, row_height(), 8.0)
         } else {
             (INSET, PLATE_HEIGHT, 8.0)
         };
@@ -164,21 +178,21 @@ impl NoticeFooter {
             slot
         };
         let button = (buttons > 0).then(|| {
-            slot(if buttons == WIDE_NOTICE_BUTTON {
-                128.0
-            } else {
-                PRIMARY_WIDTH
+            slot(match buttons {
+                WIDE_NOTICE_BUTTON => 128.0,
+                STOP_NOTICE_BUTTON => STOP_WIDTH,
+                _ => PRIMARY_WIDTH,
             })
         });
         let quiet = matches!(buttons, 2 | THREE_NOTICE_BUTTONS).then(|| slot(QUIET_WIDTH));
         let dismiss = (buttons == THREE_NOTICE_BUTTONS).then(|| slot(DISMISS_WIDTH));
-        // The text ends 8 DIP before the leftmost button, or 12 before the row's end.
+        // The text ends a gap before the leftmost button, or 12 before the row's end.
         let end = if buttons > 0 {
             right
         } else {
             plate.x + plate.width - scaled(12.0, dpi)
         };
-        let left = plate.x + scaled(if compact { 48.0 } else { 46.0 }, dpi);
+        let left = plate.x + scaled(44.0, dpi);
         let text = Bounds {
             x: left,
             width: end - left,
@@ -198,17 +212,15 @@ impl NoticeFooter {
         }
     }
 
-    /// The round icon disc: 32 DIP in the compact row (16 from the body edge), 28 on the open plate.
+    /// The mark's place: 18 DIP, centred in the row.
     pub fn disc(self) -> Bounds {
-        let (x, y, size) = if self.compact {
-            (8.0, 4.0, 32.0)
-        } else {
-            (8.0, 8.0, 28.0)
-        };
-        let mut disc = scaled_bounds((x, y, size, size), self.dpi);
-        disc.x += self.plate.x;
-        disc.y += self.plate.y;
-        disc
+        let size = scaled(18.0, self.dpi);
+        Bounds {
+            x: self.plate.x + scaled(14.0, self.dpi),
+            y: self.plate.y + (self.plate.height - size) / 2,
+            width: size,
+            height: size,
+        }
     }
 
     pub fn plate_radius(self) -> f32 {
@@ -237,27 +249,30 @@ impl NoticeFooter {
     }
 }
 
-fn glance_shape(media: bool) -> NotchShape {
-    pill(
-        if media { MEDIA_NOTCH } else { NOTCH },
-        NOTCH_EXPANDED,
-        PILL_PERCENT.load(Relaxed),
-    )
-}
-
-fn glance_row_top(media: bool) -> f32 {
-    glance_shape(media).height - 2.0
-}
-
-pub fn notice_glance_at(width: i32, dpi: u32, media: bool, (x, y): (i32, i32)) -> bool {
-    let shape = glance_shape(media);
+/// Where a resting pointer opens the closed notch while a notice has it: the strip over the row, and on the first-run
+/// hint everything left of its button.
+pub fn notice_glance_at(width: i32, dpi: u32, (x, y): (i32, i32)) -> bool {
+    let buttons = BUTTONS.load(Relaxed);
+    let height = row_height() + 2.0 * COMPACT_TOP;
+    let shape = NotchShape {
+        width: compact_width(buttons),
+        height,
+        radius: height / 2.0,
+        ..NOTCH
+    };
     let body = notch_body(width, dpi, shape);
-    if !(0..scaled(glance_row_top(media), dpi)).contains(&y) {
+    let row = NoticeFooter::new(body, 0.0, width, dpi, COMPACT_TOP, true, buttons);
+    let hint = HINT.load(Relaxed)
+        && y < body.height
+        && row
+            .button
+            .is_none_or(|button| x < body.left + button.x);
+    if !hint && !(0..scaled(COMPACT_TOP, dpi)).contains(&y) {
         return false;
     }
     let edge = notch_left(body, notch_radius(body, shape, dpi), y as f32 + 0.5);
     let x = x as f32 + 0.5;
-    x >= edge && x < (2 * body.left + body.width) as f32 - edge
+    y >= 0 && x >= edge && x < (2 * body.left + body.width) as f32 - edge
 }
 
 fn rounded_hit(bounds: Bounds, radius: f32, x: f32, y: f32) -> bool {
@@ -318,29 +333,24 @@ mod tests {
     }
 
     #[test]
-    fn the_compact_row_sits_on_the_spacing_grid() {
-        // The glance grows the notch to the row's own width (320 with no buttons set).
+    fn the_closed_notch_s_row_is_where_the_design_has_it() {
         let shape = NotchShape {
-            width: compact_width(0),
-            height: 74.0,
-            radius: 37.0,
+            width: compact_width(2),
+            height: 60.0,
+            radius: 30.0,
             ..NOTCH
         };
         let body = notch_body(480, 96, shape);
-        let row = NoticeFooter::new(body, 37.0, 480, 96, 28.0, true, 2);
+        let row = NoticeFooter::new(body, 30.0, 480, 96, COMPACT_TOP, true, 2);
         let (primary, quiet, disc) = (row.button.unwrap(), row.quiet.unwrap(), row.disc());
-        let edge = (body.width - row.plate.width) / 2;
-        assert_eq!(edge, 8, "row inset");
-        assert_eq!(disc.x, 16, "disc 16 from the body edge");
-        assert_eq!((disc.width, disc.y - row.plate.y), (32, 4));
+        assert_eq!((row.plate.x, row.plate.y, row.plate.width), (12, 8, 352));
+        assert_eq!(row.plate.height, 44);
+        assert_eq!((disc.x, disc.y, disc.width), (26, 21, 18));
         assert_eq!(row.text.x, 56);
-        assert_eq!(
-            body.width - (primary.x + primary.width),
-            16,
-            "buttons end 16 from the body edge"
-        );
-        assert_eq!(primary.x - (quiet.x + quiet.width), 8, "button gap");
-        assert_eq!(quiet.x - (row.text.x + row.text.width), 8, "text to button");
+        assert_eq!(body.width - (primary.x + primary.width), 20);
+        assert_eq!((primary.height, primary.y), (28, 16));
+        assert_eq!(primary.x - (quiet.x + quiet.width), 6, "button gap");
+        assert_eq!(quiet.x - (row.text.x + row.text.width), 6, "text to button");
     }
 
     #[test]

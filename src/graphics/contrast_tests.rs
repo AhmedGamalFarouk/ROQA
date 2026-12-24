@@ -490,6 +490,8 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         "glance",
     );
 
+    closed_notices(theme, p, check);
+
     let body = layout::notch_body(800, DPI, layout::NOTCH_EXPANDED);
     let adhkar = Extra::Adhkar {
         day: 0,
@@ -1090,6 +1092,81 @@ fn the_hover_cards_are_drawn() {
             });
             shot.still(&format!("{}-card-{name}", theme.key()));
             assert_reads(&shot, rects[0], name);
+        }
+    }
+}
+
+/// The closed notch holding a notice (`design/two-dots`, "Notices"): each words and buttons read on the panel.
+fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
+    const K: f32 = 2.0;
+    for (name, extra, text, buttons, width) in [
+        ("reminder", Extra::Snooze, "Call the garage\nReminder, 5:27", 2, 376.0),
+        (
+            "prayer",
+            Extra::Peek(crate::power::Mark::Prayer),
+            "Maghrib\n5:01",
+            crate::power::STOP_NOTICE_BUTTON,
+            376.0,
+        ),
+        (
+            "water",
+            Extra::Water,
+            "Time for water\n2 of 8 glasses",
+            2,
+            376.0,
+        ),
+        (
+            "agent",
+            Extra::Peek(crate::power::Mark::Eyes),
+            "Claude needs you in roqa\nRun the tests?",
+            0,
+            320.0,
+        ),
+        (
+            "hint",
+            Extra::Hello(true),
+            "Hover here to open",
+            1,
+            376.0,
+        ),
+    ] {
+        let dpi = (96.0 * K) as u32;
+        let (wide, high) = ((width * K) as u32, (60.0 * K) as u32);
+        let shape = layout::NotchShape {
+            width,
+            height: 60.0,
+            radius: 30.0,
+            ..layout::NOTCH
+        };
+        let body = layout::notch_body(wide as i32, dpi, shape);
+        let footer = layout::NoticeFooter::new(body, 60.0, wide as i32, dpi, 8.0, true, buttons);
+        let notice = NotchScene {
+            notice: Some(text),
+            extra,
+            footer: Some(footer),
+            dpi,
+            progress: 0.0,
+            ..scene(Tab::Media)
+        };
+        let shot = offscreen((wide, high), p, |context, body| {
+            // SAFETY: a rectangle of the test's own factory; the sink is closed before use.
+            let outline = unsafe {
+                let path = context.GetFactory()?.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                let point = |x, y| Vector2 { X: x, Y: y };
+                sink.BeginFigure(point(0.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(point(body.right, 0.0));
+                sink.AddLine(point(body.right, body.bottom));
+                sink.AddLine(point(0.0, body.bottom));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                path
+            };
+            notice_footer::draw(context, &notice, &body, &outline, p)
+        });
+        shot.still(&format!("{theme}-closed-notice-{name}"));
+        for slot in [footer.button, footer.quiet].into_iter().flatten() {
+            check(&shot, inside(slot), name);
         }
     }
 }

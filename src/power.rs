@@ -202,6 +202,8 @@ pub enum Step {
 pub const WIDE_NOTICE_BUTTON: u8 = 3;
 /// Three buttons: a quiet Dismiss left of the quiet and primary pair.
 pub const THREE_NOTICE_BUTTONS: u8 = 4;
+/// The prayer notice's one button, wide enough for "Stop sound".
+pub const STOP_NOTICE_BUTTON: u8 = 5;
 
 impl Extra {
     pub fn footer(self) -> bool {
@@ -254,8 +256,8 @@ impl Extra {
             Self::Eject(_)
             | Self::Update(Step::Getting(_))
             | Self::Hello(true)
-            | Self::Catch(_)
-            | Self::Peek(Mark::Prayer) => 1,
+            | Self::Catch(_) => 1,
+            Self::Peek(Mark::Prayer) => STOP_NOTICE_BUTTON,
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             _ => 0,
         }

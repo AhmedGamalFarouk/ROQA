@@ -107,27 +107,22 @@ pub(super) fn draw(
             return adhkar_row(context, scene, (plate, wash), lines, p);
         }
         if let Some(read) = scene.water.filter(|_| scene.extra.mark() == Mark::Glass) {
-            // The glass is the mark itself, no disc: the tile's glass, level and ripple, at 32 DIP (24 open).
+            // The glass is the mark itself: the tile's glass, level and ripple.
             let disc = rect(footer.disc());
-            let size = if footer.compact { 32.0 } else { 24.0 } * scale;
+            let size = disc.right - disc.left;
             let now = Instant::now();
             glyphs::glass(
                 context,
-                pixel_square(
-                    (disc.left + disc.right) / 2.0 - size / 2.0,
-                    (disc.top + disc.bottom) / 2.0 - size / 2.0,
-                    size,
-                ),
+                pixel_square(disc.left, disc.top, size),
                 read.level_now(now),
                 read.wave(now),
                 (p, footer.compact),
                 ink(STRONG),
             )?;
         } else if let Some(glyph) = mark_glyph(scene.extra.mark()) {
-            // Each notice's object is its character: drawn big with no disc, and it plays one move while the row
-            // reveals (the notice tween, no clock of its own).
+            // Each notice's object plays one move while the row reveals (the notice tween, no clock of its own).
             let disc = rect(footer.disc());
-            let size = (if footer.compact { 32.0 } else { 24.0 }) * scale;
+            let size = disc.right - disc.left;
             let (dx, dy, grow) = entry_move(scene.extra.mark(), scene.fx.notice);
             let size = size * grow;
             glyphs::draw(
@@ -140,42 +135,16 @@ pub(super) fn draw(
                 glyph,
                 ink(STRONG),
             )?;
-        } else if scene.extra.mark() == Mark::Eyes {
-            // An agent's eyes: two accent capsules, the notch's own look.
-            let disc = rect(footer.disc());
-            let size = (if footer.compact { 32.0 } else { 24.0 }) * scale;
-            let (_, _, grow) = entry_move(Mark::Eyes, scene.fx.notice);
-            let unit = size * grow / 24.0;
-            let (cx, cy) = (
-                (disc.left + disc.right) / 2.0,
-                (disc.top + disc.bottom) / 2.0,
-            );
-            for left in [4.5, 14.5] {
-                let x = cx + (left - 12.0) * unit;
-                fill(
-                    D2D_RECT_F {
-                        left: x,
-                        top: cy - 6.0 * unit,
-                        right: x + 5.0 * unit,
-                        bottom: cy + 6.0 * unit,
-                    },
-                    2.5 * unit,
-                    with_alpha(p.accent, 1.0),
-                )?;
-            }
         } else {
             // No disc: the line starts where it would.
-            copy.left = plate.left + (if footer.compact { 8.0 } else { 16.0 }) * scale;
+            copy.left = plate.left + (if footer.compact { 12.0 } else { 16.0 }) * scale;
         }
+        // The first-run hint is the closed notch's only words, a size up.
+        let hint = matches!(scene.extra, Extra::Hello(_)) && footer.compact;
         let font = Font {
             family: TEXT_FONT,
-            size: 13.0 * scale,
-            // A hello line is a quiet hint, not an alert.
-            weight: if matches!(scene.extra, Extra::Hello(_)) {
-                DWRITE_FONT_WEIGHT_NORMAL
-            } else {
-                DWRITE_FONT_WEIGHT_SEMI_BOLD
-            },
+            size: if hint { 15.0 } else { 13.0 } * scale,
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
@@ -279,13 +248,13 @@ pub(super) fn draw(
             .map_or(0.0, |fade| fade.0);
         let labels = match scene.extra {
             Extra::Snooze => ("Snooze", "Done"),
-            Extra::Water => ("Snooze", "Drink"),
+            Extra::Water => ("Later", "Drank"),
             // Dismiss takes Later's place when it could not ask again (and its own slot beside Later otherwise).
             Extra::Track(later) => (if later { "Later" } else { "Dismiss" }, "Prayed"),
             // The old buttons fade out after Drink (their hits died with the notice's extra).
-            Extra::Peek(Mark::Glass) if buttons_fade > 0.0 => ("Snooze", "Drink"),
+            Extra::Peek(Mark::Glass) if buttons_fade > 0.0 => ("Later", "Drank"),
             Extra::Eject(_) => ("", "Eject"),
-            Extra::Peek(Mark::Prayer) => ("", "Mute"),
+            Extra::Peek(Mark::Prayer) => ("", "Stop sound"),
             Extra::Catch(_) => ("", "Record"),
             Extra::Update(Step::Offer) => ("Later", "Update"),
             Extra::Update(Step::OpenRelease) => ("", "Open release page"),
@@ -294,11 +263,13 @@ pub(super) fn draw(
             Extra::Hello(true) => ("", "Skip"),
             _ => return Ok(()),
         };
-        // Cancel and the hello's Skip are quiet buttons: only Update and Restart are the primary action.
+        // Stop sound and Cancel are quiet buttons, and the hint's Skip is bare words.
+        let skip = matches!(scene.extra, Extra::Hello(_));
         let primary = if neutral
+            || skip
             || matches!(
                 scene.extra,
-                Extra::Update(Step::Getting(_) | Step::OpenRelease) | Extra::Hello(_)
+                Extra::Peek(Mark::Prayer) | Extra::Update(Step::Getting(_) | Step::OpenRelease)
             ) {
             quiet
         } else {
@@ -326,7 +297,7 @@ pub(super) fn draw(
             let shape = rounded(slot, radius);
             if stand == Stand::Selected {
                 fill(slot, radius, fade(with_alpha(p.main_button().0, 1.0)))?;
-            } else {
+            } else if !skip {
                 let shown = (fade(with_alpha(p.ink, 1.0)).a, scale);
                 face::surface(context, p, &shape, (SELECTED, stand), shown)?;
             }
@@ -525,7 +496,8 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Check => Glyph::Check,
         Mark::Moon => Glyph::MoonTheme,
         Mark::Beads => Glyph::Dhikr,
-        Mark::Eyes => return None,
+        // A coding agent: a terminal prompt.
+        Mark::Eyes => Glyph::Prompt,
     })
 }
 

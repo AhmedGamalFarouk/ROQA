@@ -132,21 +132,21 @@ impl Surface {
         self.motion.target() < 1.0 && self.notice_input.presentation.is_some()
     }
 
-    pub(super) fn notice_hover(&mut self, over: bool, media: bool, message: &MSG) {
+    pub(super) fn notice_hover(&mut self, over: bool, message: &MSG) {
         if self.notice_input.stationary == Some((message.pt.x, message.pt.y)) {
             return;
         }
         self.notice_input.stationary = None;
-        if !over || !self.notice_glance(media, message.lParam) {
+        if !over || !self.notice_glance(message.lParam) {
             self.notice_input.grace.consumed = false;
         }
         let over =
-            over && (!self.notice_limits_glance() || self.notice_glance(media, message.lParam));
+            over && (!self.notice_limits_glance() || self.notice_glance(message.lParam));
         self.set_notch_hover(over);
     }
 
-    fn notice_glance(&self, media: bool, lparam: LPARAM) -> bool {
-        layout::notice_glance_at(self.bounds.width, self.dpi, media, point(lparam))
+    fn notice_glance(&self, lparam: LPARAM) -> bool {
+        layout::notice_glance_at(self.bounds.width, self.dpi, point(lparam))
     }
 }
 
@@ -321,8 +321,7 @@ impl Desktop {
                 _ => false,
             })
             .and_then(PaintedFooter::identity);
-        let media = self.pages.track(&self.media).is_some();
-        let apron = surface.notice_limits_glance() && !surface.notice_glance(media, message.lParam);
+        let apron = surface.notice_limits_glance() && !surface.notice_glance(message.lParam);
         match message.message {
             WM_LBUTTONDOWN if (row || apron) && !surface.grip.drag => {
                 surface.notice_input.grace.consumed = true;
@@ -606,7 +605,7 @@ impl Desktop {
     fn press_notice_button(&mut self, (_, extra, slot): ButtonPress) {
         match extra {
             power::Extra::Ask(hook) if self.power.settled(Instant::now()) => {
-                let allow = slot == 1;
+                let allow = slot == 0;
                 let text = match (crate::ipc::answer(hook, allow), allow) {
                     (false, _) => "Too late. Answer in the terminal.",
                     (true, true) => "Allowed.",
@@ -638,10 +637,9 @@ impl Desktop {
             }
         }
         // An explicit glance click bypasses automatic hover guards. Notice presses returned above.
-        let media = self.pages.track(&self.media).is_some();
         let closed = &mut self.surfaces[notch];
         if (motion::click_to_open()
-            || closed.notice_limits_glance() && closed.notice_glance(media, lparam))
+            || closed.notice_limits_glance() && closed.notice_glance(lparam))
             && closed.motion.target() < 1.0
             && let Role::Notch {
                 intent, engaged, ..

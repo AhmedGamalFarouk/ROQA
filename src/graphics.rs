@@ -1092,11 +1092,18 @@ fn notch_text(
 ) -> Result<Option<[Point; 2]>> {
     let glance = notice_footer::glance_body(scene, *body, scale);
     tab_art::draw_privacy(context, scene, &glance, scale, p)?;
-    // A pulled level's line takes the closed notch for a moment.
+    // The closed notch holds one thing at a time: a notice, else a pulled level's line, else its own content.
     let closed = 1.0 - motion::reveal(scene.progress);
-    let pulled = scene.pulled.map(|(level, shown)| (level, shown * closed));
+    let notice = scene
+        .footer
+        .filter(|footer| footer.compact)
+        .map_or(0.0, |_| scene.fx.notice);
+    let pulled = scene
+        .pulled
+        .map(|(level, shown)| (level, shown * closed * (1.0 - notice)));
+    let taken = notice.max(pulled.map_or(0.0, |pulled| pulled.1));
     let mut colon = None;
-    tab_art::faded(context, 1.0 - pulled.map_or(0.0, |pulled| pulled.1), || {
+    tab_art::faded(context, 1.0 - taken, || {
         colon = notch_page(context, scene, (body, &glance), scale, art, status, p)?;
         Ok(())
     })?;
@@ -1168,8 +1175,8 @@ fn notice_text(
     let slot = layout::power_notice(scene.track.is_some(), scene.dpi);
     // Buttons from the right: the first is the alert's one primary action, a solid accent capsule; a second is quiet.
     let labels: &[&str] = match scene.extra {
-        // Deny is the primary (accent) button, rightmost; Allow is quiet.
-        Extra::Ask(_) => &["Deny", "Allow"],
+        // Allow is the main button, rightmost; Deny is quiet.
+        Extra::Ask(_) => &["Allow", "Deny"],
         _ => &[],
     };
     let button = (!labels.is_empty())
