@@ -1029,12 +1029,7 @@ pub(super) const PAGES: &[Page] = &[
                         ),
                         "",
                     ),
-                    r(
-                        UPDCHK,
-                        C,
-                        "Check for updates",
-                        "Asks GitHub once when ROQA starts.",
-                    ),
+                    r(UPDCHK, C, "Check for updates", "Asks GitHub once a day."),
                     r(UPD_TEXT, Kind::Note, "", ""),
                     r(UPD_BTN, Kind::Btn("Update"), "Update ROQA", ""),
                     r(

@@ -1,4 +1,4 @@
-//! The update notice's host half (`update.rs`): the one check's deadline, the notice on the row (queued through
+//! The update notice's host half (`update.rs`): the daily check's deadline, the notice on the row (queued through
 //! normal admission, never forced over another or over full screen) and the About row that mirrors it.
 
 use super::*;

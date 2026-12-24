@@ -33,6 +33,8 @@ const PUBLIC_KEY: [u8; 64] = [
 ];
 /// The check waits this long after start.
 pub const CHECK_AFTER: Duration = Duration::from_secs(30);
+/// And again this long after a check that offered nothing: many PCs only sleep, so ROQA seldom starts.
+const CHECK_AGAIN: Duration = Duration::from_secs(24 * 3600);
 const MANIFEST_MAX: usize = 4096;
 const SIZE_MAX: u64 = 16 << 20;
 /// Room for 10 MB at 0.3 Mbit/s.
@@ -648,7 +650,12 @@ impl Updater {
     /// Starts the due check, takes the workers' answers; true when the stage changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
-        if self.due.is_some_and(|due| now >= due) {
+        if let Some(due) = self.due.filter(|due| now >= *due) {
+            if now - due > CHECK_AFTER {
+                // The PC slept through it: the network needs the moment it gets at start.
+                self.due = Some(now + CHECK_AFTER);
+                return false;
+            }
             self.due = None;
             self.checked = true;
             self.stage = Stage::Checking;
@@ -659,14 +666,17 @@ impl Updater {
             if generation != self.generation {
                 continue; // a Part dropped here is deleted
             }
-            changed |= self.land(event);
+            changed |= self.land(event, now);
         }
         changed
     }
 
-    fn land(&mut self, event: Event) -> bool {
+    fn land(&mut self, event: Event, now: Instant) -> bool {
         match event {
             Event::Checked(result) => {
+                if !matches!(result, Ok(Some(_))) {
+                    self.due = Some(now + CHECK_AGAIN);
+                }
                 self.stage = match result {
                     Ok(Some((manifest, writable))) => Stage::Offer(manifest, writable),
                     Ok(None) => Stage::Current,
@@ -1174,6 +1184,28 @@ mod tests {
         updater.due = None;
         updater.check_again(now);
         assert_eq!(updater.due(), None);
+    }
+
+    #[test]
+    fn a_check_that_offers_nothing_is_made_again_a_day_later_and_not_the_moment_the_pc_wakes() {
+        let now = Instant::now();
+        let land = |answer| {
+            let mut updater = Updater::new(true, now);
+            updater.due = None;
+            let landed = (updater.generation, Event::Checked(answer));
+            updater.done.send(landed).unwrap();
+            assert!(updater.tick(now));
+            updater
+        };
+        let manifest = parse(&signed()).unwrap().0;
+        assert_eq!(land(Ok(Some((manifest, true)))).due(), None);
+        assert_eq!(land(Err(())).due(), Some(now + CHECK_AGAIN));
+        let mut updater = land(Ok(None));
+        assert_eq!(updater.due(), Some(now + CHECK_AGAIN));
+        // It was due while the PC slept: the network is not back yet.
+        let woke = now + CHECK_AGAIN + Duration::from_secs(3600);
+        assert!(!updater.tick(woke));
+        assert_eq!(updater.due(), Some(woke + CHECK_AFTER));
     }
 
     #[test]
