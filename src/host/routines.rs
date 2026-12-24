@@ -123,6 +123,36 @@ fn page(
     rows.into_iter().unzip()
 }
 
+/// The rows of a routine's hover card: how many steps it has, each with what it is set to, then its buttons.
+fn card(routine: &Routine) -> (Vec<Item>, Vec<String>) {
+    let steps: Vec<_> = Step::ALL
+        .into_iter()
+        .filter_map(|step| Some((step, routine.value(step)?)))
+        .collect();
+    let count = steps.len() as u8;
+    let word = if count == 1 { "step" } else { "steps" };
+    let head = (
+        Item::Routine(RoutineRow::Count(count)),
+        format!("{word} in {}", routine.name),
+    );
+    let steps = steps.into_iter().map(|(step, value)| {
+        // A count of apps stands alone beside its label.
+        let value = match step {
+            Step::Apps => routine.apps.len().to_string(),
+            _ => value,
+        };
+        (
+            Item::Routine(RoutineRow::Shown(step)),
+            format!("{}\t{value}", step.label()),
+        )
+    });
+    let buttons = [
+        (Item::Routine(RoutineRow::Run), "Run".to_owned()),
+        (Item::Routine(RoutineRow::Edit), "Edit steps".to_owned()),
+    ];
+    std::iter::once(head).chain(steps).chain(buttons).unzip()
+}
+
 /// Puts choice `index` of `step`'s page in the routine; an app is added or, when it is there, taken out.
 fn choose(
     routine: &mut Routine,
@@ -261,6 +291,48 @@ impl Desktop {
             any: false,
         });
     }
+    /// The card over a routine's dock button. False when `hit` is not a routine.
+    pub(super) fn show_routine_card(&mut self, hwnd: HWND, hit: Hit) -> bool {
+        let Some(identity) = hit
+            .slot()
+            .and_then(|slot| self.dock_items.get(slot))
+            .map(|item| item.identity.clone())
+        else {
+            return false;
+        };
+        let Some(routine) = self.pins.routine(&identity) else {
+            return false;
+        };
+        let (items, titles) = card(routine);
+        let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, hit) else {
+            return true;
+        };
+        let spec = dock_menu::Spec {
+            dock: hwnd,
+            slot: hit.slot().unwrap_or(dock_menu::APP),
+            identity,
+            windows: Vec::new(),
+            items,
+            dock_bounds: bounds,
+            work,
+            dpi,
+            app: "Routine".into(),
+            titles,
+            icons: Vec::new(),
+            x,
+            below: None,
+            return_to: None,
+        };
+        match dock_menu::Menu::open_hover(&self.graphics, self.palette, spec) {
+            Ok(mut popup) => {
+                popup.hover_hit = Some(hit);
+                self.hover_popup = Some(popup);
+            }
+            Err(error) => eprintln!("Routine card: {error}"),
+        }
+        true
+    }
+
     pub(super) fn routine_readings(&mut self, readings: &[Reading]) {
         let Some(mut screens) = self.running.screens.take() else {
             return;
@@ -310,7 +382,11 @@ impl Desktop {
                 self.change_pins(|pins| pins.remove(&menu.identity));
                 return done(&menu);
             }
-            RoutineRow::Edit | RoutineRow::Head | RoutineRow::Back(_) => None,
+            RoutineRow::Edit
+            | RoutineRow::Head
+            | RoutineRow::Count(_)
+            | RoutineRow::Shown(_)
+            | RoutineRow::Back(_) => None,
             RoutineRow::Step(step) => Some(step),
             RoutineRow::Pick(step, index, _) => {
                 let offered = (&menu.targets[..], &menu.outputs[..]);
@@ -475,6 +551,17 @@ mod tests {
         (done.into_inner(), said)
     }
 
+    #[test]
+    fn a_hover_card_counts_only_the_steps_that_are_set() {
+        let mut routine = Routine::new(1);
+        routine.name = "Evening".into();
+        routine.volume = Some(40);
+        let (items, titles) = card(&routine);
+        assert_eq!(items[0], Item::Routine(RoutineRow::Count(1)));
+        assert_eq!(titles[0], "step in Evening");
+        assert_eq!(titles[1], "Volume\t40%");
+        assert_eq!(items.len(), 4);
+    }
     #[test]
     fn the_output_comes_first_then_the_volume_on_it_and_either_works_alone() {
         let volume = "40% on Some(\"{jabra}\")".to_owned();

@@ -179,6 +179,22 @@ impl Desktop {
                 true
             }
             Event::Choose(Item::Label) => true,
+            // The routine card's two buttons: run it, or its menu already listing the steps.
+            Event::Choose(Item::Routine(row @ (RoutineRow::Run | RoutineRow::Edit))) => {
+                let routine = self.dock_items.get(slot).cloned();
+                self.hover_popup = None;
+                if let Some(routine) = routine {
+                    if row == RoutineRow::Run {
+                        self.run_routine(&routine.identity);
+                    } else if self.open_item_menu(hwnd, slot, routine, dock::foreground_key())
+                        && let Some(menu) = self.menu.take()
+                    {
+                        self.press_routine_row(menu, row);
+                    }
+                }
+                true
+            }
+            Event::Choose(Item::Routine(_)) => true,
             Event::Choose(_) => {
                 self.hover_popup = None;
                 true

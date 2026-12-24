@@ -22,6 +22,7 @@ mod folder;
 mod gauges;
 pub(crate) mod levels;
 mod name_box;
+mod routine_card;
 pub use command::{REFUSED, SLIDER_LEFT, SLIDER_RIGHT};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -159,6 +160,10 @@ pub enum Item {
 pub enum RoutineRow {
     /// In the dock's own menu: makes one.
     New,
+    /// The hover card's header: how many steps the routine has.
+    Count(u8),
+    /// A step on the hover card, "label\tvalue" in `Spec::titles`.
+    Shown(Step),
     Run,
     Edit,
     Remove,
@@ -178,7 +183,12 @@ impl RoutineRow {
             Self::Run => "Run",
             Self::Edit => "Edit steps",
             Self::Remove => "Remove routine",
-            Self::Head | Self::Step(_) | Self::Back(_) | Self::Pick(..) => "Routine",
+            Self::Count(_)
+            | Self::Shown(_)
+            | Self::Head
+            | Self::Step(_)
+            | Self::Back(_)
+            | Self::Pick(..) => "Routine",
         }
     }
 }
@@ -789,8 +799,8 @@ fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
 }
 
 fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
-    if card::is_card(items) || folder::is(items) || gauges::is(items) {
-        return items.len(); // a card, a folder and the drives and devices never scroll
+    if card::is_card(items) || folder::is(items) || gauges::is(items) || routine_card::is(items) {
+        return items.len(); // cards, folders, the drives and devices never scroll
     }
     if command::is(items) {
         let page = command::page(items);
@@ -816,6 +826,9 @@ fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds
     }
     if gauges::is(items) {
         return gauges::layout(dpi, panel.x, items);
+    }
+    if routine_card::is(items) {
+        return routine_card::layout(dpi, panel.x, items);
     }
     if command::is(items) {
         let width = dock::px(command::WIDTH, dpi);
@@ -987,6 +1000,7 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
     let command = command::is(items);
     let grid = folder::is(items);
     let gauged = gauges::is(items);
+    let routine = routine_card::is(items);
     let hero = hero(items, dpi);
     let drops = drops(dpi, items, visible);
     let app_menu = items.contains(&Item::NewInstance);
@@ -1057,6 +1071,10 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                 gauge: gauge
                     .filter(|_| !matches!(item, Item::Eject(_)))
                     .map(|(_, right, part)| (right, part)),
+                routine: match item {
+                    Item::Routine(part) if routine => Some(part),
+                    _ => None,
+                },
                 grid: grid || matches!(item, Item::Eject(_)),
                 heading: grid && index == 0,
                 rect: match (cards, flow) {
@@ -1453,6 +1471,9 @@ impl Menu {
         if gauges::is(&self.items) {
             return Some(gauges::rects(self.dpi, panel, &self.items));
         }
+        if routine_card::is(&self.items) {
+            return Some(routine_card::rects(self.dpi, panel, &self.items));
+        }
         if folder::is(&self.items) {
             return Some(folder::rects(self.dpi, panel, &self.items));
         }
@@ -1701,7 +1722,9 @@ impl Menu {
                         && !matches!(
                             self.items[row],
                             Item::Label
-                                | Item::Routine(RoutineRow::Head)
+                                | Item::Routine(
+                                    RoutineRow::Head | RoutineRow::Count(_) | RoutineRow::Shown(_)
+                                )
                                 | Item::LevelState(_)
                                 | Item::Battery
                                 | Item::Limit(_)

@@ -3257,7 +3257,10 @@ impl Desktop {
         if let Hit::Button(button @ (Button::Volume | Button::Brightness)) = hit {
             return self.show_levels_popup(hwnd, button);
         }
-        // Only a folder's member list, a routine's name and the AI limits pop up; the dock has no tooltips.
+        if self.show_routine_card(hwnd, hit) {
+            return;
+        }
+        // Only a folder's member list and the AI limits pop up here; the dock has no tooltips.
         let Some(item) = hit
             .slot()
             .and_then(|slot| self.dock_items.get(slot))

@@ -51,6 +51,9 @@ pub(super) fn draw(
     if row.grid {
         return grid(context, cell, row, hovered, scale, p);
     }
+    if let Some(part) = row.routine {
+        return super::routine_card::draw(context, cell, row, part, hovered, scale, p);
+    }
     if let Some((right, part)) = row.gauge {
         return gauge(context, cell, row, (right, part), hovered, scale, p);
     }

@@ -9,6 +9,7 @@ mod lines;
 mod list_row;
 mod numerals;
 mod readings;
+mod routine_card;
 mod strip;
 use crate::theme::{DISABLED, HOVER, RAISED, SECONDARY, SELECTED, STRONG, TERTIARY};
 use crate::{

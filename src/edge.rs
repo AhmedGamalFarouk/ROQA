@@ -65,6 +65,8 @@ pub struct ListRow<'a> {
     pub grid: bool,
     /// A drive's or a device's row: the words or the percent at its right, and its line's done part.
     pub gauge: Option<(&'a str, Option<u8>)>,
+    /// A row of a routine's hover card.
+    pub routine: Option<crate::dock_menu::RoutineRow>,
     pub rect: Bounds,
 }
 
@@ -91,6 +93,7 @@ impl ListRow<'_> {
             heading: false,
             grid: false,
             gauge: None,
+            routine: None,
             rect,
         }
     }

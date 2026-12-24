@@ -1053,3 +1053,56 @@ fn the_gauge_popups_are_drawn() {
         .still(&format!("classic-{name}"));
     }
 }
+
+/// A routine's hover card, drawn for review beside its design (`ROQA_STILLS`).
+#[test]
+fn the_routine_card_is_drawn() {
+    use crate::{graphics, routine::Step, theme::Theme};
+    const DPI: u32 = 192;
+    let step = |step, text| (Item::Routine(RoutineRow::Shown(step)), text);
+    let popup = [
+        (Item::Routine(RoutineRow::Count(5)), "steps in Morning work"),
+        step(Step::Apps, "Open apps\t4"),
+        step(Step::Output, "Sound output\tHeadphones"),
+        step(Step::Volume, "Volume\t40%"),
+        step(Step::Awake, "Keep awake\tOn"),
+        step(Step::Timer, "Start a timer\t25 min"),
+        (Item::Routine(RoutineRow::Run), "Run"),
+        (Item::Routine(RoutineRow::Edit), "Edit steps"),
+    ];
+    let items: Vec<Item> = popup.iter().map(|row| row.0).collect();
+    let titles: Vec<String> = popup.iter().map(|row| row.1.into()).collect();
+    let (size, panel) = popup_layout(DPI, items.len(), &items);
+    let flow = routine_card::rects(DPI, panel, &items);
+    let rows = list_rows(&Shown {
+        items: &items,
+        titles: &titles,
+        icons: &[],
+        offset: 0,
+        visible: items.len(),
+        dpi: DPI,
+        panel,
+        cards: None,
+        flow: Some(&flow),
+        heading: "",
+    });
+    let scene = graphics::ListScene {
+        card: false,
+        command: false,
+        reveal: 1.0,
+        dpi: DPI,
+        panel,
+        rows: &rows,
+        hover: None,
+        water: (
+            0.0,
+            crate::graphics::Readings::default().wave(Instant::now()),
+        ),
+        weeks: None,
+    };
+    let p = Theme::Classic.palette();
+    graphics::stills::offscreen((size.0 as u32, size.1 as u32), &p, |context, body| {
+        graphics::list_rows(context, body, &scene, &p)
+    })
+    .still("classic-routine");
+}
