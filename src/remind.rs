@@ -6,6 +6,7 @@ use crate::store::{Pending, Store};
 use std::time::Instant;
 
 mod words;
+pub use words::length;
 
 /// At most this many reminders wait at once.
 pub const MAX: usize = 5;
@@ -30,13 +31,14 @@ pub fn wait(
     Some((due.checked_sub(wall as i64)?.try_into().ok()?, label))
 }
 
-/// What the box says under words it understands: when they will ring. `day` and `clock` are the moment's.
-pub fn rings(ahead: u64, day: Option<String>, clock: &str) -> String {
+/// What the box says under words it understands: when they will ring, or a timer ends (`verb`). `day` and `clock` are
+/// the moment's.
+pub fn comes(verb: &str, ahead: u64, day: Option<String>, clock: &str) -> String {
     match day {
-        _ if ahead < 60 => format!("Rings in {ahead} sec."),
-        None => format!("Rings at {clock}."),
-        Some(day) if day == "Tomorrow" => format!("Rings tomorrow at {clock}."),
-        Some(day) => format!("Rings {day} at {clock}."),
+        _ if ahead < 60 => format!("{verb} in {ahead} sec."),
+        None => format!("{verb} at {clock}."),
+        Some(day) if day == "Tomorrow" => format!("{verb} tomorrow at {clock}."),
+        Some(day) => format!("{verb} {day} at {clock}."),
     }
 }
 
@@ -209,14 +211,14 @@ mod tests {
     fn the_box_says_when_the_words_will_ring() {
         let day = |day: &str| Some(day.to_owned());
         for (said, words) in [
-            (rings(45, None, "5:00 pm"), "Rings in 45 sec."),
-            (rings(1200, None, "5:00 pm"), "Rings at 5:00 pm."),
+            (comes("Rings", 45, None, "5:00 pm"), "Rings in 45 sec."),
+            (comes("Ends", 1200, None, "5:00 pm"), "Ends at 5:00 pm."),
             (
-                rings(70_000, day("Tomorrow"), "9:00 am"),
+                comes("Rings", 70_000, day("Tomorrow"), "9:00 am"),
                 "Rings tomorrow at 9:00 am.",
             ),
             (
-                rings(200_000, day("Fri 25 Dec"), "9:00 am"),
+                comes("Rings", 200_000, day("Fri 25 Dec"), "9:00 am"),
                 "Rings Fri 25 Dec at 9:00 am.",
             ),
         ] {

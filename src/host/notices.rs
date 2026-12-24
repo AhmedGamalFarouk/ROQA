@@ -380,24 +380,8 @@ Reminder",
                     .map_or(INFINITE - 1, |ms| ms.min(INFINITE - 1))
             })
     }
-    /// What the reminder box made: set it and say when it will come.
-    pub(super) fn remind_message(&mut self, message: &MSG) -> Result<bool> {
-        let Some(window) = &mut self.remind_box else {
-            return Ok(false);
-        };
-        if !window.message(message)? {
-            return Ok(false);
-        }
-        let made = window.take();
-        if window.closed() {
-            self.remind_box = None;
-        }
-        if let Some((delay, label)) = made {
-            self.set_reminder(delay, label);
-        }
-        Ok(true)
-    }
-    fn set_reminder(&mut self, delay: u64, label: String) {
+    /// What the box was told: sets the reminder and says when it will come.
+    pub(super) fn set_reminder(&mut self, delay: u64, label: String) {
         let now = Instant::now();
         let wall = timer::wall_now();
         let text = if self.pages.reminders.add(wall, delay, label) {

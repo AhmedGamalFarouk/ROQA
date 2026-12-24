@@ -778,8 +778,8 @@ fn paint_combo_buffered(dc: HDC, rect: RECT, draw: impl FnOnce(HDC)) {
     }
 }
 
-/// Settings' own look lent to another ROQA dialog (the reminder box): the window's palette, its push capsule and
-/// the filled capsule an edit sits in.
+/// Settings' own look lent to another ROQA dialog (`ask_box.rs`): the window's palette, its push capsule, the filled
+/// capsule an edit sits in and a listed city.
 pub(crate) struct Look(Paint);
 
 impl Look {
@@ -822,6 +822,59 @@ impl Look {
     /// A push button drawn as Settings draws it; `primary` is the one Lamp action.
     pub(crate) fn push(&self, note: &NMCUSTOMDRAW, primary: bool) {
         push_face(note, &self.0, primary, self.0.pal.card);
+    }
+
+    /// A city in its list: a pin, its name and, dim at the right, its country. The chosen one sits in a capsule.
+    pub(crate) fn city(&self, item: &DRAWITEMSTRUCT, name: &str, area: &str) {
+        let p = &self.0;
+        let px = |v: i32| (v as f64 * p.scale).round() as i32;
+        let (dc, row) = (item.hDC, item.rcItem);
+        let chosen = item.itemState.0 & ODS_SELECTED.0 != 0;
+        let (ink, dim) = if chosen && p.pal.contrast {
+            (p.pal.seltext, p.pal.seltext)
+        } else {
+            (p.pal.text, p.pal.dim)
+        };
+        let middle = (row.top + row.bottom) / 2;
+        let pin = RECT {
+            left: row.left + px(14),
+            top: middle - px(8),
+            right: row.left + px(30),
+            bottom: middle + px(8),
+        };
+        let words = RECT {
+            left: pin.right + px(10),
+            right: row.right - px(18),
+            ..row
+        };
+        // SAFETY: the DC and rectangle come from this owner-draw message.
+        unsafe {
+            fill(dc, row, p.pal.card);
+            batch_gdi(dc, row, |b| {
+                if chosen {
+                    let focused = focus_ring(item.hwndItem);
+                    faced_in(b, row, (p.pal.sel, p.pal.sel), focused, p);
+                }
+                b.glyph(pin, Glyph::Pin, swap(dim));
+            });
+            SelectObject(dc, p.font.into());
+            let flags = DT_NOPREFIX | DT_END_ELLIPSIS;
+            // The name comes first: a long country gives way to it.
+            let mut wide = words;
+            let mut letters: Vec<u16> = name.encode_utf16().collect();
+            DrawTextW(
+                dc,
+                &mut letters,
+                &mut wide,
+                DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            write(dc, name, words, ink, DT_LEFT | flags);
+            let country = RECT {
+                left: (wide.right + px(12)).min(words.right),
+                ..words
+            };
+            write(dc, area, country, dim, DT_RIGHT | flags);
+        }
     }
 
     /// Colours a static (`dim` for the secondary tier) or the edit in its field; returns the background brush.

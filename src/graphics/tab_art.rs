@@ -784,17 +784,19 @@ const WEEKDAYS: [&str; 7] = [
 ];
 
 /// The Timer page. Running or paused: the number, what it counts beside it with the line under that, and the
-/// controls across the press row. Idle or just finished: the four lengths, then Focus, Remind and Stopwatch, then
-/// any reminders waiting.
+/// controls across the press row. Idle or just finished: three lengths and Other, then Focus, Remind and Stopwatch,
+/// then any reminders waiting.
 fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let body = crate::theme::TextSurface::Body;
     let Some(view) = scene.timer.filter(|view| !view.done) else {
         let controls = crate::timer::controls(scene.timer);
         for (index, control) in controls[..4].iter().enumerate() {
-            let slot = layout::page_button(index, 0, scene.dpi);
-            g.choice(g.slot(slot), false, Stand::Rest)?;
+            let slot = g.slot(layout::page_button(index, 0, scene.dpi));
             if let crate::timer::Ctl::Preset(minutes) = control {
+                g.choice(slot, false, Stand::Rest)?;
                 preset(g, index, *minutes)?;
+            } else {
+                g.chip(slot, &control.label())?;
             }
         }
         let focus = layout::page_button(4, 0, scene.dpi);
@@ -840,7 +842,7 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
     Ok(())
 }
 
-/// One of the four lengths: its number and "min", centred together in its tile.
+/// One of the three lengths: its number and "min", centred together in its tile.
 fn preset(g: &Page, index: usize, minutes: u64) -> Result<()> {
     let (size, number) = (numerals::MEDIUM, minutes.to_string());
     let font = g.font(BODY, NORMAL, LEAD);

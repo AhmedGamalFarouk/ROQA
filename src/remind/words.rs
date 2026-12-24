@@ -249,6 +249,24 @@ fn amount(words: &[&str]) -> Option<(Piece, usize)> {
     (whole > 0 && secs <= LONGEST).then_some((piece, used))
 }
 
+/// A timer's length as people type it, in seconds: "40" and "1:30" are in minutes, "1h 30", "90 sec" and "half an hour"
+/// say their own.
+pub fn length(text: &str) -> Option<u64> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let secs = match amount(&words).filter(|&(_, used)| used == words.len()) {
+        Some((Piece::Delay(secs), _)) => secs,
+        Some((Piece::Day(Day::In(days)), _)) => (days * DAY) as u64,
+        // The 30 of "1h 30" has no unit of its own.
+        _ => match joined(&plain(&words.concat())) {
+            Some((secs, _)) => secs.round() as u64,
+            None => return crate::settings::parse_timer(text),
+        },
+    };
+    (1..=crate::timer::MAX_SECONDS)
+        .contains(&secs)
+        .then_some(secs)
+}
+
 /// One part of an amount ("20m", "20 min", "an hour", "half an hour"): its seconds, its unit's and the words it takes.
 fn part(words: &[&str]) -> Option<(f64, f64, usize)> {
     let word = plain(words.first()?);
@@ -408,6 +426,46 @@ mod tests {
             ("at 5pm in the office", 5 * HOUR, "in the office"),
         ] {
             assert_eq!(heard(text), Some((ahead, label.to_owned())), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_timers_length_is_read_as_people_type_it() {
+        for (text, secs) in [
+            ("40", 2400),
+            (" 40 min ", 2400),
+            ("40min", 2400),
+            ("1:30", 90),
+            ("1:02:03", 3723),
+            ("90 sec", 90),
+            ("90s", 90),
+            ("1h 30", 5400),
+            ("1h30", 5400),
+            ("1 h 30", 5400),
+            ("1h 30m", 5400),
+            ("1 hour and 30 minutes", 5400),
+            ("1.5 hours", 5400),
+            ("half an hour", 1800),
+            ("An hour and a half", 5400),
+            ("24 hours", 86_400),
+        ] {
+            assert_eq!(length(text), Some(secs), "{text:?}");
+        }
+        for bad in [
+            "",
+            "0",
+            "0 min",
+            "tea",
+            "40 min tea",
+            "in 40 min",
+            "-5",
+            "1:75",
+            "25h",
+            "2 days",
+            "1441",
+            "min",
+        ] {
+            assert_eq!(length(bad), None, "{bad:?}");
         }
     }
 

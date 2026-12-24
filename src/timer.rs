@@ -15,6 +15,8 @@ pub const MAX: usize = 3;
 pub enum Ctl {
     /// Start a plain countdown of this many minutes.
     Preset(u64),
+    /// Ask how long (`ask_box.rs`).
+    Other,
     /// Start the Pomodoro.
     Focus,
     Pause,
@@ -30,6 +32,7 @@ impl Ctl {
     pub fn label(self) -> String {
         match self {
             Ctl::Preset(minutes) => format!("{minutes} min"),
+            Ctl::Other => "Other".to_owned(),
             Ctl::Focus => "Focus".to_owned(),
             Ctl::Pause => "Pause".to_owned(),
             Ctl::Resume => "Resume".to_owned(),
@@ -45,11 +48,11 @@ const IDLE: [Ctl; 5] = [
     Ctl::Preset(5),
     Ctl::Preset(10),
     Ctl::Preset(15),
-    Ctl::Preset(25),
+    Ctl::Other,
     Ctl::Focus,
 ];
 
-/// The Timer page's buttons for what it shows: presets and Focus when idle (or just finished), else the
+/// The Timer page's buttons for what it shows: three lengths, Other and Focus when idle (or just finished), else the
 /// controls of the soonest countdown, which is the one the page shows.
 pub fn controls(view: Option<&View>) -> &'static [Ctl] {
     match view.filter(|view| !view.done) {
@@ -647,7 +650,11 @@ mod tests {
     fn the_page_offers_the_controls_of_what_it_shows() {
         let now = Instant::now();
         let mut timers = Timers::default();
-        assert_eq!(controls(None).len(), 5, "four presets and Focus");
+        assert_eq!(
+            controls(None)[3..],
+            [Ctl::Other, Ctl::Focus],
+            "any length after the three on the page; Focus covers 25"
+        );
         assert!(timers.start(60, WALL, now));
         let plain = timers.view(now);
         assert_eq!(controls(plain.as_ref()), [Ctl::Pause, Ctl::Cancel]);

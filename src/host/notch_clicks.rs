@@ -1,7 +1,7 @@
 //! Clicks on the notch: its buttons, widgets, month and the pressed controls.
 
 use super::*;
-use crate::weather::Action;
+use crate::{ask_box::Ask, weather::Action};
 use windows::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::GetCapture};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -775,14 +775,7 @@ impl Desktop {
             && idle
             && layout::remind_button_at(width, dpi, progress, live, (x, y))
         {
-            self.remind_box.take();
-            match self
-                .dialog_work_area()
-                .and_then(|work| RemindBox::create(work, None, &self.settings))
-            {
-                Ok(window) => self.remind_box = Some(window),
-                Err(error) => eprintln!("Reminder box: {error}"),
-            }
+            self.open_ask(Ask::Remind(None));
             return true;
         }
         if page == Tab::Timer && idle && layout::watch_button_at(width, dpi, progress, live, (x, y))

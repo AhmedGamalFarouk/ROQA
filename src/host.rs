@@ -1,4 +1,5 @@
 mod adhkar;
+mod ask;
 mod closed_pill;
 mod command_center;
 mod copied;
@@ -28,6 +29,7 @@ mod update_feed;
 mod weather_feed;
 use crate::{
     agent,
+    ask_box::AskBox,
     audio::{self, Audio},
     catalog_timing::{RESULT_WAIT, milliseconds_until},
     clipboard::{self, Clips},
@@ -55,7 +57,6 @@ use crate::{
     pomo,
     power::{self, Power},
     prayer_os, prayer_tab, preview, privacy, quick, remind,
-    remind_box::RemindBox,
     settings::{self, Settings},
     settings_window::{SettingsWindow, SoundAction},
     shelf::{self, Check, Shelf},
@@ -1609,8 +1610,8 @@ struct Desktop {
     stack: Vec<std::path::PathBuf>,
     graphics: Graphics,
     rebuild: Rebuild,
-    /// The reminder line box, open only while the user types into it.
-    remind_box: Option<RemindBox>,
+    /// The small box that asks for a reminder, a timer's length or a city; open only while the user types into it.
+    ask_box: Option<AskBox>,
     /// The label of the reminder shown last (what Snooze sets again); the waiting ones are `pages.reminders`.
     last_reminder: String,
     /// The keyboard language and Caps Lock pills (`keys.rs`).
@@ -1878,7 +1879,7 @@ impl Desktop {
             stack: Vec::new(),
             graphics: Graphics::create()?,
             rebuild: Rebuild::new(Instant::now()),
-            remind_box: None,
+            ask_box: None,
             last_reminder: String::new(),
             keys: keys::Keys::new(),
             toasts: settings.notifications.then(toast::Toasts::new),
@@ -2792,7 +2793,7 @@ impl Desktop {
         self.pages.held = self.timers.pause_plain(now);
         "Timer paused.".to_owned()
     }
-    /// A Timer page button; what it did is announced as a notice (the presets just start, as before).
+    /// A Timer page button; what it did is announced as a notice (the lengths just start, as before).
     fn timer_press(&mut self, control: timer::Ctl, now: Instant) {
         use timer::Ctl;
         let watching = self
@@ -2815,6 +2816,10 @@ impl Desktop {
             Ctl::Preset(minutes) => {
                 self.clear_notice();
                 return drop(self.start_timer(minutes * 60));
+            }
+            Ctl::Other => {
+                self.clear_notice();
+                return self.open_ask(crate::ask_box::Ask::Timer);
             }
             Ctl::Pause | Ctl::Resume
                 if self
@@ -4717,7 +4722,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 desktop.survive(applied, ())?;
                 continue;
             }
-            if desktop.remind_message(&message)? {
+            if desktop.ask_message(&message)? {
                 continue;
             }
             desktop.message(&message)?;

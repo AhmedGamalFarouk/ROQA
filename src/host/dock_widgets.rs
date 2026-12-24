@@ -869,15 +869,7 @@ impl Desktop {
                 if day < today {
                     return; // a past day offers no button
                 }
-                self.remind_box.take();
-                match self
-                    .dialog_work_area()
-                    .and_then(|work| RemindBox::create(work, Some(day), &self.settings))
-                {
-                    Ok(window) => self.remind_box = Some(window),
-                    Err(error) => eprintln!("Reminder box: {error}"),
-                }
-                return;
+                return self.open_ask(crate::ask_box::Ask::Remind(Some(day)));
             }
             MonthToday => {
                 self.pages.month = None;

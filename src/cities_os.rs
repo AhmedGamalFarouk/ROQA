@@ -37,7 +37,8 @@ pub fn pc_clock() -> PcClock {
     }
 }
 
-fn list() -> Option<String> {
+/// The whole list, unpacked (3 MB): kept only while the box that searches it as people type is open.
+pub fn list() -> Option<String> {
     let (length, packed) = PACKED.split_first_chunk::<4>()?;
     let mut list = vec![0; u32::from_le_bytes(*length) as usize];
     let (mut room, mut unused, mut got) = (0, 0, 0);

@@ -10,6 +10,7 @@ macro_rules! eprintln {
 mod agent;
 mod agent_hooks;
 mod anchored;
+mod ask_box;
 mod audio;
 mod backup;
 mod backup_io;
@@ -70,7 +71,6 @@ mod preview;
 mod privacy;
 mod quick;
 mod remind;
-mod remind_box;
 mod removal;
 mod routine;
 mod settings;

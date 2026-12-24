@@ -473,7 +473,7 @@ pub fn water_drop_at(
 pub fn recovery_button(dpi: u32) -> Bounds {
     scaled_bounds((PAD, ROW_Y, 112.0, ROW_H), dpi)
 }
-/// Four Timer presets above Focus, Remind and Stopwatch.
+/// Three timer lengths and Other above Focus, Remind and Stopwatch.
 /// `beside` (the row's control count, 0 for none): the Timer page's controls while a countdown shows, sharing the
 /// press row equally.
 pub fn page_button(index: usize, beside: usize, dpi: u32) -> Bounds {
