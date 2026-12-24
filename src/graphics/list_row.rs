@@ -45,6 +45,9 @@ pub(super) fn draw(
             }
         }
     }
+    if row.grid {
+        return grid(context, cell, row, hovered, scale, p);
+    }
     if row.heading {
         let quiet = text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false);
         let text = D2D_RECT_F {
@@ -156,4 +159,54 @@ pub(super) fn draw(
         draw_text(context, detail, &trailing, value, quiet)?;
     }
     draw_text(context, row.name, &font, text, ink)
+}
+
+/// A folder popup's cell: its name, or an app's icon or the pencil alone, centred.
+fn grid(
+    context: &ID2D1DeviceContext,
+    cell: D2D_RECT_F,
+    row: &ListRow,
+    hovered: bool,
+    scale: f32,
+    p: &Palette,
+) -> Result<()> {
+    let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Body, false);
+    if row.heading {
+        let font = Font {
+            family: TEXT_FONT,
+            size: LABEL * scale,
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            designator: 1.0,
+            align: DWRITE_TEXT_ALIGNMENT_LEADING,
+        };
+        return draw_text(context, row.name, &font, cell, ink);
+    }
+    if hovered {
+        let shape = rounded(cell, 16.0 * scale);
+        face::wash(context, p, &shape, (p.ink, HOVER), (1.0, scale))?;
+    }
+    let centred = |side: f32| {
+        pixel_square(
+            (cell.left + cell.right - side) / 2.0,
+            (cell.top + cell.bottom - side) / 2.0,
+            side.round(),
+        )
+    };
+    if let Some(glyph) = row.glyph {
+        return glyphs::draw(context, centred(18.0 * scale), glyph, ink.color);
+    }
+    if let Some(pixels) = row.icon {
+        // SAFETY: live draw context between BeginDraw/EndDraw; the bitmap is scoped to this draw.
+        unsafe {
+            context.DrawBitmap(
+                &upload(context, pixels)?,
+                Some(&centred(40.0 * scale)),
+                1.0,
+                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                None,
+                None,
+            );
+        }
+    }
+    Ok(())
 }

@@ -18,6 +18,7 @@ use crate::{
 };
 pub(crate) mod card;
 mod command;
+mod folder;
 pub(crate) mod levels;
 mod name_box;
 pub use command::{REFUSED, SLIDER_LEFT, SLIDER_RIGHT};
@@ -785,8 +786,8 @@ fn fit_dpi(dpi: u32, work: Bounds, items: &[Item]) -> u32 {
 }
 
 fn visible_rows(dpi: u32, work: Bounds, items: &[Item]) -> usize {
-    if card::is_card(items) {
-        return items.len(); // a card never scrolls
+    if card::is_card(items) || folder::is(items) {
+        return items.len(); // a card or a folder never scrolls
     }
     if command::is(items) {
         let page = command::page(items);
@@ -807,6 +808,9 @@ fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds
         return (size, panel);
     }
     let (mut size, mut panel) = list_layout(dpi, visible);
+    if folder::is(items) {
+        return folder::layout(dpi, panel.x, items);
+    }
     if command::is(items) {
         let width = dock::px(command::WIDTH, dpi);
         let height = command::height(dpi, &items[..visible], command::page(items));
@@ -932,7 +936,8 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
         flow,
         heading,
     } = *shown;
-    let command = flow.is_some();
+    let command = command::is(items);
+    let grid = folder::is(items);
     let hero = hero(items, dpi);
     let drops = drops(dpi, items, visible);
     let app_menu = items.contains(&Item::NewInstance);
@@ -995,7 +1000,8 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                     .then(split)
                     .flatten(),
                 glyph: mark(item, app_menu).and_then(|(_, glyph)| glyph),
-                heading: false,
+                grid,
+                heading: grid && index == 0,
                 rect: match (cards, flow) {
                     (Some(rects), _) => rects[index],
                     (_, Some(rects)) => rects[index - offset],
@@ -1375,6 +1381,9 @@ impl Menu {
         Ok(())
     }
     fn flow(&self, panel: Bounds) -> Option<Vec<Bounds>> {
+        if folder::is(&self.items) {
+            return Some(folder::rects(self.dpi, panel, &self.items));
+        }
         command::is(&self.items).then(|| {
             let shown = &self.items[self.offset..self.offset + self.visible_rows];
             command::rects(self.dpi, panel, shown, command::page(&self.items))
@@ -1419,6 +1428,7 @@ impl Menu {
         panel.width = self.bounds.width - 2 * panel.x;
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let flow = self.flow(panel);
+        // A folder's grid keeps the control panel's rounder corners.
         let command = flow.is_some();
         let heading = format!("Recent in {}", self.app);
         let rows = list_rows(&Shown {

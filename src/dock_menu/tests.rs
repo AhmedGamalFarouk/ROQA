@@ -936,3 +936,58 @@ fn the_control_panel_is_drawn() {
         }
     }
 }
+
+/// A folder's popup, drawn with plain squares for its apps' icons (`ROQA_STILLS`).
+#[test]
+fn the_folder_popup_is_drawn() {
+    use crate::{graphics, theme::Theme};
+    const DPI: u32 = 192;
+    let mut items = vec![Item::Label];
+    items.extend((0..5).map(Item::Member));
+    items.push(Item::Rename);
+    let titles: Vec<String> = ["Work", "a", "b", "c", "d", "e", "Rename"]
+        .map(String::from)
+        .into();
+    let square = Arc::new(IconPixels {
+        width: 32,
+        height: 32,
+        pixels: [200, 160, 90, 255].repeat(32 * 32),
+        mono: None,
+    });
+    let mut icons = vec![None];
+    icons.extend((0..5).map(|_| Some(square.clone())));
+    icons.push(None);
+    let (size, panel) = popup_layout(DPI, items.len(), &items);
+    let flow = folder::rects(DPI, panel, &items);
+    let rows = list_rows(&Shown {
+        items: &items,
+        titles: &titles,
+        icons: &icons,
+        offset: 0,
+        visible: items.len(),
+        dpi: DPI,
+        panel,
+        cards: None,
+        flow: Some(&flow),
+        heading: "",
+    });
+    let scene = graphics::ListScene {
+        card: false,
+        command: true,
+        reveal: 1.0,
+        dpi: DPI,
+        panel,
+        rows: &rows,
+        hover: None,
+        water: (
+            0.0,
+            crate::graphics::Readings::default().wave(Instant::now()),
+        ),
+        weeks: None,
+    };
+    let p = Theme::Classic.palette();
+    graphics::stills::offscreen((size.0 as u32, size.1 as u32), &p, |context, body| {
+        graphics::list_rows(context, body, &scene, &p)
+    })
+    .still("classic-folder");
+}

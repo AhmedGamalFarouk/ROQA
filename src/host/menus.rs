@@ -168,6 +168,16 @@ impl Desktop {
                 }
                 true
             }
+            // The pencil of a folder's popup: its menu, already asking for the name.
+            Event::Choose(Item::Rename) => {
+                let folder = self.dock_items.get(slot).cloned();
+                if folder.is_some_and(|folder| {
+                    self.open_item_menu(hwnd, slot, folder, dock::foreground_key())
+                }) {
+                    self.run_menu(Item::Rename);
+                }
+                true
+            }
             Event::Choose(Item::Label) => true,
             Event::Choose(_) => {
                 self.hover_popup = None;

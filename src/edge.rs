@@ -59,8 +59,10 @@ pub struct ListRow<'a> {
     pub command: bool,
     /// An action menu's icon, at the row's left.
     pub glyph: Option<crate::graphics::Glyph>,
-    /// The quiet line over a menu's first group.
+    /// The quiet line over a menu's first group, or a folder's name.
     pub heading: bool,
+    /// A folder's cell: an icon or a glyph alone, centred.
+    pub grid: bool,
     pub rect: Bounds,
 }
 
@@ -85,6 +87,7 @@ impl ListRow<'_> {
             command: false,
             glyph: None,
             heading: false,
+            grid: false,
             rect,
         }
     }

@@ -3280,6 +3280,7 @@ impl Desktop {
             windows: Vec::new(),
             items: std::iter::once(Item::Label)
                 .chain((0..members.len()).map(Item::Member))
+                .chain((!members.is_empty()).then_some(Item::Rename))
                 .collect(),
             dock_bounds: bounds,
             work,
@@ -3291,6 +3292,7 @@ impl Desktop {
                         .iter()
                         .map(|member| crate::pins::display_name(&member.identity)),
                 )
+                .chain((!members.is_empty()).then(|| "Rename".into()))
                 .collect(),
             icons: Vec::new(),
             x,
