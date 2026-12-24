@@ -27,6 +27,8 @@ impl Ink {
 
 /// How thick a line is and how wide its head, in DIPs.
 pub(super) type Weight = (f32, f32);
+/// A slider's line in a popup.
+pub(super) const MENU: Weight = (4.0, 14.0);
 /// A page's line.
 pub(super) const PAGE: Weight = (3.0, 10.0);
 /// A load's, in a column.

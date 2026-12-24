@@ -61,22 +61,25 @@ impl Awake {
 }
 
 /// One network page: its header, a note, the rows (saved networks connect), then the settings link.
-fn page_rows(page: Page, found: Option<&[networks::Row]>, refused: bool) -> Vec<(Item, String)> {
+/// A network page: its header with the radio's switch (when Windows says how the radio stands), the rows found, and
+/// the way to Windows' own page.
+fn page_rows(
+    page: Page,
+    radio: Option<bool>,
+    found: Option<&[networks::Row]>,
+    refused: bool,
+) -> Vec<(Item, String)> {
     let wifi = page == Page::WiFi;
     let note = |text: &str| (Item::Label, text.to_owned());
-    let mut rows = vec![(
-        Item::Quick(Quick::Back),
-        if wifi {
-            "Wi-Fi	Saved networks in range"
-        } else {
-            match quick::radio_on(quick::Kind::Bluetooth) {
-                Some(true) => "Bluetooth	On, paired devices",
-                Some(false) => "Bluetooth	Off",
-                None => "Bluetooth	Paired devices",
-            }
-        }
-        .into(),
-    )];
+    let (name, action) = if wifi {
+        ("Wi-Fi", Quick::WiFi)
+    } else {
+        ("Bluetooth", Quick::Bluetooth)
+    };
+    let mut rows = vec![(Item::Quick(Quick::Back), name.to_owned())];
+    if let Some(on) = radio {
+        rows.push((Item::QuickTile(action, on, false), name.to_owned()));
+    }
     if refused {
         rows.push(note(REFUSED));
     }
@@ -104,7 +107,7 @@ fn page_rows(page: Page, found: Option<&[networks::Row]>, refused: bool) -> Vec<
         })),
     }
     rows.push(if wifi {
-        (Item::Quick(Quick::WifiSettings), "More networks".into())
+        (Item::Quick(Quick::WifiSettings), "Network settings".into())
     } else {
         (Item::Quick(Quick::BluetoothSettings), "Add a device".into())
     });
@@ -160,9 +163,19 @@ impl Desktop {
             return theme_rows(self.settings.theme).into_iter().unzip();
         }
         if let Some(page) = self.center.page {
-            return page_rows(page, self.center.rows.as_deref(), self.center.refused)
-                .into_iter()
-                .unzip();
+            let radio = quick::radio_on(if page == Page::WiFi {
+                quick::Kind::WiFi
+            } else {
+                quick::Kind::Bluetooth
+            });
+            return page_rows(
+                page,
+                radio,
+                self.center.rows.as_deref(),
+                self.center.refused,
+            )
+            .into_iter()
+            .unzip();
         }
         let mut tile = |action, name, state: &str, selected, detail| {
             rows.push((
@@ -232,27 +245,23 @@ impl Desktop {
             rows.push((Item::Label, "No sound device".into()));
         }
         rows.push(self.command_brightness());
-        if let Some(mode) = quick::mode() {
-            let title = power::Raw::read()
-                .and_then(|battery| {
-                    let summary = battery.summary()?;
-                    Some(
-                        battery
-                            .left
-                            .filter(|_| battery.ac == 0)
-                            .map_or(summary.clone(), |secs| {
-                                format!("{summary}, {} min", secs.div_ceil(60))
-                            }),
-                    )
-                })
-                .map_or_else(
-                    || mode.label().to_owned(),
-                    |battery| format!("{}	{battery}", mode.label()),
-                );
-            rows.push((Item::Quick(Quick::Power), title));
+        if let Some(line) = power::Raw::read().and_then(battery_line) {
+            rows.push((Item::Quick(Quick::Power), line));
+        }
+        if let Some(now) = quick::mode() {
+            for (index, (name, mode)) in (0..).zip(quick::CHOICES) {
+                // "Better performance" is the older slider's step: it shows as Fast.
+                let on =
+                    mode == now || (mode == quick::Mode::Best && now == quick::Mode::Performance);
+                rows.push((
+                    Item::QuickTile(Quick::Choice(index), on, false),
+                    name.into(),
+                ));
+            }
         }
         rows.push((Item::Quick(Quick::Lock), "Lock".into()));
         rows.push((Item::Quick(Quick::Sleep), "Sleep".into()));
+        rows.push((Item::Quick(Quick::Settings), "Settings".into()));
         rows.into_iter().unzip()
     }
 
@@ -349,7 +358,19 @@ impl Desktop {
                 self.center.rows = None;
                 self.center.refused = false;
             }
-            Quick::Power => quick::next_mode(),
+            Quick::Power => {}
+            Quick::Choice(index) => {
+                if let Some(&(_, mode)) = quick::CHOICES.get(usize::from(index)) {
+                    quick::set_mode(mode);
+                }
+            }
+            Quick::Settings => {
+                self.hover_popup = None;
+                if let Err(error) = self.open_settings() {
+                    eprintln!("Settings: {error}");
+                }
+                return;
+            }
             Quick::KeepAwake => {
                 self.set_awake(
                     self.keep_awake
@@ -419,8 +440,43 @@ impl Desktop {
     }
 }
 
+/// "82%, about 4 hours"; `None` without a battery.
+fn battery_line(battery: power::Raw) -> Option<String> {
+    let summary = battery.summary()?;
+    let Some(secs) = battery.left.filter(|_| battery.ac == 0) else {
+        return Some(summary);
+    };
+    let (percent, mins) = (battery.percent, secs.div_ceil(60));
+    Some(match (mins + 30) / 60 {
+        _ if mins < 90 => format!("{percent}%, about {mins} min"),
+        hours => format!("{percent}%, about {hours} hours"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_battery_line_says_how_long_in_hours_once_it_is_long() {
+        let battery = |ac, left| power::Raw {
+            ac,
+            flag: 1,
+            percent: 82,
+            left,
+        };
+        assert_eq!(
+            battery_line(battery(0, Some(4 * 3600 + 600))).as_deref(),
+            Some("82%, about 4 hours")
+        );
+        assert_eq!(
+            battery_line(battery(0, Some(3000))).as_deref(),
+            Some("82%, about 50 min")
+        );
+        assert_eq!(
+            battery_line(battery(1, None)).as_deref(),
+            Some("Charging 82%")
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -478,21 +534,15 @@ mod tests {
     }
     #[test]
     fn network_page_reads_connects_and_reports_a_refusal() {
-        let reading = page_rows(Page::WiFi, None, false);
-        assert_eq!(
-            reading[0],
-            (
-                Item::Quick(Quick::Back),
-                "Wi-Fi	Saved networks in range".into()
-            )
-        );
+        let reading = page_rows(Page::WiFi, None, None, false);
+        assert_eq!(reading[0], (Item::Quick(Quick::Back), "Wi-Fi".into()));
         assert_eq!(reading[4], (Item::Label, "Reading networks".into()));
         assert_eq!(
-            page_rows(Page::Bluetooth, None, false)[4].1,
+            page_rows(Page::Bluetooth, None, None, false)[4].1,
             "Reading devices"
         );
         let found = [row("Home", false), row("Cafe", true)];
-        let rows = page_rows(Page::WiFi, Some(&found), true);
+        let rows = page_rows(Page::WiFi, None, Some(&found), true);
         assert_eq!(rows[1], (Item::Label, REFUSED.into()));
         assert_eq!(
             rows[2],
@@ -510,7 +560,7 @@ mod tests {
         );
         assert_eq!(
             rows.last(),
-            Some(&(Item::Quick(Quick::WifiSettings), "More networks".into()))
+            Some(&(Item::Quick(Quick::WifiSettings), "Network settings".into()))
         );
     }
 }

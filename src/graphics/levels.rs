@@ -1,6 +1,6 @@
 //! The approved roomier sliders, isolated from generic lists and Command Center.
 use super::{
-    lines::{Ink, PAGE, Pen},
+    lines::{Ink, MENU, Pen},
     *,
 };
 use crate::dock_menu::{
@@ -281,7 +281,7 @@ pub(super) fn rows(
                 rail.right - rail.left,
             ),
             f32::from(percent.min(100)) / 100.0,
-            PAGE,
+            MENU,
         )?;
         let value = format!("{percent}%");
         let at = (

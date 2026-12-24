@@ -222,7 +222,12 @@ pub enum Quick {
     Row(bool),
     WiFi,
     Bluetooth,
+    /// The battery line, over the power modes; nothing to press.
     Power,
+    /// One of the three power modes (`quick::CHOICES`).
+    Choice(u8),
+    /// The control panel's round button for ROQA's Settings.
+    Settings,
     KeepAwake,
     Lock,
     Sleep,

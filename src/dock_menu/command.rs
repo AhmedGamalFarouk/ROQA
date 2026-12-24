@@ -4,8 +4,8 @@ use super::{Item, Quick};
 use crate::{dock::px, layout::Bounds};
 
 /// Where a slider's line starts and how far from the row's right end it stops, in DIPs.
-pub const SLIDER_LEFT: i32 = 40;
-pub const SLIDER_RIGHT: i32 = 56;
+pub const SLIDER_LEFT: i32 = 46;
+pub const SLIDER_RIGHT: i32 = 66;
 
 /// A slider row's line, which the pointer's place is read on.
 pub fn rail(row: Bounds, dpi: u32) -> Bounds {
@@ -37,7 +37,10 @@ pub fn page(items: &[Item]) -> bool {
 
 /// A row nobody presses: a Bluetooth device, the connected network.
 pub fn inert(item: Item) -> bool {
-    matches!(item, Item::QuickTile(Quick::Row(_), ..))
+    matches!(
+        item,
+        Item::QuickTile(Quick::Row(_), ..) | Item::Quick(Quick::Power)
+    )
 }
 
 /// The Windows settings page a right-click on a row opens; `None` for a row with no sensible page.
@@ -47,56 +50,79 @@ pub fn settings(item: Item, title: &str) -> Option<&'static str> {
         Item::QuickTile(Quick::Bluetooth, ..) => "ms-settings:bluetooth",
         Item::QuickTile(Quick::Airplane, ..) => "ms-settings:network-airplanemode",
         Item::QuickTile(Quick::Hotspot, ..) => "ms-settings:network-mobilehotspot",
-        Item::QuickTile(Quick::KeepAwake, ..) | Item::Quick(Quick::Power | Quick::Sleep) => {
-            "ms-settings:powersleep"
-        }
+        Item::QuickTile(Quick::KeepAwake | Quick::Choice(_), ..)
+        | Item::Quick(Quick::Power | Quick::Sleep) => "ms-settings:powersleep",
         Item::Level(..) if title.starts_with("Brightness") => "ms-settings:display",
         Item::Level(..) => "ms-settings:sound",
         _ => return None,
     })
 }
 
-/// Whether a row takes half the width, its height and its section, in DIPs.
-fn shape(item: Item, page: bool) -> (bool, i32, u8) {
+/// A round footer button's side, and how far the footer's parts stand in from the panel's padding, in DIPs.
+const ROUND: i32 = 36;
+const INSET: i32 = 16;
+/// A network page's switch, and the room its header leaves for it.
+const SWITCH: (i32, i32) = (40, 22);
+const SWITCH_ROOM: i32 = 56;
+/// The footer's section.
+const FOOT: u8 = 5;
+
+/// How many of a row share a line, its height and its section, in DIPs.
+fn shape(item: Item, page: bool) -> (usize, i32, u8) {
     match item {
-        Item::QuickTile(Quick::Row(_) | Quick::Connect(_) | Quick::PickTheme(_), ..) => {
-            (false, 44, 3)
-        }
-        Item::QuickTile(..) => (true, 48, 0),
-        Item::Quick(Quick::Back) => (false, 48, 0),
-        Item::Quick(Quick::WifiSettings | Quick::BluetoothSettings) => (false, 36, 4),
-        Item::Quick(Quick::Lock | Quick::Sleep) => (true, 36, 2),
-        Item::Quick(Quick::Power) => (false, 36, 2),
-        Item::Label if page => (false, 28, 3),
-        _ => (false, 36, 1),
+        Item::QuickTile(Quick::Row(_) | Quick::Connect(_) | Quick::PickTheme(_), ..) => (1, 44, 3),
+        Item::QuickTile(Quick::Choice(_), ..) => (3, 32, 6),
+        Item::QuickTile(..) => (2, 48, 0),
+        Item::Quick(Quick::Back) => (1, 48, 0),
+        Item::Quick(Quick::WifiSettings | Quick::BluetoothSettings) => (1, 44, 4),
+        Item::Quick(Quick::Lock | Quick::Sleep | Quick::Settings) => (1, ROUND, FOOT),
+        Item::Quick(Quick::Power) => (1, 24, 2),
+        Item::Label if page => (1, 28, 3),
+        Item::Label => (1, 36, 1),
+        _ => (1, 40, 1),
     }
 }
 
 /// The space above a row in `section`, after a row of `last`.
 fn gap(last: u8, section: u8) -> i32 {
     match (last, section) {
-        (3, 3) => 4,
+        (3, 3) | (1, 1) => 0,
         (_, 4) => 8,
-        (0, 1) | (1, 2) => 12,
+        (0, 1) => 14,
+        (1, 2 | 6) => 12,
+        (_, FOOT) => INSET,
         _ => 8,
     }
 }
 
+/// A network page's switch for its radio, which sits in the header.
+fn switch(item: Item, page: bool) -> bool {
+    page && matches!(item, Item::QuickTile(Quick::WiFi | Quick::Bluetooth, ..))
+}
+
 /// The rows' rectangles in `panel`, and the panel's height, all in pixels.
 fn place(dpi: u32, width: i32, items: &[Item], page: bool) -> (Vec<Bounds>, i32) {
-    let (pad, gutter) = (px(PAD, dpi), px(8, dpi));
+    let (pad, gutter, inset) = (px(PAD, dpi), px(8, dpi), px(INSET, dpi));
     let inner = width - 2 * pad;
-    let half = (inner - gutter) / 2;
     let mut rects = Vec::with_capacity(items.len());
     let mut y = pad;
     let mut last = None;
     let mut index = 0;
     while index < items.len() {
-        let (is_half, height, section) = shape(items[index], page);
-        let pair = is_half
-            && items
-                .get(index + 1)
-                .is_some_and(|next| shape(*next, page) == (true, height, section));
+        let item = items[index];
+        if switch(item, page) {
+            // On the header's line, which leaves it room.
+            let (wide, high) = (px(SWITCH.0, dpi), px(SWITCH.1, dpi));
+            rects.push(Bounds {
+                x: pad + inner - wide - px(14, dpi),
+                y: pad + (px(48, dpi) - high) / 2,
+                width: wide,
+                height: high,
+            });
+            index += 1;
+            continue;
+        }
+        let (across, height, section) = shape(item, page);
         if let Some(last) = last {
             y += px(gap(last, section), dpi);
         }
@@ -106,18 +132,52 @@ fn place(dpi: u32, width: i32, items: &[Item], page: bool) -> (Vec<Bounds>, i32)
             width,
             height: px(height, dpi),
         };
-        if pair {
+        let together = |count: usize| {
+            items[index..]
+                .iter()
+                .take(count)
+                .take_while(|&&next| shape(next, page) == (across, height, section))
+                .count()
+                == count
+        };
+        let taken = if section == FOOT {
+            let side = px(ROUND, dpi);
+            let count = items[index..]
+                .iter()
+                .take_while(|&&next| shape(next, page).2 == FOOT)
+                .count();
+            for (at, &next) in items[index..index + count].iter().enumerate() {
+                // Settings stands at the right; the rest run from the left.
+                let x = if next == Item::Quick(Quick::Settings) {
+                    pad + inner - inset - side
+                } else {
+                    pad + inset + at as i32 * (side + gutter)
+                };
+                rects.push(row(x, side));
+            }
+            count
+        } else if across == 3 && together(3) {
+            let third = (inner - 2 * inset) / 3;
+            rects.extend((0..3).map(|at| row(pad + inset + at * third, third)));
+            3
+        } else if across == 2 && together(2) {
+            let half = (inner - gutter) / 2;
             rects.push(row(pad, half));
             rects.push(row(pad + half + gutter, half));
-            index += 2;
+            2
         } else {
-            rects.push(row(pad, inner));
-            index += 1;
-        }
+            let room = items.get(index + 1).is_some_and(|&next| switch(next, page));
+            let room = if room { px(SWITCH_ROOM, dpi) } else { 0 };
+            rects.push(row(pad, inner - room));
+            1
+        };
+        index += taken;
         y += px(height, dpi);
         last = Some(section);
     }
-    (rects, y + pad)
+    // The round buttons stand further from the panel's foot.
+    let foot = if last == Some(FOOT) { inset } else { 0 };
+    (rects, y + pad + foot)
 }
 
 /// The panel's height in pixels at `dpi` for `items`.
@@ -144,16 +204,23 @@ mod tests {
     }
 
     #[test]
-    fn the_main_body_pairs_tiles_and_spans_the_rest() {
+    fn the_main_body_is_where_the_design_has_it() {
         let items = [
             tile(Quick::WiFi),
+            tile(Quick::Bluetooth),
             tile(Quick::Airplane),
             tile(Quick::Hotspot),
+            tile(Quick::KeepAwake),
+            tile(Quick::Theme),
             Item::Level(62, false),
             Item::Level(80, false),
             Item::Quick(Quick::Power),
+            tile(Quick::Choice(0)),
+            tile(Quick::Choice(1)),
+            tile(Quick::Choice(2)),
             Item::Quick(Quick::Lock),
             Item::Quick(Quick::Sleep),
+            Item::Quick(Quick::Settings),
         ];
         let panel = Bounds {
             x: 0,
@@ -162,12 +229,33 @@ mod tests {
             height: 0,
         };
         let rects = rects(96, panel, &items, false);
-        // Two tiles share a line, the odd third one spans it, sliders follow 12 below.
-        assert_eq!((rects[0].width, rects[1].x), (140, 8 + 140 + 8));
-        assert_eq!((rects[2].x, rects[2].width), (8, 288));
-        assert_eq!(rects[3].y, 8 + 48 + 8 + 48 + 12);
-        assert_eq!(rects[7].x, rects[6].x + 140 + 8);
-        assert_eq!(height(96, &items, false), rects[7].y + 36 + 8);
+        // The design's card (design/two-dots): 304 by 414.
+        assert_eq!(height(96, &items, false), 414);
+        assert_eq!((rects[1].x, rects[1].y, rects[1].width), (156, 8, 140));
+        assert_eq!((rects[6].y, rects[7].y), (182, 222));
+        assert_eq!((rects[8].y, rects[9].y), (274, 306));
+        assert_eq!((rects[9].x, rects[11].x + rects[11].width), (24, 279));
+        assert_eq!((rects[12].x, rects[13].x, rects[14].x), (24, 68, 244));
+        assert_eq!(rects[12].y, 354);
+    }
+
+    #[test]
+    fn a_network_page_has_its_switch_on_the_header_s_line() {
+        let items = [
+            Item::Quick(Quick::Back),
+            tile(Quick::WiFi),
+            tile(Quick::Connect(0)),
+        ];
+        let panel = Bounds {
+            x: 0,
+            y: 0,
+            width: WIDTH,
+            height: 0,
+        };
+        let rects = rects(96, panel, &items, true);
+        assert_eq!((rects[1].x, rects[1].y), (242, 21));
+        assert!(rects[0].x + rects[0].width <= rects[1].x);
+        assert_eq!(rects[2].y, 64);
     }
 
     #[test]
@@ -193,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_stacks_its_rows_four_apart() {
+    fn a_page_stacks_its_rows_as_the_design_has_them() {
         let items = [
             Item::Quick(Quick::Back),
             tile(Quick::Connect(0)),
@@ -207,7 +295,7 @@ mod tests {
             height: 0,
         };
         let rects = rects(96, panel, &items, true);
-        assert_eq!(rects[2].y, rects[1].y + 44 + 4);
+        assert_eq!((rects[1].y, rects[2].y), (64, 64 + 44));
         assert_eq!(rects[3].y, rects[2].y + 44 + 8);
         assert!(inert(items[2]) && !inert(items[1]));
     }

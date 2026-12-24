@@ -679,7 +679,7 @@ fn rows(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             let what = format!("{theme} {percent} {muted} {hover}");
             let shot = command(level(), hover, p);
             shot.still(&format!("{theme}-slider-{percent}-{muted}-{hover}"));
-            check(&shot, dips(8.0, 15.0, 18.0, 18.0), &what);
+            check(&shot, dips(16.0, 15.0, 18.0, 18.0), &what);
             check(&shot, dips(132.0, 10.0, 36.0, 28.0), &what);
             let shot = offscreen((360, 96), p, |context, cell| {
                 list_row::draw(context, cell, &level(), hover, SCALE, p)
@@ -738,7 +738,7 @@ fn slider_labels_read_over_the_filled_part() {
         let slider = command(level, false, &p);
         // The mixer is filled from its top; the slider is the line across its middle.
         for (shot, y) in [(slider, 48), (mixer, 6)] {
-            let seen = contrast(shot.at(120, y), shot.at(230, y));
+            let seen = contrast(shot.at(120, y), shot.at(210, y));
             assert!(seen >= 1.4, "{}: the level at {seen:.2}", theme.key());
         }
     }

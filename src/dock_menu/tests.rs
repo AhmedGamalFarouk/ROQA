@@ -863,3 +863,76 @@ fn a_jump_task_named_new_window_is_left_out() {
     };
     assert_eq!(jump_rows(&jump), [Item::Task(1)]);
 }
+
+/// The control panel and its Wi-Fi page, drawn for review beside their design (`ROQA_STILLS`).
+#[test]
+fn the_control_panel_is_drawn() {
+    use crate::{graphics, theme::Theme};
+    const DPI: u32 = 192;
+    let tile = |action, on, details| Item::QuickTile(action, on, details);
+    let main = [
+        (tile(Quick::WiFi, true, true), "Wi-Fi\tHome"),
+        (tile(Quick::Bluetooth, true, true), "Bluetooth\tHeadphones"),
+        (tile(Quick::Airplane, false, false), "Airplane\tOff"),
+        (tile(Quick::Hotspot, false, false), "Hotspot\tOff"),
+        (tile(Quick::KeepAwake, false, false), "Keep awake\tOff"),
+        (tile(Quick::Theme, false, true), "Theme\tLampblack"),
+        (Item::Level(62, false), "Volume"),
+        (Item::Level(80, false), "Brightness"),
+        (Item::Quick(Quick::Power), "82%, about 4 hours"),
+        (tile(Quick::Choice(0), false, false), "Save"),
+        (tile(Quick::Choice(1), true, false), "Balanced"),
+        (tile(Quick::Choice(2), false, false), "Fast"),
+        (Item::Quick(Quick::Lock), "Lock"),
+        (Item::Quick(Quick::Sleep), "Sleep"),
+        (Item::Quick(Quick::Settings), "Settings"),
+    ];
+    let wifi = [
+        (Item::Quick(Quick::Back), "Wi-Fi"),
+        (tile(Quick::WiFi, true, false), "Wi-Fi"),
+        (tile(Quick::Row(true), true, false), "Home\tConnected"),
+        (tile(Quick::Connect(1), false, false), "Roof garden"),
+        (tile(Quick::Connect(2), false, false), "Nile Coffee"),
+        (tile(Quick::Connect(3), false, false), "Printer 4F2A"),
+        (Item::Quick(Quick::WifiSettings), "Network settings"),
+    ];
+    for (name, rows) in [("control", &main[..]), ("wifi", &wifi)] {
+        let items: Vec<Item> = rows.iter().map(|row| row.0).collect();
+        let titles: Vec<String> = rows.iter().map(|row| row.1.into()).collect();
+        let (size, panel) = popup_layout(DPI, items.len(), &items);
+        let flow = command::rects(DPI, panel, &items, command::page(&items));
+        let rows = list_rows(&Shown {
+            items: &items,
+            titles: &titles,
+            icons: &[],
+            offset: 0,
+            visible: items.len(),
+            dpi: DPI,
+            panel,
+            cards: None,
+            flow: Some(&flow),
+            heading: "",
+        });
+        let scene = graphics::ListScene {
+            card: false,
+            command: true,
+            reveal: 1.0,
+            dpi: DPI,
+            panel,
+            rows: &rows,
+            hover: None,
+            water: (
+                0.0,
+                crate::graphics::Readings::default().wave(Instant::now()),
+            ),
+            weeks: None,
+        };
+        for theme in [Theme::Classic, Theme::Light] {
+            let p = theme.palette();
+            graphics::stills::offscreen((size.0 as u32, size.1 as u32), &p, |context, body| {
+                graphics::list_rows(context, body, &scene, &p)
+            })
+            .still(&format!("{}-{name}", theme.key()));
+        }
+    }
+}

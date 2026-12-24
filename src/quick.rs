@@ -218,13 +218,16 @@ pub fn mode() -> Option<Mode> {
         .flatten()
 }
 
-/// Steps to the next power mode, wrapping from the fastest back to the most thrifty.
-pub fn next_mode() {
-    let Some(now) = mode() else { return };
-    let at = Mode::ALL.iter().position(|mode| *mode == now).unwrap_or(0);
-    let next = Mode::ALL[(at + 1) % Mode::ALL.len()];
+/// The Command Center's three choices: what each segment says and the mode it picks.
+pub const CHOICES: [(&str, Mode); 3] = [
+    ("Save", Mode::Efficiency),
+    ("Balanced", Mode::Balanced),
+    ("Fast", Mode::Best),
+];
+
+pub fn set_mode(mode: Mode) {
     // SAFETY: a scalar overlay id passed by value.
-    let status = unsafe { PowerSetActiveOverlayScheme(next.overlay()) };
+    let status = unsafe { PowerSetActiveOverlayScheme(mode.overlay()) };
     if status != 0 {
         eprintln!("Quick settings: power mode: error {status}");
     }

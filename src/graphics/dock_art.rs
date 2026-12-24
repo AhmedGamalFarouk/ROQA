@@ -1,5 +1,5 @@
 use super::{
-    lines::{Ink, PAGE, Pen},
+    lines::{Ink, MENU, Pen},
     *,
 };
 use crate::theme::Stand;
@@ -80,135 +80,61 @@ pub(super) fn app_icon(
     Ok(())
 }
 
-/// A round disc of `size` DIPs at `left`, centred on `middle`, with a `glyph` of `inner` DIPs in it.
-fn disc(
-    context: &ID2D1DeviceContext,
-    (left, middle): (f32, f32),
-    (size, inner): (f32, f32),
-    (glyph, tone, ink): (Glyph, f32, f32),
-    (scale, palette): (f32, &Palette),
-) -> Result<()> {
-    capsule(
-        context,
-        pixel_square(left, middle - size * scale / 2.0, size * scale),
-        palette.fill(tone),
-    )?;
-    glyphs::draw(
-        context,
-        pixel_square(
-            left + (size - inner) * scale / 2.0,
-            middle - inner * scale / 2.0,
-            inner * scale,
-        ),
-        glyph,
-        tint(palette.icon_ink(ink, 1.0, crate::theme::TextSurface::Quick, false)),
-    )
-}
-
-/// One command row: its capsule (`tone` and `stand`, and the Lamp wash while hovered), the disc, then the text.
-/// `state` is the second line.
-struct Row<'a> {
-    glyph: Glyph,
-    name: &'a str,
-    state: &'a str,
-    tone: f32,
-    stand: Stand,
-    disc_tone: f32,
-    ink: f32,
-    hover: bool,
-    /// A page header: the name is a 15 point title.
-    big: bool,
-}
-
-fn tile_row(
+/// A capsule tile's or row's two lines, or its one name, from `left`.
+fn lines_of(
     context: &ID2D1DeviceContext,
     cell: D2D_RECT_F,
-    row: &Row,
-    (inset, size, right, dot): (f32, f32, f32, bool),
+    (name, state): (&str, &str),
+    (left, top, strong): (f32, f32, bool),
     (scale, palette): (f32, &Palette),
 ) -> Result<()> {
-    let middle = (cell.top + cell.bottom) / 2.0;
-    let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-    let shown = (1.0, scale);
-    face::surface(context, palette, &shape, (row.tone, row.stand), shown)?;
-    let palette = &palette.on(row.stand);
-    if row.hover {
-        let wash = if palette.sheen.is_some() {
-            0.09
-        } else {
-            ACCENT_WASH
-        };
-        face::wash(context, palette, &shape, (palette.accent, wash), shown)?;
-    }
-    disc(
-        context,
-        (cell.left + inset * scale, middle),
-        (size, size / 2.0 + 2.0),
-        (row.glyph, row.disc_tone, row.ink),
-        (scale, palette),
-    )?;
+    let quick = crate::theme::TextSurface::Quick;
     let font = Font {
         family: TEXT_FONT,
         size: LABEL * scale,
-        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        weight: if strong {
+            DWRITE_FONT_WEIGHT_SEMI_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        },
         designator: 1.0,
         align: DWRITE_TEXT_ALIGNMENT_LEADING,
     };
-    let left = cell.left + (2.0 * inset + size) * scale;
-    let quick = crate::theme::TextSurface::Quick;
-    let caption = Font {
-        size: CAPTION * scale,
-        ..font
+    let text = D2D_RECT_F {
+        left: cell.left + left * scale,
+        right: cell.right - 8.0 * scale,
+        ..cell
     };
-    let text = |top, bottom| D2D_RECT_F {
-        left,
-        right: cell.right - right * scale,
-        top,
-        bottom,
-    };
-    if row.state.is_empty() {
-        return draw_text(
-            context,
-            row.name,
-            &font,
-            text(cell.top, cell.bottom),
-            text_ink(palette, 1.0, 1.0, quick, false),
-        );
+    let ink = text_ink(
+        palette,
+        if strong { 1.0 } else { STRONG },
+        1.0,
+        quick,
+        false,
+    );
+    if state.is_empty() {
+        return draw_text(context, name, &font, text, ink);
     }
-    let title = Font {
-        size: TITLE * scale,
-        weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        ..font
+    let line = |from: f32, high: f32| D2D_RECT_F {
+        top: cell.top + from * scale,
+        bottom: cell.top + (from + high) * scale,
+        ..text
     };
+    draw_text(context, name, &font, line(top, 20.0), ink)?;
     draw_text(
         context,
-        row.name,
-        if row.big { &title } else { &font },
-        text(middle - 17.0 * scale, middle + scale),
-        text_ink(palette, 1.0, 1.0, quick, false),
-    )?;
-    let mut state = text(middle, middle + 16.0 * scale);
-    if dot {
-        // The selected indicator sits before the state text: Lamp, the one accent here.
-        let mark = pixel_square(left, middle + 5.0 * scale, 6.0 * scale);
-        // SAFETY: the live Direct2D context copies the brush and dot geometry.
-        unsafe {
-            let lamp =
-                context.CreateSolidColorBrush(&tint(palette.accent_dim(false, 1.0)), None)?;
-            context.FillRoundedRectangle(&rounded(mark, 3.0 * scale), &lamp);
-        }
-        state.left += 10.0 * scale;
-    }
-    draw_text(
-        context,
-        row.state,
-        &caption,
         state,
+        &Font {
+            size: BODY * scale,
+            weight: DWRITE_FONT_WEIGHT_NORMAL,
+            ..font
+        },
+        line(top + 19.0, 16.0),
         text_ink(palette, SECONDARY, 1.0, quick, false),
     )
 }
 
-/// A Command Center row: a state tile, a header, a page row, a footer, an action tile, a slider or a note.
+/// A Command Center row: a state tile, a header, a page row, a power mode, a round button, a slider or a note.
 pub(super) fn command_row(
     context: &ID2D1DeviceContext,
     cell: D2D_RECT_F,
@@ -231,6 +157,14 @@ pub(super) fn command_row(
     if let Some((percent, muted)) = row.level {
         return slider(context, cell, (name, percent, muted), hover, scale, palette);
     }
+    let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+    let shown = (1.0, scale);
+    let glyph_at =
+        |left: f32| pixel_square(cell.left + left * scale, middle - 9.0 * scale, 18.0 * scale);
+    let wash = |shape: &D2D1_ROUNDED_RECT, palette: &Palette| {
+        // High contrast draws the outline alone.
+        face::wash(context, palette, shape, (palette.ink, HOVER), shown)
+    };
     let Some((action, on, details)) = row.quick else {
         // A note: the quiet capsule of a missing control, a refusal, a caption or a reading placeholder.
         let tall = cell.bottom - cell.top > 32.0 * scale;
@@ -244,8 +178,7 @@ pub(super) fn command_row(
             } else {
                 0.08
             };
-            let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-            face::surface(context, palette, &shape, (tone, stand), (1.0, scale))?;
+            face::surface(context, palette, &shape, (tone, stand), shown)?;
         }
         let centered = !tall && !refused && !name.is_empty();
         return draw_text(
@@ -274,133 +207,190 @@ pub(super) fn command_row(
             ),
         );
     };
-    let (glyph, rest) = match action {
-        Quick::WiFi | Quick::Connect(_) | Quick::Row(true) | Quick::WifiSettings => {
-            (Glyph::WiFi, 0.08)
-        }
-        Quick::Bluetooth | Quick::Row(false) | Quick::BluetoothSettings => (Glyph::Bluetooth, 0.08),
-        Quick::Airplane => (Glyph::Airplane, 0.08),
-        Quick::Hotspot => (Glyph::Hotspot, 0.08),
-        Quick::KeepAwake => (Glyph::Sun, 0.08),
-        Quick::Back => (Glyph::Back, 0.08),
-        Quick::Lock => (Glyph::Lock, 0.08),
-        Quick::Sleep => (Glyph::Power, 0.08),
-        Quick::Power => (Glyph::Battery, 0.08),
-        _ => (Glyph::MoonTheme, 0.08),
-    };
     let stand = if on { Stand::Selected } else { Stand::Rest };
     let content = palette.on(stand);
-    let tile = Row {
-        glyph,
-        name,
-        state,
-        tone: if on { 0.18 } else { rest },
-        stand,
-        disc_tone: if on { 0.20 } else { 0.10 },
-        ink: if on { 1.0 } else { STRONG },
-        hover,
-        big: action == Quick::Back,
+    let ink = |color: f32| content.icon_ink(color, 1.0, quick, false);
+    let glyph = match action {
+        Quick::WiFi | Quick::Connect(_) | Quick::Row(true) => Glyph::WiFi,
+        Quick::Bluetooth | Quick::Row(false) => Glyph::Bluetooth,
+        Quick::Airplane => Glyph::Airplane,
+        Quick::Hotspot => Glyph::Hotspot,
+        Quick::KeepAwake => Glyph::Awake,
+        Quick::Back => Glyph::Back,
+        Quick::Lock => Glyph::Lock,
+        Quick::Sleep => Glyph::MoonTheme,
+        Quick::Power => Glyph::Battery,
+        Quick::Settings | Quick::WifiSettings | Quick::BluetoothSettings => Glyph::Gear,
+        _ => Glyph::Theme,
     };
-    let chevron = |color| -> Result<()> {
-        glyphs::draw(
-            context,
-            pixel_square(
-                cell.right - 23.0 * scale,
-                middle - 7.0 * scale,
-                14.0 * scale,
-            ),
-            Glyph::Forward,
-            tint(content.icon_ink(color, 1.0, quick, false)),
-        )
-    };
-    let value = |text: &str, size: f32, right: f32| {
-        draw_text(
-            context,
-            text,
-            &Font {
-                size: size * scale,
-                align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-                ..font
-            },
-            D2D_RECT_F {
-                left: cell.left + 140.0 * scale,
-                right: cell.right - right * scale,
-                ..cell
-            },
-            text_ink(&content, SECONDARY, 1.0, quick, false),
-        )
-    };
+    // A network page's switch: the radio's row, small enough to be one.
+    if matches!(action, Quick::WiFi | Quick::Bluetooth) && cell.bottom - cell.top < 30.0 * scale {
+        face::surface(context, palette, &shape, (0.20, Stand::Rest), shown)?;
+        let across = 14.0 * scale;
+        let left = if on {
+            cell.right - across - 4.0 * scale
+        } else {
+            cell.left + 4.0 * scale
+        };
+        let knob = pixel_square(left, middle - across / 2.0, across);
+        let color = if on {
+            tint(palette.accent_dim(false, 1.0))
+        } else {
+            tint(palette.ink_dim(false, SECONDARY))
+        };
+        return capsule_shape(context, knob, color);
+    }
     match action {
-        Quick::Back => tile_row(
-            context,
-            cell,
-            &tile,
-            (8.0, 32.0, 8.0, false),
-            (scale, palette),
-        ),
-        Quick::Connect(_) | Quick::Row(_) | Quick::PickTheme(_) => {
-            tile_row(
+        Quick::Choice(index) => {
+            if index == 0 {
+                let whole = D2D_RECT_F {
+                    right: cell.left + 3.0 * (cell.right - cell.left),
+                    ..cell
+                };
+                let track = rounded(whole, (cell.bottom - cell.top) / 2.0);
+                face::surface(context, palette, &track, (0.09, Stand::Rest), shown)?;
+            }
+            if on {
+                face::surface(context, palette, &shape, (0.20, stand), shown)?;
+            } else if hover {
+                wash(&shape, palette)?;
+            }
+            draw_text(
+                context,
+                name,
+                &Font {
+                    size: BODY * scale,
+                    weight: if on {
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
+                    align: DWRITE_TEXT_ALIGNMENT_CENTER,
+                    ..font
+                },
+                cell,
+                text_ink(
+                    &content,
+                    if on { 1.0 } else { SECONDARY },
+                    1.0,
+                    quick,
+                    false,
+                ),
+            )
+        }
+        Quick::Lock | Quick::Sleep | Quick::Settings => {
+            face::surface(context, palette, &shape, (0.09, Stand::Rest), shown)?;
+            if hover {
+                wash(&shape, palette)?;
+            }
+            glyphs::draw(context, glyph_at(9.0), glyph, tint(ink(STRONG)))
+        }
+        Quick::Power => {
+            glyphs::draw(context, glyph_at(16.0), glyph, tint(ink(STRONG)))?;
+            lines_of(
                 context,
                 cell,
-                &tile,
-                (8.0, 28.0, 80.0, false),
+                (name, ""),
+                (46.0, 0.0, true),
                 (scale, palette),
-            )?;
-            if on {
-                // The connected row: a Lamp dot at the right end.
-                let mark =
-                    pixel_square(cell.right - 18.0 * scale, middle - 3.0 * scale, 6.0 * scale);
-                // SAFETY: the live Direct2D context copies the brush and dot geometry.
-                unsafe {
-                    let lamp = context
-                        .CreateSolidColorBrush(&tint(content.accent_dim(false, 1.0)), None)?;
-                    context.FillRoundedRectangle(&rounded(mark, 3.0 * scale), &lamp);
-                }
+            )
+        }
+        Quick::Back => {
+            if hover {
+                wash(&shape, palette)?;
+            }
+            glyphs::draw(context, glyph_at(11.0), glyph, tint(ink(STRONG)))?;
+            lines_of(
+                context,
+                cell,
+                (name, ""),
+                (46.0, 0.0, true),
+                (scale, palette),
+            )
+        }
+        Quick::WifiSettings | Quick::BluetoothSettings => {
+            if hover {
+                wash(&shape, palette)?;
+            }
+            glyphs::draw(context, glyph_at(16.0), glyph, tint(ink(STRONG)))?;
+            lines_of(
+                context,
+                cell,
+                (name, ""),
+                (46.0, 0.0, false),
+                (scale, palette),
+            )
+        }
+        _ => {
+            let listed = matches!(
+                action,
+                Quick::Connect(_) | Quick::Row(_) | Quick::PickTheme(_)
+            );
+            // A tile always has its capsule; a list's row only while it is the one in use.
+            if on || !listed {
+                let tone = if on && !listed { 0.20 } else { 0.09 };
+                face::surface(context, palette, &shape, (tone, stand), shown)?;
             }
             if hover {
-                value("Connect", BODY, 14.0)?;
+                wash(&shape, &content)?;
+            }
+            let lamp = on.then(|| tint(content.accent_dim(false, 1.0)));
+            glyphs::draw_lit(context, glyph_at(16.0), glyph, tint(ink(STRONG)), lamp)?;
+            let (left, top) = if listed { (48.0, 4.0) } else { (46.0, 6.0) };
+            let room = D2D_RECT_F {
+                right: cell.right - if details && hover { 22.0 * scale } else { 0.0 },
+                ..cell
+            };
+            lines_of(
+                context,
+                room,
+                (name, state),
+                (left, top, on || !listed),
+                (scale, &content),
+            )?;
+            if listed && hover && matches!(action, Quick::Connect(_)) {
+                draw_text(
+                    context,
+                    "Connect",
+                    &Font {
+                        size: BODY * scale,
+                        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        ..font
+                    },
+                    D2D_RECT_F {
+                        left: cell.left + 140.0 * scale,
+                        right: cell.right - 14.0 * scale,
+                        ..cell
+                    },
+                    text_ink(&content, SECONDARY, 1.0, quick, false),
+                )?;
+            }
+            if details && hover {
+                let chevron = pixel_square(
+                    cell.right - 22.0 * scale,
+                    middle - 7.0 * scale,
+                    14.0 * scale,
+                );
+                glyphs::draw(context, chevron, Glyph::Forward, tint(ink(SECONDARY)))?;
             }
             Ok(())
         }
-        Quick::WifiSettings | Quick::BluetoothSettings => {
-            tile_row(
-                context,
-                cell,
-                &tile,
-                (4.0, 28.0, 36.0, false),
-                (scale, palette),
-            )?;
-            chevron(SECONDARY)
-        }
-        Quick::Lock | Quick::Sleep => tile_row(
-            context,
-            cell,
-            &tile,
-            (4.0, 28.0, 8.0, false),
-            (scale, palette),
-        ),
-        Quick::Power => {
-            let mode = Row { state: "", ..tile };
-            tile_row(
-                context,
-                cell,
-                &mode,
-                (4.0, 28.0, 8.0, false),
-                (scale, palette),
-            )?;
-            value(state, CAPTION, 14.0)
-        }
-        _ => {
-            tile_row(
-                context,
-                cell,
-                &tile,
-                (8.0, 32.0, if details { 33.0 } else { 8.0 }, on),
-                (scale, palette),
-            )?;
-            if details { chevron(SECONDARY) } else { Ok(()) }
-        }
     }
+}
+
+/// A filled circle or capsule.
+fn capsule_shape(
+    context: &ID2D1DeviceContext,
+    rect: D2D_RECT_F,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    let radius = (rect.bottom - rect.top) / 2.0;
+    // SAFETY: the live Direct2D context copies the brush and geometry.
+    unsafe {
+        let brush = context.CreateSolidColorBrush(&color, None)?;
+        context.FillRoundedRectangle(&rounded(rect, radius), &brush);
+    }
+    Ok(())
 }
 
 /// The Volume and Brightness sliders: the glyph, a line with a head and the level in figures.
@@ -421,7 +411,7 @@ fn slider(
     let strength = if muted { SECONDARY } else { 1.0 };
     let quick = crate::theme::TextSurface::Quick;
     let ink = text_ink(palette, strength, 1.0, quick, false).color;
-    let place = pixel_square(cell.left + 8.0 * scale, middle - 9.0 * scale, 18.0 * scale);
+    let place = pixel_square(cell.left + 16.0 * scale, middle - 9.0 * scale, 18.0 * scale);
     glyphs::draw(context, place, glyph, ink)?;
     let px = |dips: f32| dips * scale;
     let left = cell.left + px(crate::dock_menu::SLIDER_LEFT as f32);
@@ -443,11 +433,11 @@ fn slider(
     .track(
         (left, middle, right - left),
         f32::from(percent.min(100)) / 100.0,
-        PAGE,
+        MENU,
     )?;
     let value = format!("{percent}%");
     let at = (
-        cell.right - px(8.0) - numerals::SMALL.width(&value) * scale,
+        cell.right - px(16.0) - numerals::SMALL.width(&value) * scale,
         middle - px(numerals::SMALL.height / 2.0),
     );
     numerals::draw(context, &value, numerals::SMALL, at, scale, (ink, None))?;
