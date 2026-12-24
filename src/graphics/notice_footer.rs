@@ -516,6 +516,7 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Charging => Glyph::Charging,
         Mark::Speaker => Glyph::Speaker,
         Mark::Muted => Glyph::Muted,
+        Mark::Sun => Glyph::Sun,
         Mark::Drive => Glyph::Drive,
         Mark::Keys => Glyph::Keys,
         Mark::Rain => Glyph::Rain,

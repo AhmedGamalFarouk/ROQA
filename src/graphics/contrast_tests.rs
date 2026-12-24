@@ -77,7 +77,7 @@ pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         lyric: None,
         sysbar: None,
         timer_line: None,
-        sound: None,
+        pulled: None,
         water: None,
     }
 }
@@ -782,7 +782,7 @@ fn the_clock_colon_lights_when_nuqta_is_home() {
     assert!(gone.1.iter().all(|&red| red < 20), "{gone:?}");
 }
 
-/// The closed notch with a timer, and with the sound: the head is where the design has it, lit only while it moves.
+/// The closed notch with a timer, and with a pulled level: the head is where the design has it, lit only while it moves.
 #[test]
 fn the_closed_line_s_head_is_where_its_part_is_and_lit_only_while_it_moves() {
     const K: f32 = 3.0;
@@ -794,16 +794,16 @@ fn the_closed_line_s_head_is_where_its_part_is_and_lit_only_while_it_moves() {
         watch: true,
         ..timer(false)
     };
-    let level = |percent, muted| crate::audio::Level { percent, muted };
+    let level = |percent, muted| Pulled::Sound(crate::audio::Level { percent, muted });
     let line = |view: &timer::View| Some(TimerLine::of(view).unwrap());
     type Case = (
         &'static str,
         Option<TimerLine>,
-        Option<crate::audio::Level>,
+        Option<Pulled>,
         [f32; 4],
         Option<f32>,
     );
-    let cases: [Case; 7] = [
+    let cases: [Case; 8] = [
         ("timer", line(&timer(false)), None, [0.0; 4], Some(136.0)),
         ("timer-paused", line(&timer(true)), None, [0.0; 4], None),
         (
@@ -823,21 +823,31 @@ fn the_closed_line_s_head_is_where_its_part_is_and_lit_only_while_it_moves() {
             Some(197.0),
         ),
         ("sound-muted", None, Some(level(62, true)), [0.0; 4], None),
+        (
+            "light",
+            None,
+            Some(Pulled::Light(80)),
+            [0.0; 4],
+            Some(167.0),
+        ),
     ];
     for theme in [Theme::Classic, Theme::Light] {
         let p = theme.palette().with_text_contrast(true);
-        for (name, timer, sound, privacy, head) in &cases {
+        for (name, timer, pulled, privacy, head) in &cases {
             let width = match timer {
                 Some(line) => timer_pill_width("3:27 am", line, *privacy, false).unwrap(),
-                None => SOUND_WIDTH,
+                None => PULLED_WIDTH,
             };
             let scene = NotchScene {
                 time: "3:27 am",
                 progress: 0.0,
                 dpi: (96.0 * K) as u32,
                 timer_line: timer.as_ref().map(|line| (line, 1.0)),
-                sound: sound.map(|level| (level, 1.0)),
-                volume_fill: sound.map_or(0.0, |level| f32::from(level.percent)),
+                pulled: pulled.map(|pulled| (pulled, 1.0)),
+                volume_fill: match pulled {
+                    Some(Pulled::Sound(level)) => f32::from(level.percent),
+                    _ => 0.0,
+                },
                 privacy: *privacy,
                 ..scene(Tab::Media)
             };

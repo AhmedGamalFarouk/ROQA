@@ -128,6 +128,8 @@ pub enum Mark {
     Charging,
     Speaker,
     Muted,
+    /// A screen's brightness.
+    Sun,
     Drive,
     Keys,
     Rain,

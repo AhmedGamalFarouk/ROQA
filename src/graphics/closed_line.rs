@@ -1,5 +1,5 @@
-//! The line on the closed notch (`design/two-dots`): a timer's beside the clock, and the sound's in place of everything
-//! else for a moment after its keys pulled it.
+//! The line on the closed notch (`design/two-dots`): a timer's beside the clock, and the sound's or the brightness's in
+//! place of everything else for a moment after it was pulled.
 
 use super::{
     clock::Clock,
@@ -15,9 +15,17 @@ const MARGIN: f32 = 16.0;
 const LENGTH: f32 = 50.0;
 const WEIGHT: Weight = (3.0, 8.0);
 const GAP: f32 = 17.0;
-/// How wide the closed notch is with a timer's line, and with the sound's.
+/// How wide the closed notch is with a timer's line, and with a pulled level's.
 const TIMER_WIDTH: f32 = 236.0;
-pub const SOUND_WIDTH: f32 = 262.0;
+pub const PULLED_WIDTH: f32 = 262.0;
+
+/// A level just pulled, which the closed notch shows for a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pulled {
+    Sound(Level),
+    /// A screen's brightness in percent.
+    Light(u8),
+}
 
 /// A timer, as the closed notch shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,22 +105,23 @@ pub(super) fn timer(
     Ok(())
 }
 
-/// The sound's line across the closed notch: its glyph, the level and the percent. `fill` is the eased percent.
-pub(super) fn sound(
+/// A pulled level's line across the closed notch: its glyph, the line and the percent.
+pub(super) fn pulled(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     body: &D2D_RECT_F,
-    (level, alpha): (Level, f32),
+    (pulled, alpha): (Pulled, f32),
     p: &Palette,
 ) -> Result<()> {
     let scale = scene.dpi as f32 / 96.0;
-    let strength = if level.muted { SECONDARY } else { 1.0 };
-    let ink = text_ink(p, strength, alpha, crate::theme::TextSurface::Body, false).color;
-    let glyph = if level.muted {
-        Glyph::Muted
-    } else {
-        Glyph::Speaker
+    // The sound's fill eases with the panel's bar; the brightness follows its slider at once.
+    let (glyph, percent, fill, muted) = match pulled {
+        Pulled::Sound(level) if level.muted => (Glyph::Muted, level.percent, scene.volume_fill, true),
+        Pulled::Sound(level) => (Glyph::Speaker, level.percent, scene.volume_fill, false),
+        Pulled::Light(percent) => (Glyph::Sun, percent, f32::from(percent), false),
     };
+    let strength = if muted { SECONDARY } else { 1.0 };
+    let ink = text_ink(p, strength, alpha, crate::theme::TextSurface::Body, false).color;
     let place = pixel_square(
         body.left + 14.0 * scale,
         body.top + 6.0 * scale,
@@ -127,10 +136,10 @@ pub(super) fn sound(
     Pen {
         context,
         scale,
-        ink: Ink::new(p, !level.muted, alpha),
+        ink: Ink::new(p, !muted, alpha),
     }
-    .track(at, scene.volume_fill / 100.0, PAGE)?;
-    let percent = format!("{}%", level.percent);
+    .track(at, fill / 100.0, PAGE)?;
+    let percent = format!("{percent}%");
     let at = (
         right - numerals::SMALL.width(&percent) * scale,
         body.top + figures_top(scale),

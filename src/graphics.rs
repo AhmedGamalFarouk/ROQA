@@ -109,7 +109,7 @@ pub(crate) mod stills;
 mod tab_art;
 use ask::wrapped;
 pub use ask::{ask_fits, ask_fits_at};
-pub use closed_line::{SOUND_WIDTH, TimerLine, timer_pill_width};
+pub use closed_line::{PULLED_WIDTH, Pulled, TimerLine, timer_pill_width};
 pub use glyphs::Glyph;
 #[cfg(test)]
 pub use glyphs::sample;
@@ -351,8 +351,8 @@ pub struct NotchScene<'a> {
     pub sysbar: Option<&'a crate::sysbar::View>,
     /// A timer beside the closed notch's clock, and how much of it shows.
     pub timer_line: Option<(&'a TimerLine, f32)>,
-    /// The sound's line over the closed notch, for a moment after its keys pulled it.
-    pub sound: Option<(crate::audio::Level, f32)>,
+    /// The line over the closed notch, for a moment after the sound or the brightness was pulled.
+    pub pulled: Option<(Pulled, f32)>,
     /// The Water glass's level and ripple while a notice with the glass shows (the notice's glass draws them).
     pub water: Option<&'a Readings>,
 }
@@ -1092,16 +1092,16 @@ fn notch_text(
 ) -> Result<Option<[Point; 2]>> {
     let glance = notice_footer::glance_body(scene, *body, scale);
     tab_art::draw_privacy(context, scene, &glance, scale, p)?;
-    // The sound's line takes the closed notch for a moment.
+    // A pulled level's line takes the closed notch for a moment.
     let closed = 1.0 - motion::reveal(scene.progress);
-    let sound = scene.sound.map(|(level, shown)| (level, shown * closed));
+    let pulled = scene.pulled.map(|(level, shown)| (level, shown * closed));
     let mut colon = None;
-    tab_art::faded(context, 1.0 - sound.map_or(0.0, |sound| sound.1), || {
+    tab_art::faded(context, 1.0 - pulled.map_or(0.0, |pulled| pulled.1), || {
         colon = notch_page(context, scene, (body, &glance), scale, art, status, p)?;
         Ok(())
     })?;
-    if let Some(sound) = sound.filter(|sound| sound.1 > 0.0) {
-        closed_line::sound(context, scene, body, sound, p)?;
+    if let Some(pulled) = pulled.filter(|pulled| pulled.1 > 0.0) {
+        closed_line::pulled(context, scene, body, pulled, p)?;
     }
     Ok(colon)
 }

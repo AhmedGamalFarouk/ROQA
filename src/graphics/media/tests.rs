@@ -151,7 +151,7 @@ fn planned<'a>(
         lyric: None,
         sysbar: None,
         timer_line: None,
-        sound: None,
+        pulled: None,
         water: None,
     };
     let clock = clock_width(time, dpi);
@@ -216,7 +216,7 @@ fn album_art_fills_the_cover_slot_and_only_the_pill_carries_a_badge() {
             lyric: None,
             sysbar: None,
             timer_line: None,
-            sound: None,
+            pulled: None,
             water: None,
         };
         let clock = clock_width("9:50 pm", 96);
@@ -542,7 +542,7 @@ fn the_pill_bars_follow_the_live_level_and_leave_before_the_title_arrives() {
         lyric: None,
         sysbar: None,
         timer_line: None,
-        sound: None,
+        pulled: None,
         water: None,
     };
     // The collapsed pill's bars follow the live level: 3 DIP flat to 12 DIP full.
@@ -626,7 +626,7 @@ fn the_speaker_follows_the_level_and_the_thumb_grows_with_the_pointer() {
         lyric: None,
         sysbar: None,
         timer_line: None,
-        sound: None,
+        pulled: None,
         water: None,
     };
     let radius = |scene: &NotchScene| volume_bar(scene, &body(96, 1.0)).unwrap().thumb.2;

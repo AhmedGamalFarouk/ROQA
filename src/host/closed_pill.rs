@@ -1,11 +1,10 @@
 //! What one closed notch says beside its clock, or in place of it: the next prayer (`Settings::pill_prayer`, off by
-//! default), a timer's line, and the sound's line for a moment after its keys pulled it. The prayer's words come from
+//! default), a timer's line, and a pulled level's line for a moment. The prayer's words come from
 //! the Prayer page's own view, so they change with the minute clock and add no timer.
 
 use super::*;
-use crate::{
-    audio::Level,
-    graphics::{NextPrayer, SOUND_WIDTH, TimerLine, prayer_pill_width, timer_pill_width},
+use crate::graphics::{
+    NextPrayer, PULLED_WIDTH, Pulled, TimerLine, prayer_pill_width, timer_pill_width,
 };
 
 /// One of them and how much of it shows. The last one stays while it fades out.
@@ -49,7 +48,7 @@ pub(super) struct ClosedPill {
     /// The prayer's text and its widest form (`prayer_tab::pill_line`).
     prayer: Shown<[String; 2]>,
     timer: Shown<TimerLine>,
-    sound: Shown<Level>,
+    pulled: Shown<Pulled>,
     /// The plain pill's width in DIPs.
     width: Tween,
 }
@@ -59,7 +58,7 @@ impl ClosedPill {
         Self {
             prayer: Shown::new(),
             timer: Shown::new(),
-            sound: Shown::new(),
+            pulled: Shown::new(),
             width: Tween::rest(layout::NOTCH.width),
         }
     }
@@ -73,12 +72,12 @@ impl ClosedPill {
         now: Instant,
     ) -> Result<bool> {
         let dots = pages.dots.alpha();
-        let sound = pages.sound.map(|(level, _)| level);
+        let pulled = pages.pulled.map(|(level, _)| level);
         let line = timer.and_then(TimerLine::of);
         let free = free && timer.is_none();
         let prayer = free.then(|| pages.closed_prayer()).flatten();
-        let width = if sound.is_some() {
-            SOUND_WIDTH
+        let width = if pulled.is_some() {
+            PULLED_WIDTH
         } else if let Some(line) = &line {
             timer_pill_width(time, line, dots, low)?
         } else if pages.sysbar.on {
@@ -91,14 +90,14 @@ impl ClosedPill {
         let moves = [
             self.prayer.set(prayer, visible),
             self.timer.set(line, visible),
-            self.sound.set(sound, visible),
+            self.pulled.set(pulled, visible),
             turn(&mut self.width, width, visible),
         ];
         layout::set_pill_width(self.width.value(now));
         Ok(moves.contains(&true))
     }
     pub(super) fn running(&self, now: Instant) -> bool {
-        [&self.prayer.fx, &self.timer.fx, &self.sound.fx, &self.width]
+        [&self.prayer.fx, &self.timer.fx, &self.pulled.fx, &self.width]
             .iter()
             .any(|fx| fx.running(now))
     }
@@ -113,39 +112,41 @@ impl ClosedPill {
     pub(super) fn timer(&self, now: Instant) -> Option<(&TimerLine, f32)> {
         self.timer.at(now)
     }
-    pub(super) fn sound(&self, now: Instant) -> Option<(Level, f32)> {
-        self.sound.at(now).map(|(level, shown)| (*level, shown))
+    pub(super) fn pulled(&self, now: Instant) -> Option<(Pulled, f32)> {
+        self.pulled.at(now).map(|(level, shown)| (*level, shown))
     }
 }
 
 impl Desktop {
-    /// The volume keys, or another app, changed the sound: every closed notch shows its line for a moment, and an open
-    /// one says it in words.
-    pub(super) fn show_sound(&mut self, level: Level) {
+    /// The volume keys or another app changed the sound, or ROQA changed a screen's brightness (no event says when
+    /// something else does): every closed notch shows its line for a moment, and an open one says it in words.
+    pub(super) fn show_pulled(&mut self, pulled: Pulled) {
         let now = Instant::now();
-        self.pages.sound = Some((level, now + VOLUME_NOTICE));
+        self.pages.pulled = Some((pulled, now + PULLED_NOTICE));
         self.peek_tucked_notches();
         if self.surfaces.iter().any(Surface::expanded) {
-            let (text, mark) = if level.muted {
-                ("Muted".to_owned(), power::Mark::Muted)
-            } else {
-                (format!("Volume {}%", level.percent), power::Mark::Speaker)
+            let (text, mark) = match pulled {
+                Pulled::Sound(level) if level.muted => ("Muted".to_owned(), power::Mark::Muted),
+                Pulled::Sound(level) => {
+                    (format!("Volume {}%", level.percent), power::Mark::Speaker)
+                }
+                Pulled::Light(percent) => (format!("Brightness {percent}%"), power::Mark::Sun),
             };
             let extra = power::Extra::Peek(mark);
-            self.power.announce(text, now, VOLUME_NOTICE, extra);
+            self.power.announce(text, now, PULLED_NOTICE, extra);
         }
         self.request_notches(Repaint::Full, |_| true);
     }
-    /// Ends the sound's line; returns the wait until then.
-    pub(super) fn refresh_sound(&mut self) -> u32 {
-        let Some((_, until)) = self.pages.sound else {
+    /// Ends the pulled line; returns the wait until then.
+    pub(super) fn refresh_pulled(&mut self) -> u32 {
+        let Some((_, until)) = self.pages.pulled else {
             return INFINITE;
         };
         let now = Instant::now();
         if now < until {
             return milliseconds_until(until, now);
         }
-        self.pages.sound = None;
+        self.pages.pulled = None;
         self.request_notches(Repaint::Full, |_| true);
         INFINITE
     }

@@ -262,7 +262,7 @@ fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
         lyric: None,
         sysbar: None,
         timer_line: None,
-        sound: None,
+        pulled: None,
         water: None,
     };
     let tabs = crate::tabs::DEFAULT_ORDER;

@@ -269,6 +269,7 @@ impl Desktop {
             let (write, none) = screens.answer(reading);
             if write && let Some(worker) = &self.brightness {
                 worker.write(reading.target, screens.percent);
+                self.show_pulled(crate::graphics::Pulled::Light(screens.percent));
             }
             if none {
                 let line = "No screen lets ROQA set its brightness.";

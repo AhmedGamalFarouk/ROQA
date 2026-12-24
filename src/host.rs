@@ -38,7 +38,7 @@ use crate::{
     dock_touch, dock_tuck, edge,
     eyes::{self, Eyes},
     graphics::{
-        COVER_DIPS, Canvas, DockScene, DockSlot, Fx, Graphics, Grip, ListPlace, NotchScene,
+        COVER_DIPS, Canvas, DockScene, DockSlot, Fx, Graphics, Grip, ListPlace, NotchScene, Pulled,
         RailScene, ShelfSlot, Status,
     },
     hotkeys,
@@ -238,8 +238,8 @@ struct Pages {
     reminders: remind::Reminders,
     lyrics: crate::lyrics::Lyrics,
     sysbar: crate::sysbar::Sysbar,
-    /// The sound's line on the closed notches, and when it ends (`closed_pill`).
-    sound: Option<(audio::Level, Instant)>,
+    /// The pulled level on the closed notches, and when it ends (`closed_pill`).
+    pulled: Option<(crate::graphics::Pulled, Instant)>,
     update: crate::update::Updater,
 }
 impl Pages {
@@ -292,7 +292,7 @@ impl Pages {
             reminders: remind::Reminders::default(),
             lyrics: crate::lyrics::Lyrics::new(),
             sysbar: crate::sysbar::Sysbar::new(settings.sysbar),
-            sound: None,
+            pulled: None,
             update: crate::update::Updater::new(settings.update_check, Instant::now()),
         };
         pages.set_privacy(settings.privacy, Instant::now());
@@ -1070,7 +1070,7 @@ impl Surface {
             lyric: track.and(pages.lyrics.scene(now)),
             sysbar: pages.sysbar.view(),
             timer_line: self.closed.timer(now),
-            sound: self.closed.sound(now),
+            pulled: self.closed.pulled(now),
             water: (extra.mark() == power::Mark::Glass).then_some(&pages.widget_readings),
         };
         shadow.paint(&scene, self.window.0)?;
@@ -1161,9 +1161,9 @@ impl Surface {
     /// The notch's full-screen strip progress now (0 the pill, 1 the strip); 0 for a dock.
     fn slim(&self, now: Instant) -> f32 {
         match &self.role {
-            // The sound's line needs the whole pill.
+            // A pulled level's line needs the whole pill.
             Role::Notch { slim, .. } => {
-                slim.value(now) * (1.0 - self.closed.sound(now).map_or(0.0, |sound| sound.1))
+                slim.value(now) * (1.0 - self.closed.pulled(now).map_or(0.0, |pulled| pulled.1))
             }
             Role::Dock { .. } => 0.0,
         }
@@ -1802,7 +1802,7 @@ const DRIVE_NOTICE: Duration = Duration::from_secs(8);
 const PROGRESS_HOLD: Duration = Duration::from_secs(10);
 const PROGRESS_DONE: Duration = Duration::from_secs(2);
 /// How long a volume change from outside ROQA holds the notch open.
-const VOLUME_NOTICE: Duration = Duration::from_millis(1500);
+const PULLED_NOTICE: Duration = Duration::from_millis(1500);
 /// The system sound for a finished timer or a due reminder (callers check the sound settings).
 fn chime() {
     // SAFETY: plays the user's own default sound asynchronously; no pointers.
@@ -4212,7 +4212,7 @@ impl Desktop {
         if self.audio.elsewhere()
             && let Some(level) = self.audio.level()
         {
-            self.show_sound(level);
+            self.show_pulled(Pulled::Sound(level));
         } else if redraw {
             self.request_notches(Repaint::Full, |_| true);
         } else if volume && shown {
@@ -4250,7 +4250,7 @@ impl Desktop {
             .min(hover_wait)
             .min(self.refresh_levels())
             .min(self.refresh_eyes())
-            .min(self.refresh_sound())
+            .min(self.refresh_pulled())
             .min(self.refresh_privacy())
             .min(self.refresh_prayer())
             .min(self.refresh_water())

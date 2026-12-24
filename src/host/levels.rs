@@ -6,6 +6,7 @@ use super::*;
 use crate::{
     brightness::{Brightness, Target},
     edge::{READ_LIMIT, Throttle},
+    graphics::Pulled,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
@@ -450,12 +451,14 @@ impl Desktop {
                 } else if let Some(screen) = levels.screens.first_mut() {
                     screen.know = Know::Level(percent);
                     screen.throttle.push(percent);
+                    self.show_pulled(Pulled::Light(percent));
                 }
             }
         } else if levels.button == Button::Brightness {
             if let Some(screen) = levels.screens.get_mut(row) {
                 screen.know = Know::Level(percent);
                 screen.throttle.push(percent);
+                self.show_pulled(Pulled::Light(percent));
             }
         } else if row == 0 {
             self.audio.set(f32::from(percent) / 100.0);
