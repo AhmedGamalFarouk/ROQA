@@ -1819,7 +1819,8 @@ impl Desktop {
         let text_factor = text.factor()?;
         let (mut store, store_path, load) = store::open_with_provenance(store::default_path());
         let first_run = load == store::Load::Missing;
-        let damaged = store::damaged(&load, &store);
+        let damaged = store::damaged(&load, &store)
+            .or_else(|| crate::crash::returned().then_some(crate::crash::NOTICE));
         let now = Instant::now();
         let settings = store.settings.clone();
         settings.apply_globals();

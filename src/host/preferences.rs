@@ -89,7 +89,7 @@ enum Purpose {
 }
 pub(super) struct Preferences {
     pub first_run: bool,
-    /// What `startup_notice` says about a damaged file.
+    /// What `startup_notice` says: a damaged file, or the crash ROQA came back from.
     pub damaged: Option<&'static str>,
     /// The first-run hello, or a replay asked for in About (`refresh_greeting`).
     greeting: Option<Greeting>,

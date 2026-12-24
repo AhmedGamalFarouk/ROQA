@@ -1,8 +1,8 @@
 //! Settings "Hide Windows taskbar": while ROQA runs, every taskbar (the main one and one per extra monitor) is hidden
 //! and set to auto-hide, so its reserved space goes back to apps. Explorer show events re-hide the exact taskbar.
 //! ROQA restores the owner's auto-hide choice when it quits, signs out or turns the switch off. If ROQA crashes
-//! or is killed, the watcher (`--taskbar <pid> <state>`) restores it after the process exits; without a watcher
-//! nothing is hidden. A power cut takes both, and Explorer may be down when either puts it back, so the owner's
+//! or is killed, the watcher (`--taskbar <pid> <state>`) restores it after the process exits, and after a crash opens
+//! ROQA again (`crash.rs`); without a watcher nothing is hidden. A power cut takes both, and Explorer may be down when either puts it back, so the owner's
 //! choice also waits in a small file until Windows confirms it: the watcher tries again, then the next start does.
 //! `scripts/recovery.ps1` exercises each of these on the real desktop.
 
@@ -15,9 +15,9 @@ use windows::Win32::{
         CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
         GetCurrentProcess, INFINITE, InitializeProcThreadAttributeList,
         LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
-        PROCESS_CREATE_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
-        STARTUPINFOEXW, STARTUPINFOW, SetProcessWorkingSetSize, TerminateProcess,
-        UpdateProcThreadAttribute, WaitForSingleObject,
+        PROCESS_CREATE_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOEXW, STARTUPINFOW,
+        SetProcessWorkingSetSize, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
     },
     UI::{
         Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
@@ -197,9 +197,14 @@ fn put_back(state: u32) -> bool {
 fn start_watcher(state: u32) -> Option<crate::ipc::OwnedHandle> {
     let exe = std::env::current_exe().ok()?;
     let line = format!(
-        "\"{}\" --taskbar {} {state}",
+        "\"{}\" --taskbar {} {state}{}",
         exe.display(),
-        std::process::id()
+        std::process::id(),
+        if crate::crash::returned() {
+            " --returned"
+        } else {
+            ""
+        }
     );
     let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
     let mut process = PROCESS_INFORMATION::default();
@@ -329,17 +334,20 @@ impl Drop for Taskbar {
     }
 }
 
-/// The watcher: waits for ROQA (`pid`) to end however it ends, then puts the taskbar back to `state`.
-pub fn watch(pid: &str, state: &str) -> windows::core::Result<()> {
+/// The watcher: waits for ROQA (`pid`) to end however it ends, then puts the taskbar back to `state`. After a crash
+/// it opens ROQA again; `returned`: a crash had already opened this one.
+pub fn watch(pid: &str, state: &str, returned: bool) -> windows::core::Result<()> {
     let (Ok(pid), Ok(state)) = (pid.parse::<u32>(), state.parse::<u32>()) else {
         return Err(windows::core::Error::new(
             windows::Win32::Foundation::E_INVALIDARG,
             "Use: --taskbar <pid> <state>.",
         ));
     };
-    // SAFETY: a synchronize-only handle, waited on and closed here. ROQA already gone fails the open: restore now.
+    let mut crashed = false;
+    let rights = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+    // SAFETY: a wait-and-query handle, used and closed here. ROQA already gone fails the open: restore now.
     unsafe {
-        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+        if let Ok(process) = OpenProcess(rights, false, pid) {
             // Asleep for hours: hand back the pages start-up touched.
             let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             #[expect(
@@ -347,6 +355,7 @@ pub fn watch(pid: &str, state: &str) -> windows::core::Result<()> {
                 reason = "the watcher process has no UI thread; waiting for ROQA to end is its only job"
             )]
             let _ = WaitForSingleObject(process, INFINITE);
+            crashed = crate::crash::ended_badly(process, returned);
             let _ = CloseHandle(process);
         }
     }
@@ -360,6 +369,10 @@ pub fn watch(pid: &str, state: &str) -> windows::core::Result<()> {
             reason = "the watcher process has no UI thread or message loop to hear a new taskbar on"
         )]
         std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    // Only now: the new ROQA hides the taskbar again.
+    if crashed {
+        crate::crash::reopen(None);
     }
     Ok(())
 }
@@ -431,6 +444,6 @@ mod tests {
 
     #[test]
     fn a_bad_watcher_line_is_refused_before_anything_runs() {
-        assert!(watch("x", "0").is_err() && watch("1", "").is_err());
+        assert!(watch("x", "0", false).is_err() && watch("1", "", true).is_err());
     }
 }

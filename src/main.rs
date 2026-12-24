@@ -23,6 +23,7 @@ mod clipboard;
 mod clipboard_os;
 mod clock;
 mod companion;
+mod crash;
 mod device_battery;
 mod dhikr;
 mod diagnostics;
@@ -109,6 +110,9 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("ROQA: {error}");
         error_log::startup_failure(error.code().0);
+        if error_log::has_started() {
+            crash::come_back();
+        }
         std::process::exit(1);
     }
     tray::restart_if_asked();
@@ -135,17 +139,18 @@ fn run() -> Result<()> {
         [command, path] if command == "--diagnostics" => {
             host::run(host::Probe::None, Some(std::path::PathBuf::from(path)))
         }
-        [command] if command == "--updated" => {
-            update::remove_old();
-            host::run(host::Probe::None, None)
-        }
-        [command, pid] if command == "--updated" => {
-            if pid.parse().ok().is_some_and(update::wait_for_previous) {
-                update::remove_old();
-                host::run(host::Probe::None, None)
-            } else {
-                Err(Error::new(E_INVALIDARG, "Previous ROQA did not finish."))
+        [command, previous @ ..]
+            if previous.len() < 2 && (command == "--updated" || command == crash::RETURNED) =>
+        {
+            if let [pid] = previous
+                && !pid.parse().is_ok_and(update::wait_for_previous)
+            {
+                return Err(Error::new(E_INVALIDARG, "Previous ROQA did not finish."));
             }
+            if command == "--updated" {
+                update::remove_old();
+            }
+            host::run(host::Probe::None, None)
         }
         [command] => ipc::Command::parse(command)?.signal(),
         [command, ask, name] if command == "agent" && ask == "ask" => {
@@ -167,7 +172,9 @@ fn run() -> Result<()> {
             });
             Ok(())
         }
-        [command, pid, state] if command == "--taskbar" => taskbar::watch(pid, state),
+        [command, pid, state, returned @ ..] if command == "--taskbar" && returned.len() < 2 => {
+            taskbar::watch(pid, state, !returned.is_empty())
+        }
         [command, name, value] if command == "progress" => {
             let (Some(name), Some(percent)) = (agent::clean(name), agent::percent(value)) else {
                 return Err(Error::new(

@@ -9,12 +9,15 @@ static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 pub fn started() {
     STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
+pub fn has_started() -> bool {
+    STARTED.load(std::sync::atomic::Ordering::Relaxed)
+}
 const LIMIT: usize = 16 * 1024;
 /// HRESULT of `ERROR_ALREADY_EXISTS`: a second launch exits quietly, before any log or dialog.
 pub const ALREADY_RUNNING: i32 = 0x8007_00B7_u32 as i32;
+/// Every ROQA that reaches `initialize` keeps a log, however it was started; a diagnostics run leaves it alone.
 fn wants_log(args: &[String]) -> bool {
     !args.iter().any(|arg| arg == "--diagnostics")
-        && (args.len() == 1 || args.iter().any(|arg| arg.starts_with("--probe-")))
 }
 /// Call only after single-instance admission, so a second launch never truncates the live log.
 #[expect(
@@ -57,9 +60,6 @@ fn append(log: &mut Option<(File, usize)>, context: &str) {
         *bytes += context.len() + 1;
     }
 }
-/// Exit code of a panic: the hook ends the process with it, so a crash is distinguishable from the
-/// startup failure code 1.
-const PANIC_EXIT: u32 = 70;
 /// Location and thread name only: the payload can carry window titles or paths, which the log never holds.
 fn panic_line(file: &str, line: u32, thread: &str) -> String {
     format!("ROQA panic at {file}:{line} on {thread}")
@@ -78,11 +78,12 @@ pub fn install_panic_hook() {
         if let Some(Ok(mut log)) = LOG.get().map(Mutex::try_lock) {
             append(&mut log, &line);
         }
+        crate::crash::come_back();
         // SAFETY: terminates this process with a fixed code; nothing runs afterwards.
         unsafe {
             let _ = windows::Win32::System::Threading::TerminateProcess(
                 windows::Win32::System::Threading::GetCurrentProcess(),
-                PANIC_EXIT,
+                crate::crash::PANIC_EXIT,
             );
         }
     }));
@@ -102,11 +103,7 @@ fn dialog_wanted(code: i32, started: bool, args: &[String]) -> bool {
 pub fn startup_failure(code: i32) {
     write_line(&code_line(code));
     let args: Vec<String> = std::env::args().collect();
-    if !dialog_wanted(
-        code,
-        STARTED.load(std::sync::atomic::Ordering::Relaxed),
-        &args,
-    ) {
+    if !dialog_wanted(code, has_started(), &args) {
         return;
     }
     let message: Vec<u16> = format!(
@@ -157,9 +154,11 @@ mod tests {
     }
 
     #[test]
-    fn log_is_opened_only_for_host_launches_and_records_the_code() {
+    fn every_way_to_start_roqa_keeps_a_log_and_records_the_code() {
+        for start in ["--autostart", "--updated", crate::crash::RETURNED] {
+            assert!(wants_log(&args(&["roqa", start])), "{start}");
+        }
         assert!(wants_log(&args(&["roqa"])));
-        assert!(!wants_log(&args(&["roqa", "show"])));
         assert!(!wants_log(&args(&["roqa", "--diagnostics", "x"])));
         assert_eq!(
             code_line(ALREADY_RUNNING),

@@ -80,8 +80,8 @@ impl Desktop {
             }
         }
     }
-    /// Said once at start when the settings could not be read (this run keeps no change), or a damaged file was set
-    /// aside and started fresh.
+    /// Said once at start when the settings could not be read (this run keeps no change), a damaged file was set
+    /// aside and started fresh, or ROQA came back from a crash.
     pub(super) fn startup_notice(&mut self) {
         if let Some(words) = self.preferences.damaged.take() {
             self.show_notice(words.into(), Instant::now());
