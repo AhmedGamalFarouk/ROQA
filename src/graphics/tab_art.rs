@@ -1294,20 +1294,7 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     let Some(view) = scene.dhikr else {
         return Ok(());
     };
-    let swap = view.swap.clamp(0.0, 1.0);
-    let fade = |same| {
-        if same || swap >= 1.0 {
-            [0.0, 1.0]
-        } else {
-            [1.0 - swap, swap]
-        }
-    };
-    let counts = [&view.old_count, &view.count];
-    for (text, alpha) in counts.into_iter().zip(fade(view.old_count == view.count)) {
-        if alpha > 0.0 {
-            dhikr_count(&g.faded(alpha), text, &view.caption)?;
-        }
-    }
+    dhikr_count(g, view.shown, &view.caption)?;
     let bead = g.at(BEAD.0, BEAD.1, BEAD.2, BEAD.3);
     let pressed = g.p.high_contrast.is_some() && view.press > 0.0;
     g.choice(
@@ -1321,24 +1308,28 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.fill(bead, None, pressed)?;
     }
     let raised = crate::theme::TextSurface::Raised;
-    let helper_visible = !view.helper.is_empty() || (!view.old_helper.is_empty() && swap < 1.0);
-    let beads = view.target > 0 && !helper_visible;
+    let swap = if view.old_helper == view.helper {
+        1.0
+    } else {
+        view.swap.clamp(0.0, 1.0)
+    };
+    let helpers = [(view.old_helper, 1.0 - swap), (view.helper, swap)]
+        .map(|(text, alpha)| (text, if text.is_empty() { 0.0 } else { alpha }));
+    // The helper takes the beads' place: they are gone by half way, and only then it comes.
+    let told = helpers[0].1 + helpers[1].1;
     g.text(
         view.name,
         &g.font(BODY, SEMI, MIDDLE),
-        if beads || helper_visible {
+        if view.target > 0 || told > 0.0 {
             g.at(BEAD.0, BEAD.1 + 5.0, BEAD.2, 20.0)
         } else {
             bead
         },
         g.text_ink(1.0, raised),
     )?;
-    let helpers = [view.old_helper, view.helper];
-    for (text, alpha) in helpers
-        .into_iter()
-        .zip(fade(view.old_helper == view.helper))
-    {
-        if !text.is_empty() && alpha > 0.0 {
+    for (text, alpha) in helpers {
+        let alpha = 2.0 * alpha - 1.0;
+        if alpha > 0.0 {
             g.text(
                 text,
                 &g.font(CAPTION, NORMAL, MIDDLE),
@@ -1347,8 +1338,8 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
             )?;
         }
     }
-    if beads {
-        dhikr_beads(g, view.target, view.fill)?;
+    if view.target > 0 && told < 0.5 {
+        dhikr_beads(&g.faded(1.0 - 2.0 * told), view.target, view.fill)?;
     }
     if view.counting || view.undo {
         let reset = g.at(RESET.0, RESET.1, RESET.2, RESET.3);
@@ -1400,45 +1391,112 @@ fn dhikr_page(g: &Page, scene: &NotchScene) -> Result<()> {
     Ok(())
 }
 
-/// The count and "of 33" beside it, or under it once the two no longer fit left of the pad.
-fn dhikr_count(g: &Page, count: &str, caption: &str) -> Result<()> {
+/// How far past a figure's own height the count rolls, in DIPs: the old and new figures never touch.
+const ROLL_GAP: f32 = 5.0;
+
+/// The count and "of 33" beside it, or under it once the two no longer fit left of the pad. Between two counts only
+/// the figures that differ roll: up while counting, down on the way back.
+fn dhikr_count(g: &Page, shown: f32, caption: &str) -> Result<()> {
+    let (low, part) = (shown.floor(), shown.fract());
+    let from = low.to_string();
+    let to = if part > 0.0 {
+        (low + 1.0).to_string()
+    } else {
+        from.clone()
+    };
     let room = crate::layout::dhikr::BEAD.0 - 8.0 - layout::PAD;
     let font = g.font(BODY, NORMAL, LEAD);
     let after = text_width(caption, &font)? / g.scale + FIGURE_GAP;
-    if numerals::LARGE.width(count) + after <= room {
-        return g.figure(count, caption, room, 1.0);
+    let beside = |count: &str| numerals::LARGE.width(count) + after <= room;
+    if beside(&from) != beside(&to) {
+        // The caption changes place between these two: one fades into the other.
+        dhikr_count(&g.faded(1.0 - part), low, caption)?;
+        return dhikr_count(&g.faded(part), low + 1.0, caption);
     }
-    let size = numerals::MEDIUM;
-    let shrink = (room / size.width(count).max(1.0)).min(1.0);
-    let size = numerals::Size {
-        height: size.height * shrink,
-        pen: size.pen * shrink,
-        gap: size.gap * shrink,
+    let (size, top) = if beside(&to) {
+        (numerals::LARGE, FIGURE_Y)
+    } else {
+        let size = numerals::MEDIUM;
+        let shrink = (room / size.width(&to).max(1.0)).min(1.0);
+        let size = numerals::Size {
+            height: size.height * shrink,
+            pen: size.pen * shrink,
+            gap: size.gap * shrink,
+        };
+        (size, 56.0)
     };
-    g.number(count, size, (layout::PAD, 56.0), 1.0)?;
-    g.text(
-        caption,
-        &font,
-        g.at(layout::PAD, 77.0, room, 16.0),
-        g.text_ink(SECONDARY, crate::theme::TextSurface::Body),
-    )
+    // The figures both counts start with stay still.
+    let same = from
+        .bytes()
+        .zip(to.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut left = layout::PAD;
+    if same > 0 {
+        left += g.number(&from[..same], size, (left, top), 1.0)? + size.gap;
+    }
+    if part > 0.0 {
+        let travel = if crate::motion::calm() {
+            0.0
+        } else {
+            size.height + ROLL_GAP
+        };
+        // The band the figures roll through, clear of the caption under a smaller number.
+        let band = g.at(
+            layout::PAD - 2.0,
+            top - 2.0,
+            crate::layout::dhikr::BEAD.0 - layout::PAD,
+            size.height + 4.0,
+        );
+        for (text, away, alpha) in [
+            (&from[same..], -part, 1.0 - part),
+            (&to[same..], 1.0 - part, part),
+        ] {
+            // A transform, as `number` starts on a whole pixel and a roll moves by less.
+            let mut before = Matrix3x2::identity();
+            // SAFETY: a clip and a transform on the live context for these figures alone, put back right after them.
+            unsafe {
+                g.context.GetTransform(&mut before);
+                g.context
+                    .PushAxisAlignedClip(&band, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                g.context
+                    .SetTransform(&(Matrix3x2::translation(0.0, away * travel * g.scale) * before));
+            }
+            let drawn = g.faded(alpha).number(text, size, (left, top), 1.0);
+            // SAFETY: restores what was read above and ends the clip.
+            unsafe {
+                g.context.SetTransform(&before);
+                g.context.PopAxisAlignedClip();
+            }
+            drawn?;
+        }
+    }
+    let slot = if beside(&to) {
+        let wide = size.width(&from) + (size.width(&to) - size.width(&from)) * part;
+        g.at(layout::PAD + wide + FIGURE_GAP, 69.0, after + 1.0, 16.0)
+    } else {
+        g.at(layout::PAD, 77.0, room, 16.0)
+    };
+    let ink = g.text_ink(SECONDARY, crate::theme::TextSurface::Body);
+    g.text(caption, &font, slot, ink)
 }
 
-/// One bead for each time the phrase is said, along the foot of the pad; `fill` of the way is done.
+/// One bead for each time the phrase is said, along the foot of the pad; `fill` of the way is done. The lit one
+/// slides along the string and leaves the beads it passed full.
 fn dhikr_beads(g: &Page, target: u32, fill: f32) -> Result<()> {
     let (x, y, width) = (crate::layout::dhikr::BEAD.0 + 20.0, 81.0, 176.0);
     let beads = target as usize;
     if !(2..=40).contains(&beads) {
         return g.amount((x, y, width), fill, lines::PAGE, true);
     }
-    let done = (fill.clamp(0.0, 1.0) * beads as f32).round() as usize;
-    g.count(
-        g.pen(true),
-        (x, y),
-        (beads, width / (beads - 1) as f32),
-        (3.2, 8.0),
-        (done, (done < beads).then_some(done)),
-    )
+    let pitch = width / (beads - 1) as f32;
+    let at = fill.clamp(0.0, 1.0) * beads as f32;
+    // A bead changes while the lit one still covers it.
+    let done = (at + 0.6) as usize;
+    let (pen, size) = (g.pen(true), (3.2, 8.0));
+    g.count(pen, (x, y), (beads, pitch), size, (done, None))?;
+    let head = x + pitch * at.min((beads - 1) as f32);
+    g.count(pen, (head, y), (1, 0.0), size, (0, Some(0)))
 }
 
 /// Ramadan mode's third row: the tick for today's fast, and the other end of the fast.

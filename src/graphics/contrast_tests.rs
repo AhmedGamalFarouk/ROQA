@@ -947,7 +947,6 @@ fn text_that_fades_is_gone_at_the_end_of_its_fade() {
         let dhikr = |swap| {
             let count = crate::dhikr::Count { phrase: 0, n: 12 };
             let mut view = count.view(0.0, 0.4, count, 1.0);
-            view.old_count = "88".into();
             (view.old_helper, view.helper) = ("Tap to count", "Tap for next");
             view.swap = swap;
             page(
@@ -974,6 +973,52 @@ fn text_that_fades_is_gone_at_the_end_of_its_fade() {
             );
         }
     }
+}
+
+/// One count, frame by frame (`ROQA_STILLS`): only the figure that changes moves, and the lit bead slides.
+#[test]
+fn a_count_rolls_only_the_figures_that_change() {
+    let p = Theme::Classic.palette().with_text_contrast(true);
+    let frame = |phrase, n: u32, part: f32| {
+        let count = |n| crate::dhikr::Count { phrase, n };
+        let (from, to) = (count(n), count(n + 1));
+        let fill = from.share() + (to.share() - from.share()) * part;
+        let mut view = to.view(1.0 - part, fill, from, part);
+        view.shown = n as f32 + part;
+        let shot = page(
+            &NotchScene {
+                dhikr: Some(&view),
+                ..scene(Tab::Dhikr)
+            },
+            &p,
+        );
+        let step = (part * 100.0) as u32;
+        shot.still(&format!("count-{phrase}-{n:03}-{step:03}"));
+        shot
+    };
+    for (phrase, n) in [(0, 19), (0, 32), (3, 9), (3, 129)] {
+        for part in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            frame(phrase, n, part);
+        }
+    }
+    let [rest, half, next] = [0.0, 0.5, 1.0].map(|part| frame(0, 12, part));
+    let changed = |a: &Shot, b: &Shot, x: std::ops::Range<f32>, y: std::ops::Range<f32>| {
+        let scale = DPI as f32 / 96.0;
+        let [x, y] = [x, y].map(|r| (r.start * scale) as u32..(r.end * scale) as u32);
+        y.flat_map(|y| x.clone().map(move |x| (x, y)))
+            .any(|(x, y)| a.at(x, y) != b.at(x, y))
+    };
+    let (tens, units) = (24.0..34.0, 38.0..52.0);
+    assert!(!changed(&rest, &half, tens, 46.0..100.0), "1 stays");
+    assert!(changed(&rest, &half, units.clone(), 46.0..100.0));
+    assert!(changed(&half, &next, units, 46.0..100.0));
+    // At its end no figure is left behind: only edges move, by less than a pixel.
+    let left = furthest(&frame(0, 12, 0.9999), &next);
+    assert!(left < 32, "left behind: {left}");
+    // Half way, the lit bead is on neither of its two places.
+    let string = || (180.0..216.0, 78.0..84.0);
+    let ((x, y), (x2, y2)) = (string(), string());
+    assert!(changed(&rest, &half, x, y) && changed(&half, &next, x2, y2));
 }
 
 /// The black look is fixed: a card and a resting button are the same neutral grey.

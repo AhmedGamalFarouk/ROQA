@@ -5,8 +5,8 @@ use super::*;
 use crate::dhikr::{self, Count};
 use crate::motion::Tween;
 
-/// The Dhikr page's motion: the bead's press (1 on a tap, back to 0 on pop), the track's fill (settle) and the
-/// count and helper cross-fade (settle, with the count they replace). All are made by the first tap, so opening
+/// The Dhikr page's motion: the pad's press (1 on a tap, back to 0 on pop), then on settle the beads' fill, the
+/// helper's cross-fade (with the count it replaces) and the count shown, which rolls. All are made by the first tap, so opening
 /// the page replays nothing. `mark` is the Prayer chip whose tracking mark just changed, popping in.
 #[derive(Default)]
 pub(super) struct Practice {
@@ -15,7 +15,7 @@ pub(super) struct Practice {
     /// The count Reset or another phrase just cleared, and when: Undo until the next count or the page closes. Never
     /// stored.
     undo: Option<(Count, Instant)>,
-    motion: Option<(Tween, Tween, Tween, Count)>,
+    motion: Option<(Tween, Tween, Tween, Tween, Count)>,
     mark: Option<(usize, Tween)>,
     /// The Today tile's Hijri date and what it was read for (day, adjustment): the formatter runs once a day.
     pub today_hijri: Option<(crate::prayer::Ymd, i8, String)>,
@@ -176,18 +176,20 @@ impl Practice {
         self.count.n > 0 || self.undo.is_some()
     }
     fn tapped(&mut self, from: Count, to: Count) {
-        let (press, fill, swap, old) = self.motion.get_or_insert_with(|| {
+        let (press, fill, swap, shown, old) = self.motion.get_or_insert_with(|| {
             (
                 Tween::rest(0.0),
                 Tween::rest(from.share()),
                 Tween::rest(1.0),
+                Tween::rest(from.n as f32),
                 from,
             )
         });
         *press = Tween::rest(1.0);
         press.retarget(0.0, motion::POP_TIME, motion::POP);
         fill.retarget(to.share(), motion::SETTLE_TIME, motion::SETTLE);
-        // A tap mid-fade keeps the number on screen at the alpha it has (old = it, so no jump to opaque).
+        shown.retarget(to.n as f32, motion::SETTLE_TIME, motion::SETTLE);
+        // A tap mid-fade keeps the helper on screen at the alpha it has (old = it, so no jump to opaque).
         let now = Instant::now();
         *swap = Tween::rest(if swap.running(now) {
             1.0 - swap.value(now)
@@ -200,12 +202,17 @@ impl Practice {
     /// What the page draws for `count` at `now`.
     pub fn view(&self, now: Instant) -> dhikr::View {
         let count = self.count;
-        let (press, fill, swap, old) = self.motion.map_or((0.0, count.share(), 1.0, count), |m| {
-            (m.0.value(now), m.1.value(now), m.2.value(now), m.3)
-        });
+        let undo = self.undo.is_some();
+        let Some((press, fill, swap, shown, old)) = self.motion else {
+            return dhikr::View {
+                undo,
+                ..count.view(0.0, count.share(), count, 1.0)
+            };
+        };
         dhikr::View {
-            undo: self.undo.is_some(),
-            ..count.view(press, fill, old, swap)
+            undo,
+            shown: shown.value(now),
+            ..count.view(press.value(now), fill.value(now), old, swap.value(now))
         }
     }
     /// Something ends when the page closes: the adhkar reading page, the prayer calendar or the counter's Undo.
@@ -262,8 +269,8 @@ impl Practice {
         dhikr::Entry::of(prayer, &self.adhkar, self.today)
     }
     pub fn running(&self, now: Instant) -> bool {
-        self.motion.is_some_and(|(press, fill, swap, _)| {
-            press.running(now) || fill.running(now) || swap.running(now)
+        self.motion.is_some_and(|(press, fill, swap, shown, _)| {
+            [press, fill, swap, shown].iter().any(|t| t.running(now))
         }) || self.mark.is_some_and(|(_, pop)| pop.running(now))
             || self.reading.as_ref().is_some_and(|read| {
                 read.press.running(now) || read.slide.running(now) || read.scroll.running(now)
@@ -662,37 +669,37 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn dhikr_fade_and_mark_pop_rest_first_then_run_to_their_targets() {
+    fn dhikr_roll_and_mark_pop_rest_first_then_run_to_their_targets() {
         let mut practice = Practice::default();
         let (start, later) = (Instant::now(), Instant::now() + Duration::from_secs(2));
         practice.count = Count { phrase: 0, n: 5 };
         // First show: nothing plays, no chip pops.
         let view = practice.view(start);
         assert_eq!((view.swap, view.press), (1.0, 0.0));
-        assert!(view.old_count == view.count && !practice.running(start));
+        assert!(view.shown == 5.0 && !practice.running(start));
         assert_eq!(practice.mark(start), (usize::MAX, 1.0));
-        // A tap: the old count fades out while the new one comes in, then it rests on the new one.
+        // A tap: the count rolls from the old one, then rests on the new one.
         let (from, to) = (Count { phrase: 0, n: 5 }, Count { phrase: 0, n: 6 });
         practice.count = to;
         practice.tapped(from, to);
         let (view, rest) = (practice.view(Instant::now()), practice.view(later));
-        assert!(view.swap < 0.5 && view.old_count == "5" && view.count == "6");
+        assert!(view.swap < 0.5 && (5.0..5.5).contains(&view.shown));
         assert!(practice.running(Instant::now()) && !practice.running(later));
-        assert_eq!((rest.swap, rest.press), (1.0, 0.0));
-        // A second tap mid-fade: the number shown (6) keeps its alpha and fades out, 7 comes in; no opaque 6.
+        assert_eq!((rest.swap, rest.press, rest.shown), (1.0, 0.0, 6.0));
+        // A second tap mid-roll goes on from the figure on screen, with no jump. Reset rolls back to zero.
         let mut practice = Practice::default();
         let (a, b) = (Count { phrase: 0, n: 6 }, Count { phrase: 0, n: 7 });
         practice.count = a;
         practice.tapped(Count { phrase: 0, n: 5 }, a);
-        let shown = practice.view(Instant::now()).swap;
+        let shown = practice.view(Instant::now()).shown;
         practice.count = b;
         practice.tapped(a, b);
         let view = practice.view(Instant::now());
-        assert!(shown < 0.5 && view.old_count == "6" && view.count == "7");
-        assert!(
-            view.swap > 0.5 && (1.0 - view.swap - shown).abs() < 0.1,
-            "6 starts at the alpha it had"
-        );
+        assert!((shown..shown + 0.5).contains(&view.shown));
+        assert_eq!(practice.view(later).shown, 7.0);
+        practice.count = b.reset();
+        practice.tapped(b, b.reset());
+        assert_eq!(practice.view(later).shown, 0.0);
         // A tracking mark pops on its own chip only, then rests at 1.
         practice.marked(2);
         let (chip, pop) = practice.mark(Instant::now());

@@ -123,7 +123,8 @@ pub fn due(prayer: &crate::prayer_tab::View) -> Option<bool> {
 /// What the page draws: ready text, the chosen chip, and the bead's press and the track's fill at this frame.
 pub struct View {
     pub entry: Entry,
-    pub count: String,
+    /// The count on screen: between two counts while its figures roll from one to the next.
+    pub shown: f32,
     pub caption: String,
     pub name: &'static str,
     pub helper: &'static str,
@@ -135,8 +136,7 @@ pub struct View {
     pub target: u32,
     pub press: f32,
     pub fill: f32,
-    /// The count and helper this one replaces, fading out as `swap` goes 0 to 1 (1 at rest).
-    pub old_count: String,
+    /// The helper this one replaces, fading out as `swap` goes 0 to 1 (1 at rest).
     pub old_helper: &'static str,
     pub swap: f32,
 }
@@ -145,10 +145,9 @@ impl Count {
     pub fn view(self, press: f32, fill: f32, old: Count, swap: f32) -> View {
         View {
             entry: Entry::default(),
-            old_count: old.n.to_string(),
             old_helper: old.helper(),
             swap,
-            count: self.n.to_string(),
+            shown: self.n as f32,
             caption: self.caption(),
             name: self.name(),
             helper: self.helper(),
