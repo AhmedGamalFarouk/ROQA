@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    lines::{Ink, PAGE, Pen},
+    *,
+};
 use crate::theme::Stand;
 
 /// The dock's inline widget reading sits beside its icon.
@@ -400,8 +403,7 @@ pub(super) fn command_row(
     }
 }
 
-/// The Volume and Brightness sliders: a capsule track, the level filled in Lamp (never narrower than the disc), a
-/// glyph disc at the left, the name, and the level at the right.
+/// The Volume and Brightness sliders: the glyph, a line with a head and the level in figures.
 fn slider(
     context: &ID2D1DeviceContext,
     cell: D2D_RECT_F,
@@ -411,99 +413,40 @@ fn slider(
     palette: &Palette,
 ) -> Result<()> {
     let middle = (cell.top + cell.bottom) / 2.0;
-    let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-    // off-ladder: a slider track needs to read against its Lamp fill
-    let glass = palette.sheen.is_some();
-    let (wash, track, surface) = if glass {
-        (0.19, 0.08, crate::theme::TextSurface::Quick)
-    } else {
-        (0.40, 0.30, crate::theme::TextSurface::Hover)
-    };
-    let label = palette.text_ink(1.0, 1.0, surface, false);
-    let (wash, track) = palette.level(wash, track, label);
-    draw_track(context, palette, &shape, track)?;
-    let width = ((cell.right - cell.left) * f32::from(percent.min(100)) / 100.0).max(32.0 * scale);
-    let fill = D2D_RECT_F {
-        right: cell.left + width,
-        ..cell
-    };
-    let level = if muted {
-        let (gray, faint) = palette.accent_dim(true, 0.16);
-        with_alpha(gray, faint.min(wash))
-    } else {
-        with_alpha(palette.accent, wash)
-    };
-    // SAFETY: the live Direct2D context copies the brush and capsule values.
-    unsafe {
-        let brush = context.CreateSolidColorBrush(&level, None)?;
-        context.FillRoundedRectangle(
-            &rounded(fill, ((cell.bottom - cell.top) / 2.0).min(width / 2.0)),
-            &brush,
-        );
-    }
     let glyph = if name == "Volume" {
         Glyph::speaker(percent, muted)
     } else {
         Glyph::Sun
     };
-    let font = Font {
-        family: TEXT_FONT,
-        size: LABEL * scale,
-        weight: DWRITE_FONT_WEIGHT_NORMAL,
-        designator: 1.0,
-        align: DWRITE_TEXT_ALIGNMENT_LEADING,
-    };
-    let level = if muted {
-        "Muted".to_owned()
-    } else {
-        format!("{percent}%")
-    };
-    face::over_level(context, palette, cell, fill.right, |palette| {
-        disc(
-            context,
-            (cell.left + 4.0 * scale, middle),
-            (28.0, 16.0),
-            (glyph, if hover { 0.30 } else { 0.20 }, STRONG),
-            (scale, palette),
-        )?;
-        let ink = text_ink(palette, 1.0, 1.0, surface, false);
-        draw_text(
-            context,
-            name,
-            &font,
-            D2D_RECT_F {
-                left: cell.left + 40.0 * scale,
-                right: cell.right - 70.0 * scale,
-                ..cell
-            },
-            ink,
-        )?;
-        draw_text(
-            context,
-            &level,
-            &Font {
-                size: BODY * scale,
-                align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-                ..font
-            },
-            D2D_RECT_F {
-                left: cell.right - 70.0 * scale,
-                right: cell.right - 14.0 * scale,
-                ..cell
-            },
-            ink,
-        )
-    })?;
-    if hover && palette.high_contrast.is_some() {
-        // The other themes lighten the disc; high contrast has only the hover outline.
-        face::wash(
-            context,
+    let strength = if muted { SECONDARY } else { 1.0 };
+    let quick = crate::theme::TextSurface::Quick;
+    let ink = text_ink(palette, strength, 1.0, quick, false).color;
+    let place = pixel_square(cell.left + 8.0 * scale, middle - 9.0 * scale, 18.0 * scale);
+    glyphs::draw(context, place, glyph, ink)?;
+    let px = |dips: f32| dips * scale;
+    let left = cell.left + px(crate::dock_menu::SLIDER_LEFT as f32);
+    let right = cell.right - px(crate::dock_menu::SLIDER_RIGHT as f32);
+    Pen {
+        context,
+        scale,
+        // High contrast keeps every line at full strength.
+        ink: Ink::new(
             palette,
-            &shape,
-            (palette.accent, 0.0),
-            (1.0, scale),
-        )?;
+            hover && !muted,
+            if muted && palette.high_contrast.is_none() {
+                0.5
+            } else {
+                1.0
+            },
+        ),
     }
+    .track((left, middle, right - left), f32::from(percent.min(100)) / 100.0, PAGE)?;
+    let value = format!("{percent}%");
+    let at = (
+        cell.right - px(8.0) - numerals::SMALL.width(&value) * scale,
+        middle - px(numerals::SMALL.height / 2.0),
+    );
+    numerals::draw(context, &value, numerals::SMALL, at, scale, (ink, None))?;
     Ok(())
 }
 

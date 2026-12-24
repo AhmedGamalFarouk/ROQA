@@ -36,6 +36,16 @@ pub(crate) struct Layout {
     pub dpi: u32,
     pub panel: Bounds,
     pub rows: Vec<Bounds>,
+    /// The Sound popup's mute button, beside its title.
+    pub mute: Option<Bounds>,
+}
+
+/// The pointer's "row" while it is over the title's mute button.
+pub(crate) const HEAD: usize = usize::MAX;
+
+/// Sound has a title and a mute button; the media panel's output list is its devices alone.
+pub(crate) fn titled(origin: Origin, items: &[Item]) -> bool {
+    origin == Origin::Volume && items.first().is_some_and(|&item| !device(item))
 }
 
 impl Layout {
@@ -53,16 +63,20 @@ fn device(item: Item) -> bool {
 
 /// Fit the width first, then show a complete contiguous prefix at this offset.
 /// Even tiny work areas use the same effective DPI for painting and input.
-pub(crate) fn layout(native_dpi: u32, room: Bounds, items: &[Item], offset: usize) -> Layout {
+pub(crate) fn layout(
+    native_dpi: u32,
+    room: Bounds,
+    items: &[Item],
+    offset: usize,
+    titled: bool,
+) -> Layout {
     let mut dpi = native_dpi.max(1);
-    let tallest = items
-        .iter()
-        .map(|&item| if device(item) { 44 } else { 64 })
-        .max()
-        .unwrap_or(64);
+    let tall = |item| if device(item) { 44 } else { 60 };
+    let tallest = items.iter().map(|&item| tall(item)).max().unwrap_or(60);
+    let head = if titled { 56 } else { 12 };
     while dpi > 1
         && (dock::px(280, dpi) + 2 * dock::px(8, dpi) > room.width
-            || dock::px(tallest + 24, dpi) + 2 * dock::px(8, dpi) > room.height)
+            || dock::px(head + tallest + 12, dpi) + 2 * dock::px(8, dpi) > room.height)
     {
         dpi -= 1;
     }
@@ -71,20 +85,26 @@ pub(crate) fn layout(native_dpi: u32, room: Bounds, items: &[Item], offset: usiz
     let width = px(320).min(room.width - 2 * margin);
     let mut rows = Vec::new();
     // Accumulate DIP edges before scaling so fractional DPI cannot drift between rows.
-    let mut bottom = 12;
+    let mut bottom = head;
     let mut previous_device = true;
     for &item in &items[offset..] {
         let is_device = device(item);
-        let gap = if !previous_device && is_device { 12 } else { 0 };
+        // Room for the "Plays from" caption over the devices.
+        let gap = if !previous_device && is_device {
+            36
+        } else {
+            0
+        };
         let top = bottom + gap;
-        let next = top + if is_device { 44 } else { 64 };
+        let next = top + tall(item);
         if px(next + 12) + 2 * margin > room.height {
             break;
         }
+        let (left, right) = if is_device { (8, 8) } else { (20, 24) };
         rows.push(Bounds {
-            x: margin + px(12),
+            x: margin + px(left),
             y: margin + px(top),
-            width: width - 2 * px(12),
+            width: width - px(left) - px(right),
             height: px(next) - px(top),
         });
         bottom = next;
@@ -99,6 +119,12 @@ pub(crate) fn layout(native_dpi: u32, room: Bounds, items: &[Item], offset: usiz
             height: px(bottom + 12),
         },
         rows,
+        mute: titled.then(|| Bounds {
+            x: margin + width - px(54),
+            y: margin + px(12),
+            width: px(36),
+            height: px(36),
+        }),
     }
 }
 
@@ -106,9 +132,9 @@ pub(crate) fn layout(native_dpi: u32, room: Bounds, items: &[Item], offset: usiz
 pub(crate) fn rail(row: Bounds, dpi: u32) -> Bounds {
     let px = |dip| dock::px(dip, dpi);
     Bounds {
-        x: row.x + px(40),
-        y: row.y + px(32),
-        width: row.width - px(40),
+        x: row.x + px(48),
+        y: row.y + px(28),
+        width: row.width - px(48),
         height: px(24),
     }
 }
@@ -117,7 +143,7 @@ pub(crate) fn icon(row: Bounds, dpi: u32) -> Bounds {
     let px = |dip| dock::px(dip, dpi);
     Bounds {
         x: row.x,
-        y: row.y + px(28),
+        y: row.y + px(14),
         width: px(32),
         height: px(32),
     }
@@ -198,15 +224,15 @@ mod tests {
     #[test]
     fn approved_panels_have_the_mock_dimensions_and_row_rhythm() {
         let apps = [Item::Level(68, false); 4];
-        assert_eq!(layout(96, room(1920, 1000), &apps, 0).size(), (336, 296));
+        assert_eq!(layout(96, room(1920, 1000), &apps, 0, false).size(), (336, 280));
         let monitors = [
             Item::Level(72, false),
             Item::LevelState(true),
             Item::LevelState(false),
         ];
         assert_eq!(
-            layout(96, room(1920, 1000), &monitors, 0).size(),
-            (336, 232)
+            layout(96, room(1920, 1000), &monitors, 0, false).size(),
+            (336, 220)
         );
         let devices = [
             Item::Level(54, false),
@@ -215,13 +241,17 @@ mod tests {
             Item::Device(1, true),
             Item::Device(2, false),
         ];
-        assert_eq!(layout(96, room(1920, 1000), &devices, 0).size(), (336, 312));
+        assert_eq!(layout(96, room(1920, 1000), &devices, 0, false).size(), (336, 328));
+        // With its title, the design's card: 320 by 372.
+        let titled = layout(96, room(1920, 1000), &devices, 0, true);
+        assert_eq!(titled.size(), (336, 372));
+        assert!(titled.mute.is_some_and(|mute| mute.y < titled.rows[0].y));
     }
 
     #[test]
     fn rail_mapping_uses_the_separate_track_and_clamps_the_name_and_value_area() {
         for dpi in [96, 120, 144, 192] {
-            let l = layout(dpi, room(1920, 1500), &[Item::Level(50, false)], 0);
+            let l = layout(dpi, room(1920, 1500), &[Item::Level(50, false)], 0, false);
             let row = l.rows[0];
             let rail = rail(row, dpi);
             for (x, expected) in [
@@ -233,14 +263,14 @@ mod tests {
             ] {
                 assert_eq!(mix_percent(x, rail), expected, "{dpi} DPI, x={x}");
             }
-            assert_eq!(rail.width, dock::px(256, dpi));
+            assert_eq!(rail.width, dock::px(228, dpi));
         }
     }
 
     #[test]
     fn only_app_icon_targets_mute_including_when_no_bitmap_has_arrived() {
         for dpi in [96, 120, 144, 192] {
-            let row = layout(dpi, room(1920, 1500), &[Item::Level(50, false); 2], 0).rows[1];
+            let row = layout(dpi, room(1920, 1500), &[Item::Level(50, false); 2], 0, false).rows[1];
             let icon = icon(row, dpi);
             let inside = (icon.x + icon.width / 2, icon.y + icon.height / 2);
             assert!(mute(
@@ -288,8 +318,8 @@ mod tests {
 
     #[test]
     fn presses_distinguish_mute_drag_device_identity_and_inert_states() {
-        let row = layout(96, room(1920, 1500), &[Item::Level(50, false)], 0).rows[0];
-        let at_icon = (row.x + 16, row.y + 48);
+        let row = layout(96, room(1920, 1500), &[Item::Level(50, false)], 0, false).rows[0];
+        let at_icon = (row.x + 16, row.y + 30);
         assert_eq!(
             target(Origin::Volume, 2, Item::Level(50, false), row, 96, at_icon),
             Target::Mute
@@ -334,8 +364,8 @@ mod tests {
             Item::LevelState(false),
         ];
         for dpi in [96, 120, 144, 192] {
-            let a = layout(dpi, room(1920, 1500), &before, 0);
-            let b = layout(dpi, room(1920, 1500), &after, 0);
+            let a = layout(dpi, room(1920, 1500), &before, 0, false);
+            let b = layout(dpi, room(1920, 1500), &after, 0, false);
             assert_eq!(a.rows, b.rows);
             for (index, item) in before.into_iter().enumerate().skip(1) {
                 assert!(matches!(
@@ -364,15 +394,15 @@ mod tests {
             Item::Device(2, false),
         ];
         for dpi in [96, 120, 144, 192] {
-            let room = room(1920, dock::px(224, dpi));
-            let first = layout(dpi, room, &items, 0);
+            let room = room(1920, dock::px(260, dpi));
+            let first = layout(dpi, room, &items, 0, false);
             assert_eq!(first.rows.len(), 3);
             assert_eq!(
                 first.rows[2].y - first.rows[1].y - first.rows[1].height,
-                dock::px(12, dpi)
+                dock::px(36, dpi)
             );
             let offset = scroll(0, first.rows.len(), items.len(), false);
-            let next = layout(dpi, room, &items, offset);
+            let next = layout(dpi, room, &items, offset, false);
             assert_eq!(offset, 3);
             assert_eq!(next.rows[0].y, dock::px(20, dpi));
             assert_eq!(next.rows[0].height, dock::px(44, dpi));
@@ -401,7 +431,7 @@ mod tests {
                 (640, 120),
             ] {
                 let work = room(width, height);
-                let l = layout(dpi, work, &items, 0);
+                let l = layout(dpi, work, &items, 0, false);
                 let (w, h) = l.size();
                 assert!(!l.rows.is_empty(), "{width}x{height} at {dpi}");
                 assert!(w <= width && h <= height, "{w}x{h}, room {width}x{height}");
@@ -418,7 +448,7 @@ mod tests {
                 assert!(rail.width > 0 && rail.x + rail.width <= l.panel.x + l.panel.width);
             }
         }
-        let narrow = layout(96, room(296, 600), &items, 0);
-        assert_eq!(rail(narrow.rows[0], 96).width, 216);
+        let narrow = layout(96, room(296, 600), &items, 0, false);
+        assert_eq!(rail(narrow.rows[0], 96).width, 188);
     }
 }

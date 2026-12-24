@@ -3,6 +3,19 @@
 use super::{Item, Quick};
 use crate::{dock::px, layout::Bounds};
 
+/// Where a slider's line starts and how far from the row's right end it stops, in DIPs.
+pub const SLIDER_LEFT: i32 = 40;
+pub const SLIDER_RIGHT: i32 = 56;
+
+/// A slider row's line, which the pointer's place is read on.
+pub fn rail(row: Bounds, dpi: u32) -> Bounds {
+    Bounds {
+        x: row.x + px(SLIDER_LEFT, dpi),
+        width: row.width - px(SLIDER_LEFT + SLIDER_RIGHT, dpi),
+        ..row
+    }
+}
+
 /// The panel's width, and its padding on every side, in DIPs.
 pub const WIDTH: i32 = super::card::WIDTH;
 const PAD: i32 = 8;

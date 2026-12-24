@@ -479,6 +479,90 @@ pub struct ListScene<'a> {
     pub weeks: Option<(f32, f32, &'a [WeekRow])>,
 }
 
+/// A popup's rows on its panel, each in its own kind.
+pub(crate) fn list_rows(
+    context: &ID2D1DeviceContext,
+    rect: D2D_RECT_F,
+    scene: &ListScene,
+    p: &Palette,
+) -> Result<()> {
+    let scale = scene.dpi as f32 / 96.0;
+    let font = Font {
+        family: TEXT_FONT,
+        size: LABEL * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    for (index, row) in scene.rows.iter().enumerate() {
+        let cell = surface_rect(rect, row.rect);
+        if let Some(item) = row.card {
+            let digits = !card::is_header(row.name);
+            if let Some((slide, dir, old)) = scene.weeks
+                && matches!(item, crate::dock_menu::Item::CalendarWeek(..))
+                && digits
+                && let Some((old_item, old_text)) = old.get(index)
+            {
+                let rows = ((*old_item, old_text.as_str()), (item, row.name));
+                card::slide_week(context, cell, rows.0, rows.1, (slide, dir), scale, p)?;
+                continue;
+            }
+            card::draw(
+                context,
+                cell,
+                (item, row.name),
+                scene.hover == Some(index),
+                scene.water.0,
+                scale,
+                p,
+            )?;
+            continue;
+        }
+        if let Some((lit, right)) = row.moon {
+            moon::hero(context, cell, lit, right, row.name, scale, p)?;
+            continue;
+        }
+        if row.qr {
+            qr::card(context, cell, row.name, scale, p)?;
+            continue;
+        }
+        if row.command {
+            dock_art::command_row(
+                context,
+                cell,
+                row,
+                scene.hover == Some(index),
+                scale,
+                p,
+            )?;
+            continue;
+        }
+        if let Some(today) = row.calendar {
+            dock_art::calendar_week(context, cell, row.name, today, &font, p)?;
+            continue;
+        }
+        if let Some(value) = row.value {
+            moon::date_row(context, cell, row.name, value, scale, p)?;
+            continue;
+        }
+        if let Some(item) = row.limit {
+            let hover = scene.hover == Some(index);
+            match item {
+                crate::dock_menu::Item::LimitHead => {
+                    limit_row::head(context, p, cell, row.name, scale)?;
+                }
+                crate::dock_menu::Item::Refresh(busy) => {
+                    limit_row::refresh(context, p, cell, (row.name, busy, hover), scale)?;
+                }
+                _ => limit_row::paint(context, p, cell, row.name, None, scale)?,
+            }
+            continue;
+        }
+        list_row::draw(context, cell, row, scene.hover == Some(index), scale, p)?;
+    }
+    Ok(())
+}
+
 pub struct Canvas {
     target: IDCompositionTarget,
     visual: IDCompositionVisual2,
@@ -718,80 +802,7 @@ impl Canvas {
                     } * scale,
                 ),
             )?;
-            let font = Font {
-                family: TEXT_FONT,
-                size: LABEL * scale,
-                weight: DWRITE_FONT_WEIGHT_NORMAL,
-                designator: 1.0,
-                align: DWRITE_TEXT_ALIGNMENT_LEADING,
-            };
-            for (index, row) in scene.rows.iter().enumerate() {
-                let cell = surface_rect(rect, row.rect);
-                if let Some(item) = row.card {
-                    let digits = !card::is_header(row.name);
-                    if let Some((slide, dir, old)) = scene.weeks
-                        && matches!(item, crate::dock_menu::Item::CalendarWeek(..))
-                        && digits
-                        && let Some((old_item, old_text)) = old.get(index)
-                    {
-                        let rows = ((*old_item, old_text.as_str()), (item, row.name));
-                        card::slide_week(context, cell, rows.0, rows.1, (slide, dir), scale, &p)?;
-                        continue;
-                    }
-                    card::draw(
-                        context,
-                        cell,
-                        (item, row.name),
-                        scene.hover == Some(index),
-                        scene.water.0,
-                        scale,
-                        &p,
-                    )?;
-                    continue;
-                }
-                if let Some((lit, right)) = row.moon {
-                    moon::hero(context, cell, lit, right, row.name, scale, &p)?;
-                    continue;
-                }
-                if row.qr {
-                    qr::card(context, cell, row.name, scale, &p)?;
-                    continue;
-                }
-                if row.command {
-                    dock_art::command_row(
-                        context,
-                        cell,
-                        row,
-                        scene.hover == Some(index),
-                        scale,
-                        &p,
-                    )?;
-                    continue;
-                }
-                if let Some(today) = row.calendar {
-                    dock_art::calendar_week(context, cell, row.name, today, &font, &p)?;
-                    continue;
-                }
-                if let Some(value) = row.value {
-                    moon::date_row(context, cell, row.name, value, scale, &p)?;
-                    continue;
-                }
-                if let Some(item) = row.limit {
-                    let hover = scene.hover == Some(index);
-                    match item {
-                        crate::dock_menu::Item::LimitHead => {
-                            limit_row::head(context, &p, cell, row.name, scale)?;
-                        }
-                        crate::dock_menu::Item::Refresh(busy) => {
-                            limit_row::refresh(context, &p, cell, (row.name, busy, hover), scale)?;
-                        }
-                        _ => limit_row::paint(context, &p, cell, row.name, None, scale)?,
-                    }
-                    continue;
-                }
-                list_row::draw(context, cell, row, scene.hover == Some(index), scale, &p)?;
-            }
-            Ok(())
+            list_rows(context, rect, scene, &p)
         })
     }
     pub fn paint_dock(&self, scene: &DockScene) -> Result<()> {

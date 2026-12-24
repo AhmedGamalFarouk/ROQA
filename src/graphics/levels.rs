@@ -1,5 +1,8 @@
 //! The approved roomier sliders, isolated from generic lists and Command Center.
-use super::*;
+use super::{
+    lines::{Ink, PAGE, Pen},
+    *,
+};
 use crate::dock_menu::{
     Item,
     levels::{self, Origin, Role},
@@ -41,182 +44,244 @@ impl Canvas {
                 panel,
                 (40.0 * scale).min((panel.bottom - panel.top) / 2.0),
             )?;
-            let font = Font {
-                family: TEXT_FONT,
-                size: LABEL * scale,
-                weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM,
-                designator: 1.0,
-                align: DWRITE_TEXT_ALIGNMENT_LEADING,
-            };
-            let ink = text_ink(&p, STRONG, 1.0, crate::theme::TextSurface::Body, false);
-            let over = (HOVER, crate::theme::Stand::Hover);
-            for (index, &bounds) in scene.layout.rows.iter().enumerate() {
-                let index = index + scene.offset;
-                let item = scene.items[index];
-                let role = scene.origin.role(index, item);
-                let cell = surface_rect(origin, bounds);
-                let name = scene.titles.get(index).map_or("", String::as_str);
-                let box_at = |left: f32, top: f32, right: f32, height: f32| D2D_RECT_F {
-                    left: cell.left + left * scale,
-                    top: cell.top + top * scale,
-                    right: cell.right - right * scale,
-                    bottom: cell.top + (top + height) * scale,
+            rows(context, origin, scene, &p)
+        })
+    }
+}
+
+/// What the popup holds, on its panel.
+pub(super) fn rows(
+    context: &ID2D1DeviceContext,
+    origin: D2D_RECT_F,
+    scene: &Scene,
+    p: &Palette,
+) -> Result<()> {
+    let p = *p;
+    let scale = scene.layout.dpi as f32 / 96.0;
+    let panel = surface_rect(origin, scene.layout.panel);
+    let font = Font {
+        family: TEXT_FONT,
+        size: LABEL * scale,
+        weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_LEADING,
+    };
+    let ink = text_ink(&p, STRONG, 1.0, crate::theme::TextSurface::Body, false);
+    let over = (HOVER, crate::theme::Stand::Hover);
+    let quiet = text_ink(&p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false);
+    let plain = Font {
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        ..font
+    };
+    let glyph_ink = tint(p.ink_dim(false, STRONG));
+    if let Some(mute) = scene.layout.mute {
+        let title = D2D_RECT_F {
+            left: panel.left + 24.0 * scale,
+            top: panel.top + 20.0 * scale,
+            right: panel.right - 64.0 * scale,
+            bottom: panel.top + 40.0 * scale,
+        };
+        let semibold = Font {
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            ..font
+        };
+        draw_text(context, "Sound", &semibold, title, ink)?;
+        let button = surface_rect(origin, mute);
+        if scene.icon_hover == Some(levels::HEAD) {
+            let shape = rounded(button, (button.bottom - button.top) / 2.0);
+            face::surface(context, &p, &shape, over, (1.0, scale))?;
+        }
+        let muted = matches!(scene.items.first(), Some(Item::Level(_, true)));
+        let glyph = pixel_square(
+            button.left + 9.0 * scale,
+            button.top + 9.0 * scale,
+            18.0 * scale,
+        );
+        let lit = if muted {
+            tint(p.accent_dim(false, 1.0))
+        } else {
+            glyph_ink
+        };
+        glyphs::draw(context, glyph, Glyph::speaker(0, true), lit)?;
+    }
+    for (index, &bounds) in scene.layout.rows.iter().enumerate() {
+        let index = index + scene.offset;
+        let item = scene.items[index];
+        let role = scene.origin.role(index, item);
+        let cell = surface_rect(origin, bounds);
+        let name = scene.titles.get(index).map_or("", String::as_str);
+        let box_at = |left: f32, top: f32, right: f32, height: f32| D2D_RECT_F {
+            left: cell.left + left * scale,
+            top: cell.top + top * scale,
+            right: cell.right - right * scale,
+            bottom: cell.top + (top + height) * scale,
+        };
+        if let Role::Device(current) = role {
+            // The first device row has the caption over it.
+            let first = index == 0
+                || !matches!(scene.origin.role(index - 1, scene.items[index - 1]), Role::Device(_));
+            if first && scene.layout.mute.is_some() && index > scene.offset {
+                let caption = D2D_RECT_F {
+                    left: panel.left + 24.0 * scale,
+                    top: cell.top - 22.0 * scale,
+                    right: panel.right - 24.0 * scale,
+                    bottom: cell.top - 6.0 * scale,
                 };
-                if let Role::Device(current) = role {
-                    if scene.selected == Some(index) {
-                        let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-                        face::surface(context, &p, &shape, over, (1.0, scale))?;
-                    }
-                    if current {
-                        let dot = pixel_square(
-                            cell.left + 14.0 * scale,
-                            cell.top + 19.0 * scale,
-                            6.0 * scale,
-                        );
-                        capsule(context, dot, p.accent_dim(false, 1.0))?;
-                    }
-                    let font = Font {
-                        weight: if current {
-                            font.weight
-                        } else {
-                            DWRITE_FONT_WEIGHT_NORMAL
-                        },
-                        ..font
-                    };
-                    let text = box_at(32.0, 5.0, 16.0, 34.0);
-                    let lines = device_lines(name, |line| {
-                        text_width(line, &font).is_ok_and(|width| width <= text.right - text.left)
-                    });
-                    let line_height = 16.25 * scale;
-                    let top = text.top
-                        + if lines.1.is_empty() {
-                            line_height / 2.0
-                        } else {
-                            0.0
-                        };
-                    for (i, line) in [lines.0, lines.1].iter().enumerate() {
-                        draw_text(
-                            context,
-                            line,
-                            &font,
-                            D2D_RECT_F {
-                                top: top + i as f32 * line_height,
-                                bottom: top + (i + 1) as f32 * line_height,
-                                ..text
-                            },
-                            ink,
-                        )?;
-                    }
-                    continue;
-                }
-                let name_font = Font {
-                    weight: if role == Role::Quiet {
-                        DWRITE_FONT_WEIGHT_NORMAL
-                    } else {
-                        font.weight
-                    },
-                    ..font
+                let small = Font {
+                    size: BODY * scale,
+                    ..plain
                 };
-                draw_text(context, name, &name_font, box_at(0.0, 8.0, 60.0, 17.0), ink)?;
-                if role == Role::Quiet {
-                    continue;
-                }
-                let icon = surface_rect(origin, levels::icon(bounds, scene.layout.dpi));
-                if scene.icon_hover == Some(index) {
-                    let shape = rounded(icon, (icon.bottom - icon.top) / 2.0);
-                    face::surface(context, &p, &shape, over, (1.0, scale))?;
-                }
-                let muted = matches!(item, Item::Level(_, true));
-                let glyph_box = pixel_square(
-                    icon.left + 6.0 * scale,
-                    icon.top + 6.0 * scale,
-                    20.0 * scale,
+                draw_text(context, "Plays from", &small, caption, quiet)?;
+            }
+            let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
+            if current {
+                let used = (0.09, crate::theme::Stand::Hover);
+                face::surface(context, &p, &shape, used, (1.0, scale))?;
+                let dot = pixel_square(
+                    cell.right - 28.0 * scale,
+                    cell.top + 18.0 * scale,
+                    8.0 * scale,
                 );
-                if let Some(pixels) = scene.icons.get(index).and_then(Option::as_deref) {
-                    // SAFETY: bitmap and draw context are live for this paint.
-                    unsafe {
-                        context.DrawBitmap(
-                            &upload(context, pixels)?,
-                            Some(&glyph_box),
-                            if muted { 0.40 } else { 1.0 },
-                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                            None,
-                            None,
-                        );
-                    }
+                capsule(context, dot, p.accent_dim(false, 1.0))?;
+            } else if scene.selected == Some(index) {
+                face::surface(context, &p, &shape, over, (1.0, scale))?;
+            }
+            let lower = name.to_lowercase();
+            let worn = ["head", "ear", "buds"].iter().any(|word| lower.contains(word));
+            let glyph = pixel_square(
+                cell.left + 18.0 * scale,
+                cell.top + 13.0 * scale,
+                18.0 * scale,
+            );
+            let kind = if worn {
+                Glyph::Headphones
+            } else {
+                Glyph::Speaker
+            };
+            glyphs::draw(context, glyph, kind, glyph_ink)?;
+            let font = if current {
+                Font {
+                    weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    ..font
+                }
+            } else {
+                Font { ..plain }
+            };
+            let text = box_at(60.0, 5.0, 36.0, 34.0);
+            let lines = device_lines(name, |line| {
+                text_width(line, &font).is_ok_and(|width| width <= text.right - text.left)
+            });
+            let line_height = 16.25 * scale;
+            let top = text.top
+                + if lines.1.is_empty() {
+                    line_height / 2.0
                 } else {
-                    let glyph = if scene.origin == Origin::Brightness {
-                        Glyph::Sun
-                    } else {
-                        Glyph::speaker(
-                            match item {
-                                Item::Level(p, _) => p,
-                                _ => 0,
-                            },
-                            muted,
-                        )
-                    };
-                    glyphs::draw(
-                        context,
-                        glyph_box,
-                        glyph,
-                        tint(p.ink_dim(false, if muted { 0.40 } else { STRONG })),
-                    )?;
-                }
-                if let Role::State(reading) = role {
-                    draw_text(
-                        context,
-                        if reading { "Reading" } else { "Not supported" },
-                        &Font {
-                            size: BODY * scale,
-                            weight: DWRITE_FONT_WEIGHT_NORMAL,
-                            ..font
-                        },
-                        box_at(40.0, 36.0, 0.0, 16.0),
-                        text_ink(&p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false),
-                    )?;
-                    continue;
-                }
-                let Item::Level(percent, muted) = item else {
-                    continue;
+                    0.0
                 };
-                let rail = surface_rect(origin, levels::rail(bounds, scene.layout.dpi));
-                // off-ladder: the mixer track must remain readable beside the Lamp fill.
-                draw_track(context, &p, &rounded(rail, 12.0 * scale), 0.30)?;
-                let width = (rail.right - rail.left) * f32::from(percent.min(100)) / 100.0;
-                if width > 0.0 {
-                    capsule(
-                        context,
-                        D2D_RECT_F {
-                            right: rail.left + width,
-                            ..rail
-                        },
-                        p.accent_dim(muted, 0.40),
-                    )?;
-                }
-                let value = if muted {
-                    "Muted".to_owned()
-                } else {
-                    format!("{percent}%")
-                };
-                let value_box = D2D_RECT_F {
-                    left: cell.right - 52.0 * scale,
-                    ..box_at(0.0, 8.0, 0.0, 17.0)
-                };
+            for (i, line) in [lines.0, lines.1].iter().enumerate() {
                 draw_text(
                     context,
-                    &value,
-                    &Font {
-                        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
-                        ..font
+                    line,
+                    &font,
+                    D2D_RECT_F {
+                        top: top + i as f32 * line_height,
+                        bottom: top + (i + 1) as f32 * line_height,
+                        ..text
                     },
-                    value_box,
                     ink,
                 )?;
             }
-            Ok(())
-        })
+            continue;
+        }
+        if role == Role::Quiet {
+            draw_text(context, name, &plain, box_at(48.0, 20.0, 0.0, 20.0), ink)?;
+            continue;
+        }
+        draw_text(context, name, &plain, box_at(48.0, 6.0, 52.0, 20.0), ink)?;
+        let icon = surface_rect(origin, levels::icon(bounds, scene.layout.dpi));
+        if scene.icon_hover == Some(index) {
+            let shape = rounded(icon, (icon.bottom - icon.top) / 2.0);
+            face::surface(context, &p, &shape, over, (1.0, scale))?;
+        }
+        let muted = matches!(item, Item::Level(_, true));
+        let glyph_box = pixel_square(
+            icon.left + 7.0 * scale,
+            icon.top + 7.0 * scale,
+            18.0 * scale,
+        );
+        if let Some(pixels) = scene.icons.get(index).and_then(Option::as_deref) {
+            let glyph_box = surface_rect(origin, levels::icon(bounds, scene.layout.dpi));
+            // SAFETY: bitmap and draw context are live for this paint.
+            unsafe {
+                context.DrawBitmap(
+                    &upload(context, pixels)?,
+                    Some(&glyph_box),
+                    if muted { 0.40 } else { 1.0 },
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                    None,
+                    None,
+                );
+            }
+        } else {
+            let glyph = if scene.origin == Origin::Brightness {
+                Glyph::Sun
+            } else {
+                Glyph::speaker(
+                    match item {
+                        Item::Level(p, _) => p,
+                        _ => 0,
+                    },
+                    muted,
+                )
+            };
+            glyphs::draw(
+                context,
+                glyph_box,
+                glyph,
+                tint(p.ink_dim(false, if muted { 0.40 } else { STRONG })),
+            )?;
+        }
+        if let Role::State(reading) = role {
+            draw_text(
+                context,
+                if reading { "Reading" } else { "Not supported" },
+                &Font {
+                    size: BODY * scale,
+                    weight: DWRITE_FONT_WEIGHT_NORMAL,
+                    ..font
+                },
+                box_at(48.0, 30.0, 0.0, 16.0),
+                text_ink(&p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false),
+            )?;
+            continue;
+        }
+        let Item::Level(percent, muted) = item else {
+            continue;
+        };
+        let rail = surface_rect(origin, levels::rail(bounds, scene.layout.dpi));
+        let ink_color = if muted {
+            text_ink(&p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false).color
+        } else {
+            ink.color
+        };
+        Pen {
+            context,
+            scale,
+            ink: Ink::new(&p, false, if muted { 0.5 } else { 1.0 }),
+        }
+        .track(
+            (rail.left, (rail.top + rail.bottom) / 2.0, rail.right - rail.left),
+            f32::from(percent.min(100)) / 100.0,
+            PAGE,
+        )?;
+        let value = format!("{percent}%");
+        let at = (
+            cell.right - numerals::SMALL.width(&value) * scale,
+            cell.top + (16.0 - numerals::SMALL.height / 2.0) * scale,
+        );
+        numerals::draw(context, &value, numerals::SMALL, at, scale, (ink_color, None))?;
     }
+    Ok(())
 }
 
 fn capsule(

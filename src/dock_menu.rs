@@ -20,7 +20,7 @@ pub(crate) mod card;
 mod command;
 pub(crate) mod levels;
 mod name_box;
-pub use command::REFUSED;
+pub use command::{REFUSED, SLIDER_LEFT, SLIDER_RIGHT};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::{
@@ -815,6 +815,102 @@ fn popup_row(dpi: u32, panel: Bounds, index: usize, hero: i32) -> Bounds {
     row
 }
 
+/// What a popup shows, apart from its window.
+struct Shown<'a> {
+    items: &'a [Item],
+    titles: &'a [String],
+    icons: &'a [Option<Arc<IconPixels>>],
+    offset: usize,
+    visible: usize,
+    dpi: u32,
+    panel: Bounds,
+    cards: Option<&'a [Bounds]>,
+    flow: Option<&'a [Bounds]>,
+}
+
+/// Each shown row as the painter takes it.
+fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
+    let Shown {
+        items,
+        titles,
+        icons,
+        offset,
+        visible,
+        dpi,
+        panel,
+        cards,
+        flow,
+    } = *shown;
+    let command = flow.is_some();
+    let hero = hero(items, dpi);
+    items
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(visible)
+        .map(|(index, &item)| {
+            let title = row_label(items, titles, index);
+            let split = || titles.get(index)?.split_once('\t').map(|(_, value)| value);
+            ListRow {
+                name: match (item, title) {
+                    (Item::Pair, text) if cards.is_none() => {
+                        text.split_once('\t').map_or(text, |(label, _)| label)
+                    }
+                    (Item::Routine(RoutineRow::Step(_)), text) => {
+                        text.split_once('\t').map_or(text, |(label, _)| label)
+                    }
+                    (_, text) => text,
+                },
+                card: cards.is_some().then_some(item),
+                quick: match item {
+                    Item::QuickTile(action, on, details) => Some((action, on, details)),
+                    Item::Quick(action) if command => Some((action, false, false)),
+                    _ => None,
+                },
+                command,
+                calendar: match item {
+                    Item::CalendarWeek(today, ..) => Some(today),
+                    _ => None,
+                },
+                current: matches!(
+                    item,
+                    Item::Device(_, true) | Item::Routine(RoutineRow::Pick(_, _, true))
+                ),
+                detail: matches!(item, Item::Routine(RoutineRow::Step(_)))
+                    .then(split)
+                    .flatten(),
+                icon: icons.get(index).and_then(|icon| icon.as_deref()),
+                room: matches!(item, Item::File(_)),
+                level: match item {
+                    Item::Level(pct, muted) => Some((pct, muted)),
+                    _ => None,
+                },
+                bar: match item {
+                    Item::Limit(pct) => Some(pct),
+                    _ => None,
+                },
+                limit: match item {
+                    Item::LimitHead | Item::LimitWait | Item::Refresh(_) => Some(item),
+                    _ => None,
+                },
+                moon: match item {
+                    Item::Moon(pct, right) => Some((f32::from(pct) / 100.0, right)),
+                    _ => None,
+                },
+                qr: item == Item::Qr,
+                value: (item == Item::Pair && cards.is_none())
+                    .then(split)
+                    .flatten(),
+                rect: match (cards, flow) {
+                    (Some(rects), _) => rects[index],
+                    (_, Some(rects)) => rects[index - offset],
+                    _ => popup_row(dpi, panel, index - offset, hero),
+                },
+            }
+        })
+        .collect()
+}
+
 impl Menu {
     /// Creates, paints and shows the popup (not yet the foreground: the host asks for that).
     pub fn open(graphics: &Graphics, palette: Palette, spec: Spec) -> Result<Self> {
@@ -840,7 +936,10 @@ impl Menu {
         levels: Option<levels::Origin>,
     ) -> Result<Self> {
         let room = room(spec.work, spec.dock_bounds, spec.below);
-        let layout = levels.map(|_| levels::layout(spec.dpi, room, &spec.items, 0));
+        let layout = levels.map(|origin| {
+            let titled = levels::titled(origin, &spec.items);
+            levels::layout(spec.dpi, room, &spec.items, 0, titled)
+        });
         let dpi = layout
             .as_ref()
             .map_or_else(|| fit_dpi(spec.dpi, room, &spec.items), |l| l.dpi);
@@ -1140,12 +1239,13 @@ impl Menu {
 
     /// The Command Center's rows on `panel`, from the first one shown.
     fn levels_layout(&self) -> Option<levels::Layout> {
-        self.levels.map(|_| {
+        self.levels.map(|origin| {
             levels::layout(
                 self.native_dpi,
                 room(self.work, self.anchor.1, self.anchor.2),
                 &self.items,
                 self.offset,
+                levels::titled(origin, &self.items),
             )
         })
     }
@@ -1206,82 +1306,20 @@ impl Menu {
         }
         let (_, mut panel) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
-        let hero = hero(&self.items, self.dpi);
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let flow = self.flow(panel);
         let command = flow.is_some();
-        let rows: Vec<ListRow> = self
-            .items
-            .iter()
-            .enumerate()
-            .skip(self.offset)
-            .take(self.visible_rows)
-            .map(|(index, _)| ListRow {
-                name: match (
-                    self.items[index],
-                    row_label(&self.items, &self.titles, index),
-                ) {
-                    (Item::Pair, text) if cards.is_none() => {
-                        text.split_once('\t').map_or(text, |(label, _)| label)
-                    }
-                    (Item::Routine(RoutineRow::Step(_)), text) => {
-                        text.split_once('\t').map_or(text, |(label, _)| label)
-                    }
-                    (_, text) => text,
-                },
-                card: cards.is_some().then_some(self.items[index]),
-                quick: match self.items[index] {
-                    Item::QuickTile(action, on, details) => Some((action, on, details)),
-                    Item::Quick(action) if command => Some((action, false, false)),
-                    _ => None,
-                },
-                command,
-                calendar: match self.items[index] {
-                    Item::CalendarWeek(today, ..) => Some(today),
-                    _ => None,
-                },
-                current: matches!(
-                    self.items[index],
-                    Item::Device(_, true) | Item::Routine(RoutineRow::Pick(_, _, true))
-                ),
-                detail: matches!(self.items[index], Item::Routine(RoutineRow::Step(_)))
-                    .then(|| self.titles.get(index)?.split_once('\t'))
-                    .flatten()
-                    .map(|(_, value)| value),
-                icon: self.icons.get(index).and_then(|icon| icon.as_deref()),
-                room: matches!(self.items[index], Item::File(_)),
-                level: match self.items[index] {
-                    Item::Level(pct, muted) => Some((pct, muted)),
-                    _ => None,
-                },
-                bar: match self.items[index] {
-                    Item::Limit(pct) => Some(pct),
-                    _ => None,
-                },
-                limit: match self.items[index] {
-                    item @ (Item::LimitHead | Item::LimitWait | Item::Refresh(_)) => Some(item),
-                    _ => None,
-                },
-                moon: match self.items[index] {
-                    Item::Moon(pct, right) => Some((f32::from(pct) / 100.0, right)),
-                    _ => None,
-                },
-                qr: self.items[index] == Item::Qr,
-                value: (self.items[index] == Item::Pair && cards.is_none())
-                    .then(|| {
-                        self.titles
-                            .get(index)?
-                            .split_once('\t')
-                            .map(|(_, date)| date)
-                    })
-                    .flatten(),
-                rect: match (&cards, &flow) {
-                    (Some(rects), _) => rects[index],
-                    (_, Some(rects)) => rects[index - self.offset],
-                    _ => popup_row(self.dpi, panel, index - self.offset, hero),
-                },
-            })
-            .collect();
+        let rows = list_rows(&Shown {
+            items: &self.items,
+            titles: &self.titles,
+            icons: &self.icons,
+            offset: self.offset,
+            visible: self.visible_rows,
+            dpi: self.dpi,
+            panel,
+            cards: cards.as_deref(),
+            flow: flow.as_deref(),
+        });
         self.canvas.paint_list(&ListScene {
             card: cards.is_some(),
             command,
@@ -1358,9 +1396,15 @@ impl Menu {
         };
         let is_level =
             |row: Option<usize>| row.is_some_and(|row| matches!(self.items[row], Item::Level(..)));
+        let head = levels.as_ref().and_then(|layout| layout.mute);
+        let on_head = |message: &MSG| {
+            head.is_some_and(|head| levels::contains(head, point(message.lParam)))
+        };
         let level = |menu: &mut Self, row: usize, x: i32, rect: Bounds| {
             let rect = if menu.levels.is_some() {
                 levels::rail(rect, menu.dpi)
+            } else if command::is(&menu.items) {
+                command::rail(rect, menu.dpi)
             } else {
                 rect
             };
@@ -1378,6 +1422,14 @@ impl Menu {
                 self.grab = None;
                 // SAFETY: releases this thread's own capture; harmless if it is already gone.
                 let _ = unsafe { ReleaseCapture() };
+            }
+            WM_LBUTTONDOWN if on_head(message) => return Event::Mute(0),
+            WM_MOUSEMOVE if on_head(message) => {
+                self.selected = None;
+                if self.icon_hover != Some(levels::HEAD) {
+                    self.icon_hover = Some(levels::HEAD);
+                    self.drawn = None;
+                }
             }
             WM_LBUTTONDOWN if is_level(at(message)) => {
                 let row = at(message).unwrap_or_default();

@@ -69,12 +69,11 @@ impl Levels {
             }
             return (items, titles, icons);
         }
-        let name = self.devices.iter().find(|device| device.current);
         if !self.outputs_only {
             match audio.level() {
                 Some(level) => add(
                     Item::Level(level.percent, level.muted),
-                    name.map_or("Volume", |device| device.name.as_str()),
+                    "Everything",
                     None,
                 ),
                 None => add(Item::Label, "No sound device", None),
@@ -476,6 +475,14 @@ impl Desktop {
         {
             self.audio.toggle_mute();
             return self.refresh_quick_menu();
+        }
+        if row == 0
+            && self
+                .levels
+                .as_ref()
+                .is_some_and(|levels| levels.button == Button::Volume)
+        {
+            return self.audio.toggle_mute();
         }
         if let Some(app) = self
             .levels

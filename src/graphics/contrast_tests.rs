@@ -491,6 +491,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     );
 
     closed_notices(theme, p, check);
+    sound_popup(theme, p);
 
     let body = layout::notch_body(800, DPI, layout::NOTCH_EXPANDED);
     let adhkar = Extra::Adhkar {
@@ -618,6 +619,43 @@ fn row(name: &str) -> ListRow<'_> {
     }
 }
 
+/// The dock's Sound popup, drawn for review beside its design.
+fn sound_popup(theme: &str, p: &Palette) {
+    use crate::dock_menu::{Item, levels as popup};
+    let items = [
+        Item::Level(62, false),
+        Item::Level(80, false),
+        Item::Level(35, false),
+        Item::Device(0, false),
+        Item::Device(1, true),
+    ];
+    let titles = ["Everything", "Music player", "Files", "Speakers", "Headphones"]
+        .map(String::from);
+    let room = Bounds {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1000,
+    };
+    let layout = popup::layout(DPI, room, &items, 0, true);
+    let (wide, high) = layout.size();
+    let scene = levels::Scene {
+        layout: &layout,
+        origin: popup::Origin::Volume,
+        items: &items,
+        titles: &titles,
+        icons: &[],
+        offset: 0,
+        selected: None,
+        icon_hover: None,
+        reveal: 1.0,
+    };
+    offscreen((wide as u32, high as u32), p, |context, body| {
+        levels::rows(context, body, &scene, p)
+    })
+    .still(&format!("{theme}-popup-sound"));
+}
+
 /// The Command Center's rows and the plain list rows, as `notch_pages`.
 fn rows(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     let text = dips(48.0, 6.0, 90.0, 36.0);
@@ -648,7 +686,7 @@ fn rows(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             let what = format!("{theme} {percent} {muted} {hover}");
             let shot = command(level(), hover, p);
             shot.still(&format!("{theme}-slider-{percent}-{muted}-{hover}"));
-            check(&shot, dips(40.0, 10.0, 44.0, 28.0), &what);
+            check(&shot, dips(8.0, 15.0, 18.0, 18.0), &what);
             check(&shot, dips(132.0, 10.0, 36.0, 28.0), &what);
             let shot = offscreen((360, 96), p, |context, cell| {
                 list_row::draw(context, cell, &level(), hover, SCALE, p)
@@ -690,8 +728,8 @@ fn light_cards_share_one_soft_tint() {
     rows("light", &p, &|_, _, _| {});
 }
 
-/// Slider and mixer labels lie partly on the filled level. Classic is left out: its fixed look keeps white on its
-/// own level, at 4.2 (`Palette::level`). The level must still stand out from its track.
+/// Mixer labels lie partly on the filled level. Classic is left out: its fixed look keeps white on its own level, at
+/// 4.2 (`Palette::level`). The level must still stand out from its track, on the slider's line too.
 #[test]
 fn slider_labels_read_over_the_filled_part() {
     for theme in Theme::ALL.into_iter().filter(|&t| t != Theme::Classic) {
@@ -704,8 +742,10 @@ fn slider_labels_read_over_the_filled_part() {
         let mixer = offscreen((360, 96), &p, |context, cell| {
             list_row::draw(context, cell, &level, false, SCALE, &p)
         });
-        for shot in [command(level, false, &p), mixer] {
-            let seen = contrast(shot.at(150, 6), shot.at(300, 6));
+        let slider = command(level, false, &p);
+        // The mixer is filled from its top; the slider is the line across its middle.
+        for (shot, y) in [(slider, 48), (mixer, 6)] {
+            let seen = contrast(shot.at(120, y), shot.at(230, y));
             assert!(seen >= 1.4, "{}: the level at {seen:.2}", theme.key());
         }
     }
