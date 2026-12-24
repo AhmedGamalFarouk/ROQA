@@ -44,5 +44,8 @@ foreach ($command in @(@{ Name = 'checks'; Script = 'check.ps1'; Arguments = '' 
 $target = $env:CARGO_TARGET_DIR
 if (!$target) { $target = 'target' }
 if (![IO.Path]::IsPathRooted($target)) { $target = Join-Path $projectRoot $target }
-$size = (Get-Item -LiteralPath (Join-Path $target 'release/roqa.exe')).Length
+$exe = Join-Path $target 'release/roqa.exe'
+# A fresh Windows may lack the Visual C++ runtime: .cargo/config.toml builds it in.
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -cmatch 'VCRUNTIME140') { throw 'roqa.exe needs VCRUNTIME140.dll again: see .cargo/config.toml.' }
+$size = (Get-Item -LiteralPath $exe).Length
 Write-Host "size: $size B (reported, no limit)."
