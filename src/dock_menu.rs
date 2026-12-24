@@ -238,6 +238,8 @@ pub enum Quick {
     ThemePage,
     /// A row of the theme page: switch to this theme.
     PickTheme(crate::theme::Theme),
+    /// The words under the theme page's pictures.
+    ThemeNote,
     /// A right-click on a tile: open that tile's Windows settings page (`command::settings`).
     Open(&'static str),
 }

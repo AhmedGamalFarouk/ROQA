@@ -114,25 +114,16 @@ fn page_rows(
     rows
 }
 
-/// The theme page: every theme, the current one marked. A tap switches at once.
+/// The theme page: every theme's picture, the current one awake. A tap switches at once.
 fn theme_rows(current: crate::theme::Theme) -> Vec<(Item, String)> {
-    use crate::theme::Theme;
-    let mut rows = vec![(
-        Item::Quick(Quick::Back),
-        "Theme	Tap one to use it".to_owned(),
-    )];
-    rows.extend(Theme::ALL.map(|theme| {
-        let detail = match theme {
-            Theme::Light => "Light",
-            Theme::Frosted => "Blurred glass",
-            Theme::Liquid => "Clear glass",
-            _ => "Dark",
-        };
+    let mut rows = vec![(Item::Quick(Quick::Back), "Theme".to_owned())];
+    rows.extend(crate::theme::Theme::ALL.map(|theme| {
         (
             Item::QuickTile(Quick::PickTheme(theme), theme == current, false),
-            format!("{}	{detail}", theme.label()),
+            theme.label().to_owned(),
         )
     }));
+    rows.push((Item::Quick(Quick::ThemeNote), String::new()));
     rows
 }
 
@@ -358,7 +349,7 @@ impl Desktop {
                 self.center.rows = None;
                 self.center.refused = false;
             }
-            Quick::Power => {}
+            Quick::Power | Quick::ThemeNote => {}
             Quick::Choice(index) => {
                 if let Some(&(_, mode)) = quick::CHOICES.get(usize::from(index)) {
                     quick::set_mode(mode);
@@ -510,11 +501,8 @@ mod tests {
     fn theme_page_lists_every_theme_and_marks_the_current_one() {
         use crate::theme::Theme;
         let rows = theme_rows(Theme::Frosted);
-        assert_eq!(
-            rows[0],
-            (Item::Quick(Quick::Back), "Theme	Tap one to use it".into())
-        );
-        let picks: Vec<_> = rows[1..].iter().map(|(item, _)| *item).collect();
+        assert_eq!(rows[0], (Item::Quick(Quick::Back), "Theme".into()));
+        let picks: Vec<_> = rows[1..8].iter().map(|(item, _)| *item).collect();
         assert_eq!(
             picks,
             Theme::ALL
@@ -526,11 +514,12 @@ mod tests {
                 .to_vec()
         );
         assert!(
-            rows[1..]
+            rows[1..8]
                 .iter()
                 .zip(Theme::ALL)
-                .all(|((_, text), theme)| text.starts_with(theme.label()))
+                .all(|((_, text), theme)| text == theme.label())
         );
+        assert_eq!(rows[8].0, Item::Quick(Quick::ThemeNote));
     }
     #[test]
     fn network_page_reads_connects_and_reports_a_refusal() {

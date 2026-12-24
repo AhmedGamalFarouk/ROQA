@@ -896,7 +896,13 @@ fn the_control_panel_is_drawn() {
         (tile(Quick::Connect(3), false, false), "Printer 4F2A"),
         (Item::Quick(Quick::WifiSettings), "Network settings"),
     ];
-    for (name, rows) in [("control", &main[..]), ("wifi", &wifi)] {
+    let mut themes = vec![(Item::Quick(Quick::Back), "Theme")];
+    themes.extend(Theme::ALL.map(|theme| {
+        let chosen = theme == Theme::Classic;
+        (tile(Quick::PickTheme(theme), chosen, false), theme.label())
+    }));
+    themes.push((Item::Quick(Quick::ThemeNote), ""));
+    for (name, rows) in [("control", &main[..]), ("wifi", &wifi), ("themes", &themes)] {
         let items: Vec<Item> = rows.iter().map(|row| row.0).collect();
         let titles: Vec<String> = rows.iter().map(|row| row.1.into()).collect();
         let (size, panel) = popup_layout(DPI, items.len(), &items);

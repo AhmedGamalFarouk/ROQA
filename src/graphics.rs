@@ -107,6 +107,7 @@ mod shot;
 #[cfg(test)]
 pub(crate) mod stills;
 mod tab_art;
+mod theme_picture;
 use ask::wrapped;
 pub use ask::{ask_fits, ask_fits_at};
 pub use closed_line::{PULLED_WIDTH, Pulled, TimerLine, timer_pill_width};

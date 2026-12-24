@@ -223,6 +223,14 @@ pub(super) fn command_row(
         Quick::Settings | Quick::WifiSettings | Quick::BluetoothSettings => Glyph::Gear,
         _ => Glyph::Theme,
     };
+    match action {
+        Quick::PickTheme(theme) => {
+            let shown = (name, theme);
+            return theme_picture::draw(context, cell, shown, (on, hover), scale, palette);
+        }
+        Quick::ThemeNote => return theme_picture::note(context, cell, scale, palette),
+        _ => {}
+    }
     // A network page's switch: the radio's row, small enough to be one.
     if matches!(action, Quick::WiFi | Quick::Bluetooth) && cell.bottom - cell.top < 30.0 * scale {
         face::surface(context, palette, &shape, (0.20, Stand::Rest), shown)?;
