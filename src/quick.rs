@@ -192,14 +192,6 @@ impl Mode {
             Mode::Best => 0xded574b5_45a0_4f42_8737_46345c09c238,
         })
     }
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Efficiency => "Best power efficiency",
-            Mode::Balanced => "Balanced power",
-            Mode::Performance => "Better performance",
-            Mode::Best => "Best performance",
-        }
-    }
 }
 
 #[link(name = "powrprof", kind = "raw-dylib")]
@@ -263,7 +255,7 @@ mod tests {
     fn each_mode_has_its_own_overlay_and_label() {
         for (at, a) in Mode::ALL.iter().enumerate() {
             for b in &Mode::ALL[..at] {
-                assert!(a.overlay() != b.overlay() && a.label() != b.label());
+                assert!(a.overlay() != b.overlay());
             }
         }
     }
