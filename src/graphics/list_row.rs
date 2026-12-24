@@ -45,9 +45,22 @@ pub(super) fn draw(
             }
         }
     }
+    if row.heading {
+        let quiet = text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false);
+        let text = D2D_RECT_F {
+            left: cell.left + 12.0 * scale,
+            ..cell
+        };
+        let small = Font {
+            size: BODY * scale,
+            ..font
+        };
+        return draw_text(context, row.name, &small, text, quiet);
+    }
     if hovered {
         let shape = rounded(cell, (cell.bottom - cell.top) / 2.0);
-        face::wash(context, p, &shape, (p.accent, ACCENT_WASH), (1.0, scale))?;
+        let over = (HOVER, crate::theme::Stand::Hover);
+        face::surface(context, p, &shape, over, (1.0, scale))?;
     }
     if row.current {
         let shape = D2D_RECT_F {
@@ -76,8 +89,14 @@ pub(super) fn draw(
         right: cell.right - 8.0 * scale,
         ..cell
     };
+    if let Some(glyph) = row.glyph {
+        let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Hover, false);
+        let side = 18.0 * scale;
+        let place = pixel_square(cell.left + 12.0 * scale, middle - side / 2.0, side);
+        glyphs::draw(context, place, glyph, ink.color)?;
+        text.left = cell.left + 42.0 * scale;
     // A mixer or stack row keeps room for its icon while the icon is still on its way.
-    if row.icon.is_some() || row.level.is_some() || row.room {
+    } else if row.icon.is_some() || row.level.is_some() || row.room {
         let side = 20.0 * scale;
         if let Some(pixels) = row.icon {
             // Whole pixels: a bitmap drawn on a half pixel is resampled, which looks soft.

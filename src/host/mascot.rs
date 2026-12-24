@@ -267,7 +267,10 @@ impl Desktop {
             done: timer,
             // Nuqta squints while the brightness line shows.
             low: self.power.low_showing()
-                || matches!(self.pages.pulled, Some((crate::graphics::Pulled::Light(_), _))),
+                || matches!(
+                    self.pages.pulled,
+                    Some((crate::graphics::Pulled::Light(_), _))
+                ),
             adhan: self.prayer.adhan_until.is_some_and(|end| now < end),
             focus: timers && self.timers.running() && !rests,
             song: self.pages.track(&self.media).is_some_and(|t| t.playing),

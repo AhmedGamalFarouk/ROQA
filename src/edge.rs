@@ -57,7 +57,37 @@ pub struct ListRow<'a> {
     pub card: Option<crate::dock_menu::Item>,
     /// A Command Center row (`graphics::dock_art::command_row`): `quick` or `level` tell which, else a note.
     pub command: bool,
+    /// An action menu's icon, at the row's left.
+    pub glyph: Option<crate::graphics::Glyph>,
+    /// The quiet line over a menu's first group.
+    pub heading: bool,
     pub rect: Bounds,
+}
+
+impl ListRow<'_> {
+    /// A plain row with nothing on it, to fill in.
+    pub fn plain(rect: Bounds) -> Self {
+        Self {
+            name: "",
+            quick: None,
+            calendar: None,
+            current: false,
+            icon: None,
+            room: false,
+            level: None,
+            bar: None,
+            limit: None,
+            moon: None,
+            qr: false,
+            value: None,
+            detail: None,
+            card: None,
+            command: false,
+            glyph: None,
+            heading: false,
+            rect,
+        }
+    }
 }
 
 /// The device list window's size and its panel inside the transparent margin.

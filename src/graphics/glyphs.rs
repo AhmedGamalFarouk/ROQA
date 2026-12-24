@@ -124,8 +124,17 @@ pub enum Glyph {
     Awake,
     /// A drop of ink: the themes.
     Theme,
+    /// The menus' actions.
+    Folder,
+    Shield,
+    Pin,
+    Minimize,
+    Maximize,
+    Minus,
+    Display,
+    Pencil,
 }
-pub(super) const ALL: [Glyph; 72] = [
+pub(super) const ALL: [Glyph; 80] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -198,6 +207,14 @@ pub(super) const ALL: [Glyph; 72] = [
     Glyph::Headphones,
     Glyph::Awake,
     Glyph::Theme,
+    Glyph::Folder,
+    Glyph::Shield,
+    Glyph::Pin,
+    Glyph::Minimize,
+    Glyph::Maximize,
+    Glyph::Minus,
+    Glyph::Display,
+    Glyph::Pencil,
 ];
 /// Grid size and stroke, in grid units.
 const GRID: f32 = 24.0;

@@ -116,7 +116,9 @@ pub(super) fn pulled(
     let scale = scene.dpi as f32 / 96.0;
     // The sound's fill eases with the panel's bar; the brightness follows its slider at once.
     let (glyph, percent, fill, muted) = match pulled {
-        Pulled::Sound(level) if level.muted => (Glyph::Muted, level.percent, scene.volume_fill, true),
+        Pulled::Sound(level) if level.muted => {
+            (Glyph::Muted, level.percent, scene.volume_fill, true)
+        }
         Pulled::Sound(level) => (Glyph::Speaker, level.percent, scene.volume_fill, false),
         Pulled::Light(percent) => (Glyph::Sun, percent, f32::from(percent), false),
     };

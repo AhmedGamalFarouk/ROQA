@@ -264,9 +264,7 @@ pub fn notice_glance_at(width: i32, dpi: u32, (x, y): (i32, i32)) -> bool {
     let row = NoticeFooter::new(body, 0.0, width, dpi, COMPACT_TOP, true, buttons);
     let hint = HINT.load(Relaxed)
         && y < body.height
-        && row
-            .button
-            .is_none_or(|button| x < body.left + button.x);
+        && row.button.is_none_or(|button| x < body.left + button.x);
     if !hint && !(0..scaled(COMPACT_TOP, dpi)).contains(&y) {
         return false;
     }

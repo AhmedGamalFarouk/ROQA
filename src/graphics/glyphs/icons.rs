@@ -107,6 +107,20 @@ impl Glyph {
             Glyph::Search => "M11 4.6A6.4 6.4 0 1 0 11 17.4A6.4 6.4 0 1 0 11 4.6ZM15.8 15.8L20 20",
             Glyph::Close => "M6 6L18 18M18 6L6 18",
             Glyph::Add => "M12 5V19M5 12H19",
+            Glyph::Folder => {
+                "M3 8A3 3 0 0 1 6 5H9.4L11.8 7.4H18A3 3 0 0 1 21 10.4V16A3 3 0 0 1 18 19H6A3 3 0 0 1 3 16Z"
+            }
+            Glyph::Shield => "M12 3L19 6V11.4C19 16 16 19.2 12 21C8 19.2 5 16 5 11.4V6Z",
+            Glyph::Pin => "M12 3.4A3.6 3.6 0 1 0 12 10.6A3.6 3.6 0 1 0 12 3.4ZM12 10.6V20.6",
+            Glyph::Minimize => "M5.6 17H18.4",
+            Glyph::Maximize => {
+                "M8 5H16A3 3 0 0 1 19 8V16A3 3 0 0 1 16 19H8A3 3 0 0 1 5 16V8A3 3 0 0 1 8 5Z"
+            }
+            Glyph::Minus => "M5 12H19",
+            Glyph::Display => {
+                "M6 5H12.6A3 3 0 0 1 15.6 8V12.6A3 3 0 0 1 12.6 15.6H6A3 3 0 0 1 3 12.6V8A3 3 0 0 1 6 5ZM6.4 19.4H12.2M18.2 7.4L21.2 10.4L18.2 13.4"
+            }
+            Glyph::Pencil => "M5 19L6 15L16.4 4.6A2.1 2.1 0 0 1 19.4 7.6L9 18Z",
             Glyph::Check => "M5 12.6L10 17.4L19 7",
             Glyph::Undo => "M8 5L4 9L8 13M4 9H14.6A5.2 5.2 0 0 1 14.6 19.4H8",
             Glyph::Share => {

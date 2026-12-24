@@ -140,8 +140,7 @@ impl Surface {
         if !over || !self.notice_glance(message.lParam) {
             self.notice_input.grace.consumed = false;
         }
-        let over =
-            over && (!self.notice_limits_glance() || self.notice_glance(message.lParam));
+        let over = over && (!self.notice_limits_glance() || self.notice_glance(message.lParam));
         self.set_notch_hover(over);
     }
 

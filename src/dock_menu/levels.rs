@@ -90,11 +90,7 @@ pub(crate) fn layout(
     for &item in &items[offset..] {
         let is_device = device(item);
         // Room for the "Plays from" caption over the devices.
-        let gap = if !previous_device && is_device {
-            36
-        } else {
-            0
-        };
+        let gap = if !previous_device && is_device { 36 } else { 0 };
         let top = bottom + gap;
         let next = top + tall(item);
         if px(next + 12) + 2 * margin > room.height {
@@ -224,7 +220,10 @@ mod tests {
     #[test]
     fn approved_panels_have_the_mock_dimensions_and_row_rhythm() {
         let apps = [Item::Level(68, false); 4];
-        assert_eq!(layout(96, room(1920, 1000), &apps, 0, false).size(), (336, 280));
+        assert_eq!(
+            layout(96, room(1920, 1000), &apps, 0, false).size(),
+            (336, 280)
+        );
         let monitors = [
             Item::Level(72, false),
             Item::LevelState(true),
@@ -241,7 +240,10 @@ mod tests {
             Item::Device(1, true),
             Item::Device(2, false),
         ];
-        assert_eq!(layout(96, room(1920, 1000), &devices, 0, false).size(), (336, 328));
+        assert_eq!(
+            layout(96, room(1920, 1000), &devices, 0, false).size(),
+            (336, 328)
+        );
         // With its title, the design's card: 320 by 372.
         let titled = layout(96, room(1920, 1000), &devices, 0, true);
         assert_eq!(titled.size(), (336, 372));
@@ -270,7 +272,14 @@ mod tests {
     #[test]
     fn only_app_icon_targets_mute_including_when_no_bitmap_has_arrived() {
         for dpi in [96, 120, 144, 192] {
-            let row = layout(dpi, room(1920, 1500), &[Item::Level(50, false); 2], 0, false).rows[1];
+            let row = layout(
+                dpi,
+                room(1920, 1500),
+                &[Item::Level(50, false); 2],
+                0,
+                false,
+            )
+            .rows[1];
             let icon = icon(row, dpi);
             let inside = (icon.x + icon.width / 2, icon.y + icon.height / 2);
             assert!(mute(

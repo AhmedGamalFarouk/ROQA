@@ -440,7 +440,11 @@ fn slider(
             },
         ),
     }
-    .track((left, middle, right - left), f32::from(percent.min(100)) / 100.0, PAGE)?;
+    .track(
+        (left, middle, right - left),
+        f32::from(percent.min(100)) / 100.0,
+        PAGE,
+    )?;
     let value = format!("{percent}%");
     let at = (
         cell.right - px(8.0) - numerals::SMALL.width(&value) * scale,

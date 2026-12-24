@@ -601,21 +601,8 @@ fn command(row: ListRow, hover: bool, p: &Palette) -> Shot {
 fn row(name: &str) -> ListRow<'_> {
     ListRow {
         name,
-        quick: None,
-        calendar: None,
-        current: false,
-        icon: None,
-        room: false,
-        level: None,
-        bar: None,
-        limit: None,
-        moon: None,
-        qr: false,
-        value: None,
-        detail: None,
-        card: None,
         command: true,
-        rect: dips(0.0, 0.0, 180.0, 48.0),
+        ..ListRow::plain(dips(0.0, 0.0, 180.0, 48.0))
     }
 }
 
@@ -629,8 +616,14 @@ fn sound_popup(theme: &str, p: &Palette) {
         Item::Device(0, false),
         Item::Device(1, true),
     ];
-    let titles = ["Everything", "Music player", "Files", "Speakers", "Headphones"]
-        .map(String::from);
+    let titles = [
+        "Everything",
+        "Music player",
+        "Files",
+        "Speakers",
+        "Headphones",
+    ]
+    .map(String::from);
     let room = Bounds {
         x: 0,
         y: 0,
@@ -1140,7 +1133,13 @@ fn the_hover_cards_are_drawn() {
 fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     const K: f32 = 2.0;
     for (name, extra, text, buttons, width) in [
-        ("reminder", Extra::Snooze, "Call the garage\nReminder, 5:27", 2, 376.0),
+        (
+            "reminder",
+            Extra::Snooze,
+            "Call the garage\nReminder, 5:27",
+            2,
+            376.0,
+        ),
         (
             "prayer",
             Extra::Peek(crate::power::Mark::Prayer),
@@ -1162,13 +1161,7 @@ fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str))
             0,
             320.0,
         ),
-        (
-            "hint",
-            Extra::Hello(true),
-            "Hover here to open",
-            1,
-            376.0,
-        ),
+        ("hint", Extra::Hello(true), "Hover here to open", 1, 376.0),
     ] {
         let dpi = (96.0 * K) as u32;
         let (wide, high) = ((width * K) as u32, (60.0 * K) as u32);

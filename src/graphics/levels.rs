@@ -119,7 +119,10 @@ pub(super) fn rows(
         if let Role::Device(current) = role {
             // The first device row has the caption over it.
             let first = index == 0
-                || !matches!(scene.origin.role(index - 1, scene.items[index - 1]), Role::Device(_));
+                || !matches!(
+                    scene.origin.role(index - 1, scene.items[index - 1]),
+                    Role::Device(_)
+                );
             if first && scene.layout.mute.is_some() && index > scene.offset {
                 let caption = D2D_RECT_F {
                     left: panel.left + 24.0 * scale,
@@ -147,7 +150,9 @@ pub(super) fn rows(
                 face::surface(context, &p, &shape, over, (1.0, scale))?;
             }
             let lower = name.to_lowercase();
-            let worn = ["head", "ear", "buds"].iter().any(|word| lower.contains(word));
+            let worn = ["head", "ear", "buds"]
+                .iter()
+                .any(|word| lower.contains(word));
             let glyph = pixel_square(
                 cell.left + 18.0 * scale,
                 cell.top + 13.0 * scale,
@@ -270,7 +275,11 @@ pub(super) fn rows(
             ink: Ink::new(&p, false, if muted { 0.5 } else { 1.0 }),
         }
         .track(
-            (rail.left, (rail.top + rail.bottom) / 2.0, rail.right - rail.left),
+            (
+                rail.left,
+                (rail.top + rail.bottom) / 2.0,
+                rail.right - rail.left,
+            ),
             f32::from(percent.min(100)) / 100.0,
             PAGE,
         )?;
@@ -279,7 +288,14 @@ pub(super) fn rows(
             cell.right - numerals::SMALL.width(&value) * scale,
             cell.top + (16.0 - numerals::SMALL.height / 2.0) * scale,
         );
-        numerals::draw(context, &value, numerals::SMALL, at, scale, (ink_color, None))?;
+        numerals::draw(
+            context,
+            &value,
+            numerals::SMALL,
+            at,
+            scale,
+            (ink_color, None),
+        )?;
     }
     Ok(())
 }

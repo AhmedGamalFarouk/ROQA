@@ -71,11 +71,7 @@ impl Levels {
         }
         if !self.outputs_only {
             match audio.level() {
-                Some(level) => add(
-                    Item::Level(level.percent, level.muted),
-                    "Everything",
-                    None,
-                ),
+                Some(level) => add(Item::Level(level.percent, level.muted), "Everything", None),
                 None => add(Item::Label, "No sound device", None),
             }
             for app in &self.apps {

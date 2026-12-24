@@ -18,7 +18,7 @@ pub(crate) struct Shot {
 }
 
 /// What `draw` puts on a `width` by `height` pixel body of the palette's own fill.
-pub(super) fn offscreen(
+pub(crate) fn offscreen(
     (width, height): (u32, u32),
     p: &Palette,
     draw: impl FnOnce(&ID2D1DeviceContext, D2D_RECT_F) -> Result<()>,

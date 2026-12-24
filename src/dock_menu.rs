@@ -310,7 +310,7 @@ impl Item {
             | Item::Device(..) => "",
             Item::Task(_) => "Task",
             Item::RunAdmin => "Run as administrator",
-            Item::NewInstance => "New instance",
+            Item::NewInstance => "New window",
             Item::OpenFileLocation => "Open file location",
             Item::Close(_) => "Close window",
             Item::CloseAll => "Close all windows",
@@ -386,7 +386,7 @@ pub fn preview_items(key: WindowKey) -> Vec<Item> {
     list
 }
 
-/// The actions that apply to a dock slot, setup first and Close last so a slip never closes a window: New instance
+/// The actions that apply to a dock slot, setup first and Close last so a slip never closes a window: New window
 /// when the app can be launched, Keep on top, Pin or Unpin, Add to folder (only with `groupable`, a folder it can
 /// join), Remove from folder, Hide, then Close window while it has windows (a pinned app that is not running has none).
 pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
@@ -446,7 +446,16 @@ fn is_jump(item: Item) -> bool {
 fn jump_rows(jump: &crate::jump::Jump) -> Vec<Item> {
     (0..jump.files.len())
         .map(Item::File)
-        .chain((0..jump.tasks.len()).map(Item::Task))
+        // The app's own "New window" task would say what the menu already does.
+        .chain(
+            (0..jump.tasks.len())
+                .filter(|&task| {
+                    !jump.tasks[task]
+                        .title
+                        .eq_ignore_ascii_case(Item::NewInstance.label())
+                })
+                .map(Item::Task),
+        )
         .chain(jump.program.is_some().then_some(Item::RunAdmin))
         .collect()
 }
@@ -633,6 +642,8 @@ pub struct Menu {
     /// The monitor's DPI; `dpi` is this, or less for a card that must fit the work area.
     native_dpi: u32,
     levels: Option<levels::Origin>,
+    /// The app or button the menu is for.
+    app: String,
     /// Pointer position for the app icon hover, independent of row wheel selection.
     icon_hover: Option<usize>,
     selected: Option<usize>,
@@ -799,7 +810,7 @@ fn popup_layout(dpi: u32, visible: usize, items: &[Item]) -> ((i32, i32), Bounds
         (panel.width, panel.height) = (width, height);
         return (size, panel);
     }
-    let extra = hero(items, dpi);
+    let extra = hero(items, dpi) + drops(dpi, items, visible).last().copied().unwrap_or(0);
     size.1 += extra;
     panel.height += extra;
     (size, panel)
@@ -815,6 +826,78 @@ fn popup_row(dpi: u32, panel: Bounds, index: usize, hero: i32) -> Bounds {
     row
 }
 
+/// DIPs between two groups of an action menu, and of the heading over its recent files.
+const GROUP_GAP: i32 = 8;
+const HEADING_H: i32 = 26;
+
+/// An action menu's row: its group and its icon. `None` for the rows of every other list.
+fn mark(item: Item, app_menu: bool) -> Option<(u8, Option<crate::graphics::Glyph>)> {
+    use crate::graphics::Glyph;
+    use WindowsLink as W;
+    let (group, glyph) = match item {
+        Item::File(_) if app_menu => (0, Glyph::File),
+        Item::Task(_) => (1, Glyph::Add),
+        Item::NewInstance => (1, Glyph::Add),
+        Item::RunAdmin => (1, Glyph::Shield),
+        Item::OpenFileLocation | Item::OpenFolder => (1, Glyph::Folder),
+        Item::Rename | Item::SaveName => (1, Glyph::Pencil),
+        Item::Routine(RoutineRow::Run) => (1, Glyph::Play),
+        Item::Routine(RoutineRow::Edit) => (1, Glyph::Pencil),
+        Item::OnTop(_) | Item::OffTop(_) => (2, Glyph::Pin),
+        Item::Minimize(_) => (2, Glyph::Minimize),
+        Item::Maximize(_) | Item::Restore(_) => (2, Glyph::Maximize),
+        Item::MoveOn(_) => (2, Glyph::Display),
+        Item::Pin => (3, Glyph::Pin),
+        Item::Unpin | Item::RemoveMember => (3, Glyph::Minus),
+        Item::Hide => (3, Glyph::Hide),
+        Item::Group | Item::Dissolve => (3, Glyph::Apps),
+        Item::Routine(RoutineRow::Remove) => (3, Glyph::Close),
+        Item::Close(_) | Item::CloseAll => (4, Glyph::Close),
+        Item::PinDownloads => (0, Glyph::Download),
+        Item::Routine(RoutineRow::New) => (0, Glyph::Add),
+        Item::Settings => (1, Glyph::Gear),
+        Item::Quit => (1, Glyph::Power),
+        Item::WindowsLink(W::Settings) => (0, Glyph::Gear),
+        Item::WindowsLink(W::Apps) => (0, Glyph::Apps),
+        Item::WindowsLink(W::System) => (0, Glyph::Info),
+        Item::WindowsLink(W::Network) => (0, Glyph::WiFi),
+        Item::WindowsLink(W::Power) => (0, Glyph::Battery),
+        Item::WindowsLink(W::Explorer) => (1, Glyph::Folder),
+        Item::WindowsLink(W::TaskManager) => (1, Glyph::Gauge),
+        Item::WindowsLink(W::ScreenText) => (1, Glyph::Text),
+        // A preview window's menu opens with the window's title.
+        Item::Label => return Some((2, None)),
+        _ => return None,
+    };
+    Some((group, Some(glyph)))
+}
+
+/// An app's recent files get a heading.
+fn headed(items: &[Item]) -> bool {
+    matches!(items.first(), Some(Item::File(_))) && items.contains(&Item::NewInstance)
+}
+
+/// How far down each row of an action menu moves for its heading and group gaps, in pixels. All zero for other
+/// lists, and for a menu that has to scroll.
+fn drops(dpi: u32, items: &[Item], visible: usize) -> Vec<i32> {
+    let app_menu = items.contains(&Item::NewInstance);
+    let marks: Option<Vec<_>> = items.iter().map(|&item| mark(item, app_menu)).collect();
+    let Some(marks) = marks.filter(|marks| marks.len() == visible) else {
+        return vec![0; visible];
+    };
+    let mut drop = if headed(items) { HEADING_H } else { 0 };
+    let mut last = None;
+    marks
+        .into_iter()
+        .map(|(group, _)| {
+            if last.replace(group).is_some_and(|last| last != group) {
+                drop += GROUP_GAP;
+            }
+            dock::px(drop, dpi)
+        })
+        .collect()
+}
+
 /// What a popup shows, apart from its window.
 struct Shown<'a> {
     items: &'a [Item],
@@ -826,6 +909,8 @@ struct Shown<'a> {
     panel: Bounds,
     cards: Option<&'a [Bounds]>,
     flow: Option<&'a [Bounds]>,
+    /// The line over an app's recent files.
+    heading: &'a str,
 }
 
 /// Each shown row as the painter takes it.
@@ -840,10 +925,13 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
         panel,
         cards,
         flow,
+        heading,
     } = *shown;
     let command = flow.is_some();
     let hero = hero(items, dpi);
-    items
+    let drops = drops(dpi, items, visible);
+    let app_menu = items.contains(&Item::NewInstance);
+    let mut rows: Vec<ListRow<'a>> = items
         .iter()
         .enumerate()
         .skip(offset)
@@ -901,14 +989,31 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                 value: (item == Item::Pair && cards.is_none())
                     .then(split)
                     .flatten(),
+                glyph: mark(item, app_menu).and_then(|(_, glyph)| glyph),
+                heading: false,
                 rect: match (cards, flow) {
                     (Some(rects), _) => rects[index],
                     (_, Some(rects)) => rects[index - offset],
-                    _ => popup_row(dpi, panel, index - offset, hero),
+                    _ => {
+                        let mut row = popup_row(dpi, panel, index - offset, hero);
+                        row.y += drops[index - offset];
+                        row
+                    }
                 },
             }
         })
-        .collect()
+        .collect();
+    // Last, so the hovered row's number stays its item's.
+    if headed(items) && drops.first().is_some_and(|&drop| drop > 0) {
+        let mut rect = popup_row(dpi, panel, 0, 0);
+        rect.height = dock::px(HEADING_H, dpi);
+        rows.push(ListRow {
+            name: heading,
+            heading: true,
+            ..ListRow::plain(rect)
+        });
+    }
+    rows
 }
 
 impl Menu {
@@ -977,6 +1082,7 @@ impl Menu {
             jump: crate::jump::Jump::default(),
             canvas,
             window,
+            app: spec.app,
             dock: spec.dock,
             slot: spec.slot,
             identity: spec.identity,
@@ -1309,7 +1415,9 @@ impl Menu {
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let flow = self.flow(panel);
         let command = flow.is_some();
+        let heading = format!("Recent in {}", self.app);
         let rows = list_rows(&Shown {
+            heading: &heading,
             items: &self.items,
             titles: &self.titles,
             icons: &self.icons,
@@ -1375,13 +1483,18 @@ impl Menu {
         let cards = card::is_card(&self.items).then(|| card::layout(self.dpi, &self.items).2);
         let flow = self.flow(panel);
         let levels = self.levels_layout();
+        let drops = drops(self.dpi, &self.items, self.visible_rows);
         let rect_of = |index: usize| {
             if let Some(layout) = &levels {
                 return layout.rows[index];
             }
             match (&cards, &flow) {
                 (Some(rects), _) | (_, Some(rects)) => rects[index],
-                _ => popup_row(self.dpi, panel, index, extra),
+                _ => {
+                    let mut row = popup_row(self.dpi, panel, index, extra);
+                    row.y += drops[index];
+                    row
+                }
             }
         };
         let at = |message: &MSG| {
@@ -1397,9 +1510,8 @@ impl Menu {
         let is_level =
             |row: Option<usize>| row.is_some_and(|row| matches!(self.items[row], Item::Level(..)));
         let head = levels.as_ref().and_then(|layout| layout.mute);
-        let on_head = |message: &MSG| {
-            head.is_some_and(|head| levels::contains(head, point(message.lParam)))
-        };
+        let on_head =
+            |message: &MSG| head.is_some_and(|head| levels::contains(head, point(message.lParam)));
         let level = |menu: &mut Self, row: usize, x: i32, rect: Bounds| {
             let rect = if menu.levels.is_some() {
                 levels::rail(rect, menu.dpi)
@@ -2463,5 +2575,94 @@ mod tests {
         // No title for the row (a fixed-label menu): the action's own label.
         assert_eq!(row_label(&items, &titles, 1), "Close window");
         assert_eq!(row_label(&items, &[], 0), "File");
+    }
+
+    #[test]
+    fn an_action_menu_parts_its_groups_and_heads_its_recent_files() {
+        let items = [
+            Item::File(0),
+            Item::NewInstance,
+            Item::OpenFileLocation,
+            Item::Unpin,
+            Item::Group,
+        ];
+        assert_eq!(drops(96, &items, items.len()), [26, 34, 34, 42, 42]);
+        // A menu that has to scroll, and a list of files, keep their rows together.
+        assert_eq!(drops(96, &items, 3), [0; 3]);
+        assert_eq!(drops(96, &[Item::File(0), Item::Member(1)], 2), [0; 2]);
+    }
+
+    /// The menus, drawn for review beside their design (`ROQA_STILLS`).
+    #[test]
+    fn the_action_menus_are_drawn() {
+        use crate::{dock_menu::WindowsLink as W, graphics, theme::Theme};
+        const DPI: u32 = 192;
+        let app = [
+            (Item::File(0), "Shopping list.txt"),
+            (Item::File(1), "Meeting notes.txt"),
+            (Item::NewInstance, ""),
+            (Item::RunAdmin, ""),
+            (Item::OpenFileLocation, ""),
+            (Item::Pin, ""),
+            (Item::Group, ""),
+            (Item::Hide, ""),
+        ];
+        let start: Vec<(Item, &str)> = W::ALL
+            .into_iter()
+            .map(|link| (Item::WindowsLink(link), ""))
+            .collect();
+        let dock = [
+            (Item::PinDownloads, ""),
+            (Item::Routine(RoutineRow::New), ""),
+            (Item::Settings, ""),
+            (Item::Quit, ""),
+        ];
+        for (name, rows) in [("app", &app[..]), ("start", &start), ("dock", &dock)] {
+            let items: Vec<Item> = rows.iter().map(|row| row.0).collect();
+            let titles: Vec<String> = rows
+                .iter()
+                .map(|&(item, title)| {
+                    if title.is_empty() {
+                        item.label().into()
+                    } else {
+                        title.into()
+                    }
+                })
+                .collect();
+            let (size, panel) = popup_layout(DPI, items.len(), &items);
+            let rows = list_rows(&Shown {
+                items: &items,
+                titles: &titles,
+                icons: &[],
+                offset: 0,
+                visible: items.len(),
+                dpi: DPI,
+                panel,
+                cards: None,
+                flow: None,
+                heading: "Recent in Notepad",
+            });
+            let scene = graphics::ListScene {
+                card: false,
+                command: false,
+                reveal: 1.0,
+                dpi: DPI,
+                panel,
+                rows: &rows,
+                hover: Some(2),
+                water: (
+                    0.0,
+                    crate::graphics::Readings::default().wave(Instant::now()),
+                ),
+                weeks: None,
+            };
+            for theme in [Theme::Classic, Theme::Light] {
+                let p = theme.palette();
+                graphics::stills::offscreen((size.0 as u32, size.1 as u32), &p, |context, body| {
+                    graphics::list_rows(context, body, &scene, &p)
+                })
+                .still(&format!("{}-menu-{name}", theme.key()));
+            }
+        }
     }
 }

@@ -97,9 +97,14 @@ impl ClosedPill {
         Ok(moves.contains(&true))
     }
     pub(super) fn running(&self, now: Instant) -> bool {
-        [&self.prayer.fx, &self.timer.fx, &self.pulled.fx, &self.width]
-            .iter()
-            .any(|fx| fx.running(now))
+        [
+            &self.prayer.fx,
+            &self.timer.fx,
+            &self.pulled.fx,
+            &self.width,
+        ]
+        .iter()
+        .any(|fx| fx.running(now))
     }
     pub(super) fn prayer(&self, now: Instant) -> Option<NextPrayer<'_>> {
         let ([text, widest], shown) = self.prayer.at(now)?;

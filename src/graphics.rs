@@ -527,14 +527,7 @@ pub(crate) fn list_rows(
             continue;
         }
         if row.command {
-            dock_art::command_row(
-                context,
-                cell,
-                row,
-                scene.hover == Some(index),
-                scale,
-                p,
-            )?;
+            dock_art::command_row(context, cell, row, scene.hover == Some(index), scale, p)?;
             continue;
         }
         if let Some(today) = row.calendar {
