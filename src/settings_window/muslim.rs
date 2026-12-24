@@ -222,6 +222,21 @@ impl SettingsWindow {
         self.shift_notes();
         self.layout()
     }
+    /// The place the city became (`weather_feed::place_note`), under its box and in Prayer; an empty note gives the rows
+    /// their own words back. With `detect` the box is only the second choice, so the note is Prayer's alone.
+    pub fn set_place(&mut self, note: &str, detect: bool) -> Result<()> {
+        let mut changed = false;
+        for (id, note) in [(CITY, if detect { "" } else { note }), (PLOC, note)] {
+            let note = if note.is_empty() { caption(id) } else { note };
+            if let Some(item) = self.items.iter().find(|item| item.id == id)
+                && text(item.cap, 256) != note
+            {
+                set_text(item.cap, note)?;
+                changed = true;
+            }
+        }
+        if changed { self.layout() } else { Ok(()) }
+    }
     /// Follows the box while it is typed in, so the new time shows before it is applied.
     pub(super) fn shift_notes(&self) {
         for (i, item) in (0..5).filter_map(|i| {

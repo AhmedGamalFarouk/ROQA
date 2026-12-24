@@ -134,6 +134,16 @@ pub(super) const ROUTES: [Route; 12] = [
     },
 ];
 
+/// The words under row `id` when nothing more pressing replaces them.
+pub(super) fn caption(id: usize) -> &'static str {
+    PAGES
+        .iter()
+        .flat_map(|page| page.cards)
+        .flat_map(|card| card.rows)
+        .find(|row| row.id == id)
+        .map_or("", |row| row.caption)
+}
+
 /// The pages in rail order, then local-tab order (a page's index is what `Item::page` holds).
 pub(super) const PAGES: &[Page] = &[
     Page {
@@ -616,7 +626,7 @@ pub(super) const PAGES: &[Page] = &[
                         CITY,
                         Kind::Edit(200),
                         "Weather city",
-                        "City is used if detection fails.",
+                        "Also used for prayer times.",
                     ),
                     r(
                         LABEL,

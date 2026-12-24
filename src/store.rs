@@ -421,6 +421,10 @@ fn parse(text: &str) -> Option<Store> {
             // The seven days of ticks older builds kept here: the record starts from them when it has no file yet.
             Some(("pdays", value)) => store.history = crate::tracking::History::from_legacy(value),
             Some(("wxplace", value)) => store.place = Place::from_line(value),
+            // Written right after `wxplace`.
+            Some(("wxarea", value)) => {
+                store.place = store.place.take().map(|place| place.with_area_line(value));
+            }
             Some(("wxdata", value)) => store.report = Report::from_line(value),
             Some((key, value)) if store.settings.set(key, value) => {}
             _ => {} // Unknown keys and junk lines are ignored.
@@ -526,6 +530,9 @@ impl Store {
         // A report goes with its place only: a stray one would be shown under the wrong name.
         if let Some(place) = &self.place {
             out.push_str(&format!("wxplace={}\n", place.to_line()));
+            if let Some(line) = place.area_line() {
+                out.push_str(&format!("wxarea={line}\n"));
+            }
             if let Some(report) = &self.report {
                 out.push_str(&format!("wxdata={}\n", report.to_line()));
             }
@@ -948,6 +955,9 @@ mod tests {
                 lon: -12_005,
                 detected: false,
                 name: "Cairo, Egypt".into(),
+                area: "Egypt".into(),
+                zone: "Africa/Cairo".into(),
+                foreign: true,
             }),
             report: Some(Report {
                 at: 1_800_000_000,
@@ -1271,6 +1281,14 @@ mod tests {
         assert!(parsed.place.is_none() && parsed.report.is_none());
         let lines = sample().serialize();
         assert!(lines.contains("wxplace=300444,-12005,0,Cairo, Egypt\n"));
+        assert!(lines.contains("wxarea=Africa/Cairo,1,Egypt\n"));
+        // A stray one names nothing.
+        assert!(
+            parse("version=2\nwxarea=Africa/Cairo,1,Egypt\nend\n")
+                .unwrap()
+                .place
+                .is_none()
+        );
         assert!(lines.contains("wxdata=1800000000,243,2,291,180,15:251:1\n"));
     }
 

@@ -133,6 +133,9 @@ fn every_page_draws_in_the_lamp_and_paper_themes() {
         window
             .set_times(Some([5, 12, 15, 17, 19].map(|hour| hour * 3600)))
             .expect("times");
+        window
+            .set_place("Mansoura, Algeria. Its clock differs from this PC's.", false)
+            .expect("place");
         // A month with something in each state a day can be in.
         use crate::tracking::Mark;
         let month = (0..31)

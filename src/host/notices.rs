@@ -92,6 +92,8 @@ impl Desktop {
                 Instant::now(),
             );
         }
+        // The PC may have crossed a border while ROQA was closed.
+        self.check_place_clock(Instant::now());
     }
     /// A command's failure that is not a lost graphics device (that one schedules a rebuild) is logged and the host goes on.
     pub(super) fn recover(&mut self, result: Result<()>, what: &str) {

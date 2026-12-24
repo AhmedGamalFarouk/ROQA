@@ -174,6 +174,7 @@ impl Desktop {
         self.sync_water();
         self.show_prayer_log();
         self.sync_settings_hotkeys();
+        self.sync_settings_place();
         self.push_taskbar_state();
         self.preferences.owner_opened();
         self.sync_preferences(false)
@@ -475,6 +476,7 @@ impl Desktop {
             // A new place: forget the old one and what was fetched for it; the next pass fetches if due.
             self.weather.reset(self.settings.detect);
             (self.store.place, self.store.report) = (None, None);
+            self.sync_settings_place();
         } else if old.units != self.settings.units {
             self.weather.rev = self.weather.rev.wrapping_add(1);
         }

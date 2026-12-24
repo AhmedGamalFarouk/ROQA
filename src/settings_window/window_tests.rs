@@ -1202,6 +1202,28 @@ fn change_location_opens_the_weather_city() {
     assert!(w.take_change().is_none());
 }
 
+#[test]
+fn the_place_shows_under_the_city_and_in_prayer_and_goes_again() {
+    let mut w = sample(900, 700);
+    let caps = |w: &SettingsWindow| {
+        [CITY, PLOC].map(|id| {
+            let row = w.items.iter().find(|item| item.id == id).unwrap();
+            text(row.cap, 256)
+        })
+    };
+    let own = [caption(CITY), caption(PLOC)].map(str::to_owned);
+    assert!(own.iter().all(|words| !words.is_empty()));
+    assert_eq!(caps(&w), own);
+    let place = "Al Mansurah, Egypt";
+    w.set_place(place, false).unwrap();
+    assert_eq!(caps(&w), [place, place]);
+    // With detection on the box is the second choice.
+    w.set_place("Current location", true).unwrap();
+    assert_eq!(caps(&w), [own[0].as_str(), "Current location"]);
+    w.set_place("", false).unwrap();
+    assert_eq!(caps(&w), own);
+}
+
 /// Only a button that acts on the row above it may stand without a title.
 #[test]
 fn button_rows_say_what_they_are_for() {

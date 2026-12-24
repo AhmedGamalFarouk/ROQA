@@ -5,6 +5,8 @@
 
 use crate::chan::{Receiver, Sender, channel};
 use crate::{
+    cities::PcClock,
+    cities_os,
     dialog::wide,
     weather::{
         FORECAST_HOST, Fail, GEOCODE_HOST, Job, Outcome, Place, Source, forecast_path,
@@ -66,7 +68,10 @@ impl Io {
             .name("roqa-weather".into())
             .spawn(move || {
                 let id = job.id;
-                let outcome = run(job, &locate, &|host, path| get(host, path, MAX_BODY));
+                let pc = cities_os::pc_clock();
+                let listed = |city: &str| cities_os::find(city, pc, 1).pop();
+                let get = |host: &str, path: &str| get(host, path, MAX_BODY);
+                let outcome = run(job, pc, &locate, &listed, &get);
                 if done.send((id, outcome)).is_ok() {
                     // A window post, so a message box or menu loop does not drop it (`native_window::post_wake`).
                     let _ = crate::native_window::post_wake(host, WAKE);
@@ -79,10 +84,12 @@ impl Io {
     }
 }
 
-/// The job, with the device lookup and the web request it may make (the tests count them).
+/// The job, with the device lookup, the city list and the web request it may use (the tests count them).
 fn run(
     job: Job,
+    pc: PcClock,
     locate: &dyn Fn() -> Option<Place>,
+    listed: &dyn Fn(&str) -> Option<Place>,
     get: &dyn Fn(&str, &str) -> Result<String, Fail>,
 ) -> Outcome {
     let mut place = None;
@@ -95,7 +102,9 @@ fn run(
                 found
             }
             Source::Known => job.known.clone(),
-            Source::City => match geocode(&job.city, get) {
+            // ROQA's own list first: it has the towns, and the web the districts and villages.
+            Source::City => match listed(&job.city).map_or_else(|| geocode(&job.city, pc, get), Ok)
+            {
                 Ok(place) => Some(place),
                 Err(Fail::Unlocated) => None,
                 Err(fail) => {
@@ -134,9 +143,13 @@ fn run(
     }
 }
 
-fn geocode(city: &str, get: &dyn Fn(&str, &str) -> Result<String, Fail>) -> Result<Place, Fail> {
+fn geocode(
+    city: &str,
+    pc: PcClock,
+    get: &dyn Fn(&str, &str) -> Result<String, Fail>,
+) -> Result<Place, Fail> {
     let path = geocode_path(city).ok_or(Fail::Unlocated)?;
-    parse_place(&get(GEOCODE_HOST, &path)?).ok_or(Fail::Unlocated)
+    parse_place(&get(GEOCODE_HOST, &path)?, pc).ok_or(Fail::Unlocated)
 }
 
 /// A WinHTTP handle, closed on drop.
@@ -407,7 +420,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// The hosts a job asks, and where it ends up.
+    /// The hosts a job asks, and where it ends up; the city list holds Tanta alone.
     fn asked(job: Job, found: Option<Place>) -> (Vec<String>, Outcome) {
         let hosts = RefCell::new(Vec::new());
         let get = |host: &str, _: &str| {
@@ -418,7 +431,9 @@ mod tests {
                 Err(Fail::Network)
             }
         };
-        let outcome = run(job, &|| found.clone(), &get);
+        let listed = |city: &str| (city == "Tanta").then(|| Place::located(30.8, 31.0))?;
+        let pc = cities_os::pc_clock();
+        let outcome = run(job, pc, &|| found.clone(), &listed, &get);
         (hosts.into_inner(), outcome)
     }
 
@@ -438,6 +453,8 @@ mod tests {
         let (hosts, outcome) = asked(job(false, "Cairo", false), None);
         assert_eq!(hosts, [GEOCODE_HOST]);
         assert!(outcome.place.is_some() && matches!(outcome.result, Ok(None)));
+        let (hosts, outcome) = asked(job(false, "Tanta", false), None);
+        assert!(hosts.is_empty() && outcome.place.is_some(), "ROQA has it");
         let (hosts, _) = asked(job(true, "", true), here);
         assert_eq!(hosts, [FORECAST_HOST], "Weather still gets it");
     }

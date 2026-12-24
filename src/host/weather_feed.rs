@@ -29,13 +29,14 @@ impl Desktop {
         Some((Item::Pair, text))
     }
 
-    /// Applies every finished worker answer; true when one was taken.
+    /// Applies every finished worker answer.
     fn take_weather_answers(&mut self, now: Instant) {
         while let Some((id, outcome)) = self.weather_io.poll() {
             if self.weather.finish(id, outcome, now) {
                 self.store.place = self.weather.place.clone();
                 self.store.report = self.weather.report.clone();
                 self.pending.mark(now);
+                self.check_place_clock(now);
             }
         }
         if self.weather.take_lost() && self.place_for_prayer() {
@@ -43,6 +44,37 @@ impl Desktop {
                 "Couldn't find where you are.\nPrayer times may be wrong.".into(),
                 now,
             );
+        }
+    }
+    /// Says once that the city's clock is not this PC's: every prayer time is off by the difference (`turned_foreign`).
+    pub(super) fn check_place_clock(&mut self, now: Instant) {
+        if (self.forecast_shown() || self.place_for_prayer())
+            && let Some(place) = &mut self.weather.place
+        {
+            let was = place.foreign;
+            let said = place.turned_foreign(crate::cities_os::pc_clock());
+            let words = format!(
+                "Is {} right?\nIts clock differs from this PC's.",
+                place.label()
+            );
+            if place.foreign != was {
+                self.store.place = self.weather.place.clone();
+                self.pending.mark(now);
+            }
+            if said {
+                self.show_notice(words, now);
+            }
+        }
+        self.sync_settings_place();
+    }
+    /// Settings shows which place the city became.
+    pub(super) fn sync_settings_place(&mut self) {
+        let configured = weather::configured(self.settings.detect, &self.settings.city);
+        if let Some(window) = &mut self.settings_window {
+            let note = place_note(&self.weather, configured);
+            if let Err(error) = window.set_place(&note, self.settings.detect) {
+                eprintln!("Settings place: {error}");
+            }
         }
     }
     /// The Weather tab or a fitted tile shows the forecast.
@@ -68,6 +100,9 @@ impl Desktop {
         }
         if self.settings.detect && (resumed || zoned) {
             self.weather.moved(now, zoned);
+        }
+        if zoned {
+            self.check_place_clock(now);
         }
     }
 
@@ -151,6 +186,7 @@ impl Desktop {
             if !self.weather_io.spawn(job) {
                 self.weather.request_failed(id, now);
             }
+            self.sync_settings_place();
         }
     }
 
@@ -170,6 +206,22 @@ impl Desktop {
         self.pages.prayer_key = None;
         self.refresh_weather();
         self.refresh_prayer();
+    }
+}
+
+/// What Settings says under the city box and in Prayer: the place found, with its country and whether its clock is this
+/// PC's, or why there is none. Empty leaves the rows their own words.
+fn place_note(feed: &Feed, configured: bool) -> String {
+    match (&feed.place, feed.last_fail) {
+        _ if !configured => String::new(),
+        (Some(place), _) if place.foreign => {
+            format!("{}. Its clock differs from this PC's.", place.label())
+        }
+        (Some(place), _) => place.label(),
+        (None, _) if feed.fetching() => "Looking it up.".into(),
+        (None, Some(weather::Fail::Unlocated)) => "Can't find that city. Try one nearby.".into(),
+        (None, Some(_)) => "Couldn't look it up. Trying again soon.".into(),
+        (None, None) => String::new(),
     }
 }
 
@@ -356,6 +408,9 @@ mod tests {
             lon: 312_357,
             detected: false,
             name: "Cairo".into(),
+            area: "Egypt".into(),
+            zone: "Africa/Cairo".into(),
+            foreign: false,
         }
     }
     fn report(age: u64) -> Report {
@@ -437,6 +492,35 @@ mod tests {
         // Five hours on every entry has begun: an empty band leaves no block, and the card is shorter.
         let old = Feed::new(Some(place()), Some(report(5 * 3600)), false);
         assert_eq!(kinds(&card(&old, true, now)), ["hero", "note", "refresh"]);
+    }
+
+    #[test]
+    fn settings_names_the_place_with_its_country_or_says_why_there_is_none() {
+        let mut feed = Feed::new(Some(place()), None, false);
+        assert_eq!(place_note(&feed, true), "Cairo, Egypt");
+        assert_eq!(place_note(&feed, false), "");
+        feed.place.as_mut().unwrap().foreign = true;
+        assert_eq!(
+            place_note(&feed, true),
+            "Cairo, Egypt. Its clock differs from this PC's."
+        );
+        feed.reset(false);
+        assert_eq!(place_note(&feed, true), "", "nothing uses it yet");
+        let now = Instant::now();
+        for (fail, words) in [
+            (Fail::Unlocated, "Can't find that city. Try one nearby."),
+            (Fail::Network, "Couldn't look it up. Trying again soon."),
+        ] {
+            let job = feed.start(now, false, "Atlantis", false);
+            assert_eq!(place_note(&feed, true), "Looking it up.");
+            let outcome = Outcome {
+                place: None,
+                missed: false,
+                result: Err(fail),
+            };
+            assert!(feed.finish(job.id, outcome, now));
+            assert_eq!(place_note(&feed, true), words);
+        }
     }
 
     #[test]

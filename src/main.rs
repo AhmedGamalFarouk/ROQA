@@ -16,6 +16,8 @@ mod backup_io;
 mod brightness;
 mod catalog_timing;
 mod chan;
+mod cities;
+mod cities_os;
 mod click_key;
 mod clipboard;
 mod clipboard_os;

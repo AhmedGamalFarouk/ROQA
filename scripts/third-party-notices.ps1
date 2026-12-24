@@ -1,5 +1,5 @@
 # Writes assets/THIRD-PARTY-NOTICES.txt from the licence files of every crate in the Windows build, the Rust standard
-# library, the bundled fonts and the adhkar database. With -Check it writes nothing and fails when the file is out of date.
+# library, the bundled fonts, the adhkar database and the city list. With -Check it writes nothing and fails when the file is out of date.
 param([switch]$Check)
 . "$PSScriptRoot/toolchain.ps1"
 $out = Join-Path $script:RoqaRoot 'assets/THIRD-PARTY-NOTICES.txt'
@@ -52,6 +52,7 @@ foreach ($font in @(@('Amiri', 'OFL-Amiri.txt'), @('Amiri Quran', 'OFL-AmiriQura
     Add-Notice "The $($font[0]) font (OFL-1.1)" (Read-Text (Join-Path $script:RoqaRoot "assets/fonts/$($font[1])"))
 }
 Add-Notice 'The Seen Arabic adhkar database (MIT)' (Read-Text (Join-Path $script:RoqaRoot 'assets/adhkar/seen-arabic/LICENSE'))
+Add-Notice 'The GeoNames city list (CC BY 4.0)' 'Cities, countries and time zones: GeoNames, https://www.geonames.org. Licence: https://creativecommons.org/licenses/by/4.0/. ROQA shortened and repacked them.'
 
 $rule = '=' * 78
 $body = New-Object Text.StringBuilder

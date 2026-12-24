@@ -39,7 +39,7 @@ Short and plain: what changed, what is left, what they must decide. No code, no 
 - `start` builds first. `start -Test` uses the second monitor and a private copy of the settings, and refuses while ROQA is running: quit it first, and start the owner's again when you are done.
 - The pictures are `.bmp` files of most notch pages in Classic, Light and high contrast, and of Settings in high contrast.
 - There is one build, `target/release/roqa.exe`. Do not make other target folders. If the file is locked, quit ROQA, build, then start it again.
-- After changing a dependency or a bundled font, run `scripts\third-party-notices.ps1`. `src/dhikr/seen.rs` is written by `scripts\adhkar-import.ps1`; do not edit it by hand.
+- After changing a dependency or a bundled font, run `scripts\third-party-notices.ps1`. `src/dhikr/seen.rs` is written by `scripts\adhkar-import.ps1`, and `assets/cities/` by a test (its `PROVENANCE.md` says how); do not edit them by hand.
 - `baseline.ps1`, `measure-idle.ps1` and `recovery.ps1` take over the computer. Run them only when the owner asks.
 
 ## Done means

@@ -2846,3 +2846,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+==============================================================================
+The GeoNames city list (CC BY 4.0)
+==============================================================================
+
+Cities, countries and time zones: GeoNames, https://www.geonames.org. Licence: https://creativecommons.org/licenses/by/4.0/. ROQA shortened and repacked them.

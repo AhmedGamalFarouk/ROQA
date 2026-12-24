@@ -3,6 +3,8 @@
 //! (`Feed`) and the page text (`View`). No window, thread or network: `weather_os` does the I/O and the
 //! host feeds in the facts. Coordinates are kept in the store only, never logged.
 
+pub use crate::cities::Place;
+use crate::cities::{PcClock, country, same_clock};
 use std::{
     fmt::Write,
     time::{Duration, Instant},
@@ -195,14 +197,6 @@ fn code_now(report: &Report, wall: u64) -> u8 {
         .map_or(report.code, |row| row.code)
 }
 
-/// A place in 1e-4 degrees (about 11 m), and whether the device located it (else it was geocoded).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub lat: i32,
-    pub lon: i32,
-    pub detected: bool,
-    pub name: String,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hour {
     pub hour: u8,
@@ -431,32 +425,43 @@ pub fn parse_forecast(json: &str, at: u64) -> Option<Report> {
     })
 }
 
-/// The first geocoding result; `None` for no match (the reply then has no `results`).
-pub fn parse_place(json: &str) -> Option<Place> {
-    let first = group(value(json, "results")?.strip_prefix('[')?.trim_start())?;
-    let name: String = string(value(first, "name")?)?
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_CITY)
-        .collect();
-    let (lat, lon) = (num(first, "latitude")?, num(first, "longitude")?);
-    Place::new(name.trim(), lat, lon, false)
+/// The geocoding result to use: the first on the PC's own clock, for the service puts a village in Tajikistan before
+/// Cairo's Dokki; else the first. `None` for no match (the reply then has no `results`).
+pub fn parse_place(json: &str, pc: PcClock) -> Option<Place> {
+    let mut rest = value(json, "results")?.strip_prefix('[')?;
+    let results = std::iter::from_fn(|| {
+        let result = group(rest.trim_start_matches([',', ' ', '\r', '\n', '\t']))?;
+        rest = &rest[rest.find(result)? + result.len()..];
+        Some(result)
+    });
+    let mut first = None;
+    for place in results.filter_map(parse_result) {
+        if same_clock(&place.zone, pc) {
+            return Some(place);
+        }
+        first.get_or_insert(place);
+    }
+    first
 }
 
-impl Place {
-    fn new(name: &str, lat: f64, lon: f64, detected: bool) -> Option<Place> {
-        let valid = lat.abs() <= 90.0 && lon.abs() <= 180.0 && !name.is_empty();
-        valid.then(|| Place {
-            lat: (lat * 1e4).round() as i32,
-            lon: (lon * 1e4).round() as i32,
-            detected,
-            name: name.to_owned(),
-        })
-    }
-    /// A place the device reported: no name of its own.
-    pub fn located(lat: f64, lon: f64) -> Option<Place> {
-        Place::new("Current location", lat, lon, true)
-    }
+fn parse_result(result: &str) -> Option<Place> {
+    let text = |key| {
+        let text: String = string(value(result, key)?)?
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_CITY)
+            .collect();
+        Some(text.trim().to_owned())
+    };
+    let (lat, lon) = (num(result, "latitude")?, num(result, "longitude")?);
+    let area = text("country_code")
+        .and_then(|code| country(&code).map(str::to_owned))
+        .or_else(|| text("country"));
+    Some(Place {
+        area: area.unwrap_or_default(),
+        zone: text("timezone").unwrap_or_default(),
+        ..Place::new(&text("name")?, lat, lon, false)?
+    })
 }
 
 /// `-12.35` for -123456 (tenths of thousandths): the request's number format. About a kilometre is all a forecast needs,
@@ -484,7 +489,12 @@ pub fn geocode_path(city: &str) -> Option<String> {
     if city.is_empty() {
         return None;
     }
-    let mut path = String::from("/v1/search?count=1&format=json&name=");
+    let mut path = String::from("/v1/search?count=10&format=json");
+    // The service finds an Arabic name only when it is asked in Arabic.
+    if city.contains(|c| matches!(c, '\u{600}'..='\u{6ff}')) {
+        path += "&language=ar";
+    }
+    path += "&name=";
     encode(&mut path, city);
     Some(path)
 }
@@ -505,38 +515,6 @@ pub(crate) fn encode(path: &mut String, text: &str) {
 
 // ---- the store lines ----------------------------------------------------------------------------------
 
-impl Place {
-    /// `lat,lon,detected,name`: the name last, so it may hold commas.
-    pub fn to_line(&self) -> String {
-        format!(
-            "{},{},{},{}",
-            self.lat,
-            self.lon,
-            u8::from(self.detected),
-            self.name
-        )
-    }
-    pub fn from_line(line: &str) -> Option<Place> {
-        let mut parts = line.splitn(4, ',');
-        let (lat, lon) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let detected = match parts.next()? {
-            "0" => false,
-            "1" => true,
-            _ => return None,
-        };
-        let name = parts.next()?.trim();
-        let ok = (-900_000..=900_000).contains(&lat) && (-1_800_000..=1_800_000).contains(&lon);
-        (ok && !name.is_empty()
-            && name.chars().count() <= MAX_CITY
-            && !name.contains(char::is_control))
-        .then(|| Place {
-            lat,
-            lon,
-            detected,
-            name: name.to_owned(),
-        })
-    }
-}
 impl Report {
     /// `at,tenths,code,hi,lo` then `,hour:tenths:code:begins` per hour (`begins` is missing in older lines), then
     /// `;day:hi:lo:code` parts joined by `,`.
@@ -751,7 +729,7 @@ impl Feed {
     }
     /// A place is held and nothing says it may be an old one.
     pub fn placed(&self) -> bool {
-        self.place.is_some() && !self.redetect
+        self.place.as_ref().is_some_and(|place| !place.dated()) && !self.redetect
     }
     /// True once after the time zone changed and the place could not be found.
     pub fn take_lost(&mut self) -> bool {
@@ -861,7 +839,7 @@ impl Feed {
             id: self.next_id,
             detect: locate,
             // Also the fallback for a lookup that fails: last known beats the typed city.
-            known: held.cloned(),
+            known: held.filter(|place| !place.dated()).cloned(),
             city: city.trim().to_owned(),
             forecast,
         }
@@ -1400,25 +1378,59 @@ mod tests {
     fn geocoding_takes_the_first_result_and_nothing_else() {
         let found = r#"{"results":[{"id":360630,"name":"Cairo","latitude":30.06263,"longitude":31.24967,"country":"Egypt"},
           {"id":2,"name":"Cairo","latitude":37.0,"longitude":-89.1}],"generationtime_ms":0.5}"#;
-        let place = parse_place(found).unwrap();
+        let place = parse_place(found, EGYPT).unwrap();
         assert_eq!(
             (place.lat, place.lon, place.detected, place.name.as_str()),
             (300_626, 312_497, false, "Cairo")
         );
-        assert_eq!(parse_place(r#"{"generationtime_ms":0.5}"#), None);
-        assert_eq!(parse_place(r#"{"results":[]}"#), None);
+        assert_eq!(parse_place(r#"{"generationtime_ms":0.5}"#, EGYPT), None);
+        assert_eq!(parse_place(r#"{"results":[]}"#, EGYPT), None);
         assert_eq!(
-            parse_place(r#"{"results":[{"name":"X","latitude":95,"longitude":0}]}"#),
+            parse_place(
+                r#"{"results":[{"name":"X","latitude":95,"longitude":0}]}"#,
+                EGYPT
+            ),
             None
         );
         assert_eq!(
-            parse_place(r#"{"results":[{"name":"X","latitude":1}]}"#),
+            parse_place(r#"{"results":[{"name":"X","latitude":1}]}"#, EGYPT),
             None
         );
         let escaped =
             r#"{"results":[{"name":"São \"Paulo\"\n","latitude":-23.55,"longitude":-46.63}]}"#;
-        assert_eq!(parse_place(escaped).unwrap().name, "São \"Paulo\"");
-        assert_eq!(parse_place("{\"results\":[{\"name\":\"Oslo"), None);
+        assert_eq!(parse_place(escaped, EGYPT).unwrap().name, "São \"Paulo\"");
+        assert_eq!(parse_place("{\"results\":[{\"name\":\"Oslo", EGYPT), None);
+    }
+
+    /// A PC in Egypt in December.
+    const EGYPT: PcClock = PcClock {
+        now: 120,
+        january: 120,
+        july: 180,
+        month: 12,
+    };
+    /// What the service answers for "Dokki": the district of Cairo comes third.
+    const DOKKI: &str = r#"{"results":[
+        {"name":"Dokki","latitude":37.3,"longitude":68.2,"country_code":"TJ","timezone":"Asia/Dushanbe","country":"Tajikistan"},
+        {"name":"Dokki","latitude":61.0,"longitude":9.9,"country_code":"NO","timezone":"Europe/Oslo","country":"Norway"},
+        {"name":"Dokki","latitude":30.0,"longitude":31.2,"country_code":"EG","timezone":"Africa/Cairo","country":"Egypt"}
+        ],"generationtime_ms":0.9}"#;
+
+    #[test]
+    fn the_result_on_the_pcs_own_clock_is_the_one_meant() {
+        let label = |now| {
+            let pc = PcClock { now, ..EGYPT };
+            parse_place(DOKKI, pc).unwrap().label()
+        };
+        assert_eq!(label(120), "Dokki, Egypt");
+        assert_eq!(label(60), "Dokki, Norway");
+        assert_eq!(label(-300), "Dokki, Tajikistan", "none: the first");
+        assert_eq!(parse_place(DOKKI, EGYPT).unwrap().zone, "Africa/Cairo");
+        // The country is named as ROQA names it, or as the service does when ROQA has no name for its letters.
+        let arabic = DOKKI.replace("Egypt", "مصر");
+        assert_eq!(parse_place(&arabic, EGYPT).unwrap().area, "Egypt");
+        let unlisted = DOKKI.replace("\"EG\"", "\"ZZ\"");
+        assert_eq!(parse_place(&unlisted, EGYPT).unwrap().area, "Egypt");
     }
 
     #[test]
@@ -1427,13 +1439,18 @@ mod tests {
         assert_eq!(geocode_path("  \t"), None);
         assert_eq!(
             geocode_path(" São Paulo ").as_deref(),
-            Some("/v1/search?count=1&format=json&name=S%C3%A3o%20Paulo")
+            Some("/v1/search?count=10&format=json&name=S%C3%A3o%20Paulo")
+        );
+        assert_eq!(
+            geocode_path("دقي").as_deref(),
+            Some("/v1/search?count=10&format=json&language=ar&name=%D8%AF%D9%82%D9%8A")
         );
         let place = Place {
             lat: 300_444,
             lon: -12_005,
             detected: true,
             name: "x".into(),
+            ..Place::default()
         };
         let path = forecast_path(&place);
         assert!(
@@ -1488,6 +1505,9 @@ mod tests {
             lon: 312_357,
             detected: false,
             name: "Cairo".into(),
+            area: "Egypt".into(),
+            zone: "Africa/Cairo".into(),
+            foreign: false,
         }
     }
 
@@ -2140,6 +2160,35 @@ mod tests {
         assert_eq!(page.message, Some("Location not found"));
     }
 
+    #[test]
+    fn a_city_kept_without_its_zone_is_looked_up_once_more_and_stays_if_that_fails() {
+        let t0 = Instant::now();
+        let old = Place {
+            zone: String::new(),
+            area: String::new(),
+            ..place()
+        };
+        let mut feed = Feed::new(Some(old.clone()), None, false);
+        assert!(!feed.placed(), "Prayer alone asks for it too");
+        let job = feed.start(t0, false, "Cairo", false);
+        assert_eq!(job.known, None);
+        let fail = Outcome {
+            place: None,
+            missed: false,
+            result: Err(Fail::Network),
+        };
+        assert!(feed.finish(job.id, fail, t0));
+        assert_eq!(feed.place, Some(old));
+        let job = feed.start(t0, false, "Cairo", false);
+        let ok = Outcome {
+            place: Some(place()),
+            missed: false,
+            result: Ok(None),
+        };
+        assert!(feed.finish(job.id, ok, t0) && feed.placed());
+        assert_eq!(feed.start(t0, false, "Cairo", false).known, Some(place()));
+    }
+
     /// A feed that found `place` this session, with a fresh report, and what `run` answers when a lookup fails.
     fn found(t0: Instant) -> (Feed, Outcome) {
         let here = Place {
@@ -2336,23 +2385,6 @@ mod tests {
 
     #[test]
     fn the_cache_lines_round_trip_and_reject_junk() {
-        let place = Place {
-            name: "Washington, D.C.".into(),
-            detected: true,
-            ..place()
-        };
-        assert_eq!(Place::from_line(&place.to_line()), Some(place));
-        for bad in [
-            "",
-            "1,2",
-            "1,2,0,",
-            "x,2,0,A",
-            "999999,2,0,A",
-            "1,2,2,A",
-            "1,2,0,a\nb",
-        ] {
-            assert_eq!(Place::from_line(bad), None, "{bad:?}");
-        }
         let mut data = report(1_800_000_000);
         data.hours = vec![
             Hour {

@@ -104,16 +104,10 @@ impl SettingsWindow {
                     let _ = SetFocus(Some(self.h(rule.2)));
                 }
             }
-            let normal = PAGES
-                .iter()
-                .flat_map(|p| p.cards)
-                .flat_map(|c| c.rows)
-                .find(|r| r.id == item.id)
-                .map_or("", |r| r.caption);
             let normal = if item.id == MASCOT_HOME && !self.extras.mascot.is_empty() {
                 self.extras.mascot
             } else {
-                normal
+                caption(item.id)
             };
             let _ = set_text(item.cap, off.map_or(normal, |rule| rule.3));
             let ink = if off.is_none() {

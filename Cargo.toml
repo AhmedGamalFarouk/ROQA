@@ -23,6 +23,8 @@ windows = { version = "=0.62.2", features = [
     # DataTransferManager and StorageFile: the Shelf's Share opens the Windows share sheet.
     "ApplicationModel_DataTransfer",
     "Storage",
+    # RtlDecompressBufferEx: unpacks the city list ROQA carries.
+    "Wdk_Storage_FileSystem",
     # Geolocator: the opt-in "Detect automatically" weather location (features W1).
     "Devices_Geolocation",
     # Radio: the Wi-Fi and Bluetooth switches of the dock's quick settings.
