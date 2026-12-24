@@ -1,103 +1,16 @@
-//! Reminders in plain words ("in 20 min stretch", "at 17:30 call mum"): each is one wall-clock expiry that
+//! Reminders in plain words ("in 20 min stretch", "call mum at 5pm", read by `words`): each is one wall-clock expiry that
 //! the host's existing wait minimum drives, so there is no thread, timer message or polling. The expiry
 //! is compared with the wall clock on every pass, which also makes a reminder come due after sleep.
 
 use crate::store::{Pending, Store};
 use std::time::Instant;
 
+mod words;
+
 /// At most this many reminders wait at once.
 pub const MAX: usize = 5;
-/// How far ahead a reminder may be set, in seconds.
-const LONGEST: u64 = 24 * 60 * 60;
-/// The longest label kept, in characters.
-const LABEL: usize = 40;
 /// What a snooze waits.
 pub const SNOOZE: u64 = 10 * 60;
-
-/// "in 20 min stretch", "20m tea", "2 h call", "at 17:30 call mum": the seconds from now and the label.
-/// `day_secs` is the local time of day in seconds; a clock time already past means tomorrow's.
-fn parse(text: &str, day_secs: u32) -> Option<(u64, String)> {
-    let mut words = text.split_whitespace().peekable();
-    let delay = if words
-        .next_if(|word| word.eq_ignore_ascii_case("at"))
-        .is_some()
-    {
-        let word = words.next()?.to_ascii_lowercase();
-        // "5:30pm" or "5:30 pm" (12-hour, hours 1 to 12), "17:30" (24-hour).
-        let (clock, mut pm) = match (word.strip_suffix("am"), word.strip_suffix("pm")) {
-            (Some(clock), _) => (clock, Some(false)),
-            (_, Some(clock)) => (clock, Some(true)),
-            _ => (word.as_str(), None),
-        };
-        pm = pm.or_else(|| {
-            words
-                .next_if(|word| word.eq_ignore_ascii_case("am"))
-                .map(|_| false)
-                .or_else(|| {
-                    words
-                        .next_if(|word| word.eq_ignore_ascii_case("pm"))
-                        .map(|_| true)
-                })
-        });
-        let (hours, minutes) = match clock.split_once(':') {
-            Some(parts) => parts,
-            None if pm.is_some() => (clock, "0"),
-            None => return None,
-        };
-        let (mut hours, minutes): (u32, u32) = (hours.parse().ok()?, minutes.parse().ok()?);
-        if let Some(pm) = pm {
-            if !(1..=12).contains(&hours) {
-                return None;
-            }
-            hours = hours % 12 + if pm { 12 } else { 0 };
-        }
-        if hours > 23 || minutes > 59 {
-            return None;
-        }
-        let at = hours * 3600 + minutes * 60;
-        match (at + 86_400 - day_secs) % 86_400 {
-            0 => 86_400,
-            ahead => u64::from(ahead),
-        }
-    } else {
-        words.next_if(|word| word.eq_ignore_ascii_case("in"));
-        let word = words.next()?;
-        let split = word
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(word.len());
-        let amount: u64 = word[..split].parse().ok()?;
-        let unit = match &word[split..] {
-            "" => words.next()?,
-            unit => unit,
-        };
-        let seconds = match unit.to_ascii_lowercase().as_str() {
-            "m" | "min" | "mins" | "minute" | "minutes" => 60,
-            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
-            _ => return None,
-        };
-        amount
-            .checked_mul(seconds)
-            .filter(|delay| (60..=LONGEST).contains(delay))?
-    };
-    let label: String = words.collect::<Vec<_>>().join(" ");
-    Some((delay, label.chars().take(LABEL).collect()))
-}
-
-/// "9:00 call mum" (or "at 9pm tea") for the day `days` (at least 1) after today: the seconds from now and the
-/// label. `day_secs` is the local time of day in seconds. Only a clock time; "in 20 min" is not on that day.
-fn on_day(text: &str, day_secs: u32, days: u64) -> Option<(u64, String)> {
-    let first = text.split_whitespace().next()?;
-    let (ahead, label) = if first.eq_ignore_ascii_case("at") {
-        parse(text, day_secs)?
-    } else {
-        parse(&format!("at {text}"), day_secs)?
-    };
-    // `parse` gives the next such clock time: past today's remaining seconds it is tomorrow's.
-    let tomorrow = ahead >= 86_400 - u64::from(day_secs);
-    (ahead + 86_400 * days)
-        .checked_sub(if tomorrow { 86_400 } else { 0 })
-        .map(|delay| (delay, label))
-}
 
 /// What the box's `text` asks for at the Unix second `wall`: the seconds from now and the label. `day` is the Unix day
 /// it is for (none: the next such time) and `offset` the zone's offset from UTC in minutes at a Unix second.
@@ -107,26 +20,24 @@ pub fn wait(
     wall: u64,
     offset: impl Fn(i64) -> i32,
 ) -> Option<(u64, String)> {
-    let local = wall as i64 + 60 * i64::from(offset(wall as i64));
-    let secs = local.rem_euclid(86_400) as u32;
-    let (ahead, label) = match day {
-        None => parse(text, secs)?,
-        Some(day) => on_day(
-            text,
-            secs,
-            u64::try_from(day - local.div_euclid(86_400)).ok()?,
-        )?,
-    };
-    let clock = day.is_some()
-        || text
-            .split_whitespace()
-            .next()
-            .is_some_and(|word| word.eq_ignore_ascii_case("at"));
-    if !clock {
-        return Some((ahead, label));
+    let (when, label) = words::read(text)?;
+    if let Some(delay) = when.delay {
+        // "in 20 min" is not on the day the box was opened for.
+        return day.is_none().then_some((delay, label));
     }
-    let due = instant(local + ahead as i64, wall as i64, offset)?;
+    let local = wall as i64 + 60 * i64::from(offset(wall as i64));
+    let due = instant(when.next(local, day)?, wall as i64, offset)?;
     Some((due.checked_sub(wall as i64)?.try_into().ok()?, label))
+}
+
+/// What the box says under words it understands: when they will ring. `day` and `clock` are the moment's.
+pub fn rings(ahead: u64, day: Option<String>, clock: &str) -> String {
+    match day {
+        _ if ahead < 60 => format!("Rings in {ahead} sec."),
+        None => format!("Rings at {clock}."),
+        Some(day) if day == "Tomorrow" => format!("Rings tomorrow at {clock}."),
+        Some(day) => format!("Rings {day} at {clock}."),
+    }
 }
 
 /// The Unix second after `wall` when the clock shows `local` (seconds since 1970 as the clock counts them): the first
@@ -236,91 +147,6 @@ impl Reminders {
 mod tests {
     use super::*;
 
-    const NOON: u32 = 12 * 3600;
-
-    #[test]
-    fn plain_words_give_a_delay_and_a_label() {
-        for (text, delay, label) in [
-            ("in 20 min stretch", 1200, "stretch"),
-            ("20m tea", 1200, "tea"),
-            ("In 2 h call mum", 7200, "call mum"),
-            ("1hr", 3600, ""),
-            ("10 minutes  bake  bread", 600, "bake bread"),
-            ("at 17:30 call mum", 5 * 3600 + 1800, "call mum"),
-            ("at 9:05 walk", 21 * 3600 + 300, "walk"),
-            ("at 12:00 lunch", 86_400, "lunch"),
-            ("at 5:30 pm call mum", 5 * 3600 + 1800, "call mum"),
-            ("at 5:30PM tea", 5 * 3600 + 1800, "tea"),
-            ("at 5pm tea", 5 * 3600, "tea"),
-            ("at 12:30 pm lunch", 1800, "lunch"),
-            ("at 12:00 am bed", 12 * 3600, "bed"),
-            ("at 9:05 am walk", 21 * 3600 + 300, "walk"),
-        ] {
-            assert_eq!(
-                parse(text, NOON),
-                Some((delay, label.to_owned())),
-                "{text:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn nonsense_and_out_of_range_are_refused() {
-        for bad in [
-            "",
-            "in",
-            "tea",
-            "in tea",
-            "0m tea",
-            "25h x",
-            "1441m x",
-            "20 days x",
-            "at",
-            "at 25:00 x",
-            "at 12:60 x",
-            "at noon x",
-            "at 13:00 pm x",
-            "at 0:30 am x",
-            "at 5 x",
-            "-5m x",
-            "5.5m x",
-        ] {
-            assert_eq!(parse(bad, NOON), None, "{bad:?}");
-        }
-        assert_eq!(
-            parse(&format!("5m {}", "x".repeat(99)), NOON)
-                .unwrap()
-                .1
-                .len(),
-            LABEL
-        );
-    }
-
-    #[test]
-    fn a_day_ahead_takes_a_clock_time_on_that_day() {
-        let day = 86_400;
-        // At noon, two days ahead: a later clock, an earlier one, 12-hour, and with "at" typed.
-        assert_eq!(
-            on_day("17:00 tea", NOON, 2),
-            Some((2 * day + 5 * 3600, "tea".into()))
-        );
-        assert_eq!(
-            on_day("9:00 call mum", NOON, 2),
-            Some((2 * day - 3 * 3600, "call mum".into()))
-        );
-        assert_eq!(
-            on_day("9pm walk", NOON, 1),
-            Some((day + 9 * 3600, "walk".into()))
-        );
-        assert_eq!(
-            on_day("at 12:00 lunch", NOON, 1),
-            Some((day, "lunch".into()))
-        );
-        assert_eq!(on_day("in 20 min stretch", NOON, 1), None);
-        assert_eq!(on_day("20m tea", NOON, 1), None);
-        assert_eq!(on_day("", NOON, 1), None);
-    }
-
     /// The Unix second of a UTC date and time.
     fn utc(ymd: crate::prayer::Ymd, hour: i64, minute: i64) -> u64 {
         (crate::prayer_tab::day_number(ymd) * 86_400 + hour * 3600 + minute * 60) as u64
@@ -351,7 +177,7 @@ mod tests {
         );
         // The plain box's clock time too; a delay stays a delay.
         assert_eq!(
-            wait("At 9:00 tea", None, spring, cairo).unwrap().0,
+            wait("At 9 am tea", None, spring, cairo).unwrap().0,
             12 * hour
         );
         assert_eq!(
@@ -377,6 +203,26 @@ mod tests {
         let from = utc((2011, 12, 30), 9, 0); // 29 December 23:00
         let skipped = wait("9:00 x", Some(day((2011, 12, 30))), from, samoa);
         assert_eq!(skipped.unwrap().0, hour);
+    }
+
+    #[test]
+    fn the_box_says_when_the_words_will_ring() {
+        let day = |day: &str| Some(day.to_owned());
+        for (said, words) in [
+            (rings(45, None, "5:00 pm"), "Rings in 45 sec."),
+            (rings(1200, None, "5:00 pm"), "Rings at 5:00 pm."),
+            (
+                rings(70_000, day("Tomorrow"), "9:00 am"),
+                "Rings tomorrow at 9:00 am.",
+            ),
+            (
+                rings(200_000, day("Fri 25 Dec"), "9:00 am"),
+                "Rings Fri 25 Dec at 9:00 am.",
+            ),
+        ] {
+            assert_eq!(said, words);
+            assert!(said.split_whitespace().count() <= 7, "{said}");
+        }
     }
 
     #[test]

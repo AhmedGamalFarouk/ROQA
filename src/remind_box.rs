@@ -1,6 +1,7 @@
-//! The reminder box: one line of plain words ("in 20 min stretch", "at 17:30 call mum") in a small modeless
-//! dialog like the window picker, because the notch never takes keyboard focus. Enter or Set sets it. It wears the
-//! Settings look: a filled capsule field and capsule buttons, Cancel then Set at the right.
+//! The reminder box: one line of plain words ("in 20 min stretch", "call mum at 5pm") in a small modeless
+//! dialog like the window picker, because the notch never takes keyboard focus. Under the field it says when the words
+//! typed so far will ring. Enter or Set sets it. It wears the Settings look: a filled capsule field and capsule
+//! buttons, Cancel then Set at the right.
 
 use crate::{
     dialog::{ACTION, CLOSE, RELAYOUT, control, corner, dialog_proc, empty_dialog, home, wide},
@@ -134,6 +135,8 @@ pub struct RemindBox {
     /// The Unix day number the reminder is for (the Calendar's Remind me); none is the plain box. Kept as a day, not
     /// a count from today, so a box left open past midnight still lands on the day it was opened for.
     day: Option<i64>,
+    /// The example shown until the words typed say when.
+    hint: &'static str,
     /// The reminder just set: seconds from now and its label; the host takes it once.
     made: Option<(u64, String)>,
 }
@@ -187,6 +190,7 @@ impl RemindBox {
             placed: false,
             closed: false,
             day,
+            hint,
             made: None,
         };
         made.relayout()?;
@@ -218,8 +222,9 @@ impl RemindBox {
             ACTION => match message.wParam.0 & 0xffff {
                 SET => self.submit(),
                 CLOSE => self.closed = true,
-                // The field's capsule wears the focus ring: repaint it when the edit gains or loses focus.
+                // New words, or the focus: say when they will ring, and repaint the capsule, which wears the focus ring.
                 LINE => {
+                    self.preview();
                     // SAFETY: a repaint of our own live dialog.
                     let _ = unsafe { InvalidateRect(Some(self.window), None, true) };
                 }
@@ -231,29 +236,50 @@ impl RemindBox {
         Ok(true)
     }
 
-    fn submit(&mut self) {
+    /// What the words typed ask for: the seconds from now and the label.
+    fn asked(&self) -> Option<(u64, String)> {
         let mut text = [0u16; 129];
         // SAFETY: our own edit control; Windows writes at most the slice's length.
         let length = unsafe { GetWindowTextW(self.line, &mut text) }.max(0) as usize;
         let line = String::from_utf16_lossy(&text[..length]);
         let now = prayer_os::local_now().offset_min;
         let offset = |utc| prayer_os::offset_at(utc, now);
-        match remind::wait(&line, self.day, crate::timer::wall_now(), offset) {
-            Some(made) => {
-                self.made = Some(made);
-                self.closed = true;
-            }
-            None => {
-                let hint = wide(if self.day.is_none() {
-                    "Try: in 20 min stretch"
-                } else {
-                    "Try: at 9:00 call mum"
-                });
-                // SAFETY: our own static control; the terminated text is copied by the call.
-                unsafe {
-                    let _ = SetWindowTextW(self.status, PCWSTR(hint.as_ptr()));
-                }
-            }
+        remind::wait(&line, self.day, crate::timer::wall_now(), offset)
+    }
+
+    /// Under the field: when the words typed so far will ring, or the example.
+    fn preview(&self) {
+        let Some((ahead, _)) = self.asked() else {
+            return self.say(self.hint);
+        };
+        let (wall, local) = (crate::timer::wall_now(), prayer_os::local_now());
+        let at = prayer_os::read_at(wall.saturating_add(ahead), local.offset_min);
+        let day = remind::day(at, wall, local.offset_min, local.ymd.0);
+        let secs = (at as i64 + 60 * i64::from(local.offset_min)).rem_euclid(86_400);
+        self.say(&remind::rings(
+            ahead,
+            day,
+            &prayer_os::clock_label(secs as i32),
+        ));
+    }
+
+    fn say(&self, words: &str) {
+        let words = wide(words);
+        // SAFETY: our own static control; the terminated text is copied by the call.
+        unsafe {
+            let _ = SetWindowTextW(self.status, PCWSTR(words.as_ptr()));
+        }
+    }
+
+    fn submit(&mut self) {
+        self.made = self.asked();
+        self.closed = self.made.is_some();
+        if !self.closed {
+            self.say(if self.day.is_none() {
+                "Try: in 20 min stretch"
+            } else {
+                "Try: at 9:00 call mum"
+            });
         }
     }
 
@@ -390,6 +416,36 @@ mod tests {
         assert!(!window.closed());
         key(&mut window, set, VK_ESCAPE);
         assert!(window.closed() && window.take().is_none());
+    }
+
+    #[test]
+    fn the_words_typed_say_when_they_will_ring_before_set() {
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        let mut window = RemindBox::build(work, None, &Settings::default()).unwrap();
+        let mut typed = |words: &str| {
+            let words = wide(words);
+            let changed = MSG {
+                hwnd: window.window,
+                message: ACTION,
+                wParam: WPARAM(LINE),
+                ..Default::default()
+            };
+            let mut said = [0u16; 64];
+            // SAFETY: only our own hidden controls; the text is copied by the call and read into a bounded slice.
+            let length = unsafe {
+                SetWindowTextW(window.line, PCWSTR(words.as_ptr())).unwrap();
+                window.message(&changed).unwrap();
+                GetWindowTextW(window.status, &mut said)
+            };
+            String::from_utf16_lossy(&said[..length as usize])
+        };
+        assert!(typed("call mum in 2 hours").starts_with("Rings "));
+        assert_eq!(typed("call mum"), "In 20 min stretch. At 17:30 call mum.");
     }
 
     #[test]

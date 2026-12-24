@@ -418,6 +418,7 @@ Reminder",
                         local.ymd.0,
                     )
                 ),
+                (0, 0) => format!("I'll remind you in {delay} sec."),
                 (0, minutes) => format!("I'll remind you in {minutes} min."),
                 (hours, 0) => format!("I'll remind you in {hours} h."),
                 (hours, minutes) => format!("I'll remind you in {hours} h {minutes} min."),
