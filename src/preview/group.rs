@@ -27,6 +27,10 @@ use windows::{
     core::{Error, Result},
 };
 
+/// A strip's padding and its window tile (title over picture), in DIPs (`design/two-dots`).
+const PAD: i32 = 12;
+const TILE: (i32, i32) = (212, 160);
+
 #[derive(Clone, Copy)]
 struct Layout {
     bounds: Bounds,
@@ -42,12 +46,9 @@ impl Layout {
             return None;
         }
         let px = |dip| dock::px(dip, at.dpi);
-        let width = if count == 1 {
-            px(272)
-        } else {
-            count as i32 * (px(176) + px(8)) + px(8)
-        };
-        let height = px(if count == 1 { 196 } else { 152 });
+        let n = count as i32;
+        let width = 2 * px(PAD) + n * px(TILE.0) + (n - 1) * px(8);
+        let height = 2 * px(PAD) + px(TILE.1);
         let above = at.dock.y - px(8);
         if width > at.work.width || above - height < at.work.y || above > at.work.y + at.work.height
         {
@@ -107,12 +108,12 @@ impl Layout {
     fn tile(self, slot: usize) -> Bounds {
         let pad = self.px(8);
         if self.strip {
-            let width = self.px(if self.rows == 1 { 256 } else { 176 });
+            let width = self.px(TILE.0);
             return Bounds {
-                x: pad + slot as i32 * (width + pad),
-                y: pad,
+                x: self.px(PAD) + slot as i32 * (width + pad),
+                y: self.px(PAD),
                 width,
-                height: self.px(if self.rows == 1 { 180 } else { 136 }),
+                height: self.px(TILE.1),
             };
         }
         let rail = if !self.overflow {
@@ -133,16 +134,28 @@ impl Layout {
 
     fn close(self, tile: Bounds) -> Bounds {
         let side = self.px(32);
-        let inset = if self.strip {
-            self.px(4)
+        // In a strip it sits on the title's line, at the tile's right end.
+        let (right, top) = if self.strip {
+            (self.px(4), self.px(2))
         } else {
-            (tile.height - side) / 2
+            let middle = (tile.height - side) / 2;
+            (middle, middle)
         };
         Bounds {
-            x: tile.x + tile.width - side - inset,
-            y: tile.y + inset,
+            x: tile.x + tile.width - side - right,
+            y: tile.y + top,
             width: side,
             height: side,
+        }
+    }
+
+    /// Where a strip tile's picture of the window goes, under its title.
+    fn well(self, tile: Bounds) -> Bounds {
+        Bounds {
+            x: tile.x + self.px(8),
+            y: tile.y + self.px(36),
+            width: tile.width - 2 * self.px(8),
+            height: self.px(116),
         }
     }
 
@@ -166,16 +179,15 @@ impl Layout {
     }
 
     /// The title's box in `cell` and, for a window on another screen, its caption's box (`hint` px wide) at the
-    /// title's right end: 8 before the close circle in a row, 8 from the tile's edge in a strip.
+    /// title's right end, before the close circle.
     fn text(self, cell: Bounds, hint: Option<i32>) -> (RECT, Option<RECT>) {
         let mut title = rect(cell);
-        title.left += self.px(8);
-        title.right -= self.px(8);
+        title.left += self.px(if self.strip { 12 } else { 8 });
         if self.strip {
-            title.top += self.px(if self.rows == 1 { 150 } else { 106 });
-        } else {
-            title.right = self.close(cell).x - self.px(if hint.is_some() { 8 } else { 4 });
+            title.top += self.px(8);
+            title.bottom = title.top + self.px(20);
         }
+        title.right = self.close(cell).x - self.px(if hint.is_some() { 8 } else { 4 });
         let caption = hint.map(|width| {
             let caption = RECT {
                 left: title.right - width,
@@ -346,11 +358,7 @@ impl Panel {
                 .map(|(slot, &target)| {
                     let image = Thumbnail::create(window.0, target)?;
                     let tile = layout.tile(slot);
-                    let well = Bounds {
-                        height: layout.px(if layout.rows == 1 { 150 } else { 106 }),
-                        ..tile
-                    };
-                    let bounds = within(inset(well, layout.px(8)), image.size()?)
+                    let bounds = within(layout.well(tile), image.size()?)
                         .ok_or_else(|| Error::new(E_FAIL, "No thumbnail image."))?;
                     image.place(on_screen(bounds, layout.bounds))?;
                     let close = CloseButton::create(image.window.0, at.dpi, palette)?;
@@ -608,7 +616,7 @@ impl Panel {
             batch_gdi(dc, panel, |draw| {
                 draw.surface(
                     panel,
-                    layout.px(if layout.strip { 20 } else { 26 }),
+                    layout.px(if layout.strip { 28 } else { 26 }),
                     layout.px(1),
                     &self.palette,
                     Some(&self.backdrop),
@@ -623,7 +631,7 @@ impl Panel {
                     if hovered || !(layout.strip && layout.rows == 1) {
                         draw.round_rgba(
                             rect(cell),
-                            layout.px(if layout.strip { 12 } else { 18 }),
+                            layout.px(18),
                             if hovered { hover } else { tile },
                         );
                     }
@@ -728,25 +736,26 @@ mod tests {
             let at = placement(dpi);
             let hero = Layout::strip(at, 1).unwrap();
             let px = |dip| dock::px(dip, dpi);
-            assert_eq!((hero.bounds.width, hero.bounds.height), (px(272), px(196)));
+            assert_eq!((hero.bounds.width, hero.bounds.height), (px(236), px(184)));
             let tile = hero.tile(0);
             assert_eq!(
                 (tile.x, tile.y, tile.width, tile.height),
-                (px(8), px(8), px(256), px(180))
+                (px(12), px(12), px(212), px(160))
             );
-            let well = Bounds {
-                height: px(150),
-                ..tile
-            };
-            let image = within(inset(well, px(8)), (1920, 1080)).unwrap();
+            let well = hero.well(tile);
+            assert_eq!(
+                (well.x, well.y, well.width, well.height),
+                (tile.x + px(8), tile.y + px(36), px(196), px(116))
+            );
+            let image = within(well, (1920, 1080)).unwrap();
             assert_eq!(
                 (image.width, image.height),
-                if dpi == 96 { (238, 134) } else { (357, 201) }
+                if dpi == 96 { (196, 110) } else { (294, 165) }
             );
             let close = hero.close(tile);
             assert_eq!(
                 (close.x + close.width, close.y),
-                (tile.x + tile.width - px(4), tile.y + px(4))
+                (tile.x + tile.width - px(4), tile.y + px(2))
             );
             assert_eq!(hero.bounds.y + hero.bounds.height, at.dock.y - px(8));
             let short = Placement {
@@ -783,20 +792,19 @@ mod tests {
             assert_eq!((title.left, title.right), (px(16), caption.left - px(8)));
             assert_eq!((caption.top, caption.bottom), (title.top, title.bottom));
             for count in [1, 3] {
-                let strip = Layout::strip(placement(dpi), count).unwrap();
+                let mut wide = placement(dpi);
+                wide.work.width = 1100;
+                let strip = Layout::strip(wide, count).unwrap();
                 let tile = strip.tile(0);
-                let band = px(if count == 1 { 150 } else { 106 });
                 let (title, caption) = strip.text(tile, Some(px(60)));
                 let caption = caption.unwrap();
-                assert_eq!(caption.right, tile.x + tile.width - px(8));
+                assert_eq!(caption.right, strip.close(tile).x - px(8));
                 assert_eq!(
                     (title.left, title.right),
-                    (tile.x + px(8), caption.left - px(8))
+                    (tile.x + px(12), caption.left - px(8))
                 );
-                assert_eq!((title.top, caption.top), (tile.y + band, tile.y + band));
-                // Title and thumbnail well sit 16 from the panel.
-                assert_eq!(title.left, px(16));
-                assert_eq!(inset(tile, px(8)).y, px(16));
+                assert_eq!((title.top, caption.top), (tile.y + px(8), tile.y + px(8)));
+                assert!(title.bottom <= strip.well(tile).y);
             }
         }
     }
@@ -826,10 +834,11 @@ mod tests {
 
     #[test]
     fn strip_keeps_each_preview_and_close_on_the_origin_monitor() {
-        let at = placement(144);
+        let mut at = placement(144);
+        at.work.width = 1100;
         let layout = Layout::strip(at, 3).unwrap();
         assert_eq!(layout.bounds.x, at.work.x);
-        assert_eq!(layout.bounds.width, 840);
+        assert_eq!(layout.bounds.width, 1014);
         assert_eq!(layout.bounds.y + layout.bounds.height, at.dock.y - 12);
         for slot in 0..3 {
             let key = WindowKey {
