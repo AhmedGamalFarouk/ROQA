@@ -92,6 +92,12 @@ const KEYS: &[(&str, &str)] = &[
     ("hktray", "Open hidden icons"),
     ("hkmic", "Mute the microphone"),
     ("hkocr", "Copy text from screen"),
+    ("hknotchkeys", "Keys to open or close the notch"),
+    ("hkappskeys", "Keys to open dock apps"),
+    ("hkdockkeys", "Keys to hide or show the dock"),
+    ("hktraykeys", "Keys to open hidden icons"),
+    ("hkmickeys", "Keys to mute the microphone"),
+    ("hkocrkeys", "Keys to copy text from screen"),
     ("noticegrace", "Stay closed after I dismiss"),
     ("pillpray", "Next prayer when closed"),
     ("textcontrast", "Improve text contrast"),
@@ -821,6 +827,7 @@ fn display(key: &str, value: &str) -> String {
         }
         "notchsize" if value == "0" => return "Auto".into(),
         "docksize" => return format!("{value}%"),
+        "hkappskeys" => return format!("{value} to 9"),
         "lowat" if value == "0" => return "Windows decides".into(),
         "plead" if value == "0" => return "None".into(),
         "psound" | "isound" | "psound1" | "psound2" | "psound3" | "psound4" | "psound5"

@@ -1,9 +1,12 @@
 //! Settings in high contrast, drawn offscreen by the window's own handlers (the window is never shown).
-use super::window_tests::{rect, sample, visible_style};
+use super::window_tests::{click, page_of, rect, sample, visible_style};
 use super::*;
 use crate::graphics::stills::Shot;
 use crate::theme::{Rgb, contrast};
-use windows::Win32::UI::WindowsAndMessaging::WM_PRINT;
+use windows::Win32::{
+    Graphics::Gdi::{IntersectClipRect, OffsetViewportOrgEx, RestoreDC, SaveDC},
+    UI::WindowsAndMessaging::WM_PRINT,
+};
 
 /// Windows 11's Night sky and Desert colours.
 fn themes() -> [(&'static str, Pal); 2] {
@@ -48,6 +51,38 @@ fn print(window: &SettingsWindow) -> Shot {
                 Some(LPARAM(parts as isize)),
             )
         };
+        // WM_PRINT draws the topmost control first: what lies over a switch is drawn once more, last.
+        let view = rect(window.viewport);
+        for item in &window.items {
+            let over = match item.kind {
+                Kind::Check => item.cap,
+                _ if (KEYS..=KEYS_END).contains(&item.id) => item.h,
+                _ => continue,
+            };
+            if usize::from(item.page) != window.page || over.is_invalid() || !visible_style(over) {
+                continue;
+            }
+            let at = rect(over);
+            // SAFETY: a live control draws on the sample's DC, which gets its state back.
+            unsafe {
+                let saved = SaveDC(dc);
+                IntersectClipRect(
+                    dc,
+                    view.left - bounds.left,
+                    view.top - bounds.top,
+                    view.right - bounds.left,
+                    view.bottom - bounds.top,
+                );
+                let _ = OffsetViewportOrgEx(dc, at.left - bounds.left, at.top - bounds.top, None);
+                SendMessageW(
+                    over,
+                    WM_PRINT,
+                    Some(WPARAM(dc.0 as usize)),
+                    Some(LPARAM((PRF_ERASEBKGND | PRF_CLIENT) as isize)),
+                );
+                let _ = RestoreDC(dc, saved);
+            }
+        }
     });
     Shot {
         pixels: pixels.iter().flat_map(|p| p.to_le_bytes()).collect(),
@@ -163,6 +198,13 @@ fn every_page_draws_in_the_lamp_and_paper_themes() {
         pages(&mut window, name, None, &|_, shot, page| {
             assert!(shot.pixels.iter().any(|&b| b != 0), "{name} page {page}");
         });
+        // One row waits for its new keys, another says why it kept the old ones.
+        window.show_page(page_of(HOTKEY)).expect("the page opens");
+        let mut notes: [String; hotkeys::COUNT] = Default::default();
+        notes[0] = "Another app uses Ctrl+Alt+N.".to_owned();
+        window.set_hotkeys(notes);
+        click(&mut window, KEYS + 2);
+        print(&window).still(&format!("{name}-settings-keys"));
     }
 }
 

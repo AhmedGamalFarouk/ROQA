@@ -1,6 +1,7 @@
 //! What Settings shows: twelve destinations (the rail), each with one or more short local pages, each page with
 //! its groups and rows. Every setting appears once; the monitors are added at runtime after `NOTCH`.
 
+use super::shortcuts::KEEPS;
 use super::*;
 
 /// The Prayer page's Ramadan card: mode, Imsak lead, Suhoor reminder, Iftar sound, fasting tick.
@@ -993,19 +994,12 @@ pub(super) const PAGES: &[Page] = &[
         cards: &[Card {
             label: "Shortcuts",
             rows: &[
-                r(
-                    HOTKEY,
-                    C,
-                    "Open or close the notch",
-                    "Ctrl+Alt+N. Arrow keys move.",
-                ),
-                r(HOTKEY + 1, C, "Open dock apps by number", "Ctrl+Alt+1 to 9"),
-                r(HOTKEY + 2, C, "Hide or show the dock", "Ctrl+Alt+D"),
-                r(HOTKEY + 3, C, "Open hidden icons", "Ctrl+Alt+B"),
-                r(HOTKEY + 4, C, "Mute the microphone", "Ctrl+Alt+M"),
-                r(HOTKEY + 5, C, "Copy text from screen", "Ctrl+Alt+T"),
-                r(LABEL, Kind::Note, "Arrow keys move inside the notch.", ""),
-                r(LABEL, Kind::Note, "Win+number belongs to Windows.", ""),
+                r(HOTKEY, C, "Open or close the notch", KEEPS),
+                r(HOTKEY + 1, C, "Open dock apps by number", KEEPS),
+                r(HOTKEY + 2, C, "Hide or show the dock", KEEPS),
+                r(HOTKEY + 3, C, "Open hidden icons", KEEPS),
+                r(HOTKEY + 4, C, "Mute the microphone", KEEPS),
+                r(HOTKEY + 5, C, "Copy text from screen", KEEPS),
             ],
         }],
     },

@@ -254,9 +254,9 @@ pub(super) fn page(dc: HDC, window: HWND, p: &Paint) {
                 write(dc, text, *rect, p.pal.text, DT_LEFT | DT_NOPREFIX);
             }
         }
-        if let Some(hint) = p.geometry.display_hint.filter(|rect| touches(*rect, dirty)) {
+        if let Some((line, hint)) = p.geometry.hint.filter(|hint| touches(hint.0, dirty)) {
             SelectObject(dc, p.font.into());
-            write(dc, displays::HINT, hint, p.pal.dim, DT_LEFT | DT_NOPREFIX);
+            write(dc, hint, line, p.pal.dim, DT_LEFT | DT_NOPREFIX);
         }
         let line = if p.pal.dark { p.pal.card } else { p.pal.line };
         let radius = px(18);

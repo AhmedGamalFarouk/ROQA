@@ -191,9 +191,23 @@ impl Desktop {
             eprintln!("Settings: {error}");
         }
     }
+    /// Registers the shortcuts switched on. While Settings waits for new keys none is: one of ROQA's own would take
+    /// them.
+    pub(super) fn sync_shortcuts(&mut self) {
+        let asks = |window: &SettingsWindow| !window.closed() && window.asks_keys();
+        let asking = self.settings_window.as_ref().is_some_and(asks);
+        let want = if asking {
+            Default::default()
+        } else {
+            self.settings.shortcuts()
+        };
+        if self.hotkeys.sync(want) && !asking {
+            self.sync_settings_hotkeys();
+        }
+    }
     fn sync_settings_hotkeys(&mut self) {
         if let Some(window) = &mut self.settings_window {
-            window.set_hotkeys(&self.hotkeys.notes());
+            window.set_hotkeys(self.hotkeys.notes());
         }
     }
     /// The pins with the icons the dock has loaded so far.
@@ -279,6 +293,7 @@ impl Desktop {
         if let Some(next) = change {
             self.apply_settings(next)?;
         }
+        self.sync_shortcuts();
         if let Some(extra) = extra {
             self.preference_action(extra, catalog)?;
         }
@@ -443,10 +458,7 @@ impl Desktop {
         ) {
             self.tuck_generation = None;
         }
-        if old.hotkeys != self.settings.hotkeys {
-            self.hotkeys.sync(self.settings.hotkeys);
-            self.sync_settings_hotkeys();
-        }
+        self.sync_shortcuts();
         let widgets_changed = old.widgets != self.settings.widgets;
         if old.hijri_adjust != self.settings.hijri_adjust {
             // Every cached Hijri date (the clock's, the moon's, Ramadan's, the Prayer page and the reminders) is read again.

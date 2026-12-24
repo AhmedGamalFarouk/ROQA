@@ -11,7 +11,8 @@ pub(super) struct Geometry {
     pub cards: Vec<RECT>,
     pub fields: Vec<RECT>,
     pub displays: Vec<displays::Face>,
-    pub display_hint: Option<RECT>,
+    /// The dim line under a card's name.
+    pub hint: Option<(RECT, &'static str)>,
     pub display_empty: Option<RECT>,
     pub display_note: Option<(RECT, &'static str)>,
     /// Where the focus session's line goes, and the numbers it is drawn from.
@@ -126,14 +127,22 @@ impl SettingsWindow {
                 card.label,
             ));
             y += px(30);
-            if page == 0 && index == DISPLAYS_CARD {
-                geometry.display_hint = Some(RECT {
+            let displays = page == 0 && index == DISPLAYS_CARD;
+            let first = card.rows.first().map(|row| row.id);
+            let hint = displays
+                .then_some(displays::HINT)
+                .or((first == Some(HOTKEY)).then_some(shortcuts::HINT));
+            if let Some(hint) = hint {
+                let line = RECT {
                     left: 0,
                     top: y - px(4),
                     right: width,
                     bottom: y + px(16),
-                });
+                };
+                geometry.hint = Some((line, hint));
                 y += px(27);
+            }
+            if displays {
                 let top = y;
                 y = self.place_displays(width, y, scale, dc, &mut geometry)?;
                 geometry.cards.push(RECT {
@@ -160,6 +169,9 @@ impl SettingsWindow {
                     BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH | RESET_YES | REMOVE_YES
                 ) {
                     continue; // These share the preceding navigation/action row.
+                }
+                if (KEYS..=KEYS_END).contains(&item.id) {
+                    continue; // The keys stand on their switch's row, which comes next.
                 }
                 // Import's caption, what it would change, is read before the Cancel | Import line.
                 let caption = self
@@ -334,11 +346,15 @@ impl SettingsWindow {
                 }
                 let (height, field) = self.row(item, scale, (px(18), width - px(18)), y, dc)?;
                 item.row.set((y, y + height));
-                let pair = [(RESET_KEEP, RESET_YES), (REMOVE_KEEP, REMOVE_YES)];
-                if let Some(&(_, yes)) = pair.iter().find(|p| p.0 == item.id)
-                    && let Some(yes) = self.items.iter().find(|i| i.id == yes)
-                {
-                    yes.row.set((y, y + height));
+                // The button that stands on this row with it.
+                let beside = match item.id {
+                    RESET_KEEP => RESET_YES,
+                    REMOVE_KEEP => REMOVE_YES,
+                    HOTKEY..=227 => KEYS + (item.id - HOTKEY),
+                    _ => 0,
+                };
+                if let Some(button) = self.items.iter().find(|i| i.id == beside) {
+                    button.row.set((y, y + height));
                 }
                 geometry.fields.extend(field);
                 y += height;
@@ -461,7 +477,10 @@ impl SettingsWindow {
         };
         match item.kind {
             Kind::Check => {
-                let (w, cap) = (b - a - px(58), lines(item.cap, b - a - px(58)));
+                // A shortcut's keys stand between its words and its switch.
+                let keys = self.keys_width(item.id, scale, dc);
+                let w = b - a - px(58) - keys;
+                let cap = lines(item.cap, w);
                 let top = if cap > 0 { px(6) } else { 0 };
                 let height = if cap > 0 {
                     (px(32) + cap).max(px(56))
@@ -472,6 +491,11 @@ impl SettingsWindow {
                 };
                 put(item.h, a, y + top, b - a, height - top)?;
                 put(item.cap, a, y + px(30), w, cap)?;
+                if keys > 0 {
+                    let keys_item = KEYS + (item.id - HOTKEY);
+                    let middle = y + (height - px(BOX)) / 2;
+                    put(self.h(keys_item), b - px(50) - keys, middle, keys, px(BOX))?;
+                }
                 if !item.cap.0.is_null() {
                     // The switch spans the caption's line; above it the caption shows (it was hidden under it).
                     // SAFETY: our own live child; only its place in the stacking order changes.

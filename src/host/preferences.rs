@@ -805,8 +805,9 @@ impl Desktop {
     ) -> Result<()> {
         let mut actual = self.settings.clone();
         for (i, clash) in self.hotkeys.conflicts().into_iter().enumerate() {
-            if clash && proposed.hotkeys[i] != before.hotkeys[i] {
-                actual.hotkeys[i] = before.hotkeys[i];
+            let keys = |settings: &Settings| (settings.hotkeys[i], settings.hotkey_keys[i]);
+            if clash && keys(proposed) != keys(before) {
+                (actual.hotkeys[i], actual.hotkey_keys[i]) = keys(before);
                 let key = format!("hk{}", hotkeys::KEYS[i]);
                 refused.push(format!("Shortcut taken: {}.", backup::setting_name(&key)));
             }

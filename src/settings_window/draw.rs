@@ -94,21 +94,16 @@ fn is_toggle(h: HWND) -> bool {
 fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     let px = |v: i32| (v as f64 * p.scale).round() as i32;
     let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
-    // SAFETY: scalar query of a live child.
-    let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
-    let tall = style & 0xc00 == BS_TOP as u32;
+    // Only a row with a line under its name is higher than 46 (`place.rs`).
+    let tall = r.bottom - r.top > px(48);
     let on = checked(h);
     // SAFETY: scalar query of a live child.
     let live = unsafe { IsWindowEnabled(h) }.as_bool();
-    let mid = if tall {
-        r.top + px(14)
-    } else {
-        (r.top + r.bottom) / 2
-    };
+    // A tall row's switch starts 6 below the row: the pill sits in the middle of the whole row.
+    let mid = (r.top + r.bottom - if tall { px(6) } else { 0 }) / 2;
     let pill = switch_rect(r.right, mid, p.scale);
     let id = note.hdr.idFrom;
     let button = dock_button(id);
-    let keys = hotkey_keys(id);
     let ink = if live { p.pal.text } else { p.pal.disabled };
     let title = RECT {
         left: r.left + if button.is_some() { px(30) } else { 0 },
@@ -119,20 +114,6 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
     // SAFETY: the DC and rectangle come from this custom-draw notification.
     unsafe {
         fill(dc, r, p.pal.card);
-        // The keys' caps stand left of the switch, the last nearest it.
-        let mut caps = Vec::new();
-        let mut right = pill.left - px(14);
-        for key in keys.iter().rev() {
-            let wide = if key.len() > 1 { px(34) } else { px(24) };
-            let cap = RECT {
-                left: right - wide,
-                top: mid - px(12),
-                right,
-                bottom: mid + px(12),
-            };
-            caps.push((cap, *key));
-            right = cap.left - px(4);
-        }
         batch_gdi(dc, r, |b| {
             if let Some((_, glyph)) = button {
                 let icon = RECT {
@@ -143,20 +124,12 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
                 };
                 b.glyph(icon, glyph, swap(ink));
             }
-            for &(cap, _) in &caps {
-                b.round(cap, px(6), swap(p.pal.field), swap(p.pal.field));
-            }
             switch(b, pill, h, on, live, focus_ring(h), p);
         });
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, p.font.into());
         let words = button.map_or_else(|| text(h, 256), |(name, _)| name.to_owned());
         write(dc, &words, title, ink, DT_LEFT);
-        SelectObject(dc, p.display_meta.into());
-        for (cap, key) in caps {
-            let flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
-            write(dc, key, cap, ink, flags);
-        }
     }
 }
 
@@ -179,22 +152,6 @@ fn dock_button(id: usize) -> Option<(&'static str, Glyph)> {
         _ if id == TAB + 5 => Some(("AI limits", Glyph::Limits)),
         _ => buttons.get(id.checked_sub(DBTN)?).copied(),
     }
-}
-
-/// The keys a shortcut row's switch is for, as caps (`hotkeys.rs` holds the same keys).
-fn hotkey_keys(id: usize) -> &'static [&'static str] {
-    let all: [&[&str]; hotkeys::COUNT] = [
-        &["Ctrl", "Alt", "N"],
-        &["Ctrl", "Alt", "1-9"],
-        &["Ctrl", "Alt", "D"],
-        &["Ctrl", "Alt", "B"],
-        &["Ctrl", "Alt", "M"],
-        &["Ctrl", "Alt", "T"],
-    ];
-    id.checked_sub(HOTKEY)
-        .and_then(|at| all.get(at))
-        .copied()
-        .unwrap_or_default()
 }
 
 /// A reading as its tile pictures it: a value in ROQA's figures and how far along its line is.
@@ -400,6 +357,9 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     let h = note.hdr.hwndFrom;
     // SAFETY: scalar query of this live child control.
     let id = unsafe { GetDlgCtrlID(h) } as usize;
+    if (KEYS..=KEYS_END).contains(&id) {
+        return shortcuts::draw(note, p);
+    }
     if id == DISMISS {
         let (dc, rect) = (note.hdc, note.rc);
         let size = (24.0 * p.scale).round() as i32;

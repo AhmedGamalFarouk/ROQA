@@ -116,6 +116,9 @@ impl SettingsWindow {
         if !ours || !(WM_KEYFIRST..=WM_KEYLAST).contains(&message.message) {
             return Ok(false);
         }
+        if self.new_keys(message)? {
+            return Ok(true);
+        }
         let key = (message.message == WM_KEYDOWN).then_some(message.wParam.0 as u16);
         if h == self.search.edit && search::composing(h) {
             return Ok(false);

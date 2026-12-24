@@ -232,6 +232,7 @@ pub struct SettingsWindow {
     side: HWND,
     nav: HWND,
     search: search::Search,
+    shortcuts: shortcuts::Shortcuts,
     viewport: HWND,
     contents: Vec<HWND>,
     tabs: Vec<HWND>,
@@ -705,6 +706,7 @@ impl SettingsWindow {
             side: none,
             nav: none,
             search: search::Search::default(),
+            shortcuts: Default::default(),
             viewport: none,
             contents: Vec::new(),
             tabs: Vec::new(),
@@ -768,16 +770,6 @@ impl SettingsWindow {
             .iter()
             .find(|i| i.id == id)
             .map_or(HWND::default(), |i| i.h)
-    }
-
-    /// Under each shortcut row: why one of its keys does not work, nothing when they all do (its keys are drawn on it).
-    pub fn set_hotkeys(&mut self, notes: &[String; hotkeys::COUNT]) {
-        for (i, note) in notes.iter().enumerate() {
-            if let Some(item) = self.items.iter().find(|item| item.id == HOTKEY + i) {
-                let _ = set_text(item.cap, note);
-            }
-        }
-        let _ = self.layout();
     }
 
     /// Each agent's row: whether it is installed and whether ROQA's hook is in its file.
@@ -978,7 +970,7 @@ Everything else stays. A copy of the file is kept.",
                 w!("Button"),
                 title,
                 id,
-                BS_AUTOCHECKBOX as u32 | clip | if tall { BS_TOP as u32 } else { 0 },
+                BS_AUTOCHECKBOX as u32 | clip,
                 flat,
             )?,
             Kind::Combo(_) => {
@@ -1234,6 +1226,9 @@ Everything else stays. A copy of the file is kept.",
         for (page, p) in PAGES.iter().enumerate() {
             for (card, c) in p.cards.iter().enumerate() {
                 for row in c.rows {
+                    if (HOTKEY..HOTKEY + hotkeys::COUNT).contains(&row.id) {
+                        self.items.push(self.keys_item(row.id, page, card)?);
+                    }
                     let item = self.add(row.id, row.kind, row.title, row.caption, page, card)?;
                     self.items.push(item);
                     if row.id == NOTCH {
@@ -1331,6 +1326,9 @@ Everything else stays. A copy of the file is kept.",
         // Leaving the page answers Keep to an open Reset or Remove question.
         if page != self.page && self.extras.leave() {
             self.refresh_extra_visibility();
+        }
+        if page != self.page {
+            self.forget_refusal();
         }
         if page != self.page
             && self.route == ROUTES.len() - 1
@@ -1471,6 +1469,7 @@ Everything else stays. A copy of the file is kept.",
                 _ => {}
             }
         }
+        self.show_keys(settings);
         self.grey_dependents(settings);
     }
 
@@ -1668,15 +1667,16 @@ Everything else stays. A copy of the file is kept.",
         self.layout()
     }
 
-    /// Every setting back to its default, applied like any change. The controls hold neither the notch page order nor
-    /// the sound of a prayer that is not picked, so those are set here; pins, display choices, the hidden taskbar and
-    /// Start with Windows stay.
+    /// Every setting back to its default, applied like any change. The controls hold neither the notch page order, the
+    /// shortcuts' keys nor the sound of a prayer that is not picked, so those are set here; pins, display choices, the
+    /// hidden taskbar and Start with Windows stay.
     fn reset(&mut self) -> Result<()> {
         self.show(&self.current.reset());
         self.commit()?;
         let start = Settings::default();
         let mut next = Settings {
             page_order: start.page_order,
+            hotkey_keys: start.hotkey_keys,
             prayer_sound: start.prayer_sound,
             prayer_sounds: start.prayer_sounds,
             ..self.current.clone()
@@ -1836,6 +1836,7 @@ Everything else stays. A copy of the file is kept.",
                     }
                     (ASK_BTN, _) if notification == BN_CLICKED => self.agent_click(7),
                     (ADD_ALL, _) if notification == BN_CLICKED => self.agent_add_all(),
+                    (KEYS..=KEYS_END, _) => self.keys_event(id - KEYS, notification)?,
                     (LIMCOPY, _) if notification == BN_CLICKED => {
                         // SAFETY: select-all then copy on our own read-only edit.
                         unsafe {
@@ -2323,6 +2324,8 @@ mod place;
 mod routes;
 mod scroll;
 mod search;
+mod shortcuts;
+use shortcuts::{KEYS, KEYS_END};
 mod view;
 #[cfg(test)]
 mod window_tests;

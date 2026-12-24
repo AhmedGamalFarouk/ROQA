@@ -1,4 +1,5 @@
 use super::*;
+use hotkeys::Combo;
 use std::rc::Rc;
 
 impl Results {
@@ -117,6 +118,10 @@ unsafe fn draw_line(dc: HDC, text: &str, mut rect: RECT, colour: u32, wrap: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
+        super::matches(query, devices, &hotkeys::DEFAULTS)
+    }
 
     #[test]
     fn exact_labels_beat_label_terms_and_path_matches() {
@@ -347,7 +352,7 @@ fn rank(query: &str, terms: &[&str], label: &str, path: [&str; 3]) -> Option<u8>
         .then_some(2)
 }
 
-fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
+fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> Rc<[Hit]> {
     let query = query.to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
     let mut hits = Vec::new();
@@ -445,7 +450,9 @@ fn matches(query: &str, devices: &[String]) -> Rc<[Hit]> {
                         add(target, &format!("Connect {}", row.title), "add hook");
                     }
                     _ if (HOTKEY..HOTKEY + 6).contains(&row.id) => {
-                        add(target, row.title, &format!("{} {aliases}", row.caption));
+                        let group = row.id - HOTKEY;
+                        let keys = keys[group].words(group);
+                        add(target, row.title, &format!("{keys} {aliases}"));
                     }
                     Kind::Btn(words) if row.title.is_empty() => add(target, words, aliases),
                     Kind::Btn(words) => add(target, row.title, &format!("{words} {aliases}")),
@@ -548,7 +555,8 @@ impl SettingsWindow {
             .hits
             .get(self.search.active)
             .filter(|_| preserve);
-        let hits = matches(&self.search.query, &self.devices);
+        let keys = &self.current.hotkey_keys;
+        let hits = matches(&self.search.query, &self.devices, keys);
         let next = target.and_then(|old| hits.iter().position(|hit| hit.target == old.target));
         if next.is_none() {
             self.scroll = 0;

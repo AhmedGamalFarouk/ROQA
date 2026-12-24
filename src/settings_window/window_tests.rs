@@ -316,7 +316,7 @@ fn an_imported_text_contrast_choice_recolours_the_open_window() {
     assert_ne!(window.pal.side, 1);
 }
 
-fn page_of(id: usize) -> usize {
+pub(super) fn page_of(id: usize) -> usize {
     PAGES
         .iter()
         .position(|p| p.cards.iter().any(|c| c.rows.iter().any(|r| r.id == id)))
@@ -341,7 +341,16 @@ pub(super) fn visible_style(h: HWND) -> bool {
 }
 
 /// The posted messages of `window` that are Settings' own (actions and scrolls), taken from the queue.
-fn drain(window: HWND) -> Vec<MSG> {
+/// Presses a button of the hidden window and hands it what that posted, as the host's loop does.
+pub(super) fn click(window: &mut SettingsWindow, id: usize) {
+    // SAFETY: a click on the hidden test window's own button.
+    unsafe { SendMessageW(window.h(id), BM_CLICK, None, None) };
+    for message in drain(window.window) {
+        window.message(&message).unwrap();
+    }
+}
+
+pub(super) fn drain(window: HWND) -> Vec<MSG> {
     let mut found = Vec::new();
     let mut message = MSG::default();
     // SAFETY: reads this thread's queue for our own window.

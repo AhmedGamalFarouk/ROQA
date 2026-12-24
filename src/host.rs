@@ -93,7 +93,7 @@ use windows::Win32::{
         Controls::WM_MOUSELEAVE,
         Input::KeyboardAndMouse::{
             GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
-            TrackMouseEvent, VK_CONTROL, VK_MENU,
+            TrackMouseEvent, VK_CONTROL,
         },
         WindowsAndMessaging::*,
     },
@@ -1978,7 +1978,7 @@ impl Desktop {
             timer_held: None,
         };
         desktop.restore_timers(missed);
-        desktop.hotkeys.sync(desktop.settings.hotkeys);
+        desktop.hotkeys.sync(desktop.settings.shortcuts());
         desktop.track_align(); // a recovered record held open while tracking is off pauses
         if desktop.settings.notch {
             desktop.show(SurfaceKind::Notch)?;
@@ -3391,8 +3391,8 @@ impl Desktop {
                     .find(|s| s.kind() == SurfaceKind::Dock && s.dock_buttons.on(Button::Tray))
                     .map(|s| s.window.0);
                 if let Some(hwnd) = dock {
-                    // The keys are still down: lift Ctrl and Alt so the flyout's Win+B is not Ctrl+Alt+Win+B.
-                    dock::release_keys(&[VK_CONTROL, VK_MENU]);
+                    // The keys are still down: lift them so the flyout's Win+B is not Ctrl+Alt+Win+B.
+                    dock::release_keys(&self.settings.hotkey_keys[group].held_keys());
                     self.open_flyout(hwnd, crate::anchored::Kind::Tray);
                 } else {
                     self.show_notice("Turn on the hidden icons button.".into(), Instant::now());

@@ -188,6 +188,8 @@ pub struct Settings {
     pub match_accent: bool,
     /// Global shortcuts (`hotkeys.rs`), one switch per group; only the Dock shortcut is on until changed.
     pub hotkeys: [bool; hotkeys::COUNT],
+    /// And their keys.
+    pub hotkey_keys: [hotkeys::Combo; hotkeys::COUNT],
     /// Start ROQA at sign-in (one Run value, written only when this changes); off by default.
     pub autostart: bool,
     /// Leave ROQA's windows out of screen recordings and shares; off by default.
@@ -296,6 +298,7 @@ impl Default for Settings {
             pomo_cfg: pomo::DEFAULT,
             match_accent: false,
             hotkeys: [false, false, true, false, false, false],
+            hotkey_keys: hotkeys::DEFAULTS,
             autostart: false,
             hide_capture: false,
             caps_pill: true,
@@ -478,6 +481,11 @@ impl Settings {
             SurfaceKind::Notch => self.notch,
             SurfaceKind::Dock => self.dock,
         }
+    }
+
+    /// The shortcuts to register: the keys of each group that is on.
+    pub fn shortcuts(&self) -> [Option<hotkeys::Combo>; hotkeys::COUNT] {
+        std::array::from_fn(|group| self.hotkeys[group].then_some(self.hotkey_keys[group]))
     }
 
     pub fn wants(&self, kind: SurfaceKind, device: &str) -> bool {
@@ -669,12 +677,19 @@ impl Settings {
                 .zip(flag(value))
                 .map(|(tab, on)| self.tabs[tab.index()] = on)
                 .is_some(),
-            _ if key.starts_with("hk") => hotkeys::KEYS
-                .iter()
-                .position(|name| key.strip_prefix("hk") == Some(name))
-                .zip(flag(value))
-                .map(|(group, on)| self.hotkeys[group] = on)
-                .is_some(),
+            _ if key.starts_with("hk") => {
+                let group = |name: &str| hotkeys::KEYS.iter().position(|known| *known == name);
+                match key[2..].strip_suffix("keys") {
+                    Some(name) => group(name)
+                        .and_then(|group| Some((group, hotkeys::Combo::parse(group, value)?)))
+                        .map(|(group, keys)| self.hotkey_keys[group] = keys)
+                        .is_some(),
+                    None => group(&key[2..])
+                        .zip(flag(value))
+                        .map(|(group, on)| self.hotkeys[group] = on)
+                        .is_some(),
+                }
+            }
             "shelfcap" => value.parse().map(|v| self.shelf_cap = v).is_ok(),
             "theme" => Theme::from_key(value).map(|v| self.theme = v).is_some(),
             "darktheme" => Theme::from_key(value)
@@ -948,8 +963,9 @@ pcfg={},{},{},{}
                 u8::from(self.tabs[tab.index()])
             ));
         }
-        for (name, on) in hotkeys::KEYS.iter().zip(self.hotkeys) {
-            out.push_str(&format!("hk{name}={}\n", u8::from(on)));
+        for (group, name) in hotkeys::KEYS.iter().enumerate() {
+            let (on, keys) = (u8::from(self.hotkeys[group]), self.hotkey_keys[group]);
+            out.push_str(&format!("hk{name}={on}\nhk{name}keys={keys}\n"));
         }
         for device in self.off_monitors.iter().filter(one_line) {
             out.push_str(&format!("off={device}\n"));
@@ -1176,6 +1192,16 @@ mod tests {
         assert!(settings.set("hkapps", "1") && settings.set("hkmic", "1"));
         assert!(!settings.set("hkfuture", "1") && !settings.set("hknotch", "2"));
         assert_eq!(settings.hotkeys, [false, true, true, false, true, false]);
+        assert!(settings.set("hkmickeys", "Ctrl+Shift+F9"));
+        assert!(
+            !settings.set("hkmickeys", "Ctrl+M") && !settings.set("hkfuturekeys", "Ctrl+Alt+M")
+        );
+        assert_eq!(
+            settings.shortcuts()[4]
+                .map(|keys| keys.to_string())
+                .as_deref(),
+            Some("Ctrl+Shift+F9")
+        );
         let mut text = String::new();
         settings.write_lines(&mut text);
         assert!(text.lines().any(|l| l == "hkapps=1") && text.lines().any(|l| l == "hknotch=0"));
@@ -1185,6 +1211,7 @@ mod tests {
             back.set(key, value);
         }
         assert_eq!(back.hotkeys, settings.hotkeys);
+        assert_eq!(back.hotkey_keys, settings.hotkey_keys);
     }
 
     #[test]
@@ -1779,6 +1806,11 @@ mod tests {
             pomo_cfg: [50, 10, 30, 3],
             match_accent: true,
             hotkeys: [true, false, true, true, true, true],
+            hotkey_keys: {
+                let mut keys = hotkeys::DEFAULTS;
+                keys.swap(0, 2);
+                keys
+            },
             autostart: true,
             hide_capture: true,
             caps_pill: false,

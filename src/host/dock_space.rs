@@ -279,6 +279,7 @@ impl Desktop {
         });
         if broken {
             self.settings_window.take();
+            self.sync_shortcuts();
         }
         failure.map_or(Ok(()), |error| self.retry_topology(error))
     }
