@@ -22,8 +22,6 @@ const OPEN_STALE: u64 = 3600;
 const BACKGROUND: u64 = 3 * 3600;
 /// A job with no answer after this is given up on (its late result is ignored).
 const DEAD: Duration = Duration::from_secs(60);
-/// A manual Refresh inside this of the last one does nothing (no feedback, as Limits).
-const MANUAL_COOLDOWN: Duration = Duration::from_secs(30);
 /// The dock tile reads `--` once the report is this old; the card keeps the last-known data with its age.
 pub const TILE_STALE: u64 = 6 * 3600;
 /// What a message page or card offers under its text: nothing, the city field in Settings, or a weather read
@@ -671,7 +669,6 @@ pub struct Feed {
     blocked_until: Option<Instant>,
     /// When the last read failed (shown as its age while the old report stays).
     failed_at: Option<Instant>,
-    manual_at: Option<Instant>,
 }
 
 /// The same weather: within 0.1 degree (about 11 km), so a detected place that only jitters keeps its report.
@@ -703,7 +700,6 @@ impl Feed {
             fails: 0,
             blocked_until: None,
             failed_at: None,
-            manual_at: None,
         }
     }
     /// The city or auto-detect changed: forget the place and what was fetched for it, and allow a fetch now.
@@ -786,8 +782,8 @@ impl Feed {
         self.inflight.is_some()
     }
 
-    /// The card's Refresh: a job now, clearing the passive back-off; `None` while one runs or inside
-    /// `MANUAL_COOLDOWN` of the last click. A failed manual read sets the normal back-off again.
+    /// The card's Refresh: a job now, clearing the passive back-off; `None` while one runs. A failed read sets the
+    /// normal back-off again, and Refresh may be pressed at once.
     pub fn refresh_now(
         &mut self,
         now: Instant,
@@ -795,12 +791,9 @@ impl Feed {
         city: &str,
         forecast: bool,
     ) -> Option<Job> {
-        if self.inflight.is_some_and(|(_, since)| now < since + DEAD)
-            || self.manual_at.is_some_and(|at| now < at + MANUAL_COOLDOWN)
-        {
+        if self.inflight.is_some_and(|(_, since)| now < since + DEAD) {
             return None;
         }
-        self.manual_at = Some(now);
         self.blocked_until = None;
         Some(self.start(now, detect, city, forecast))
     }
@@ -1663,7 +1656,7 @@ mod tests {
     }
 
     #[test]
-    fn a_manual_refresh_waits_for_the_running_read_and_the_cooldown_and_clears_the_back_off() {
+    fn a_manual_refresh_waits_for_the_running_read_only_and_clears_the_back_off() {
         let t0 = Instant::now();
         let mut feed = Feed::new(Some(place()), Some(report(1)), false);
         let first = feed.refresh_now(t0, false, "Cairo", true).expect("a job");
@@ -1682,14 +1675,10 @@ mod tests {
             !feed.wants(&ctx(1 + 4 * 3600), now, || false),
             "passive back-off"
         );
-        assert!(
-            feed.refresh_now(now, false, "Cairo", true).is_none(),
-            "inside 30 s"
-        );
-        let later = t0 + Duration::from_secs(31);
+        let later = t0 + Duration::from_secs(11);
         let job = feed
             .refresh_now(later, false, "Cairo", true)
-            .expect("after the cooldown");
+            .expect("a failed read is asked again at once");
         assert!(feed.fetching() && job.id > first.id);
         // An answer of the older job is ignored; the new one lands.
         let old = Outcome {
@@ -1710,7 +1699,7 @@ mod tests {
             late
         ));
         assert_eq!(feed.report.as_ref().map(|r| r.at), Some(3));
-        // A read given up on (past `DEAD`) does not block a Refresh once the cooldown passed.
+        // A read given up on (past `DEAD`) does not block a Refresh.
         let stuck = t0 + Duration::from_secs(100);
         assert!(feed.refresh_now(stuck, false, "Cairo", true).is_some());
         assert!(

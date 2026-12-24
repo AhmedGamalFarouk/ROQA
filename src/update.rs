@@ -601,6 +601,13 @@ impl Updater {
         true
     }
 
+    /// Check now or Try again in About, once the last check has its answer.
+    pub fn check_again(&mut self, now: Instant) {
+        if matches!(self.stage, Stage::Current | Stage::CheckFailed) {
+            self.due = Some(now);
+        }
+    }
+
     /// Ends the work in flight: its answer will be dropped.
     fn stop(&mut self) {
         self.generation += 1;
@@ -791,8 +798,8 @@ impl Updater {
             Stage::Idle if self.enabled => ("Checking for updates.".into(), ""),
             Stage::Idle => (String::new(), ""),
             Stage::Checking => ("Checking for updates.".into(), ""),
-            Stage::Current => ("You're up to date.".into(), ""),
-            Stage::CheckFailed => ("Couldn't check. Try next start.".into(), ""),
+            Stage::Current => ("You're up to date.".into(), "Check now"),
+            Stage::CheckFailed => ("Couldn't check for updates.".into(), "Try again"),
             Stage::Offer(manifest, writable) => (
                 format!("ROQA {} is ready.\nYou have {current}.", manifest.version),
                 if *writable {
@@ -1143,6 +1150,30 @@ mod tests {
             assert!(updater.start(), "Try again downloads again");
             assert!(matches!(&updater.stage, Stage::Getting(again) if *again == manifest));
         }
+    }
+
+    #[test]
+    fn a_finished_check_can_be_asked_for_again_but_an_offer_is_not_dropped_for_one() {
+        let now = Instant::now();
+        for (stage, words, button) in [
+            (Stage::Current, "You're up to date.", "Check now"),
+            (
+                Stage::CheckFailed,
+                "Couldn't check for updates.",
+                "Try again",
+            ),
+        ] {
+            let mut updater = Updater::new(true, now);
+            (updater.stage, updater.due) = (stage, None);
+            assert_eq!(updater.about(), (words.to_owned(), button));
+            updater.check_again(now);
+            assert_eq!(updater.due(), Some(now));
+        }
+        let mut updater = Updater::new(true, now);
+        updater.stage = Stage::Offer(parse(&signed()).unwrap().0, true);
+        updater.due = None;
+        updater.check_again(now);
+        assert_eq!(updater.due(), None);
     }
 
     #[test]

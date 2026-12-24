@@ -457,6 +457,8 @@ pub struct Limits {
     queued: bool,
     /// A passive read wanted while the worker is busy (a reopen after a close, new settings); starts when it ends.
     pending: bool,
+    /// Refresh was pressed inside its cooldown: the row answers that until the next read or a new popup.
+    too_soon: bool,
     /// The running job started under other settings: its answers are void (the host also cancels it).
     stale: Option<u64>,
     /// Per tool: its last refresh failed and the reading shown is the last good one.
@@ -506,7 +508,7 @@ impl Limits {
     /// The popup closed (or a new one opened): its waiting Refresh and passive read go with it, never to another.
     pub fn drop_queued(&mut self) {
         self.pending = false;
-        if std::mem::take(&mut self.queued) {
+        if std::mem::take(&mut self.queued) | std::mem::take(&mut self.too_soon) {
             self.rev = self.rev.wrapping_add(1);
         }
     }
@@ -515,6 +517,9 @@ impl Limits {
     /// asked for.
     pub fn start(&mut self, now: i64, manual: bool, allow: (bool, bool), group: u8) -> Option<Job> {
         if manual && now - self.last_manual < COOLDOWN_SECS {
+            if !std::mem::replace(&mut self.too_soon, true) {
+                self.rev = self.rev.wrapping_add(1);
+            }
             return None;
         }
         if self.busy.is_some() {
@@ -527,7 +532,7 @@ impl Limits {
             return None;
         }
         self.configure(allow, group);
-        self.pending = false;
+        (self.pending, self.too_soon) = (false, false);
         if manual {
             self.last_manual = now;
         }
@@ -636,6 +641,8 @@ pub struct View {
     pub rows: Vec<RowView>,
     /// The Refresh row is working or waiting its turn.
     pub busy: bool,
+    /// It was pressed again right after a read.
+    pub too_soon: bool,
 }
 
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -662,6 +669,7 @@ pub struct Marks {
     pub failed: [bool; 3],
     pub reading: [bool; 3],
     pub busy: bool,
+    pub too_soon: bool,
 }
 impl Limits {
     pub fn marks(&self) -> Marks {
@@ -669,6 +677,7 @@ impl Limits {
             failed: self.failed,
             reading: self.reading_now,
             busy: self.refresh_busy(),
+            too_soon: self.too_soon,
         }
     }
 }
@@ -710,6 +719,7 @@ pub fn view(
     };
     let mut view = View {
         busy: marks.busy,
+        too_soon: marks.too_soon,
         ..View::default()
     };
     for (index, (tool, reading)) in Tool::ALL.into_iter().zip(rows).enumerate() {
@@ -783,7 +793,11 @@ pub fn popup_rows(view: &View) -> Vec<(Row, String)> {
             }
         }
     }
-    let text = if view.busy { WAITING } else { "Refresh" };
+    let text = match (view.busy, view.too_soon) {
+        (true, _) => WAITING,
+        (_, true) => "Checked just now",
+        _ => "Refresh",
+    };
     rows.push((Row::Refresh(view.busy), text.to_owned()));
     rows
 }
@@ -1323,6 +1337,7 @@ mod tests {
                 row("Codex", Line::Hidden, Line::Hidden, Some(OFF_CODEX)),
             ],
             busy: false,
+            too_soon: false,
         };
         assert_eq!(
             popup_rows(&view),
@@ -1340,6 +1355,32 @@ mod tests {
             popup_rows(&busy).last(),
             Some(&(Row::Refresh(true), "Reading...".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_refresh_pressed_again_too_soon_is_answered_until_the_next_read() {
+        let mut l = Limits::default();
+        let says = |l: &Limits| {
+            let view = view(&l.rows, l.marks(), 1000, &clock(0));
+            popup_rows(&view).pop().unwrap().1
+        };
+        let job = l.start(1000, true, (true, true), 0).unwrap();
+        answer(&mut l, job.id, false, [None, None, None], 1002);
+        assert_eq!(says(&l), "Refresh");
+        let rev = l.rev;
+        assert!(l.start(1010, true, (true, true), 0).is_none());
+        assert_eq!(says(&l), "Checked just now");
+        assert_ne!(l.rev, rev, "the open card is redrawn");
+        // It still works once the wait is over, and a card opened again starts afresh.
+        l.start(1000 + COOLDOWN_SECS, true, (true, true), 0)
+            .unwrap();
+        assert_eq!(says(&l), WAITING);
+        let mut l = Limits::default();
+        let job = l.start(1000, true, (true, true), 0).unwrap();
+        answer(&mut l, job.id, false, [None, None, None], 1002);
+        l.start(1010, true, (true, true), 0);
+        l.drop_queued();
+        assert_eq!(says(&l), "Refresh");
     }
 
     fn ok(as_of: i64) -> Snap {
@@ -1374,6 +1415,7 @@ mod tests {
             failed: [false, true, false],
             reading: [false, false, true],
             busy: true,
+            ..Marks::default()
         };
         let v = view(&rows, marks, T0, &at);
         assert!(v.rows[0].caption.starts_with("as of "));

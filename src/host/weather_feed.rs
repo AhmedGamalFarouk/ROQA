@@ -191,8 +191,8 @@ impl Desktop {
     }
 
     /// The Refresh button of a Weather or Prayer card or of a notch message page: one weather read. Nothing runs
-    /// without a configured city or detection, while a read is running or inside the cooldown (`refresh_now`);
-    /// an answer that already arrived is taken first, so none is dropped.
+    /// without a configured city or detection, or while a read is running (`refresh_now`); an answer that already
+    /// arrived is taken first, so none is dropped.
     pub(super) fn weather_refresh(&mut self) {
         let now = Instant::now();
         let (detect, city) = (self.settings.detect, self.settings.city.clone());

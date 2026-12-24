@@ -11,7 +11,7 @@ const GETTING_HOLD: Duration = Duration::from_secs(120);
 const FAILED_HOLD: Duration = Duration::from_secs(8);
 
 impl Desktop {
-    /// The wait until the check; `INFINITE` once it ran or with the switch off.
+    /// The wait until the check; `INFINITE` while none is due.
     pub(super) fn refresh_update(&mut self) -> u32 {
         let now = Instant::now();
         let switched = self.pages.update.switch(self.settings.update_check, now);
@@ -29,9 +29,13 @@ impl Desktop {
             .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
 
-    /// Update, Cancel, Restart or Try again, from the notice or About.
+    /// Update, Cancel, Restart, Try again or Check now, from the notice or About.
     pub(super) fn update_click(&mut self) {
         match self.pages.update.stage {
+            crate::update::Stage::Current | crate::update::Stage::CheckFailed => {
+                // `refresh_update` starts it on this same pass.
+                self.pages.update.check_again(Instant::now());
+            }
             crate::update::Stage::Offer(..) | crate::update::Stage::Failed(..) => {
                 self.pages.update.start();
             }
