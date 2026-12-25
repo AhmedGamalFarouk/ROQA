@@ -25,7 +25,7 @@ const KEYS: &[(&str, &str)] = &[
     ("privacy", "Privacy indicator"),
     ("clipcopy", "Keep copied text on the Shelf"),
     ("notifs", "Show Windows notifications"),
-    ("city", "Weather city"),
+    ("city", "City"),
     ("detect", "Detect location automatically"),
     ("units", "Temperature units"),
     ("premind", "Prayer reminders"),

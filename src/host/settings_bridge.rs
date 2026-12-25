@@ -179,16 +179,26 @@ impl Desktop {
         self.preferences.owner_opened();
         self.sync_preferences(false)
     }
-    /// Settings on the city field: the card or page "Set city" button.
-    pub(super) fn open_city_settings(&mut self) {
+    /// Settings on the prayer method, for the row that names it.
+    pub(super) fn open_method_settings(&mut self) {
         let opened = self.open_settings().and_then(|()| {
             if let Some(window) = &mut self.settings_window {
-                window.focus_city()?;
+                window.focus_method()?;
             }
             Ok(())
         });
         if let Err(error) = opened {
             eprintln!("Settings: {error}");
+        }
+    }
+    /// Applies a change made outside Settings, which shows it too when it is open.
+    pub(super) fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let mut next = self.settings.clone();
+        change(&mut next);
+        self.apply_settings(next)?;
+        match &mut self.settings_window {
+            Some(window) => window.set_current(&self.settings),
+            None => Ok(()),
         }
     }
     /// Registers the shortcuts switched on. While Settings waits for new keys none is: one of ROQA's own would take

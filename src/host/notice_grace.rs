@@ -49,6 +49,7 @@ impl Desktop {
                     | power::Extra::Track(_)
                     | power::Extra::Peek(power::Mark::Notice)
                     | power::Extra::Hello(_)
+                    | power::Extra::Offer(_)
             );
         let shown = self
             .power

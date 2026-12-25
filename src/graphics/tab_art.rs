@@ -531,7 +531,7 @@ impl Page<'_> {
         }
         Ok(())
     }
-    /// A page's one-line message, with the chip under it its state asks for: "Set city" without a place,
+    /// A page's one-line message, with what its state asks for under it: two ways to say the city without a place,
     /// "Refresh" to retry a read (a dim "Updating..." that ignores the pointer while one runs).
     fn message(&self, text: &str, action: crate::weather::Action) -> Result<()> {
         use crate::weather::Action;
@@ -544,7 +544,11 @@ impl Page<'_> {
         let slot = self.slot(layout::recovery_button(self.dpi));
         match action {
             Action::None => {}
-            Action::SetCity => self.chip(slot, "Set city")?,
+            Action::SetCity => {
+                let chip = |index| self.slot(layout::page_button(index, 2, self.dpi));
+                self.icon_chip(chip(0), Glyph::Pin, "Use my location")?;
+                self.icon_chip(chip(1), Glyph::Search, "Type a city")?;
+            }
             Action::Refresh(false) => self.chip(slot, "Refresh")?,
             Action::Refresh(true) => {
                 self.surface(slot, None, RAISED, Stand::Disabled)?;

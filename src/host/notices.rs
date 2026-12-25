@@ -507,7 +507,9 @@ Reminder",
         ) {
             self.reveal_over_apps();
         }
-        if self.power.extra().footer() {
+        // A new city shows with its page, as the person was on it (`design/ease/1-first-minutes.png`).
+        let city = power::Extra::Offer(power::Offer::City);
+        if self.power.extra().footer() && self.power.extra() != city {
             self.peek_tucked_notches();
         } else {
             self.open_notches();

@@ -959,9 +959,9 @@ pub fn view(
 ) -> View {
     let (Some(report), Some(place)) = (&feed.report, &feed.place) else {
         let message = match feed.last_fail {
-            _ if !configured => "Set a city for local weather",
+            _ if !configured => "Set a city to see the weather.",
             Some(_) if feed.fetching() => "Trying again now.",
-            Some(Fail::Unlocated) => "Location not found",
+            Some(Fail::Unlocated) => "Location not found.",
             Some(_) => "No weather yet. Trying again soon.",
             None => LOADING,
         };
@@ -2146,7 +2146,7 @@ mod tests {
         let label = |h: u8| h.to_string();
         let page = view(&feed, true, false, (0, 0, 0, Instant::now()), &label);
         assert_eq!(page.action, Action::SetCity);
-        assert_eq!(page.message, Some("Location not found"));
+        assert_eq!(page.message, Some("Location not found."));
     }
 
     #[test]
@@ -2268,7 +2268,7 @@ mod tests {
         let empty = Feed::new(None, None, false);
         assert_eq!(
             view(&empty, false, false, (0, 0, 0, Instant::now()), &label).message,
-            Some("Set a city for local weather")
+            Some("Set a city to see the weather.")
         );
         assert_eq!(
             view(&empty, true, false, (0, 0, 0, Instant::now()), &label).message,

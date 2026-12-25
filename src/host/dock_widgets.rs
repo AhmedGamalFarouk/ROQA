@@ -804,7 +804,7 @@ impl Desktop {
     pub(super) fn press_widget(&mut self, action: dock_menu::WidgetAction) {
         use dock_menu::WidgetAction::*;
         let button = match action {
-            SetCity => return self.open_city_settings(),
+            SetCity => return self.open_ask(crate::ask_box::Ask::City),
             PrayerLog => return self.open_prayer_log(crate::tracking::Zoom::Week, true),
             FastTick => {
                 self.toggle_fast();

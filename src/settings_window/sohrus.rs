@@ -50,6 +50,8 @@ pub enum ExtraAction {
     MascotHere,
     /// Replay the hello: it plays on the notch once Settings closes.
     Hello,
+    /// Asks for the city in the small box.
+    City,
     /// Opens the open-source notices.
     Licences,
     /// Saves one problem report where the person picks.
@@ -108,6 +110,8 @@ pub(super) struct Extras {
     pub clearing: bool,
     /// Today's calculated prayer times (`prayer::unshifted`), for the shift rows; none without a place.
     pub times: Option<[i32; 5]>,
+    /// The country of the place in use, after its region (`cities::Place::area`); empty when not known.
+    pub area: String,
     /// Why the mascot is not where it lives; empty at home.
     pub mascot: &'static str,
 }
@@ -604,7 +608,7 @@ impl SettingsWindow {
                     }
                 }
             }
-            PLOC => self.focus_city()?,
+            CITY | PLOC => self.extras.action = Some(ExtraAction::City),
             GUIDE_SHOW => {
                 self.extras.action = Some(ExtraAction::Hello);
                 self.say("The hello plays when Settings closes.")?;

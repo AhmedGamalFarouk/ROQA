@@ -429,7 +429,7 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                         "prayer history tracker backup export restore"
                     }
                     GUIDE_SHOW => "replay hello guide",
-                    PLOC => "city place prayer",
+                    CITY | PLOC => "location place weather prayer",
                     LICENCES => "license third party credits",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
                     // Names these rows had before.

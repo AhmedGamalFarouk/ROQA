@@ -436,6 +436,7 @@ impl Desktop {
             }
             ExtraAction::MascotHere => self.call_mascot(),
             ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
+            ExtraAction::City => self.open_ask(crate::ask_box::Ask::City),
             ExtraAction::Licences => crate::launch::open_notices(),
             ExtraAction::Report => self.save_report(catalog.report(false)),
             ExtraAction::Update => self.update_click(),

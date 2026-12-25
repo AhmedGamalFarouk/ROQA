@@ -24,6 +24,13 @@ pub fn find(typed: &str, pc: PcClock, most: usize) -> Vec<Place> {
     })
 }
 
+/// A place the device located, by the name of the city it is in or near. Nothing leaves the PC.
+pub fn named(place: Place) -> Place {
+    let at = (f64::from(place.lat) / 1e4, f64::from(place.lon) / 1e4);
+    let near = list().and_then(|list| cities::nearest(&list, at));
+    place.named(near)
+}
+
 /// This PC's clock, as `cities::same_clock` compares it.
 pub fn pc_clock() -> PcClock {
     let local = prayer_os::local_now();

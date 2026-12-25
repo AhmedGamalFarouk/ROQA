@@ -40,7 +40,7 @@ pub struct Place {
     pub name: String,
     /// Its country, after the region where two cities there share the name; empty when not known.
     pub area: String,
-    /// Its time zone ("Africa/Cairo"); empty when not known, as for a place the device located.
+    /// Its time zone ("Africa/Cairo"); empty when not known.
     pub zone: String,
     /// Its clock was not the PC's when last looked at (`turned_foreign`).
     pub foreign: bool,
@@ -57,9 +57,23 @@ impl Place {
             ..Self::default()
         })
     }
-    /// A place the device reported: no name of its own.
+    /// A place the device reported: no name of its own until `named` gives it one.
     pub fn located(lat: f64, lon: f64) -> Option<Self> {
         Self::new("Current location", lat, lon, true)
+    }
+    /// The place where it is, by the name, country and clock of the city `near` it.
+    pub fn named(self, near: Option<Self>) -> Self {
+        match near {
+            Some(Self {
+                name, area, zone, ..
+            }) => Self {
+                name,
+                area,
+                zone,
+                ..self
+            },
+            None => self,
+        }
     }
     /// The place with its country: "Al Mansurah, Egypt".
     pub fn label(&self) -> String {
@@ -266,19 +280,41 @@ pub fn find(list: &str, typed: &str, pc: PcClock, most: usize) -> Vec<Place> {
     places
 }
 
-/// Every city with a spelling that starts with `wanted`, and its rank for `find`.
-///
-/// The list is one section per country, time zone and region, `#EG 34 Cairo Governorate` (the zone by its line in
-/// `ZONES`), then a line per city: its name (ending in `;` where its country has the name twice, so the region shows),
-/// hundredths of a degree north and east, thousands of people, and its spellings as `key` folds them, the main one
-/// first; all parted by tabs.
-fn search(list: &str, wanted: &str, within: &[String], pc: PcClock) -> Vec<((bool, u64), Place)> {
-    let mut found = Vec::new();
-    if wanted.chars().count() < 2 {
-        return found;
+/// One city of the list, with what the head of its section says.
+#[derive(Clone, Copy)]
+struct Listed<'a> {
+    land: &'a str,
+    region: &'a str,
+    zone: &'a str,
+    /// Its name, then `;` where its country has the name twice, so the region shows.
+    name: &'a str,
+    /// Degrees north and east.
+    at: (f64, f64),
+    people: u64,
+    /// Its spellings as `key` folds them, the main one first, parted by tabs.
+    spellings: &'a str,
+}
+
+impl Listed<'_> {
+    fn place(&self) -> Option<Place> {
+        let (name, region) = self
+            .name
+            .strip_suffix(';')
+            .map_or((self.name, ""), |name| (name, self.region));
+        Some(Place {
+            area: joined([region, self.land]),
+            zone: self.zone.to_owned(),
+            ..Place::new(name, self.at.0, self.at.1, false)?
+        })
     }
-    let (mut land, mut region, mut zone, mut near) = ("", "", "", false);
-    for line in list.lines() {
+}
+
+/// The cities of the list: one section per country, time zone and region, `#EG 34 Cairo Governorate` (the zone by its
+/// line in `ZONES`), then a line per city: its name, hundredths of a degree north and east, thousands of people and its
+/// spellings, all parted by tabs.
+fn listed(list: &str) -> impl Iterator<Item = Listed<'_>> {
+    let (mut land, mut region, mut zone) = ("", "", "");
+    list.lines().filter_map(move |line| {
         if let Some(head) = line.strip_prefix('#') {
             let mut head = head.splitn(3, ' ');
             land = head.next().and_then(country).unwrap_or_default();
@@ -287,45 +323,71 @@ fn search(list: &str, wanted: &str, within: &[String], pc: PcClock) -> Vec<((boo
                 .and_then(|at| ZONES.lines().nth(at.parse().ok()?)?.split(' ').next())
                 .unwrap_or_default();
             region = head.next().unwrap_or_default();
-            near = same_clock(zone, pc);
-            continue;
+            return None;
         }
-        let mut fields = line.split('\t');
-        let (Some(name), Some(lat), Some(lon), Some(people)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        let spelled = fields.enumerate().filter_map(|(at, spelling)| {
-            let rest = spelling.strip_prefix(wanted)?;
-            Some(worth(rest.is_empty(), at == 0))
-        });
-        let Some(spelled) = spelled.max() else {
-            continue;
-        };
-        let inside = |part: &String| [region, land].iter().any(|area| key(area).contains(part));
-        let people = people.parse::<u64>().unwrap_or(0).max(1);
-        let weight = people * spelled * if near { NEAR } else { 1 };
-        let rank = (within.iter().all(inside), weight);
-        let (name, region) = name
-            .strip_suffix(';')
-            .map_or((name, ""), |name| (name, region));
-        let degrees = |hundredths: &str| hundredths.parse::<f64>().ok().map(|h| h / 100.0);
-        if let (Some(lat), Some(lon)) = (degrees(lat), degrees(lon))
-            && let Some(place) = Place::new(name, lat, lon, false)
-        {
-            let (area, zone) = (joined([region, land]), zone.to_owned());
-            found.push((
-                rank,
-                Place {
-                    area,
-                    zone,
-                    ..place
-                },
-            ));
-        }
+        let mut fields = line.splitn(5, '\t');
+        let name = fields.next()?;
+        let mut degrees = || Some(fields.next()?.parse::<f64>().ok()? / 100.0);
+        Some(Listed {
+            land,
+            region,
+            zone,
+            name,
+            at: (degrees()?, degrees()?),
+            people: fields.next()?.parse().unwrap_or(0),
+            spellings: fields.next().unwrap_or_default(),
+        })
+    })
+}
+
+/// The city a point is in or near, none within about 100 km aside: in the country of the nearest one, the one that is
+/// both big and close, so a district does not stand for its city.
+pub fn nearest(list: &str, (north, east): (f64, f64)) -> Option<Place> {
+    // A degree east is shorter the further north it is.
+    let along = north.to_radians().cos();
+    let near: Vec<(f64, Listed)> = listed(list)
+        .map(|city| {
+            let away = (city.at.0 - north).hypot((city.at.1 - east) * along);
+            (away, city)
+        })
+        .filter(|(away, _)| *away < 1.0)
+        .collect();
+    let (_, first) = near.iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+    // Within about 3 km all count as here: a city is that wide.
+    let pull = |(away, city): &(f64, Listed)| city.people.max(1) as f64 / away.max(0.03).powi(2);
+    near.iter()
+        .filter(|(_, city)| city.land == first.land)
+        .max_by(|a, b| pull(a).total_cmp(&pull(b)))?
+        .1
+        .place()
+}
+
+/// Every city with a spelling that starts with `wanted`, and its rank for `find`.
+fn search(list: &str, wanted: &str, within: &[String], pc: PcClock) -> Vec<((bool, u64), Place)> {
+    if wanted.chars().count() < 2 {
+        return Vec::new();
     }
-    found
+    listed(list)
+        .filter_map(|city| {
+            let spelled = city
+                .spellings
+                .split('\t')
+                .enumerate()
+                .filter_map(|(at, spelling)| {
+                    let rest = spelling.strip_prefix(wanted)?;
+                    Some(worth(rest.is_empty(), at == 0))
+                })
+                .max()?;
+            let areas = [city.region, city.land];
+            let inside = |part: &String| areas.iter().any(|area| key(area).contains(part));
+            let near = if same_clock(city.zone, pc) { NEAR } else { 1 };
+            let rank = (
+                within.iter().all(inside),
+                city.people.max(1) * spelled * near,
+            );
+            Some((rank, city.place()?))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -383,6 +445,29 @@ mod tests {
             ("İstanbul", "Istanbul, Turkey"),
         ] {
             assert_eq!(first(typed, EGYPT), expected, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_located_place_takes_the_name_and_country_of_the_nearest_city() {
+        let list = crate::cities_os::list().unwrap();
+        for (lat, lon, expected) in [
+            (31.04, 31.38, "Al Mansurah, Egypt"),
+            (30.02, 31.21, "Giza, Egypt"),
+            (24.47, 39.61, "Madinah, Saudi Arabia"),
+            (41.02, 28.97, "Istanbul, Turkey"), // nearer to its district Eminönü
+            (51.51, -0.13, "London, United Kingdom"),
+            (1.47, 103.76, "Johor Bahru, Malaysia"), // across the water from Singapore
+            (0.0, -30.0, "Current location"),        // the open sea
+        ] {
+            let here = Place::located(lat, lon).unwrap();
+            let named = here.clone().named(nearest(&list, (lat, lon)));
+            assert_eq!(named.label(), expected);
+            assert_eq!(
+                (named.lat, named.lon, named.detected),
+                (here.lat, here.lon, true),
+                "it stays where it is"
+            );
         }
     }
 

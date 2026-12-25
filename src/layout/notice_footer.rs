@@ -1,14 +1,10 @@
 use super::*;
-use crate::power::{STOP_NOTICE_BUTTON, THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON};
+use crate::power::{
+    CHANGE_NOTICE_BUTTON, STOP_NOTICE_BUTTON, THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON,
+};
 
 const PLATE_HEIGHT: f32 = 44.0;
 const INSET: f32 = super::PAD;
-const PRIMARY_WIDTH: f32 = 64.0;
-const QUIET_WIDTH: f32 = 72.0;
-/// The third button's Dismiss, leftmost.
-const DISMISS_WIDTH: f32 = 64.0;
-/// The prayer notice's "Stop sound".
-const STOP_WIDTH: f32 = 92.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 /// Between two buttons, and from the text to the leftmost one.
 const GAP: f32 = 6.0;
@@ -40,6 +36,19 @@ static BUTTONS: AtomicU8 = AtomicU8::new(0);
 static HINT: AtomicBool = AtomicBool::new(false);
 pub fn set_notice_hint(hint: bool) {
     HINT.store(hint, Relaxed);
+}
+
+/// How wide the buttons of a notice are (`Extra::buttons`), from the right: the primary, the quiet, then Dismiss.
+fn widths(buttons: u8) -> &'static [f32] {
+    match buttons {
+        0 => &[],
+        1 => &[64.0],
+        WIDE_NOTICE_BUTTON => &[128.0],
+        THREE_NOTICE_BUTTONS => &[64.0, 72.0, 64.0],
+        STOP_NOTICE_BUTTON => &[92.0],
+        CHANGE_NOTICE_BUTTON => &[72.0],
+        _ => &[64.0, 72.0],
+    }
 }
 
 /// The closed notch's width with a notice of `buttons`.
@@ -177,15 +186,10 @@ impl NoticeFooter {
             right = slot.x - scaled(GAP, dpi);
             slot
         };
-        let button = (buttons > 0).then(|| {
-            slot(match buttons {
-                WIDE_NOTICE_BUTTON => 128.0,
-                STOP_NOTICE_BUTTON => STOP_WIDTH,
-                _ => PRIMARY_WIDTH,
-            })
-        });
-        let quiet = matches!(buttons, 2 | THREE_NOTICE_BUTTONS).then(|| slot(QUIET_WIDTH));
-        let dismiss = (buttons == THREE_NOTICE_BUTTONS).then(|| slot(DISMISS_WIDTH));
+        let mut widths = widths(buttons).iter().copied();
+        let button = widths.next().map(&mut slot);
+        let quiet = widths.next().map(&mut slot);
+        let dismiss = widths.next().map(&mut slot);
         // The text ends a gap before the leftmost button, or 12 before the row's end.
         let end = if buttons > 0 {
             right

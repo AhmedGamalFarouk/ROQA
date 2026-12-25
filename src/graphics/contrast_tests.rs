@@ -252,7 +252,9 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         p,
     );
     shot.still(&format!("{theme}-weather-empty"));
-    check(&shot, inside(layout::recovery_button(DPI)), "Set city");
+    for index in 0..2 {
+        check(&shot, inside(layout::page_button(index, 2, DPI)), "a city");
+    }
 
     let shot = page(&scene(Tab::Timer), p);
     shot.still(&format!("{theme}-timer"));
@@ -1207,6 +1209,13 @@ fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str))
             320.0,
         ),
         ("hint", Extra::Hello(true), "Hover here to open", 1, 376.0),
+        (
+            "city",
+            Extra::Offer(crate::power::Offer::City),
+            "Al Mansurah, Egypt\nEgyptian prayer method",
+            crate::power::CHANGE_NOTICE_BUTTON,
+            376.0,
+        ),
     ] {
         let dpi = (96.0 * K) as u32;
         let (wide, high) = ((width * K) as u32, (60.0 * K) as u32);

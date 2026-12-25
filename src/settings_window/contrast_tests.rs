@@ -171,7 +171,7 @@ fn every_page_draws_in_the_lamp_and_paper_themes() {
         window
             .set_place(
                 "Mansoura, Algeria. Its clock differs from this PC's.",
-                false,
+                "Algeria",
             )
             .expect("place");
         // A month with something in each state a day can be in.

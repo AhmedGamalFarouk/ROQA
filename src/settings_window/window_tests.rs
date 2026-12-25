@@ -1203,34 +1203,48 @@ fn every_local_tab_opens_its_own_page() {
 }
 
 #[test]
-fn change_location_opens_the_weather_city() {
-    let mut w = sample(900, 700);
-    w.show_page(page_of(PLOC)).unwrap();
-    w.extra_click(PLOC).unwrap();
-    assert_eq!(w.page, page_of(CITY));
-    assert!(w.take_change().is_none());
+fn both_city_rows_ask_for_the_city_where_they_are() {
+    for id in [CITY, PLOC] {
+        let mut w = sample(900, 700);
+        w.show_page(page_of(id)).unwrap();
+        w.extra_click(id).unwrap();
+        assert_eq!(w.page, page_of(id));
+        assert!(w.take_change().is_none());
+        assert!(matches!(w.take_extra(), Some(ExtraAction::City)));
+    }
 }
 
 #[test]
-fn the_place_shows_under_the_city_and_in_prayer_and_goes_again() {
+fn the_place_shows_on_both_city_rows_with_its_method_and_goes_again() {
     let mut w = sample(900, 700);
     let caps = |w: &SettingsWindow| {
-        [CITY, PLOC].map(|id| {
+        [CITY, PLOC, PMETHOD].map(|id| {
             let row = w.items.iter().find(|item| item.id == id).unwrap();
             text(row.cap, 256)
         })
     };
-    let own = [caption(CITY), caption(PLOC)].map(str::to_owned);
-    assert!(own.iter().all(|words| !words.is_empty()));
+    let own = [NO_CITY, NO_CITY, caption(PMETHOD)];
     assert_eq!(caps(&w), own);
     let place = "Al Mansurah, Egypt";
-    w.set_place(place, false).unwrap();
-    assert_eq!(caps(&w), [place, place]);
-    // With detection on the box is the second choice.
-    w.set_place("Current location", true).unwrap();
-    assert_eq!(caps(&w), [own[0].as_str(), "Current location"]);
-    w.set_place("", false).unwrap();
+    w.set_place(place, "Egypt").unwrap();
+    assert_eq!(caps(&w), [place, place, "Usual in Egypt."]);
+    // Another method says which is the country's own.
+    let mut other = w.current.clone();
+    other.prayer_method = Method::Mwl;
+    w.set_current(&other).unwrap();
+    assert_eq!(caps(&w), [place, place, "Usual in Egypt: Egyptian."]);
+    w.set_place("", "").unwrap();
     assert_eq!(caps(&w), own);
+}
+
+#[test]
+fn a_reset_forgets_the_city_although_no_control_holds_it() {
+    let mut w = sample(900, 700);
+    let mut own = w.current.clone();
+    own.city = "Al Mansurah, Egypt".into();
+    w.set_current(&own).unwrap();
+    w.reset().unwrap();
+    assert_eq!(w.take_change().unwrap().city, "");
 }
 
 /// Only a button that acts on the row above it may stand without a title.

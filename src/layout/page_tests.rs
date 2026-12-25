@@ -61,6 +61,11 @@ fn pages(dpi: u32) -> Vec<(&'static str, u16, Vec<Bounds>)> {
         ),
         ("dhikr", THREE_ROWS, dhikr),
         ("a message", 164, vec![recovery_button(dpi)]),
+        (
+            "no city",
+            164,
+            (0..2).map(|i| page_button(i, 2, dpi)).collect(),
+        ),
     ]
 }
 

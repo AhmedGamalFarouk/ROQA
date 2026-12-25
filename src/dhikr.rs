@@ -1640,7 +1640,7 @@ mod tests {
         assert_eq!(dues, [Some(false), None, Some(true), Some(true), None]);
         // No place: no list is due, but both are still there.
         let none = crate::prayer_tab::View {
-            message: Some("Set a city for prayer times"),
+            message: Some("Set a city for prayer times."),
             action: crate::weather::Action::SetCity,
             ..Default::default()
         };

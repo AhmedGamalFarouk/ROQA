@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     dock_menu::WidgetAction,
-    weather::{Action, Icon},
+    weather::{Action, Icon, Place},
 };
 
 impl Desktop {
@@ -37,6 +37,12 @@ impl Desktop {
                 self.store.report = self.weather.report.clone();
                 self.pending.mark(now);
                 self.check_place_clock(now);
+                if self.weather.place.is_some()
+                    && let Some(before) = self.area_before.take()
+                {
+                    let chosen = self.place_chosen(&before);
+                    self.recover(chosen, "City");
+                }
             }
         }
         if self.weather.take_lost() && self.place_for_prayer() {
@@ -45,6 +51,50 @@ impl Desktop {
                 now,
             );
         }
+    }
+    /// The country of the place in use, or of the one before it while a new one is looked for.
+    fn area_before(&mut self) -> String {
+        let held = self.weather.place.as_ref().map(|place| place.area.clone());
+        self.area_before.take().or(held).unwrap_or_default()
+    }
+    /// A city from ROQA's own list: it is used at once, and nothing is looked up.
+    pub(super) fn choose_city(&mut self, place: Place) -> Result<()> {
+        let (now, before) = (Instant::now(), self.area_before());
+        self.change_settings(|s| (s.city, s.detect) = (place.label(), false))?;
+        if self.weather.place.as_ref() != Some(&place) {
+            self.weather.reset(false);
+            self.weather.place = Some(place);
+            (self.store.place, self.store.report) = (self.weather.place.clone(), None);
+            self.pending.mark(now);
+        }
+        self.check_place_clock(now);
+        self.place_chosen(&before)
+    }
+    /// The person asked for a place that has to be looked for, by name on the web or where this PC is (`change` says
+    /// which): the answer comes to `take_weather_answers`.
+    pub(super) fn find_place(&mut self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let before = self.area_before();
+        self.change_settings(change)?;
+        self.area_before = Some(before);
+        self.weather_refresh();
+        Ok(())
+    }
+    /// The place the person asked for is known: prayer times follow its country's method (`Method::moved`), and a row
+    /// says both, with a way to change the method. Settings says them itself when it is open.
+    fn place_chosen(&mut self, before: &str) -> Result<()> {
+        let Some(place) = &self.weather.place else {
+            return Ok(());
+        };
+        let (label, method) = (
+            place.label(),
+            self.settings.prayer_method.moved(before, &place.area),
+        );
+        self.change_settings(|s| s.prayer_method = method)?;
+        if self.settings_window.is_none() && self.place_for_prayer() {
+            let words = format!("{label}\n{} prayer method", method.name());
+            self.show_offer(words, power::Offer::City);
+        }
+        Ok(())
     }
     /// Says once that the city's clock is not this PC's: every prayer time is off by the difference (`turned_foreign`).
     pub(super) fn check_place_clock(&mut self, now: Instant) {
@@ -67,12 +117,12 @@ impl Desktop {
         }
         self.sync_settings_place();
     }
-    /// Settings shows which place the city became.
+    /// Settings shows the place in use.
     pub(super) fn sync_settings_place(&mut self) {
-        let configured = weather::configured(self.settings.detect, &self.settings.city);
         if let Some(window) = &mut self.settings_window {
-            let note = place_note(&self.weather, configured);
-            if let Err(error) = window.set_place(&note, self.settings.detect) {
+            let note = place_note(&self.weather, self.settings.detect, &self.settings.city);
+            let area = self.weather.place.as_ref().map_or("", |place| &place.area);
+            if let Err(error) = window.set_place(&note, area) {
                 eprintln!("Settings place: {error}");
             }
         }
@@ -209,19 +259,23 @@ impl Desktop {
     }
 }
 
-/// What Settings says under the city box and in Prayer: the place found, with its country and whether its clock is this
-/// PC's, or why there is none. Empty leaves the rows their own words.
-fn place_note(feed: &Feed, configured: bool) -> String {
+/// What Settings says under City: the place in use, with its country and whether its clock is this PC's, or why there is
+/// none. Empty leaves the rows their own words.
+fn place_note(feed: &Feed, detect: bool, city: &str) -> String {
     match (&feed.place, feed.last_fail) {
-        _ if !configured => String::new(),
+        _ if !weather::configured(detect, city) => String::new(),
         (Some(place), _) if place.foreign => {
             format!("{}. Its clock differs from this PC's.", place.label())
         }
         (Some(place), _) => place.label(),
         (None, _) if feed.fetching() => "Looking it up.".into(),
+        (None, Some(weather::Fail::Unlocated)) if detect => {
+            "Windows can't say where you are.".into()
+        }
         (None, Some(weather::Fail::Unlocated)) => "Can't find that city. Try one nearby.".into(),
         (None, Some(_)) => "Couldn't look it up. Trying again soon.".into(),
-        (None, None) => String::new(),
+        // Known by its name alone until something needs it.
+        (None, None) => city.into(),
     }
 }
 
@@ -232,9 +286,9 @@ pub(super) fn prayer_message(
     busy: bool,
 ) -> (&'static str, Action) {
     match last_fail {
-        _ if !configured => ("Set a city for prayer times", Action::SetCity),
+        _ if !configured => ("Set a city for prayer times.", Action::SetCity),
         Some(_) if busy => ("Retrying location lookup…", Action::Refresh(true)),
-        Some(weather::Fail::Unlocated) => ("Location not found", Action::SetCity),
+        Some(weather::Fail::Unlocated) => ("Location not found.", Action::SetCity),
         Some(_) => ("Couldn't load your location", Action::Refresh(false)),
         None => (prayer_tab::FINDING, Action::Refresh(busy)),
     }
@@ -497,29 +551,40 @@ mod tests {
     #[test]
     fn settings_names_the_place_with_its_country_or_says_why_there_is_none() {
         let mut feed = Feed::new(Some(place()), None, false);
-        assert_eq!(place_note(&feed, true), "Cairo, Egypt");
-        assert_eq!(place_note(&feed, false), "");
+        assert_eq!(place_note(&feed, false, "Cairo"), "Cairo, Egypt");
+        assert_eq!(place_note(&feed, false, ""), "");
         feed.place.as_mut().unwrap().foreign = true;
         assert_eq!(
-            place_note(&feed, true),
+            place_note(&feed, false, "Cairo"),
             "Cairo, Egypt. Its clock differs from this PC's."
         );
         feed.reset(false);
-        assert_eq!(place_note(&feed, true), "", "nothing uses it yet");
+        let typed = place_note(&feed, false, "Atlantis");
+        assert_eq!(typed, "Atlantis", "nothing uses it yet");
         let now = Instant::now();
-        for (fail, words) in [
-            (Fail::Unlocated, "Can't find that city. Try one nearby."),
-            (Fail::Network, "Couldn't look it up. Trying again soon."),
+        for (detect, fail, words) in [
+            (
+                false,
+                Fail::Unlocated,
+                "Can't find that city. Try one nearby.",
+            ),
+            (true, Fail::Unlocated, "Windows can't say where you are."),
+            (
+                false,
+                Fail::Network,
+                "Couldn't look it up. Trying again soon.",
+            ),
         ] {
-            let job = feed.start(now, false, "Atlantis", false);
-            assert_eq!(place_note(&feed, true), "Looking it up.");
+            let job = feed.start(now, detect, "Atlantis", false);
+            let note = place_note(&feed, detect, "Atlantis");
+            assert_eq!(note, "Looking it up.");
             let outcome = Outcome {
                 place: None,
                 missed: false,
                 result: Err(fail),
             };
             assert!(feed.finish(job.id, outcome, now));
-            assert_eq!(place_note(&feed, true), words);
+            assert_eq!(place_note(&feed, detect, "Atlantis"), words);
         }
     }
 
@@ -599,12 +664,12 @@ mod tests {
         assert_eq!(rows[0].1, "Weather\t");
         let rows = card(&Feed::new(None, None, false), false, now);
         assert_eq!(kinds(&rows), ["head", "note", "city"]);
-        assert_eq!(rows[1].1, "Set a city for local weather");
+        assert_eq!(rows[1].1, "Set a city to see the weather.");
         let mut feed = Feed::new(Some(place()), None, false);
         failed(&mut feed, now, Fail::Unlocated);
         let rows = card(&feed, true, now);
         assert_eq!(kinds(&rows), ["head", "note", "city"]);
-        assert_eq!(rows[1].1, "Location not found");
+        assert_eq!(rows[1].1, "Location not found.");
     }
 
     #[test]
@@ -626,7 +691,7 @@ mod tests {
             Action::Refresh(false),
         ));
         assert_eq!(kinds(&failed), ["head", "note", "refresh"]);
-        let unset = prayer_card(&message("Set a city for prayer times", Action::SetCity));
+        let unset = prayer_card(&message("Set a city for prayer times.", Action::SetCity));
         assert_eq!(kinds(&unset), ["head", "note", "city"]);
         // Times known: the five rows and no button.
         let times = View {

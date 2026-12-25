@@ -21,12 +21,22 @@ type ButtonPress = (Instant, power::Extra, usize);
 /// under a pointer that is down. Memory only.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Pressed {
-    /// The Weather or Prayer recovery chip (Refresh, Set city).
-    Chip(Tab, Action),
+    /// A button under a Weather or Prayer message (`message_buttons`), by its place in the row.
+    Chip(Tab, Action, usize),
     /// A clip of the Copied list by its text, on its remove cross or on the rest of it.
     Clip { text: String, remove: bool },
     /// A waiting reminder's cancel.
     Reminder((u64, String)),
+}
+
+/// The buttons under a Weather or Prayer message, as `layout::page_button_at` takes them: two ways to say the city, or
+/// one to read again. A running read leaves its dim one inert.
+fn message_buttons(action: Action) -> (usize, bool) {
+    match action {
+        Action::SetCity => (2, true),
+        Action::Refresh(false) => (1, false),
+        Action::Refresh(true) | Action::None => (0, false),
+    }
 }
 
 /// A release acts only on the button it was pressed on, on the same shown notice, with the capture kept.
@@ -234,8 +244,7 @@ impl Desktop {
         )?;
         waiting.get(index).cloned().map(Pressed::Reminder)
     }
-    /// The enabled Refresh or Set city chip of the Weather or Prayer page under `lparam`, with its page and action;
-    /// a busy chip is not one.
+    /// The button of the Weather or Prayer page's message under `lparam`.
     fn recovery_chip_at(&self, notch: usize, lparam: LPARAM) -> Option<Pressed> {
         let page = self.page();
         let action = match page {
@@ -246,17 +255,15 @@ impl Desktop {
         let surface = &self.surfaces[notch];
         let progress = surface.motion.value(Instant::now());
         let live = self.pages.track(&self.media).is_some();
-        let on = matches!(action, Action::SetCity | Action::Refresh(false));
-        (on && layout::page_button_at(
+        layout::page_button_at(
             surface.bounds.width,
             surface.dpi,
             progress,
             live,
-            (1, false),
+            message_buttons(action),
             point(lparam),
         )
-        .is_some())
-        .then_some(Pressed::Chip(page, action))
+        .map(|button| Pressed::Chip(page, action, button))
     }
     fn footer_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
@@ -409,6 +416,11 @@ impl Desktop {
                         // After the row retired, so the Timer page it may open is not closed with it.
                         if let power::Extra::Hello(_) = extra {
                             self.hello_clicked(part == Some(layout::Part::Primary));
+                        }
+                        if let power::Extra::Offer(offer) = extra
+                            && part.is_some()
+                        {
+                            self.offer_clicked(offer);
                         }
                         if let power::Extra::Catch(day) = extra {
                             self.open_catch_up(day);
@@ -721,8 +733,8 @@ impl Desktop {
             self.dhikr_click(hit);
             return true;
         }
-        // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: the
-        // "Set city" button opens Settings.
+        // Timer: the presets and Focus, or the controls of the countdown it shows. Weather and Prayer: what their
+        // message offers.
         let view = self.pages.timer_view(&self.timers, now);
         let controls = timer::controls(view.as_ref());
         let beside = view.as_ref().is_some_and(|view| !view.done);
@@ -731,15 +743,10 @@ impl Desktop {
             Tab::Prayer => self.pages.prayer.action,
             _ => Action::None,
         };
-        // A running read leaves its dim chip inert.
-        let buttons = match page {
-            Tab::Timer => (controls.len(), beside),
-            Tab::Weather | Tab::Prayer
-                if matches!(action, Action::SetCity | Action::Refresh(false)) =>
-            {
-                (1, false)
-            }
-            _ => (0, false),
+        let buttons = if page == Tab::Timer {
+            (controls.len(), beside)
+        } else {
+            message_buttons(action)
         };
         let idle = view.as_ref().is_none_or(|view| view.done);
         // The plain Media page's glance opens the tab it speaks for (a media status takes its row).
@@ -786,12 +793,17 @@ impl Desktop {
         if let Some(button) = layout::page_button_at(width, dpi, progress, live, buttons, (x, y)) {
             if page == Tab::Timer {
                 self.timer_press(controls[button], now);
-            } else if self.surfaces[notch].pressed.take() == Some(Pressed::Chip(page, action)) {
-                // Weather and Prayer: only a press and a release on this same enabled chip.
-                if action == Action::Refresh(false) {
-                    self.weather_refresh();
-                } else {
-                    self.open_city_settings();
+            } else if self.surfaces[notch].pressed.take()
+                == Some(Pressed::Chip(page, action, button))
+            {
+                // Weather and Prayer: only a press and a release on this same button.
+                match (action, button) {
+                    (Action::SetCity, 0) => {
+                        let asked = self.find_place(|s| s.detect = true);
+                        self.recover(asked, "Location");
+                    }
+                    (Action::SetCity, _) => self.open_ask(Ask::City),
+                    _ => self.weather_refresh(),
                 }
             }
             return true;
@@ -894,7 +906,6 @@ impl Desktop {
             Tab::Prayer => self.pages.prayer.action,
             _ => Action::None,
         };
-        let city = matches!(action, Action::SetCity | Action::Refresh(false));
         if self.pages.practice.reading.is_some() {
             return dhikr::read_targets(self.reading_shown())
                 .into_iter()
@@ -996,9 +1007,12 @@ impl Desktop {
             }
             _ => {}
         }
-        if city {
-            stops.push(layout::recovery_button(dpi));
-        }
+        stops.extend(match message_buttons(action) {
+            (count, true) => (0..count)
+                .map(|i| layout::page_button(i, count, dpi))
+                .collect(),
+            (count, false) => vec![layout::recovery_button(dpi); count],
+        });
         stops.into_iter().map(|b| (b, false)).collect()
     }
     /// A key pressed control `control` (from `page_targets`): the same click its middle would get.

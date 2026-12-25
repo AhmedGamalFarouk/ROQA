@@ -75,7 +75,7 @@ impl Method {
     }
     pub fn label(self) -> &'static str {
         [
-            "Egyptian General Authority",
+            "Egyptian",
             "Muslim World League",
             "Umm al-Qura",
             "ISNA (North America)",
@@ -89,8 +89,37 @@ impl Method {
             "Kemenag (Indonesia)",
         ][self as usize]
     }
+    /// Its name inside a sentence: "ISNA prayer method".
+    pub fn name(self) -> &'static str {
+        let label = self.label();
+        label.split_once(" (").map_or(label, |(name, _)| name)
+    }
     pub fn from_key(key: &str) -> Option<Method> {
         Method::ALL.into_iter().find(|m| m.key() == key)
+    }
+    /// The method of the country's own authority, for a place's `area` ("Egypt", "Ohio, United States"). None
+    /// elsewhere: mosques differ there, and a guess would give wrong prayer times.
+    pub fn usual(area: &str) -> Option<Method> {
+        Some(match area.rsplit(", ").next()? {
+            "Egypt" => Method::Egyptian,
+            "Saudi Arabia" => Method::UmmAlQura,
+            "United States" | "Canada" => Method::Isna,
+            "Pakistan" => Method::Karachi,
+            "Turkey" | "Türkiye" => Method::Diyanet,
+            "Kuwait" => Method::Kuwait,
+            "Qatar" => Method::Qatar,
+            "Iran" => Method::Tehran,
+            "Malaysia" => Method::Malaysia,
+            "Singapore" => Method::Singapore,
+            "Indonesia" => Method::Indonesia,
+            _ => return None,
+        })
+    }
+    /// The method after the place moved from one `area` to another: the new country's usual one, unless the one in use
+    /// was chosen by hand.
+    pub fn moved(self, before: &str, after: &str) -> Method {
+        let untouched = self == Method::usual(before).unwrap_or_default();
+        Method::usual(after).filter(|_| untouched).unwrap_or(self)
     }
     /// (Fajr sun depression in degrees, Isha rule).
     fn rule(self) -> (f64, Isha) {
@@ -425,6 +454,30 @@ mod tests {
     // 2026-11-12. It is an independent calculator with the same published angles, not an official timetable; those
     // are in `official_timetables_agree`. No official table was found for the League, ISNA, Karachi, Kuwait, Qatar
     // or Tehran.
+
+    #[test]
+    fn a_new_city_brings_its_countrys_method_but_never_over_a_chosen_one() {
+        for (before, after, using, then) in [
+            ("", "Egypt", Method::Egyptian, Method::Egyptian),
+            ("", "Turkey", Method::Egyptian, Method::Diyanet),
+            (
+                "Turkey",
+                "Ohio, United States",
+                Method::Diyanet,
+                Method::Isna,
+            ),
+            ("Egypt", "Turkey", Method::Mwl, Method::Mwl), // chosen by hand
+            (
+                "Egypt",
+                "United Kingdom",
+                Method::Egyptian,
+                Method::Egyptian,
+            ), // no one method there
+            ("United Kingdom", "Qatar", Method::Egyptian, Method::Qatar),
+        ] {
+            assert_eq!(using.moved(before, after), then, "{before} to {after}");
+        }
+    }
 
     #[test]
     fn a_shift_adds_its_minutes_to_that_prayer_only_and_moves_the_next_prayer() {

@@ -14,6 +14,7 @@ mod menus;
 mod notch_clicks;
 mod notice_grace;
 mod notices;
+mod offers;
 mod practice;
 mod prayer_log;
 mod preferences;
@@ -1743,6 +1744,8 @@ struct Desktop {
     /// The weather place, report and back-off, the worker channel and the locale's region (features W1).
     weather: Feed,
     weather_io: weather_os::Io,
+    /// The person asked for a new place and it is not known yet: the country of the one before (`place_chosen`).
+    area_before: Option<String>,
     /// The PC's time zone when last looked at (`follow_place`).
     zone: prayer_os::ZoneKey,
     region: String,
@@ -1962,6 +1965,7 @@ impl Desktop {
             mascot: mascot::Mascot::new(now),
             weather,
             weather_io: weather_os::Io::new(),
+            area_before: None,
             zone: prayer_os::zone_key(),
             region: weather_os::region(),
             limits: Limits::default(),

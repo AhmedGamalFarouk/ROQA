@@ -1,5 +1,5 @@
 use super::*;
-use crate::power::Step;
+use crate::power::{Offer, Step};
 use crate::theme::Stand;
 use windows::Win32::Graphics::{
     Direct2D::{D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, ID2D1Geometry},
@@ -261,15 +261,18 @@ pub(super) fn draw(
             Extra::Update(Step::Getting(_)) => ("", "Cancel"),
             Extra::Update(Step::Ready) => ("Later", "Restart"),
             Extra::Hello(true) => ("", "Skip"),
+            Extra::Offer(Offer::City) => ("", "Change"),
             _ => return Ok(()),
         };
-        // Stop sound and Cancel are quiet buttons, and the hint's Skip is bare words.
+        // Stop sound, Cancel and Change are quiet buttons, and the hint's Skip is bare words.
         let skip = matches!(scene.extra, Extra::Hello(_));
         let primary = if neutral
             || skip
             || matches!(
                 scene.extra,
-                Extra::Peek(Mark::Prayer) | Extra::Update(Step::Getting(_) | Step::OpenRelease)
+                Extra::Peek(Mark::Prayer)
+                    | Extra::Update(Step::Getting(_) | Step::OpenRelease)
+                    | Extra::Offer(Offer::City)
             ) {
             quiet
         } else {
@@ -495,6 +498,7 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Download => Glyph::Download,
         Mark::Check => Glyph::Check,
         Mark::Moon => Glyph::MoonTheme,
+        Mark::Pin => Glyph::Pin,
         Mark::Beads => Glyph::Dhikr,
         // A coding agent: a terminal prompt.
         Mark::Eyes => Glyph::Prompt,

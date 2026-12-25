@@ -23,7 +23,7 @@ use crate::{
     theme::Theme,
     topology::Monitor,
     water,
-    weather::{MAX_CITY, Units},
+    weather::Units,
     window_model::WindowKey,
 };
 use keyboard::{boxed_in, faced_in, focus_ring, ringed_in};
@@ -1027,7 +1027,6 @@ Everything else stays. A copy of the file is kept.",
         }
         let limit = match id {
             SHELF => 3,
-            CITY => MAX_CITY,
             PSHIFT..=174 | WCFG..=186 | PCFG..=191 => 4,
             TIMER => 8,
             _ => 0,
@@ -1283,17 +1282,18 @@ Everything else stays. A copy of the file is kept.",
         }
     }
 
-    pub fn focus_city(&mut self) -> Result<()> {
+    /// Shows the prayer method, for the row that names it.
+    pub fn focus_method(&mut self) -> Result<()> {
         let page = self
             .items
             .iter()
-            .find(|item| item.id == CITY)
+            .find(|item| item.id == PMETHOD)
             .map_or(0, |item| usize::from(item.page));
         self.show_page(page)?;
         // SAFETY: the control belongs to this live dialog. Respect foreground restrictions.
         unsafe {
             if GetForegroundWindow() == self.window {
-                let _ = SetFocus(Some(self.h(CITY)));
+                let _ = SetFocus(Some(self.h(PMETHOD)));
             }
         }
         self.reveal_focus()
@@ -1462,7 +1462,6 @@ Everything else stays. A copy of the file is kept.",
                         }
                         WCFG..=186 => set_text(h, &settings.water_cfg[item.id - WCFG].to_string()),
                         PCFG..=191 => set_text(h, &settings.pomo_cfg[item.id - PCFG].to_string()),
-                        CITY => set_text(h, &settings.city),
                         _ => Ok(()),
                     };
                 }
@@ -1470,6 +1469,7 @@ Everything else stays. A copy of the file is kept.",
             }
         }
         self.show_keys(settings);
+        self.show_method(settings.prayer_method);
         self.grey_dependents(settings);
     }
 
@@ -1594,7 +1594,6 @@ Everything else stays. A copy of the file is kept.",
                         Ok(cap) => next.shelf_cap = cap,
                         Err(_) => fixed = fixed.or(Some(item.id)),
                     },
-                    CITY => next.city = text(h, MAX_CITY),
                     PCFG..=191 => {
                         let slot = &mut next.pomo_cfg[item.id - PCFG];
                         match text(h, 4).trim().parse() {
@@ -1667,14 +1666,15 @@ Everything else stays. A copy of the file is kept.",
         self.layout()
     }
 
-    /// Every setting back to its default, applied like any change. The controls hold neither the notch page order, the
-    /// shortcuts' keys nor the sound of a prayer that is not picked, so those are set here; pins, display choices, the
-    /// hidden taskbar and Start with Windows stay.
+    /// Every setting back to its default, applied like any change. The controls hold neither the city, the notch page
+    /// order, the shortcuts' keys nor the sound of a prayer that is not picked, so those are set here; pins, display
+    /// choices, the hidden taskbar and Start with Windows stay.
     fn reset(&mut self) -> Result<()> {
         self.show(&self.current.reset());
         self.commit()?;
         let start = Settings::default();
         let mut next = Settings {
+            city: start.city,
             page_order: start.page_order,
             hotkey_keys: start.hotkey_keys,
             prayer_sound: start.prayer_sound,

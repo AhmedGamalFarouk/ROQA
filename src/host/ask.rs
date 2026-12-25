@@ -4,11 +4,20 @@ use super::*;
 use crate::ask_box::{Answer, Ask};
 
 impl Desktop {
-    /// Opens the box with this question, in place of one still open.
+    /// Opens the box with this question, in place of one still open. Asked from Settings, it opens where that is.
     pub(super) fn open_ask(&mut self, ask: Ask) {
         self.ask_box = None; // first: the two would draw with one look
+        let settings = self.settings_window.as_ref();
+        // SAFETY: a scalar query of the foreground window.
+        let front = |window: &HWND| unsafe { GetForegroundWindow() } == *window;
         match self
             .dialog_work_area()
+            .map(
+                |work| match settings.map(SettingsWindow::owner_hwnd).filter(front) {
+                    Some(window) => crate::dialog::home(window, true, work).0,
+                    None => work,
+                },
+            )
             .and_then(|work| AskBox::create(work, ask, &self.settings))
         {
             Ok(window) => self.ask_box = Some(window),
@@ -36,7 +45,11 @@ impl Desktop {
                     self.show_notice(status, Instant::now());
                 }
             }
-            Some(Answer::City(_) | Answer::Online(_)) | None => {}
+            Some(Answer::City(place)) => self.choose_city(place)?,
+            Some(Answer::Online(city)) => {
+                self.find_place(|s| (s.city, s.detect) = (city, false))?
+            }
+            None => {}
         }
         Ok(true)
     }

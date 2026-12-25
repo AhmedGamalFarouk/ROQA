@@ -143,6 +143,8 @@ pub enum Mark {
     Eyes,
     /// A snoozed reminder.
     Moon,
+    /// A place.
+    Pin,
     /// The dhikr nudges (`Kind::Dhikr`, the adhkar, a random dhikr): a ring of six beads. Unlike `Notice` it never
     /// shows over a full-screen app.
     Beads,
@@ -184,6 +186,15 @@ pub enum Extra {
     Update(Step),
     /// A line of the first-run hello: no mark; `true` carries Skip, which ends the whole hello.
     Hello(bool),
+    /// Something offered once, with its own buttons; a click beside them closes the row.
+    Offer(Offer),
+}
+
+/// What an offer is about, and what its buttons do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// The place just chosen, and the prayer method there: Change opens that setting.
+    City,
 }
 
 /// The update notice's steps: an offer (Later, Update), the download (its progress and Cancel), the verified file
@@ -204,6 +215,8 @@ pub const WIDE_NOTICE_BUTTON: u8 = 3;
 pub const THREE_NOTICE_BUTTONS: u8 = 4;
 /// The prayer notice's one button, wide enough for "Stop sound".
 pub const STOP_NOTICE_BUTTON: u8 = 5;
+/// One quiet button: "Change".
+pub const CHANGE_NOTICE_BUTTON: u8 = 6;
 
 impl Extra {
     pub fn footer(self) -> bool {
@@ -222,6 +235,7 @@ impl Extra {
                 | Self::Progress(_)
                 | Self::Update(_)
                 | Self::Hello(_)
+                | Self::Offer(_)
         )
     }
 
@@ -241,6 +255,7 @@ impl Extra {
             }
             Self::Update(Step::Ready) => Mark::Check,
             Self::Update(Step::Failed) => Mark::Info,
+            Self::Offer(Offer::City) => Mark::Pin,
             _ => Mark::None,
         }
     }
@@ -275,6 +290,7 @@ impl Extra {
                 | Self::Peek(_)
                 | Self::Update(Step::Failed)
                 | Self::Hello(_)
+                | Self::Offer(_)
         )
     }
 
@@ -291,6 +307,7 @@ impl Extra {
                 | Extra::Peek(_)
                 | Extra::Update(Step::Failed)
                 | Extra::Hello(_)
+                | Extra::Offer(_)
         )
     }
 }
@@ -1096,6 +1113,13 @@ mod tests {
         assert!(!power.clear_plain(), "only a button or its end takes it");
         assert!(!power.announce("Caps Lock on".into(), now, sec(4), Extra::Peek(Mark::Keys)));
         assert!(power.clear());
+    }
+
+    #[test]
+    fn an_offer_is_a_row_with_buttons_that_waits_its_turn() {
+        let offer = Extra::Offer(Offer::City);
+        assert!(offer.footer() && offer.row() && offer.plain());
+        assert!(offer.buttons() > 0 && offer.mark() != Mark::None);
     }
 
     #[test]

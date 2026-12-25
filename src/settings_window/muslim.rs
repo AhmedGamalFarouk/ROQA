@@ -44,8 +44,10 @@ const PTLEAD_ROWS: [&str; 6] = [
     "20 min before it ends",
     "30 min before it ends",
 ];
-/// "Change location": opens the Weather page's city, which the prayer times follow.
+/// "City" on the Prayer page: the same city as the Weather page's.
 pub(super) const PLOC: usize = 364;
+/// Under both, before there is one.
+pub(super) const NO_CITY: &str = "Not set yet.";
 /// "Asr time": Standard or Hanafi (`cook/design/asr-choice.md`).
 pub(super) const ASR: usize = 350;
 const ASR_ROWS: [&str; 2] = ["Standard", "Hanafi"];
@@ -212,6 +214,22 @@ pub(super) fn shift_note(calculated: i32, shift: i8, clock: impl Fn(i32) -> Stri
     clock(calculated + i32::from(shift) * 60)
 }
 
+/// Under the prayer method in a country with a method of its own: whether that is the one picked.
+fn method_note(method: Method, area: &str) -> Option<String> {
+    let usual = Method::usual(area)?;
+    let country = area.rsplit(", ").next()?;
+    let the = if country == "United States" {
+        "the "
+    } else {
+        ""
+    };
+    Some(if method == usual {
+        format!("Usual in {the}{country}.")
+    } else {
+        format!("Usual in {the}{country}: {}.", usual.name())
+    })
+}
+
 impl SettingsWindow {
     /// The host's times for today, whenever the date, place or method moves them.
     pub fn set_times(&mut self, times: Option<[i32; 5]>) -> Result<()> {
@@ -222,20 +240,27 @@ impl SettingsWindow {
         self.shift_notes();
         self.layout()
     }
-    /// The place the city became (`weather_feed::place_note`), under its box and in Prayer; an empty note gives the rows
-    /// their own words back. With `detect` the box is only the second choice, so the note is Prayer's alone.
-    pub fn set_place(&mut self, note: &str, detect: bool) -> Result<()> {
-        let mut changed = false;
-        for (id, note) in [(CITY, if detect { "" } else { note }), (PLOC, note)] {
-            let note = if note.is_empty() { caption(id) } else { note };
-            if let Some(item) = self.items.iter().find(|item| item.id == id)
-                && text(item.cap, 256) != note
-            {
-                set_text(item.cap, note)?;
-                changed = true;
-            }
+    /// The place in use (`weather_feed::place_note`) under both City rows, or their own words for an empty note, and
+    /// its country under the prayer method.
+    pub fn set_place(&mut self, note: &str, area: &str) -> Result<()> {
+        area.clone_into(&mut self.extras.area);
+        let place = if note.is_empty() { NO_CITY } else { note };
+        let mut changed = self.show_method(self.current.prayer_method);
+        for id in [CITY, PLOC] {
+            changed |= self.recaption(id, place);
         }
         if changed { self.layout() } else { Ok(()) }
+    }
+    /// Says under the prayer method whether it is the country's own; true when the words changed.
+    pub(super) fn show_method(&self, method: Method) -> bool {
+        let note = method_note(method, &self.extras.area);
+        self.recaption(PMETHOD, note.as_deref().unwrap_or(caption(PMETHOD)))
+    }
+    fn recaption(&self, id: usize, words: &str) -> bool {
+        self.items
+            .iter()
+            .find(|item| item.id == id && text(item.cap, 256) != words)
+            .is_some_and(|item| set_text(item.cap, words).is_ok())
     }
     /// Follows the box while it is typed in, so the new time shows before it is applied.
     pub(super) fn shift_notes(&self) {
@@ -256,6 +281,28 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prayer_method_says_whether_it_is_the_countrys_own() {
+        for (method, area, words) in [
+            (Method::Egyptian, "Egypt", Some("Usual in Egypt.")),
+            (Method::Mwl, "Egypt", Some("Usual in Egypt: Egyptian.")),
+            (
+                Method::Isna,
+                "Ohio, United States",
+                Some("Usual in the United States."),
+            ),
+            (
+                Method::Egyptian,
+                "Malaysia",
+                Some("Usual in Malaysia: JAKIM."),
+            ),
+            (Method::Egyptian, "United Kingdom", None),
+            (Method::Egyptian, "", None),
+        ] {
+            assert_eq!(method_note(method, area).as_deref(), words, "{area}");
+        }
+    }
 
     #[test]
     fn a_restored_own_sound_outside_assets_is_listed_and_found() {

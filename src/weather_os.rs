@@ -353,7 +353,7 @@ fn locate() -> Option<Place> {
             .Coordinate()?
             .Point()?
             .Position()?;
-        Ok(Place::located(position.Latitude, position.Longitude))
+        Ok(Place::located(position.Latitude, position.Longitude).map(cities_os::named))
     })();
     if started {
         // SAFETY: pairs the successful RoInitialize above.

@@ -617,17 +617,12 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Location",
                 rows: &[
+                    r(CITY, Kind::Btn("Change"), "City", NO_CITY),
                     r(
                         DETECT,
                         C,
                         "Detect location automatically",
                         "Automatic location takes priority.",
-                    ),
-                    r(
-                        CITY,
-                        Kind::Edit(200),
-                        "Weather city",
-                        "Also used for prayer times.",
                     ),
                     r(
                         LABEL,
@@ -650,12 +645,7 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Prayer times",
                 rows: &[
-                    r(
-                        PLOC,
-                        Kind::Btn("Change location"),
-                        "Location",
-                        "Worked out here from your Weather location.",
-                    ),
+                    r(PLOC, Kind::Btn("Change"), "City", NO_CITY),
                     r(
                         PMETHOD,
                         Kind::Combo(240),
@@ -1228,7 +1218,7 @@ mod tests {
                 ]),
             ),
             ("Water", cat(&[vec![WDRANK, WATER], range(WCFG, 5)])),
-            ("Weather", vec![DETECT, CITY, UNITS]),
+            ("Weather", vec![CITY, DETECT, UNITS]),
             (
                 "Prayer",
                 cat(&[
