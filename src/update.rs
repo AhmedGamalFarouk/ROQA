@@ -1,8 +1,8 @@
-//! The update notice (`cook/design/sohrus-extras.md` item 3). One check per run, 30 s after start, asks GitHub for the
-//! latest release's `roqa-update.txt`: a small manifest whose ECDSA P-256 signature is checked with Windows CNG
-//! against the public key built into ROQA. Only a strictly newer stable version is offered. Update downloads the file
-//! next to `roqa.exe` on a short-lived worker, hashing it as it arrives; Restart swaps the verified file in and starts
-//! it. Nothing runs while the switch is off, and nothing is retried unless asked.
+//! The update notice (`cook/design/sohrus-extras.md` item 3). A check 30 s after start, and once a day from then on, asks
+//! GitHub for the latest release's `roqa-update.txt`: a small manifest whose ECDSA P-256 signature is checked with
+//! Windows CNG against the public key built into ROQA. Only a strictly newer stable version is offered. Update downloads
+//! the file next to `roqa.exe` on a short-lived worker, hashing it as it arrives; Restart swaps the verified file in and
+//! starts it. Nothing runs while the switch is off, and a failed download is not retried unless asked.
 
 use crate::{
     chan::{Receiver, Sender, channel},
