@@ -5,7 +5,9 @@ use crate::graphics::stills::Shot;
 use crate::theme::{Rgb, contrast};
 use windows::Win32::{
     Graphics::Gdi::{IntersectClipRect, OffsetViewportOrgEx, RestoreDC, SaveDC},
-    UI::WindowsAndMessaging::WM_PRINT,
+    UI::WindowsAndMessaging::{
+        UIS_SET, UISF_HIDEACCEL, UISF_HIDEFOCUS, WM_CHANGEUISTATE, WM_PRINT,
+    },
 };
 
 /// Windows 11's Night sky and Desert colours.
@@ -38,6 +40,17 @@ fn themes() -> [(&'static str, Pal); 2] {
 }
 
 fn print(window: &SettingsWindow) -> Shot {
+    // Windows gives a new window its keyboard marks when a key was pressed last: a picture never has them.
+    let no_marks = UIS_SET | (UISF_HIDEACCEL | UISF_HIDEFOCUS) << 16;
+    // SAFETY: our own live window; the message carries no pointer.
+    unsafe {
+        SendMessageW(
+            window.window,
+            WM_CHANGEUISTATE,
+            Some(WPARAM(no_marks as usize)),
+            None,
+        )
+    };
     let bounds = rect(window.window);
     let side = (bounds.right - bounds.left).max(bounds.bottom - bounds.top);
     let pixels = crate::graphics::sample(side, |dc, _| {
