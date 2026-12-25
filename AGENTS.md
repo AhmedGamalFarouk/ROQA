@@ -34,11 +34,12 @@ Short and plain: what changed, what is left, what they must decide. No code, no 
 | Open or close the owner's ROQA | `scripts\run.ps1 start`, `scripts\run.ps1 quit` |
 | Test live | `scripts\run.ps1 start -Test`, then `scripts\run.ps1 quit` |
 | Get pictures without opening ROQA | `$env:ROQA_STILLS = '<existing folder>'; scripts\cargo.ps1 test --locked contrast_tests` |
+| See which pictures a change altered | `scripts\pictures.ps1 check`; `scripts\pictures.ps1 keep` once the look is right |
 
 - `verify.ps1` checks formatting, lints, file sizes, all tests and a release build. It takes several minutes after a change, so run it in the background; logs go to `artifacts/verification`. If it fails in files you did not touch, another thread is probably mid-edit: wait and run it again.
 - `start` builds first. `start -Test` uses the second monitor and a private copy of the settings, and refuses while ROQA is running: quit it first, and start the owner's again when you are done.
 - A test shares Windows' own start-up entry, so never turn on Start with Windows there. Apps installed for one person show their letter there, not their picture: the private copy is why.
-- The pictures are `.bmp` files of most notch pages in Classic, Light and high contrast, and of every Settings page. `dock_menu` in place of `contrast_tests` gives the menus.
+- The pictures are `.bmp` files of most notch pages in Classic, Light and high contrast, and of every Settings page. `dock_menu` in place of `contrast_tests` gives the menus. `pictures.ps1` draws them all and puts each changed one beside the kept one in `artifacts/pictures/changed`.
 - There is one build, `target/release/roqa.exe`. Do not make other target folders. If the file is locked, quit ROQA, build, then start it again.
 - After changing a dependency or a bundled font, run `scripts\third-party-notices.ps1`. `src/dhikr/seen.rs` is written by `scripts\adhkar-import.ps1`, and `assets/cities/` by a test (its `PROVENANCE.md` says how); do not edit them by hand.
 - `baseline.ps1`, `measure-idle.ps1` and `recovery.ps1` take over the computer. Run them only when the owner asks.

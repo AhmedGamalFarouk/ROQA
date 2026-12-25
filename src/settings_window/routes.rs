@@ -91,6 +91,18 @@ const fn r(id: usize, kind: Kind, title: &'static str, caption: &'static str) ->
     }
 }
 const C: Kind = Kind::Check;
+/// About's version line. The tests leave the commit out, so their pictures stay the same from one to the next.
+const VERSION: &str = if cfg!(test) {
+    concat!("ROQA ", env!("CARGO_PKG_VERSION"))
+} else {
+    concat!(
+        "ROQA ",
+        env!("CARGO_PKG_VERSION"),
+        " (",
+        env!("ROQA_COMMIT"),
+        ")"
+    )
+};
 
 /// The rail, in its fixed order. The first is where Settings opens.
 pub(super) const ROUTES: [Route; 12] = [
@@ -1038,18 +1050,7 @@ pub(super) const PAGES: &[Page] = &[
                 label: "ROQA",
                 rows: &[
                     r(PNAME, Kind::Note, "", ""),
-                    r(
-                        LABEL,
-                        Kind::Note,
-                        concat!(
-                            "ROQA ",
-                            env!("CARGO_PKG_VERSION"),
-                            " (",
-                            env!("ROQA_COMMIT"),
-                            ")"
-                        ),
-                        "",
-                    ),
+                    r(LABEL, Kind::Note, VERSION, ""),
                     r(UPDCHK, C, "Check for updates", "Asks GitHub once a day."),
                     r(UPD_TEXT, Kind::Note, "", ""),
                     r(UPD_BTN, Kind::Btn("Update"), "Update ROQA", ""),
