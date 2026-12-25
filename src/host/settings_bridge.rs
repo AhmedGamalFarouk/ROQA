@@ -489,15 +489,7 @@ impl Desktop {
                 *due = None;
             }
         }
-        if old.dock_style != self.settings.dock_style
-            || old.dock_buttons != self.settings.dock_buttons
-            || old.dock_left != self.settings.dock_left
-            || old.tabs[Tab::Limits.index()] != self.settings.tabs[Tab::Limits.index()]
-            || old.dock_moon != self.settings.dock_moon
-            || old.widget_limit != self.settings.widget_limit
-            || old.dock_group != self.settings.dock_group
-            || old.dock_group_card != self.settings.dock_group_card
-        {
+        if self.settings.moves_dock(&old) {
             self.close_group();
             self.relayout_docks()?;
         }

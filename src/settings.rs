@@ -497,6 +497,21 @@ impl Settings {
         }
     }
 
+    /// Whether the dock shows other buttons than with `old`, or stands otherwise, so that it is laid out again.
+    pub fn moves_dock(&self, old: &Self) -> bool {
+        let limits = Tab::Limits.index();
+        old.dock_style != self.dock_style
+            || old.dock_buttons != self.dock_buttons
+            || old.dock_left != self.dock_left
+            || old.tabs[limits] != self.tabs[limits]
+            || old.dock_moon != self.dock_moon
+            || old.edge_volume != self.edge_volume
+            || old.edge_brightness != self.edge_brightness
+            || old.widget_limit != self.widget_limit
+            || old.dock_group != self.dock_group
+            || old.dock_group_card != self.dock_group_card
+    }
+
     /// The shortcuts to register: the keys of each group that is on.
     pub fn shortcuts(&self) -> [Option<hotkeys::Combo>; hotkeys::COUNT] {
         std::array::from_fn(|group| self.hotkeys[group].then_some(self.hotkey_keys[group]))
@@ -1504,6 +1519,7 @@ mod tests {
             };
             *shown = !*shown;
             assert!(settings != Settings::default() && !hidden.contains(&settings));
+            assert!(settings.moves_dock(&Settings::default()), "{button:?}");
             hidden.push(settings);
         }
         assert_eq!(hidden.len(), 17);
