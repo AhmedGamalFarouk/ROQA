@@ -274,6 +274,7 @@ impl Extra {
             | Self::Catch(_) => 1,
             Self::Peek(Mark::Prayer) => STOP_NOTICE_BUTTON,
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
+            Self::Offer(Offer::City) => CHANGE_NOTICE_BUTTON,
             _ => 0,
         }
     }
