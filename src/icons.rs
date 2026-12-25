@@ -165,9 +165,7 @@ impl IconService {
                     } else {
                         None
                     };
-                    let icon = icon.ok_or_else(|| {
-                        crate::pins::first_letter(&crate::pins::display_name(&request.identity))
-                    });
+                    let icon = icon.ok_or_else(|| crate::pins::tile_letter(&request.identity));
                     if result_tx
                         .send((request.identity, request.size, icon))
                         .is_err()

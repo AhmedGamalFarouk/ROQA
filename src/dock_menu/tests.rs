@@ -922,10 +922,12 @@ fn a_jump_task_named_new_window_is_left_out() {
         admin: false,
     };
     let jump = crate::jump::Jump {
-        tasks: vec![task("New window"), task("New private window")],
+        tasks: ["New window", "Open new window", "New private window"]
+            .map(task)
+            .to_vec(),
         ..Default::default()
     };
-    let private = (Item::Task(1), "New private window".to_owned());
+    let private = (Item::Task(2), "New private window".to_owned());
     assert_eq!(jump_rows(&jump), [private]);
 }
 

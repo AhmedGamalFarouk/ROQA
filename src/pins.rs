@@ -510,6 +510,26 @@ pub fn display_name(identity: &Identity) -> String {
     if name.is_empty() { "App" } else { name }.to_string()
 }
 
+/// The letter on the tile of an app that has no picture. One that Windows no longer knows has lost its name too, so its
+/// letter comes from its ID, which is never shown.
+pub fn tile_letter(identity: &Identity) -> char {
+    let name = display_name(identity);
+    match identity {
+        Identity::Application(id) if name == "App" => first_letter(id_word(id)),
+        _ => first_letter(&name),
+    }
+}
+
+/// The word that names the app in its ID: "Ledger" in "com.squirrel.Ledger.Ledger", "app.ledger.desktop" and
+/// "Publisher.Ledger_hash!App".
+fn id_word(id: &str) -> &str {
+    let name = id.split(['!', '_']).next().unwrap_or(id);
+    let filler = ["", "app", "browser", "client", "desktop"];
+    name.rsplit('.')
+        .find(|word| !filler.contains(&word.to_ascii_lowercase().as_str()))
+        .unwrap_or(name)
+}
+
 /// What stands on a tile for `name`: its first letter or digit, or a dot when it has neither.
 pub fn first_letter(name: &str) -> char {
     name.chars()
@@ -789,6 +809,20 @@ mod tests {
         );
         assert_eq!(launch_target(&exe(r"C:\X.exe")).unwrap(), r"c:\x.exe");
         assert_eq!(launch_target(&Identity::Unavailable(1)), None);
+    }
+
+    #[test]
+    fn a_tile_without_a_picture_has_its_apps_own_letter() {
+        for (identity, letter) in [
+            (exe(r"c:\tools\edit.exe"), 'E'),
+            // Windows no longer knows these, so only the ID is left.
+            (app("Ledgerly"), 'L'),
+            (app("com.squirrel.Ledgerly.Ledgerly"), 'L'),
+            (app("app.ledgerly.desktop"), 'L'),
+            (app("ROQA.Missing_123!App"), 'M'),
+        ] {
+            assert_eq!(tile_letter(&identity), letter, "{identity:?}");
+        }
     }
 
     #[test]

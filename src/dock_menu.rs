@@ -517,10 +517,10 @@ fn leads(item: Item) -> bool {
 /// The jump list's rows, each with its words.
 fn jump_rows(jump: &crate::jump::Jump) -> Vec<(Item, String)> {
     let files = jump.files.iter().enumerate();
-    // The app's own "New window" task would say what the menu already does.
-    let own = Item::NewInstance.label();
-    let tasks =
-        (jump.tasks.iter().enumerate()).filter(|(_, task)| !task.title.eq_ignore_ascii_case(own));
+    // The app's own "New window" task ("Open new window" in Firefox) would say what the menu already does.
+    let own = Item::NewInstance.label().to_lowercase();
+    let tasks = (jump.tasks.iter().enumerate())
+        .filter(|(_, task)| !task.title.to_lowercase().ends_with(&own));
     let admin = jump.program.is_some().then_some(Item::RunAdmin);
     files
         .map(|(index, (name, _))| (Item::File(index), name.clone()))
