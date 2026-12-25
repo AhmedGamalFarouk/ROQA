@@ -8,7 +8,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{Controls::*, WindowsAndMessaging::*},
     },
-    core::{PCWSTR, Result},
+    core::{PCWSTR, Result, w},
 };
 
 pub(crate) const ACTION: u32 = WM_APP + 40;
@@ -78,16 +78,19 @@ pub(crate) fn empty_dialog(cx: i16, cy: i16, proc: DLGPROC, ex: WINDOW_EX_STYLE)
         class: 0,
         title: 0,
     };
+    // SAFETY: a scalar query; the program's own module is never unloaded.
+    let module = HINSTANCE(unsafe { GetModuleHandleW(None) }?.0);
     // SAFETY: properly aligned, zero-child standard template remains live throughout synchronous creation.
     let dialog = unsafe {
-        CreateDialogIndirectParamW(
-            Some(HINSTANCE(GetModuleHandleW(None)?.0)),
-            &template.header,
-            None,
-            proc,
-            LPARAM(0),
-        )
+        CreateDialogIndirectParamW(Some(module), &template.header, None, proc, LPARAM(0))
     }?;
+    // SAFETY: the program's shared icon, never destroyed, on our live dialog. The test program carries none.
+    unsafe {
+        if let Ok(icon) = LoadIconW(Some(module), w!("ROQA_ICON")) {
+            let (which, icon) = (WPARAM(ICON_BIG as usize), LPARAM(icon.0 as isize));
+            SendMessageW(dialog, WM_SETICON, Some(which), Some(icon));
+        }
+    }
     crate::native_window::capture_affinity(dialog);
     Ok(dialog)
 }

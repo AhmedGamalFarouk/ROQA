@@ -47,5 +47,6 @@ if (![IO.Path]::IsPathRooted($target)) { $target = Join-Path $projectRoot $targe
 $exe = Join-Path $target 'release/roqa.exe'
 # A fresh Windows may lack the Visual C++ runtime: .cargo/config.toml builds it in.
 if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -cmatch 'VCRUNTIME140') { throw 'roqa.exe needs VCRUNTIME140.dll again: see .cargo/config.toml.' }
+if (!(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion) { throw 'roqa.exe does not say its version: see assets/icon.rc.' }
 $size = (Get-Item -LiteralPath $exe).Length
 Write-Host "size: $size B (reported, no limit)."

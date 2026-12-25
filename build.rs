@@ -32,9 +32,17 @@ fn main() {
     let resource =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"))
             .join("icon.res");
+    let version = |part: &str| {
+        std::env::var(format!("CARGO_PKG_VERSION{part}")).expect("Cargo sets the version")
+    };
+    let numbers = ["_MAJOR", "_MINOR", "_PATCH"].map(version).join(",");
     let status = std::process::Command::new(resource_compiler())
         .current_dir(root.join("assets"))
         .arg("/nologo")
+        .arg("/d")
+        .arg(format!("ROQA_NUMBERS={numbers},0"))
+        .arg("/d")
+        .arg(format!("ROQA_VERSION=\"{}\"", version("")))
         .arg("/fo")
         .arg(&resource)
         .arg("icon.rc")

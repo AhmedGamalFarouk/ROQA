@@ -1,1 +1,25 @@
 ROQA_ICON ICON "icon.ico"
+
+// What Windows shows in Task Manager, the volume mixer and the file's Properties. build.rs gives the version.
+1 VERSIONINFO
+FILEVERSION ROQA_NUMBERS
+PRODUCTVERSION ROQA_NUMBERS
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "ROQA"
+            VALUE "FileDescription", "ROQA"
+            VALUE "FileVersion", ROQA_VERSION
+            VALUE "InternalName", "roqa"
+            VALUE "OriginalFilename", "roqa.exe"
+            VALUE "ProductName", "ROQA"
+            VALUE "ProductVersion", ROQA_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
