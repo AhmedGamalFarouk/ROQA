@@ -1339,6 +1339,27 @@ fn a_button_rows_caption_sits_under_its_title_beside_the_button() {
     }
 }
 
+/// High contrast draws a card as an outline, and a control over it would cut it.
+#[test]
+fn no_control_covers_the_outline_of_a_card() {
+    let mut w = sample(1400, 900);
+    for page in 0..PAGES.len() {
+        w.show_page(page).unwrap();
+        let cards = PAINT.with_borrow(|p| p.as_ref().unwrap().geometry.cards.clone());
+        let shown = w.items.iter().filter(|item| {
+            usize::from(item.page) == page && item.row.get() != (0, 0) && !item.h.0.is_null()
+        });
+        for item in shown {
+            let (r, top) = (rect(item.h), rect(w.contents[page]).top);
+            let (from, to) = (r.top - top, r.bottom - top);
+            let clear = |card: &RECT| {
+                to <= card.top || from >= card.bottom || (from > card.top && to < card.bottom)
+            };
+            assert!(cards.iter().all(clear), "page {page}, control {}", item.id);
+        }
+    }
+}
+
 #[test]
 fn a_restore_question_is_shown() {
     let mut w = sample(900, 700);

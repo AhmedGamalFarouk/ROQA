@@ -349,11 +349,12 @@ impl SettingsWindow {
                 geometry.fields.extend(field);
                 y += height;
             }
+            // A switch fills its row, so the outline that high contrast draws stands just outside the rows.
             geometry.cards.push(RECT {
                 left: 0,
-                top,
+                top: top - px(1),
                 right: width,
-                bottom: y,
+                bottom: y + px(1),
             });
             y += px(22);
         }
