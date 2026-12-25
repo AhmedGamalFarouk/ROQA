@@ -195,6 +195,10 @@ pub enum Extra {
 pub enum Offer {
     /// The place just chosen, and the prayer method there: Change opens that setting.
     City,
+    /// The first start of a new version: What's new opens its notes.
+    Updated,
+    /// ROQA came back from a crash: Report opens a report with the versions filled in.
+    Crashed,
 }
 
 /// The update notice's steps: an offer (Later, Update), the download (its progress and Cancel), the verified file
@@ -213,10 +217,12 @@ pub enum Step {
 pub const WIDE_NOTICE_BUTTON: u8 = 3;
 /// Three buttons: a quiet Dismiss left of the quiet and primary pair.
 pub const THREE_NOTICE_BUTTONS: u8 = 4;
-/// The prayer notice's one button, wide enough for "Stop sound".
+/// One button wide enough for "Stop sound" or "What's new".
 pub const STOP_NOTICE_BUTTON: u8 = 5;
 /// One quiet button: "Change".
 pub const CHANGE_NOTICE_BUTTON: u8 = 6;
+/// A question's "No" and its short answer.
+pub const ANSWER_NOTICE_BUTTONS: u8 = 7;
 
 impl Extra {
     pub fn footer(self) -> bool {
@@ -256,6 +262,8 @@ impl Extra {
             Self::Update(Step::Ready) => Mark::Check,
             Self::Update(Step::Failed) => Mark::Info,
             Self::Offer(Offer::City) => Mark::Pin,
+            Self::Offer(Offer::Updated) => Mark::Check,
+            Self::Offer(Offer::Crashed) => Mark::Info,
             _ => Mark::None,
         }
     }
@@ -275,6 +283,8 @@ impl Extra {
             Self::Peek(Mark::Prayer) => STOP_NOTICE_BUTTON,
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             Self::Offer(Offer::City) => CHANGE_NOTICE_BUTTON,
+            Self::Offer(Offer::Updated) => STOP_NOTICE_BUTTON,
+            Self::Offer(Offer::Crashed) => ANSWER_NOTICE_BUTTONS,
             _ => 0,
         }
     }
@@ -1118,9 +1128,10 @@ mod tests {
 
     #[test]
     fn an_offer_is_a_row_with_buttons_that_waits_its_turn() {
-        let offer = Extra::Offer(Offer::City);
-        assert!(offer.footer() && offer.row() && offer.plain());
-        assert!(offer.buttons() > 0 && offer.mark() != Mark::None);
+        for offer in [Offer::City, Offer::Updated, Offer::Crashed].map(Extra::Offer) {
+            assert!(offer.footer() && offer.row() && offer.plain());
+            assert!(offer.buttons() > 0 && offer.mark() != Mark::None);
+        }
     }
 
     #[test]

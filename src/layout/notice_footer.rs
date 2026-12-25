@@ -1,6 +1,7 @@
 use super::*;
 use crate::power::{
-    CHANGE_NOTICE_BUTTON, STOP_NOTICE_BUTTON, THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON,
+    ANSWER_NOTICE_BUTTONS, CHANGE_NOTICE_BUTTON, STOP_NOTICE_BUTTON, THREE_NOTICE_BUTTONS,
+    WIDE_NOTICE_BUTTON,
 };
 
 const PLATE_HEIGHT: f32 = 44.0;
@@ -47,6 +48,7 @@ fn widths(buttons: u8) -> &'static [f32] {
         THREE_NOTICE_BUTTONS => &[64.0, 72.0, 64.0],
         STOP_NOTICE_BUTTON => &[92.0],
         CHANGE_NOTICE_BUTTON => &[72.0],
+        ANSWER_NOTICE_BUTTONS => &[60.0, 44.0],
         _ => &[64.0, 72.0],
     }
 }

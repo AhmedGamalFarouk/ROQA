@@ -44,6 +44,9 @@ pub(super) fn beside_switch(id: usize) -> Option<(usize, &'static str)> {
     }
 }
 
+/// The rows of "What ROQA can do": a gesture, and at the row's end what it does.
+pub(super) const TIP: usize = 0x280;
+
 /// How a row's control looks: the title is the checkbox text, or the label before the control.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -53,7 +56,7 @@ pub(super) enum Kind {
     Edit(i32),
     /// A push button with these words; the row's title and caption stand on its left (no title: the button alone).
     Btn(&'static str),
-    /// Text only.
+    /// Text only; a caption stands at the row's end.
     Note,
 }
 pub(super) struct Row {
@@ -1029,7 +1032,7 @@ pub(super) const PAGES: &[Page] = &[
     },
     Page {
         route: 11,
-        name: "",
+        name: "Basics",
         cards: &[
             Card {
                 label: "ROQA",
@@ -1051,12 +1054,35 @@ pub(super) const PAGES: &[Page] = &[
                     r(UPD_TEXT, Kind::Note, "", ""),
                     r(UPD_BTN, Kind::Btn("Update"), "Update ROQA", ""),
                     r(
+                        NEWS,
+                        Kind::Btn("Open"),
+                        "What's new",
+                        "The notes for this version.",
+                    ),
+                    r(
                         GUIDE_SHOW,
                         Kind::Btn("Replay the hello"),
                         "ROQA's hello",
                         "Plays on the notch when Settings closes.",
                     ),
                     r(LICENCES, Kind::Btn("Licences"), "Open-source notices", ""),
+                ],
+            },
+            Card {
+                label: "Help",
+                rows: &[
+                    r(
+                        PROBLEM,
+                        Kind::Btn("Report"),
+                        "Report a problem",
+                        "Opens GitHub with your version filled in.",
+                    ),
+                    r(
+                        DIAGNOSTICS,
+                        Kind::Btn("Save report"),
+                        "Problem report file",
+                        "Numbers only. No names, titles or files.",
+                    ),
                 ],
             },
             Card {
@@ -1102,15 +1128,6 @@ pub(super) const PAGES: &[Page] = &[
                 ],
             },
             Card {
-                label: "Help",
-                rows: &[r(
-                    DIAGNOSTICS,
-                    Kind::Btn("Save report"),
-                    "Problem report",
-                    "Numbers only. No names, titles or files.",
-                )],
-            },
-            Card {
                 label: "Reset",
                 rows: &[
                     r(
@@ -1151,6 +1168,66 @@ pub(super) const PAGES: &[Page] = &[
                         "",
                     ),
                     r(REMOVE_YES, Kind::Btn("Remove"), "", ""),
+                ],
+            },
+        ],
+    },
+    Page {
+        route: 11,
+        name: "What ROQA can do",
+        cards: &[
+            Card {
+                label: "On the notch",
+                rows: &[
+                    r(TIP, Kind::Note, "Scroll on the open notch", "Changes tabs"),
+                    r(
+                        TIP + 1,
+                        Kind::Note,
+                        "Swipe sideways on Media",
+                        "Skips a song",
+                    ),
+                    r(
+                        TIP + 2,
+                        Kind::Note,
+                        "Right-click copied text",
+                        "Shows its QR code",
+                    ),
+                    r(
+                        TIP + 3,
+                        Kind::Note,
+                        "Right-click a prayer",
+                        "Edits its record",
+                    ),
+                ],
+            },
+            Card {
+                label: "On the dock",
+                rows: &[
+                    r(
+                        TIP + 4,
+                        Kind::Note,
+                        "Scroll on an app",
+                        "Steps through its windows",
+                    ),
+                    r(
+                        TIP + 5,
+                        Kind::Note,
+                        "Drop a file on an app",
+                        "Opens it there",
+                    ),
+                    r(TIP + 6, Kind::Note, "Right-click Start", "Windows tools"),
+                ],
+            },
+            Card {
+                label: "Nuqta",
+                rows: &[
+                    r(
+                        TIP + 7,
+                        Kind::Note,
+                        "Drag Nuqta",
+                        "Moves between notch and dock",
+                    ),
+                    r(TIP + 8, Kind::Note, "Stroke Nuqta", "It likes that"),
                 ],
             },
         ],
@@ -1268,8 +1345,11 @@ mod tests {
                 vec![
                     UPDCHK,
                     UPD_BTN,
+                    NEWS,
                     GUIDE_SHOW,
                     LICENCES,
+                    PROBLEM,
+                    DIAGNOSTICS,
                     BACKUP_UNDO,
                     BACKUP_KEEP,
                     BACKUP_EXPORT,
@@ -1277,7 +1357,6 @@ mod tests {
                     BACKUP_CANCEL,
                     BACKUP_REFRESH,
                     BACKUP_APPLY,
-                    DIAGNOSTICS,
                     RESET,
                     RESET_KEEP,
                     RESET_YES,
@@ -1308,7 +1387,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 186);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 188);
     }
 
     #[test]

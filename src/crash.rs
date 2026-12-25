@@ -16,8 +16,8 @@ use windows::Win32::{
 pub const PANIC_EXIT: u32 = 70;
 /// How the reopened ROQA is told: this word, then the id of a process it waits for (none: that one has ended).
 pub const RETURNED: &str = "--returned";
-/// What it says once it is up.
-pub const NOTICE: &str = "ROQA stopped and came back.";
+/// What it asks once it is up (`power::Offer::Crashed`).
+pub const NOTICE: &str = "ROQA stopped and came back\nWant to report it?";
 
 /// Whether this run was opened by a crash.
 pub fn returned() -> bool {

@@ -69,6 +69,7 @@ mod prayer_os;
 mod prayer_tab;
 mod preview;
 mod privacy;
+mod problem;
 mod quick;
 mod remind;
 mod removal;
@@ -140,14 +141,15 @@ fn run() -> Result<()> {
             host::run(host::Probe::None, Some(std::path::PathBuf::from(path)))
         }
         [command, previous @ ..]
-            if previous.len() < 2 && (command == "--updated" || command == crash::RETURNED) =>
+            if previous.len() < 2
+                && [update::UPDATED, crash::RETURNED].contains(&command.as_str()) =>
         {
             if let [pid] = previous
                 && !pid.parse().is_ok_and(update::wait_for_previous)
             {
                 return Err(Error::new(E_INVALIDARG, "Previous ROQA did not finish."));
             }
-            if command == "--updated" {
+            if command == update::UPDATED {
                 update::remove_old();
             }
             host::run(host::Probe::None, None)

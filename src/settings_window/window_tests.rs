@@ -221,8 +221,43 @@ fn replay_the_hello_asks_the_host_and_says_when_it_plays() {
         "The hello plays when Settings closes."
     );
     assert_eq!(page_of(GUIDE_SHOW), pages_of(ROUTES.len() - 1).start);
-    window.extra_click(LICENCES).unwrap();
-    assert_eq!(window.take_extra(), Some(ExtraAction::Licences));
+    for (button, action) in [
+        (LICENCES, ExtraAction::Licences),
+        (NEWS, ExtraAction::News),
+        (PROBLEM, ExtraAction::Problem),
+        (DIAGNOSTICS, ExtraAction::Report),
+    ] {
+        window.extra_click(button).unwrap();
+        assert_eq!(window.take_extra(), Some(action));
+    }
+}
+
+#[test]
+fn what_a_gesture_does_stands_at_the_row_s_end_or_under_it() {
+    for (width, stacked) in [(900, false), (300, true)] {
+        let mut window = sample(width, 700);
+        window.show_page(page_of(TIP + 7)).unwrap();
+        let item = window.items.iter().find(|i| i.id == TIP + 7).unwrap();
+        let (gesture, does) = (rect(item.label), rect(item.cap));
+        assert_eq!(does.top >= gesture.bottom, stacked, "{width}");
+        if !stacked {
+            assert_eq!(gesture.top, does.top);
+            assert!(gesture.right < does.left);
+        }
+        let row = item.row.get();
+        assert!(row.1 - row.0 >= 44, "{width}");
+    }
+}
+
+#[test]
+fn a_searched_gesture_opens_its_page_at_its_row() {
+    let mut window = sample(900, 420);
+    set_text(window.search.edit, "stroke").unwrap();
+    window.open_search_hit(None).unwrap();
+    assert_eq!(window.page, page_of(TIP));
+    let row = window.items.iter().find(|i| i.id == TIP + 8).unwrap();
+    let (words, view) = (rect(row.label), rect(window.viewport));
+    assert!(words.top >= view.top && words.bottom <= view.bottom);
 }
 
 #[test]

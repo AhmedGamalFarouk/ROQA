@@ -21,6 +21,8 @@ pub(super) const UPD_TEXT: usize = 0x240;
 pub(super) const UPD_BTN: usize = 0x241;
 pub(super) const GUIDE_SHOW: usize = 0x231;
 pub(super) const LICENCES: usize = 0x232;
+pub(super) const NEWS: usize = 0x233;
+pub(super) const PROBLEM: usize = 0x234;
 /// The Prayer tracking card's record rows: what is kept, Export, Restore (and its in-place question), Clear (and its).
 pub(super) const PLOG_TEXT: usize = 0x250;
 pub(super) const PLOG_EXPORT: usize = 0x251;
@@ -49,6 +51,10 @@ pub enum ExtraAction {
     City,
     /// Opens the open-source notices.
     Licences,
+    /// Opens each version's notes on GitHub.
+    News,
+    /// Starts a problem report on GitHub, with the versions filled in.
+    Problem,
     /// Saves one problem report where the person picks.
     Report,
     /// The About update row's button: Update, Cancel, Restart or Open release page.
@@ -533,6 +539,8 @@ impl SettingsWindow {
                 self.say("The hello plays when Settings closes.")?;
             }
             LICENCES => self.extras.action = Some(ExtraAction::Licences),
+            NEWS => self.extras.action = Some(ExtraAction::News),
+            PROBLEM => self.extras.action = Some(ExtraAction::Problem),
             DIAGNOSTICS => self.extras.action = Some(ExtraAction::Report),
             UPD_BTN => self.extras.action = Some(ExtraAction::Update),
             PLOG_EXPORT..=PLOG_CLEAR_YES if self.extras.log.busy => {}

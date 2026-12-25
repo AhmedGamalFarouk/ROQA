@@ -89,7 +89,7 @@ enum Purpose {
 }
 pub(super) struct Preferences {
     pub first_run: bool,
-    /// What `startup_notice` says: a damaged file, or the crash ROQA came back from.
+    /// What `startup_notice` says about a damaged file.
     pub damaged: Option<&'static str>,
     /// The first-run hello, or a replay asked for in About (`refresh_greeting`).
     greeting: Option<Greeting>,
@@ -438,6 +438,8 @@ impl Desktop {
             ExtraAction::Hello => self.preferences.greeting = Some(Greeting::default()),
             ExtraAction::City => self.open_ask(crate::ask_box::Ask::City),
             ExtraAction::Licences => crate::launch::open_notices(),
+            ExtraAction::News => offers::open_page(crate::update::notes()),
+            ExtraAction::Problem => offers::open_page(crate::problem::page()),
             ExtraAction::Report => self.save_report(catalog.report(false)),
             ExtraAction::Update => self.update_click(),
             ExtraAction::Remove if self.preferences.removal.is_none() => self.start_removal()?,

@@ -201,6 +201,9 @@ mod tests {
             ("pin to move", PIN),
             ("move pin later", EARLIER),
             ("diagnostics", DIAGNOSTICS),
+            ("report a bug", PROBLEM),
+            ("release notes", NEWS),
+            ("qr code", TIP + 2),
         ] {
             assert!(
                 matches(query, &[])
@@ -393,7 +396,8 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                     ));
                 }
             };
-            for row in card.rows.iter().filter(|row| row.kind != Kind::Note) {
+            let told = |row: &&Row| row.kind != Kind::Note || !row.caption.is_empty();
+            for row in card.rows.iter().filter(told) {
                 // Answers to a row's question, the second of two buttons and the ways to other pages.
                 if is_link(row.id)
                     || matches!(
@@ -450,6 +454,8 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                         "prayer history tracker backup export restore"
                     }
                     GUIDE_SHOW => "replay hello guide",
+                    NEWS => "release notes changelog version",
+                    PROBLEM => "bug issue feedback help github",
                     CITY | PLOC => "location place weather prayer",
                     LICENCES => "license third party credits",
                     CLICK_THRU | CLICK_KEY => "click through hold key alt ctrl shift transparent",
@@ -475,6 +481,7 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                         let keys = keys[group].words(group);
                         add(target, row.title, &format!("{keys} {aliases}"));
                     }
+                    Kind::Note => add(target, row.title, row.caption),
                     Kind::Btn(words) if row.title.is_empty() => add(target, words, aliases),
                     Kind::Btn(words) => add(target, row.title, &format!("{words} {aliases}")),
                     _ => add(target, row.title, aliases),
@@ -677,9 +684,9 @@ impl SettingsWindow {
                 .map(|index| MONITOR + index),
         };
         let id = id.map(|id| self.search_id(id));
-        let Some((page, focus)) = id
+        let Some((page, focus, words)) = id
             .and_then(|id| self.items.iter().find(|item| item.id == id))
-            .map(|item| (usize::from(item.page), item.h))
+            .map(|item| (usize::from(item.page), item.h, item.label))
         else {
             self.refresh_search(true);
             return self.layout();
@@ -699,6 +706,7 @@ impl SettingsWindow {
                 };
             let _ = SetFocus(Some(focus_to));
         }
-        self.reveal_control(focus)
+        // A row that only tells something has no control to focus.
+        self.reveal_control(if focus.is_invalid() { words } else { focus })
     }
 }

@@ -1216,6 +1216,20 @@ fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str))
             crate::power::CHANGE_NOTICE_BUTTON,
             376.0,
         ),
+        (
+            "updated",
+            Extra::Offer(crate::power::Offer::Updated),
+            "ROQA was updated\nVersion 0.2.0",
+            crate::power::STOP_NOTICE_BUTTON,
+            376.0,
+        ),
+        (
+            "crashed",
+            Extra::Offer(crate::power::Offer::Crashed),
+            crate::crash::NOTICE,
+            crate::power::ANSWER_NOTICE_BUTTONS,
+            376.0,
+        ),
     ] {
         let dpi = (96.0 * K) as u32;
         let (wide, high) = ((width * K) as u32, (60.0 * K) as u32);

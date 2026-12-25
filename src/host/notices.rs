@@ -81,7 +81,7 @@ impl Desktop {
         }
     }
     /// Said once at start when the settings could not be read (this run keeps no change), a damaged file was set
-    /// aside and started fresh, or ROQA came back from a crash.
+    /// aside and started fresh, ROQA came back from a crash, or this is a new version.
     pub(super) fn startup_notice(&mut self) {
         if let Some(words) = self.preferences.damaged.take() {
             self.show_notice(words.into(), Instant::now());
@@ -91,6 +91,16 @@ impl Desktop {
                 "Couldn't read settings. Changes won't save.".into(),
                 Instant::now(),
             );
+        }
+        match std::env::args().nth(1).as_deref() {
+            Some(crate::crash::RETURNED) => {
+                self.show_offer(crate::crash::NOTICE.into(), power::Offer::Crashed);
+            }
+            Some(crate::update::UPDATED) => self.show_offer(
+                concat!("ROQA was updated\nVersion ", env!("CARGO_PKG_VERSION")).into(),
+                power::Offer::Updated,
+            ),
+            _ => {}
         }
         // The PC may have crossed a border while ROQA was closed.
         self.check_place_clock(Instant::now());

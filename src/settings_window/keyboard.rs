@@ -270,7 +270,7 @@ impl SettingsWindow {
         let Some(item) = self
             .items
             .iter()
-            .find(|i| i.h == focus && usize::from(i.page) == self.page)
+            .find(|i| [i.h, i.label].contains(&focus) && usize::from(i.page) == self.page)
         else {
             return Ok(());
         };

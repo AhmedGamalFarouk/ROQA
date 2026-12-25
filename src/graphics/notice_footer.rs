@@ -262,6 +262,8 @@ pub(super) fn draw(
             Extra::Update(Step::Ready) => ("Later", "Restart"),
             Extra::Hello(true) => ("", "Skip"),
             Extra::Offer(Offer::City) => ("", "Change"),
+            Extra::Offer(Offer::Updated) => ("", "What's new"),
+            Extra::Offer(Offer::Crashed) => ("No", "Report"),
             _ => return Ok(()),
         };
         // Stop sound, Cancel and Change are quiet buttons, and the hint's Skip is bare words.

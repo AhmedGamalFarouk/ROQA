@@ -24,6 +24,13 @@ use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
 
 /// The owner's repository; the manifest is its latest release's asset.
 pub const REPO: &str = "AhmedGamalFarouk/ROQA";
+/// How the new ROQA is told it was opened by an update: this word, then the id of the process it waits for.
+pub const UPDATED: &str = "--updated";
+
+/// The page with each version's notes, the newest first.
+pub fn notes() -> String {
+    format!("https://github.com/{REPO}/releases")
+}
 /// Release signing public point (P-256, X then Y). The private key stays outside the repository.
 const PUBLIC_KEY: [u8; 64] = [
     0x51, 0x17, 0x7d, 0x27, 0xcf, 0xce, 0x9b, 0xff, 0x6b, 0x31, 0xed, 0x1b, 0x21, 0xb9, 0x37, 0x82,
@@ -755,7 +762,7 @@ impl Updater {
         let result = std::env::current_exe().and_then(|exe| {
             install(&mut part, &exe, |exe| {
                 std::process::Command::new(exe)
-                    .arg("--updated")
+                    .arg(UPDATED)
                     .arg(std::process::id().to_string())
                     .spawn()
                     .map(|_| ())

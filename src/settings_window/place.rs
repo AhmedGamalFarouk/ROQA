@@ -629,6 +629,28 @@ impl SettingsWindow {
                 put(item.cap, a, top + l, wide, c)?;
                 Ok((height, None))
             }
+            Kind::Note if !item.cap.is_invalid() => {
+                // At the row's end, or under the words where both do not fit on one line.
+                let end = words(item.cap);
+                let side = b - a - end - px(12);
+                let stacked = side < words(item.label);
+                let l = lines(item.label, b - a).max(px(20));
+                let c = lines(item.cap, b - a).max(px(20));
+                let (x, top, w) = if stacked {
+                    (a, y + px(12) + l, b - a)
+                } else {
+                    (b - end, y + px(12), end)
+                };
+                put(
+                    item.label,
+                    a,
+                    y + px(12),
+                    if stacked { b - a } else { side },
+                    l,
+                )?;
+                put(item.cap, x, top, w, c)?;
+                Ok((top + c + px(12) - y, None))
+            }
             Kind::Note => {
                 let l = lines(item.label, b - a).max(px(20));
                 put(item.label, a, y + px(12), b - a, l)?;
