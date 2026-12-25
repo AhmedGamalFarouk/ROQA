@@ -84,12 +84,9 @@ impl Routine {
     pub fn rename(&mut self, name: &str) {
         self.name = pins::clean_name(name, DEFAULT_NAME);
     }
-    /// What the dock icon shows: the name's first letter or digit.
+    /// What the dock icon shows.
     pub fn letter(&self) -> char {
-        let letter = self.name.chars().find(|c| c.is_alphanumeric());
-        letter
-            .and_then(|c| c.to_uppercase().next())
-            .unwrap_or('\u{2022}')
+        pins::first_letter(&self.name)
     }
     pub fn is_empty(&self) -> bool {
         Step::ALL.into_iter().all(|step| self.value(step).is_none())

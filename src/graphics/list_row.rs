@@ -188,6 +188,10 @@ fn grid(
             designator: 1.0,
             align: DWRITE_TEXT_ALIGNMENT_LEADING,
         };
+        if let Some(value) = row.detail {
+            let quiet = text_ink(p, SECONDARY, 1.0, crate::theme::TextSurface::Body, false);
+            reading(context, value, cell, (quiet, quiet), scale)?;
+        }
         return draw_text(context, row.name, &font, cell, ink);
     }
     // The eject button shows its disc at rest.
@@ -278,23 +282,7 @@ fn gauge(
     };
     let leading = font(LABEL, DWRITE_TEXT_ALIGNMENT_LEADING);
     draw_text(context, row.name, &leading, name, ink)?;
-    if right.ends_with('%') {
-        let at = (
-            end - numerals::SMALL.width(right) * scale,
-            top + px(10.0 - numerals::SMALL.height / 2.0),
-        );
-        numerals::draw(
-            context,
-            right,
-            numerals::SMALL,
-            at,
-            scale,
-            (ink.color, None),
-        )?;
-    } else {
-        let trailing = font(BODY, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        draw_text(context, right, &trailing, line, quiet)?;
-    }
+    reading(context, right, line, (ink, quiet), scale)?;
     let Some(part) = part else { return Ok(()) };
     let mut ink = Ink::new(p, false, 1.0);
     // A device nearly empty says so with its head.
@@ -311,6 +299,33 @@ fn gauge(
         f32::from(part.min(100)) / 100.0,
         PAGE,
     )
+}
+
+/// What stands at the right end of `line`: a percent in ROQA's own figures, or words, each in its ink.
+fn reading(
+    context: &ID2D1DeviceContext,
+    value: &str,
+    line: D2D_RECT_F,
+    (figures, words): (TextPaint, TextPaint),
+    scale: f32,
+) -> Result<()> {
+    if value.ends_with('%') {
+        let size = numerals::SMALL;
+        let at = (
+            line.right - size.width(value) * scale,
+            (line.top + line.bottom - size.height * scale) / 2.0,
+        );
+        numerals::draw(context, value, size, at, scale, (figures.color, None))?;
+        return Ok(());
+    }
+    let font = Font {
+        family: TEXT_FONT,
+        size: BODY * scale,
+        weight: DWRITE_FONT_WEIGHT_NORMAL,
+        designator: 1.0,
+        align: DWRITE_TEXT_ALIGNMENT_TRAILING,
+    };
+    draw_text(context, value, &font, line, words)
 }
 
 /// The percent a device's head turns red at, and that red (`design/two-dots`).

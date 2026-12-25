@@ -113,7 +113,7 @@ pub struct DockItem {
     pub active: bool,
     pub badge: Badge,
     pub members: Vec<DockItem>,
-    /// A routine's icon: the letter it shows.
+    /// The letter drawn on its tile: a routine's, or an app's whose picture cannot be had.
     pub letter: Option<char>,
     /// A recently closed app, kept faded at the end until it opens again (`with_recent`); never stored.
     pub recent: bool,
@@ -420,6 +420,33 @@ impl Button {
     ];
     pub fn index(self) -> usize {
         self as usize
+    }
+    /// What it is called, in Settings and over its own menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Button::Start => "Start",
+            Button::Search => "Search",
+            Button::TaskView => "Task View",
+            Button::Desktop => "Show desktop",
+            Button::Quick => "Command center",
+            Button::Places => "Drives and Recycle Bin",
+            Button::Tray => "Hidden icons",
+            Button::Notices => "Notifications",
+            Button::Battery => "Batteries",
+            Button::Limits => "AI limits",
+            Button::Moon => "Moon",
+            Button::Volume => "Volume",
+            Button::Brightness => "Brightness",
+            Button::Settings => "Settings",
+            Button::Hide => "Hide dock",
+            Button::Weather => "Weather",
+            Button::Prayer => "Prayer",
+            Button::Calendar => "Calendar",
+            Button::Water => "Water",
+            Button::System => "System",
+            Button::Timer => "Timer",
+            Button::Group => "Readings",
+        }
     }
     /// Settings store key.
     pub fn key(self) -> &'static str {

@@ -483,6 +483,20 @@ impl Settings {
         }
     }
 
+    /// The switch that shows a dock button. `None` for one without its own: it is always there, or, as AI limits, comes
+    /// with a tab of the notch.
+    pub fn button_switch(&mut self, button: Button) -> Option<&mut bool> {
+        if let Some(index) = button.widget() {
+            return Some(&mut self.dock_buttons.widgets[index]);
+        }
+        match button {
+            Button::Volume => Some(&mut self.edge_volume),
+            Button::Brightness => Some(&mut self.edge_brightness),
+            Button::Moon => Some(&mut self.dock_moon),
+            _ => self.dock_buttons.shown.get_mut(button.index()),
+        }
+    }
+
     /// The shortcuts to register: the keys of each group that is on.
     pub fn shortcuts(&self) -> [Option<hotkeys::Combo>; hotkeys::COUNT] {
         std::array::from_fn(|group| self.hotkeys[group].then_some(self.hotkey_keys[group]))
@@ -1472,6 +1486,37 @@ mod tests {
         ] {
             assert!(!read.clone().set(key, value), "{key}={value}");
         }
+    }
+
+    #[test]
+    fn a_dock_button_is_hidden_by_its_own_switch_alone() {
+        let every = Button::ALL
+            .into_iter()
+            .chain(Button::EXTRA)
+            .chain(Button::WIDGETS);
+        let mut without = Vec::new();
+        let mut hidden: Vec<Settings> = Vec::new();
+        for button in every {
+            let mut settings = Settings::default();
+            let Some(shown) = settings.button_switch(button) else {
+                without.push(button);
+                continue;
+            };
+            *shown = !*shown;
+            assert!(settings != Settings::default() && !hidden.contains(&settings));
+            hidden.push(settings);
+        }
+        assert_eq!(hidden.len(), 17);
+        assert_eq!(
+            without,
+            [
+                Button::Battery,
+                Button::Limits,
+                Button::Settings,
+                Button::Hide,
+                Button::Group
+            ]
+        );
     }
 
     #[test]

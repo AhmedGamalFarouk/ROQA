@@ -312,38 +312,51 @@ impl Desktop {
             Err(error) => eprintln!("Dock moon: {error}"),
         }
     }
-    pub(super) fn open_windows_links(&mut self, hwnd: HWND) {
+    /// Right-click on a dock button: its own menu, under its name.
+    pub(super) fn open_button_menu(&mut self, hwnd: HWND, button: Button) {
         self.hover_popup = None;
         self.hover_spot = None;
-        self.open_status_menu(hwnd, Button::Start);
+        let hides = self.settings.button_switch(button).is_some();
+        let title = match self.button_reading(button) {
+            Some(reading) => format!("{}\t{reading}", button.name()),
+            None => button.name().into(),
+        };
+        let items = dock_menu::button_items(button, hides);
+        self.open_status_menu(hwnd, button, (items, vec![title]));
     }
-    fn open_status_menu(&mut self, hwnd: HWND, button: Button) {
+    /// What stands beside a button's name: the volume. The other readings are on their buttons already.
+    fn button_reading(&mut self, button: Button) -> Option<String> {
+        if button != Button::Volume {
+            return None;
+        }
+        self.audio.start();
+        self.audio.refresh();
+        let level = self.audio.level()?;
+        Some(if level.muted {
+            "Muted".into()
+        } else {
+            format!("{}%", level.percent)
+        })
+    }
+    fn open_status_menu(&mut self, hwnd: HWND, button: Button, rows: (Vec<Item>, Vec<String>)) {
         self.dismiss_preview();
         let (old, return_to) = self.hand_over_menu();
-        let opened = self.status_menu(hwnd, button, return_to);
+        let opened = self.status_menu(hwnd, button, rows, return_to);
         hand_back(old, return_to, opened);
     }
     /// True when the menu opened and holds the foreground.
-    fn status_menu(&mut self, hwnd: HWND, button: Button, return_to: Option<WindowKey>) -> bool {
+    fn status_menu(
+        &mut self,
+        hwnd: HWND,
+        button: Button,
+        (items, titles): (Vec<Item>, Vec<String>),
+        return_to: Option<WindowKey>,
+    ) -> bool {
         if !self.dock_at(hwnd).is_some_and(|dock| dock.visible) {
             return false;
         }
         let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, Hit::Button(button)) else {
             return false;
-        };
-        let (items, titles) = match button {
-            Button::Start => (
-                dock_menu::WindowsLink::ALL
-                    .into_iter()
-                    .map(Item::WindowsLink)
-                    .collect(),
-                Vec::new(),
-            ),
-            Button::Battery => {
-                let titles = crate::device_battery::titles();
-                (vec![Item::Battery; titles.len()], titles)
-            }
-            _ => return false,
         };
         if items.is_empty() {
             return false;
@@ -357,12 +370,7 @@ impl Desktop {
             dock_bounds: bounds,
             work,
             dpi,
-            app: match button {
-                Button::Start => "Quick links",
-                Button::Battery => "Device batteries",
-                _ => "Dock",
-            }
-            .into(),
+            app: button.name().into(),
             titles,
             icons: Vec::new(),
             x,
@@ -869,7 +877,11 @@ impl Desktop {
             self.pending_popup = None;
         }
         match (button, button.keys()) {
-            (Button::Battery, _) => self.open_status_menu(hwnd, button),
+            (Button::Battery, _) => {
+                let titles = crate::device_battery::titles();
+                let items = vec![Item::Battery; titles.len()];
+                self.open_status_menu(hwnd, button, (items, titles));
+            }
             (Button::Settings, _) => {
                 if let Err(error) = self.open_settings() {
                     eprintln!("Settings: {error}");
@@ -952,21 +964,29 @@ impl Desktop {
         let Some((x, bounds, dpi, work)) = self.popup_spot(hwnd, Hit::Slot(slot)) else {
             return false;
         };
+        // A folder's own menu, not a member's, has the folder's name.
+        let folder = self
+            .pins
+            .folder(&item.identity)
+            .filter(|_| !item.members.is_empty());
+        let name = folder.map_or_else(
+            || self.pins.label(&item.identity),
+            |folder| folder.name.clone(),
+        );
+        let groupable = !self.group_choices(&item.identity).is_empty();
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot,
             identity: item.identity.clone(),
             windows: item.windows.clone(),
-            items: dock_menu::items(
-                &item,
-                &self.pins,
-                !self.group_choices(&item.identity).is_empty(),
-            ),
+            items: std::iter::once(Item::Title)
+                .chain(dock_menu::items(&item, &self.pins, groupable))
+                .collect(),
             dock_bounds: bounds,
             work,
             dpi,
-            app: self.pins.label(&item.identity),
-            titles: Vec::new(),
+            app: name.clone(),
+            titles: vec![name],
             icons: Vec::new(),
             x,
             below: None,
@@ -1410,6 +1430,7 @@ impl Desktop {
                     }
                 }
                 Item::UndoShelf => self.undo_shelf_removal(),
+                Item::HideButton(button) => self.hide_button(button),
                 Item::PrayerMark(_) | Item::PrayerLog => self.prayer_menu(item),
                 _ => self.window_action(item),
             }
@@ -1521,8 +1542,14 @@ impl Desktop {
                 });
                 self.say_pins_full(full);
             }
-            Item::Hide => self.change_pins(|pins| pins.hide(target.identity)),
-            Item::Settings
+            Item::Hide => {
+                let name = self.pins.label(&target.identity);
+                self.change_pins(|pins| pins.hide(target.identity));
+                self.say_hidden(&name);
+            }
+            Item::Title
+            | Item::HideButton(_)
+            | Item::Settings
             | Item::Quit
             | Item::Quick(_)
             | Item::QuickTile(..)
@@ -1568,6 +1595,25 @@ impl Desktop {
             | Item::Tile(_)
             | Item::Device(..) => {}
         }
+    }
+    /// "Hide this button": its switch in Settings goes off.
+    fn hide_button(&mut self, button: Button) {
+        let hidden = self.change_settings(|settings| {
+            if let Some(shown) = settings.button_switch(button) {
+                *shown = false;
+            }
+        });
+        match hidden {
+            Ok(()) => self.say_hidden(button.name()),
+            Err(error) => eprintln!("Hide button: {error}"),
+        }
+    }
+    /// Where something just hidden from the dock is found again.
+    fn say_hidden(&mut self, name: &str) {
+        self.show_notice(
+            format!("{name} hidden\nSettings, Dock brings it back."),
+            Instant::now(),
+        );
     }
     /// A menu row that acts on one window.
     fn window_action(&mut self, item: Item) {

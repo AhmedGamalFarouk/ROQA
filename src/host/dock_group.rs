@@ -43,8 +43,6 @@ pub(super) fn split_group(
     (dock, first.map(|index| Button::WIDGETS[index]))
 }
 
-const NAMES: [&str; 5] = ["Weather", "Prayer", "Calendar", "Water", "System"];
-
 impl Desktop {
     /// What the docks lay out: the visible tiles less the grouped ones, and the group's place.
     pub(super) fn grouped_widgets(&self) -> ([bool; 6], Option<Button>) {
@@ -145,7 +143,7 @@ impl Desktop {
                     .map_or_else(String::new, |percent| format!("CPU {percent}%")),
                 _ => read.text[index].clone(),
             };
-            rows.push((Item::Tile(button), format!("{}\t{reading}", NAMES[index])));
+            rows.push((Item::Tile(button), format!("{}\t{reading}", button.name())));
         }
         rows.into_iter().unzip()
     }

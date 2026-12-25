@@ -2,7 +2,7 @@
 //! the controls' messages: the dialog's (colours, custom draw) and the drop-down subclass.
 
 use super::*;
-use crate::tabs::Tab;
+use crate::{dock::Button, tabs::Tab};
 
 /// A rail row: a 38 high capsule (12 in from each side) with the destination's glyph and name; the selected one
 /// is a lighter fill with its glyph in the accent.
@@ -135,22 +135,26 @@ fn draw_toggle(note: &NMCUSTOMDRAW, p: &Paint) {
 
 /// A dock button's short name and picture, for its switch; the control keeps its full name.
 fn dock_button(id: usize) -> Option<(&'static str, Glyph)> {
-    let buttons = [
-        ("Start", Glyph::Apps),
-        ("Search", Glyph::Search),
-        ("Task View", Glyph::TaskView),
-        ("Show desktop", Glyph::Notch),
-        ("Command center", Glyph::Sliders),
-        ("Drives and Recycle Bin", Glyph::Drive),
-        ("Hidden icons", Glyph::Chevron),
-        ("Notifications", Glyph::Bell),
+    let glyphs = [
+        Glyph::Apps,
+        Glyph::Search,
+        Glyph::TaskView,
+        Glyph::Notch,
+        Glyph::Sliders,
+        Glyph::Drive,
+        Glyph::Chevron,
+        Glyph::Bell,
     ];
-    match id {
-        EDGE_VOLUME => Some(("Volume", Glyph::Speaker)),
-        EDGE_BRIGHTNESS => Some(("Brightness", Glyph::Sun)),
-        PMOON => Some(("Moon", Glyph::MoonTheme)),
-        _ => buttons.get(id.checked_sub(DBTN)?).copied(),
-    }
+    let (button, glyph) = match id {
+        EDGE_VOLUME => (Button::Volume, Glyph::Speaker),
+        EDGE_BRIGHTNESS => (Button::Brightness, Glyph::Sun),
+        PMOON => (Button::Moon, Glyph::MoonTheme),
+        _ => {
+            let index = id.checked_sub(DBTN)?;
+            (*Button::ALL.get(index)?, glyphs[index])
+        }
+    };
+    Some((button.name(), glyph))
 }
 
 /// A reading as its tile pictures it: a value in ROQA's figures and how far along its line is.

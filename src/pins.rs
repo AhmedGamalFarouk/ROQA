@@ -510,6 +510,14 @@ pub fn display_name(identity: &Identity) -> String {
     if name.is_empty() { "App" } else { name }.to_string()
 }
 
+/// What stands on a tile for `name`: its first letter or digit, or a dot when it has neither.
+pub fn first_letter(name: &str) -> char {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_uppercase().next())
+        .unwrap_or('\u{2022}')
+}
+
 /// Shell target for launching a not-running pin; validated only when the user activates it, never scanned.
 pub fn launch_target(identity: &Identity) -> Option<String> {
     match normalize(identity)? {

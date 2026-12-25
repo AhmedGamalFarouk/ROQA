@@ -2970,6 +2970,9 @@ impl Desktop {
             self.animation_icons = None;
         }
         if icons_arrived {
+            for item in &mut self.dock_items {
+                stand_in(item, &self.icons);
+            }
             self.fill_stack_icons();
             // Settings pictures the pins with these.
             if let Some(window) = &self.settings_window {
@@ -2998,6 +3001,7 @@ impl Desktop {
                 model,
             );
             for item in &mut items {
+                stand_in(item, &self.icons);
                 if !self.settings.dock_badges {
                     item.badge = dock::Badge::None;
                 } else if !item.active
@@ -3273,7 +3277,9 @@ impl Desktop {
         let Some(item) = hit
             .slot()
             .and_then(|slot| self.dock_items.get(slot))
-            .filter(|item| !item.members.is_empty() || item.letter.is_some())
+            .filter(|item| {
+                !item.members.is_empty() || matches!(item.identity, Identity::Routine(_))
+            })
         else {
             return;
         };
@@ -4681,11 +4687,16 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 && let Some(dock) = desktop.dock_at(message.hwnd)
             {
                 let hit = dock.dock_hit(message.lParam, desktop.dock_slots());
-                if hit == Some(Hit::Button(Button::Start)) {
-                    desktop.open_windows_links(message.hwnd);
-                    continue;
+                match hit {
+                    // The cog keeps ROQA's own menu, whose Settings row says what it is.
+                    Some(Hit::Button(button)) if button != Button::Settings => {
+                        desktop.open_button_menu(message.hwnd, button);
+                    }
+                    _ => {
+                        let slot = hit.and_then(Hit::slot);
+                        desktop.open_menu(message.hwnd, slot, message.lParam);
+                    }
                 }
-                desktop.open_menu(message.hwnd, hit.and_then(Hit::slot), message.lParam);
                 continue;
             }
             if message.message == WM_RBUTTONUP
@@ -4734,6 +4745,11 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
         }
     }
     Ok(true)
+}
+
+/// An app whose picture cannot be had shows its first letter.
+fn stand_in(item: &mut DockItem, icons: &IconService) {
+    item.letter = item.letter.or_else(|| icons.letter(&item.identity));
 }
 
 /// Focus changes preserve other monitors; removed monitors and replacements cannot grow the set.

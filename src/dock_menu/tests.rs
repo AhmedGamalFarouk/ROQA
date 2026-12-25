@@ -89,7 +89,7 @@ fn pinned(identity: &Identity) -> Pins {
 
 #[test]
 fn windows_links_are_fixed_ordinary_shell_targets() {
-    let rows: Vec<_> = WindowsLink::ALL
+    let rows: Vec<_> = WindowsLink::START
         .into_iter()
         .map(|link| (Item::WindowsLink(link).label(), link.details().1))
         .collect();
@@ -268,7 +268,7 @@ fn a_window_offers_only_what_its_state_allows() {
     assert_eq!(state_items(key, dock::WindowState::default()), []);
     assert_eq!(
         preview_items(key),
-        [Item::Label, Item::OnTop(key), Item::Close(key)]
+        [Item::Title, Item::OnTop(key), Item::Close(key)]
     );
 }
 
@@ -666,7 +666,7 @@ fn the_menu_ends_when_its_slot_no_longer_matches() {
     assert!(describes(&app, &shown, &[key_of(1)], Some(&same), &pins));
     assert!(!describes(&app, &shown, &[key_of(1)], None, &pins));
     // The app's jump list above the actions neither ends the menu nor keeps it.
-    let mut listed = jump_rows(&crate::jump::Jump {
+    let rows = jump_rows(&crate::jump::Jump {
         files: vec![("a.txt".into(), r"c:\a.txt".into())],
         tasks: vec![crate::jump::Task {
             title: "New tab".into(),
@@ -676,6 +676,7 @@ fn the_menu_ends_when_its_slot_no_longer_matches() {
         }],
         program: Some(r"c:\app.exe".into()),
     });
+    let mut listed: Vec<_> = rows.iter().map(|(item, _)| *item).collect();
     assert_eq!(listed, [Item::File(0), Item::Task(0), Item::RunAdmin]);
     listed.extend_from_slice(&shown);
     assert!(describes(&app, &listed, &[key_of(1)], Some(&same), &pins));
@@ -762,24 +763,69 @@ fn rows_show_their_title_and_other_rows_their_label() {
 #[test]
 fn an_action_menu_parts_its_groups_and_heads_its_recent_files() {
     let items = [
+        Item::Title,
         Item::File(0),
         Item::NewInstance,
         Item::OpenFileLocation,
         Item::Unpin,
         Item::Group,
     ];
-    assert_eq!(drops(96, &items, items.len()), [26, 34, 34, 42, 42]);
+    assert_eq!(drops(96, &items, items.len()), [0, 26, 34, 34, 42, 42]);
     // A menu that has to scroll, and a list of files, keep their rows together.
     assert_eq!(drops(96, &items, 3), [0; 3]);
     assert_eq!(drops(96, &[Item::File(0), Item::Member(1)], 2), [0; 2]);
 }
 
+/// `design/ease`, picture 7: the title is 32 high over rows of 36, and only Settings and Quit stand apart.
+#[test]
+fn a_buttons_menu_says_what_it_is_over_its_page_and_hide() {
+    use WindowsLink as W;
+    let volume = [
+        Item::Title,
+        Item::WindowsLink(W::Sound),
+        Item::HideButton(Button::Volume),
+        Item::Settings,
+        Item::Quit,
+    ];
+    assert_eq!(button_items(Button::Volume, true), volume);
+    let (_, panel) = popup_layout(96, volume.len(), &volume);
+    let titles = ["Volume\t62%".to_owned()];
+    let rows = list_rows(&Shown {
+        items: &volume,
+        titles: &titles,
+        icons: &[],
+        offset: 0,
+        visible: volume.len(),
+        dpi: 96,
+        panel,
+        cards: None,
+        flow: None,
+    });
+    let place = |row: &ListRow| (row.rect.y - panel.y, row.rect.height);
+    let places: Vec<_> = rows.iter().map(place).collect();
+    assert_eq!(places, [(8, 32), (40, 36), (76, 36), (120, 36), (156, 36)]);
+    assert_eq!(panel.height, 200);
+    assert_eq!((rows[0].name, rows[0].detail), ("Volume", Some("62%")));
+    assert_eq!((rows[2].name, rows[2].detail), ("Hide this button", None));
+    // One without a switch in Settings, or without a page of Windows.
+    let batteries = button_items(Button::Battery, false);
+    assert_eq!(batteries[1..2], [Item::WindowsLink(W::Power)]);
+    assert_eq!(batteries[2..], APP_ITEMS);
+    let water = button_items(Button::Water, true);
+    assert_eq!(water[1..2], [Item::HideButton(Button::Water)]);
+    // Start lists the Windows tools instead.
+    let start = button_items(Button::Start, true);
+    assert_eq!(start.len(), 1 + W::START.len());
+    assert_eq!(start[1], Item::WindowsLink(W::Settings));
+}
+
 /// The menus, drawn for review beside their design (`ROQA_STILLS`).
 #[test]
 fn the_action_menus_are_drawn() {
-    use crate::{dock_menu::WindowsLink as W, graphics, theme::Theme};
+    use crate::{graphics, theme::Theme};
     const DPI: u32 = 192;
     let app = [
+        (Item::Title, "Notepad"),
         (Item::File(0), "Shopping list.txt"),
         (Item::File(1), "Meeting notes.txt"),
         (Item::NewInstance, ""),
@@ -789,17 +835,36 @@ fn the_action_menus_are_drawn() {
         (Item::Group, ""),
         (Item::Hide, ""),
     ];
-    let start: Vec<(Item, &str)> = W::ALL
-        .into_iter()
-        .map(|link| (Item::WindowsLink(link), ""))
-        .collect();
+    let button = |button: Button, title: &'static str| -> Vec<(Item, &str)> {
+        let rows = button_items(button, true).into_iter();
+        rows.map(|item| (item, if item == Item::Title { title } else { "" }))
+            .collect()
+    };
+    let start = button(Button::Start, "Start");
+    let volume = button(Button::Volume, "Volume\t62%");
+    let muted = button(Button::Volume, "Volume\tMuted");
+    let bell = button(Button::Notices, "Notifications");
+    let ledger = [
+        (Item::Title, "Ledger"),
+        (Item::NewInstance, ""),
+        (Item::Pin, ""),
+        (Item::Hide, ""),
+    ];
     let dock = [
         (Item::PinDownloads, ""),
         (Item::Routine(RoutineRow::New), ""),
         (Item::Settings, ""),
         (Item::Quit, ""),
     ];
-    for (name, rows) in [("app", &app[..]), ("start", &start), ("dock", &dock)] {
+    for (name, rows) in [
+        ("app", &app[..]),
+        ("start", &start),
+        ("dock", &dock),
+        ("volume", &volume),
+        ("muted", &muted),
+        ("notifications", &bell),
+        ("ledger", &ledger),
+    ] {
         let items: Vec<Item> = rows.iter().map(|row| row.0).collect();
         let titles: Vec<String> = rows
             .iter()
@@ -822,7 +887,6 @@ fn the_action_menus_are_drawn() {
             panel,
             cards: None,
             flow: None,
-            heading: "Recent in Notepad",
         });
         let scene = graphics::ListScene {
             card: false,
@@ -848,7 +912,7 @@ fn the_action_menus_are_drawn() {
     }
 }
 
-/// The app's own "New window" task is the menu's first action already.
+/// The app's own "New window" task is the menu's first action already, and the next one keeps its own words.
 #[test]
 fn a_jump_task_named_new_window_is_left_out() {
     let task = |title: &str| crate::jump::Task {
@@ -861,7 +925,8 @@ fn a_jump_task_named_new_window_is_left_out() {
         tasks: vec![task("New window"), task("New private window")],
         ..Default::default()
     };
-    assert_eq!(jump_rows(&jump), [Item::Task(1)]);
+    let private = (Item::Task(1), "New private window".to_owned());
+    assert_eq!(jump_rows(&jump), [private]);
 }
 
 /// The control panel and its Wi-Fi page, drawn for review beside their design (`ROQA_STILLS`).
@@ -917,7 +982,6 @@ fn the_control_panel_is_drawn() {
             panel,
             cards: None,
             flow: Some(&flow),
-            heading: "",
         });
         let scene = graphics::ListScene {
             card: false,
@@ -975,7 +1039,6 @@ fn the_folder_popup_is_drawn() {
         panel,
         cards: None,
         flow: Some(&flow),
-        heading: "",
     });
     let scene = graphics::ListScene {
         card: false,
@@ -1030,7 +1093,6 @@ fn the_gauge_popups_are_drawn() {
             panel,
             cards: None,
             flow: Some(&flow),
-            heading: "",
         });
         let scene = graphics::ListScene {
             card: false,
@@ -1084,7 +1146,6 @@ fn the_routine_card_is_drawn() {
         panel,
         cards: None,
         flow: Some(&flow),
-        heading: "",
     });
     let scene = graphics::ListScene {
         card: false,

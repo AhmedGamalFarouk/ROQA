@@ -3,7 +3,7 @@
 //! loop. The popup exists only while open, takes the foreground, and ends on a
 //! press elsewhere, losing the foreground, its slot changing or a full-screen app; closed, it costs nothing.
 use crate::{
-    dock::{self, DockItem},
+    dock::{self, Button, DockItem},
     edge::{ListRow, ROW_H, list_layout, mix_percent, row_rect},
     graphics::{Canvas, Graphics, ListScene, Readings},
     icons::IconPixels,
@@ -42,6 +42,8 @@ use windows::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
+    /// What the menu is for, over its rows, with a reading at the right: "name" or "name\treading" in `Spec::titles`.
+    Title,
     OpenFolder,
     /// A routine's menu and pages (`host/routines.rs`).
     Routine(RoutineRow),
@@ -132,6 +134,8 @@ pub enum Item {
     Unpin,
     /// Hide a running, unpinned app from the dock (Settings lists it to bring back).
     Hide,
+    /// Switch a dock button off, as its row in Settings does.
+    HideButton(Button),
     RemoveShelf,
     UndoShelf,
     /// The app menu (right-click on the notch or the dock outside an app slot).
@@ -253,7 +257,7 @@ pub enum Quick {
     /// A right-click on a tile: open that tile's Windows settings page (`command::settings`).
     Open(&'static str),
 }
-/// Fixed, ordinary shell launches from the dock Windows button's right-click menu.
+/// Fixed, ordinary shell launches from the right-click menus of the dock's buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowsLink {
     Settings,
@@ -265,9 +269,17 @@ pub enum WindowsLink {
     TaskManager,
     /// Not a shell launch: the screen-text picker (`ocr.rs`); its target is empty.
     ScreenText,
+    Sound,
+    Display,
+    Notifications,
+    Search,
+    Multitasking,
+    Storage,
+    Taskbar,
 }
 impl WindowsLink {
-    pub const ALL: [Self; 8] = [
+    /// The Start button's.
+    pub const START: [Self; 8] = [
         Self::Settings,
         Self::Apps,
         Self::System,
@@ -287,6 +299,13 @@ impl WindowsLink {
             Self::Explorer => ("File Explorer", "explorer.exe"),
             Self::TaskManager => ("Task Manager", "taskmgr.exe"),
             Self::ScreenText => ("Copy text from screen", ""),
+            Self::Sound => ("Volume settings", "ms-settings:sound"),
+            Self::Display => ("Brightness settings", "ms-settings:display"),
+            Self::Notifications => ("Notification settings", "ms-settings:notifications"),
+            Self::Search => ("Search settings", "ms-settings:search-permissions"),
+            Self::Multitasking => ("Multitasking settings", "ms-settings:multitasking"),
+            Self::Storage => ("Storage settings", "ms-settings:storagesense"),
+            Self::Taskbar => ("Taskbar settings", "ms-settings:taskbar"),
         }
     }
 }
@@ -302,7 +321,8 @@ impl Item {
             Item::Dissolve => "Split folder",
             Item::RemoveMember => "Remove from folder",
             Item::Member(_) | Item::MemberMenu(_) => "App",
-            Item::Label
+            Item::Title
+            | Item::Label
             | Item::Battery
             | Item::Limit(_)
             | Item::LimitHead
@@ -342,6 +362,7 @@ impl Item {
             Item::Pin => "Pin to dock",
             Item::Unpin => "Unpin from dock",
             Item::Hide => "Hide from dock",
+            Item::HideButton(_) => "Hide this button",
             Item::RemoveShelf => "Remove from Shelf",
             Item::ShowQr => "Show QR code",
             Item::UndoShelf => "Undo removal",
@@ -399,7 +420,7 @@ fn state_items(key: WindowKey, state: dock::WindowState) -> Vec<Item> {
 
 /// The menu of one window in a preview: its title, what can be done to it, and Close last.
 pub fn preview_items(key: WindowKey) -> Vec<Item> {
-    let mut list = vec![Item::Label];
+    let mut list = vec![Item::Title];
     list.extend(window_items(key));
     list.push(Item::Close(key));
     list
@@ -457,31 +478,60 @@ pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
     list
 }
 
-/// A row of the app's jump list; they come before the menu's own actions.
-fn is_jump(item: Item) -> bool {
-    matches!(item, Item::File(_) | Item::Task(_) | Item::RunAdmin)
+/// A dock button's own menu: its name, the Windows page behind it, hiding it when Settings has a switch for it
+/// (`hides`), and the app menu.
+pub fn button_items(button: Button, hides: bool) -> Vec<Item> {
+    use WindowsLink as W;
+    let page = match button {
+        Button::Start => {
+            return std::iter::once(Item::Title)
+                .chain(W::START.map(Item::WindowsLink))
+                .collect();
+        }
+        Button::Search => Some(W::Search),
+        Button::TaskView => Some(W::Multitasking),
+        Button::Quick => Some(W::Network),
+        Button::Places => Some(W::Storage),
+        Button::Tray => Some(W::Taskbar),
+        Button::Notices => Some(W::Notifications),
+        Button::Battery => Some(W::Power),
+        Button::Volume => Some(W::Sound),
+        Button::Brightness => Some(W::Display),
+        _ => None,
+    };
+    std::iter::once(Item::Title)
+        .chain(page.map(Item::WindowsLink))
+        .chain(hides.then_some(Item::HideButton(button)))
+        .chain(APP_ITEMS)
+        .collect()
 }
 
-fn jump_rows(jump: &crate::jump::Jump) -> Vec<Item> {
-    (0..jump.files.len())
-        .map(Item::File)
-        // The app's own "New window" task would say what the menu already does.
-        .chain(
-            (0..jump.tasks.len())
-                .filter(|&task| {
-                    !jump.tasks[task]
-                        .title
-                        .eq_ignore_ascii_case(Item::NewInstance.label())
-                })
-                .map(Item::Task),
-        )
-        .chain(jump.program.is_some().then_some(Item::RunAdmin))
+/// A row that stands before a menu's own actions: its title, or one of the app's jump list.
+fn leads(item: Item) -> bool {
+    matches!(
+        item,
+        Item::Title | Item::File(_) | Item::Task(_) | Item::RunAdmin
+    )
+}
+
+/// The jump list's rows, each with its words.
+fn jump_rows(jump: &crate::jump::Jump) -> Vec<(Item, String)> {
+    let files = jump.files.iter().enumerate();
+    // The app's own "New window" task would say what the menu already does.
+    let own = Item::NewInstance.label();
+    let tasks =
+        (jump.tasks.iter().enumerate()).filter(|(_, task)| !task.title.eq_ignore_ascii_case(own));
+    let admin = jump.program.is_some().then_some(Item::RunAdmin);
+    files
+        .map(|(index, (name, _))| (Item::File(index), name.clone()))
+        .chain(tasks.map(|(index, task)| (Item::Task(index), task.title.clone())))
+        .chain(admin.map(|item| (item, item.label().into())))
         .collect()
 }
 
 /// Whether a menu opened for `identity` with `shown` actions still describes `now`, the dock's item in
 /// that slot. False once the slot holds another app or its actions changed (its last window closed, a pin
-/// changed), which ends the menu. The rows `Menu::add_jump` put above them say nothing about the slot.
+/// changed), which ends the menu. The title and the rows `Menu::add_jump` put above them say nothing about the slot.
 pub fn describes(
     identity: &Identity,
     shown: &[Item],
@@ -489,7 +539,7 @@ pub fn describes(
     now: Option<&DockItem>,
     pins: &Pins,
 ) -> bool {
-    let shown = &shown[shown.iter().take_while(|item| is_jump(**item)).count()..];
+    let shown = &shown[shown.iter().take_while(|item| leads(**item)).count()..];
     now.and_then(|tile| {
         if tile.identity == *identity
             && (tile.members.is_empty() || !shown.contains(&Item::RemoveMember))
@@ -661,8 +711,6 @@ pub struct Menu {
     /// The monitor's DPI; `dpi` is this, or less for a card that must fit the work area.
     native_dpi: u32,
     levels: Option<levels::Origin>,
-    /// The app or button the menu is for.
-    app: String,
     /// Pointer position for the app icon hover, independent of row wheel selection.
     icon_hover: Option<usize>,
     selected: Option<usize>,
@@ -756,9 +804,12 @@ fn point(lparam: windows::Win32::Foundation::LPARAM) -> (i32, i32) {
 const MOON_HERO: i32 = 98 - ROW_H;
 /// DIPs the QR card's one row (238 paper tile, 6 gap, 34 caption) stands over one row.
 const QR_HERO: i32 = 278 - ROW_H;
-/// The extra height of a list that opens with the moon hero or the QR card.
+/// A menu's title is a little shorter than a row, in DIPs.
+const TITLE_H: i32 = 32;
+/// The extra height of a list that opens with a title, the moon hero or the QR card.
 fn hero(items: &[Item], dpi: u32) -> i32 {
     match items.first() {
+        Some(Item::Title) => dock::px(TITLE_H, dpi) - dock::px(ROW_H, dpi),
         Some(Item::Moon(..)) => dock::px(MOON_HERO, dpi),
         Some(Item::Qr) => dock::px(QR_HERO, dpi),
         _ => 0,
@@ -857,6 +908,8 @@ fn popup_row(dpi: u32, panel: Bounds, index: usize, hero: i32) -> Bounds {
 /// DIPs between two groups of an action menu, and of the heading over its recent files.
 const GROUP_GAP: i32 = 8;
 const HEADING_H: i32 = 26;
+/// How far a menu's title stands in from a row's ends, in DIPs: its name starts over the icons.
+const TITLE_INSET: i32 = 12;
 
 /// An action menu's row: its group and its icon. `None` for the rows of every other list.
 fn mark(item: Item, app_menu: bool) -> Option<(u8, Option<crate::graphics::Glyph>)> {
@@ -878,6 +931,7 @@ fn mark(item: Item, app_menu: bool) -> Option<(u8, Option<crate::graphics::Glyph
         Item::Pin => (3, Glyph::Pin),
         Item::Unpin | Item::RemoveMember => (3, Glyph::Minus),
         Item::Hide => (3, Glyph::Hide),
+        Item::HideButton(_) => (0, Glyph::Hide),
         Item::Group | Item::Dissolve => (3, Glyph::Apps),
         Item::Routine(RoutineRow::Remove) => (3, Glyph::Close),
         Item::Close(_) | Item::CloseAll => (4, Glyph::Close),
@@ -893,16 +947,23 @@ fn mark(item: Item, app_menu: bool) -> Option<(u8, Option<crate::graphics::Glyph
         Item::WindowsLink(W::Explorer) => (1, Glyph::Folder),
         Item::WindowsLink(W::TaskManager) => (1, Glyph::Gauge),
         Item::WindowsLink(W::ScreenText) => (1, Glyph::Text),
-        // A preview window's menu opens with the window's title.
-        Item::Label => return Some((2, None)),
+        Item::WindowsLink(W::Sound) => (0, Glyph::Speaker),
+        Item::WindowsLink(W::Display) => (0, Glyph::Sun),
+        Item::WindowsLink(W::Notifications) => (0, Glyph::Bell),
+        Item::WindowsLink(W::Search) => (0, Glyph::Search),
+        Item::WindowsLink(W::Multitasking) => (0, Glyph::TaskView),
+        Item::WindowsLink(W::Storage) => (0, Glyph::Drive),
+        Item::WindowsLink(W::Taskbar) => (0, Glyph::Dock),
+        // The name being typed, over Save name; a title is over every group.
+        Item::Label | Item::Title => return Some((2, None)),
         _ => return None,
     };
     Some((group, Some(glyph)))
 }
 
-/// An app's recent files get a heading.
+/// An app's recent files get a heading, under the app's name.
 fn headed(items: &[Item]) -> bool {
-    matches!(items.first(), Some(Item::File(_))) && items.contains(&Item::NewInstance)
+    matches!(items, [Item::Title, Item::File(_), ..])
 }
 
 /// How far down each row of an action menu moves for its heading and group gaps, in pixels. All zero for other
@@ -913,15 +974,22 @@ fn drops(dpi: u32, items: &[Item], visible: usize) -> Vec<i32> {
     let Some(marks) = marks.filter(|marks| marks.len() == visible) else {
         return vec![0; visible];
     };
-    let mut drop = if headed(items) { HEADING_H } else { 0 };
+    let mut drop = 0;
     let mut last = None;
-    marks
-        .into_iter()
-        .map(|(group, _)| {
-            if last.replace(group).is_some_and(|last| last != group) {
+    items
+        .iter()
+        .zip(marks)
+        .map(|(&item, (group, _))| {
+            if last.is_some_and(|last| last != group) {
                 drop += GROUP_GAP;
             }
-            dock::px(drop, dpi)
+            let row = dock::px(drop, dpi);
+            // The first group stands right under the title, or under its own heading.
+            last = (item != Item::Title).then_some(group);
+            if item == Item::Title && headed(items) {
+                drop += HEADING_H;
+            }
+            row
         })
         .collect()
 }
@@ -979,8 +1047,6 @@ struct Shown<'a> {
     panel: Bounds,
     cards: Option<&'a [Bounds]>,
     flow: Option<&'a [Bounds]>,
-    /// The line over an app's recent files.
-    heading: &'a str,
 }
 
 /// Each shown row as the painter takes it.
@@ -995,7 +1061,6 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
         panel,
         cards,
         flow,
-        heading,
     } = *shown;
     let command = command::is(items);
     let grid = folder::is(items);
@@ -1019,7 +1084,7 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                     (Item::Pair, text) if cards.is_none() => {
                         text.split_once('\t').map_or(text, |(label, _)| label)
                     }
-                    (Item::Routine(RoutineRow::Step(_)), text) => {
+                    (Item::Routine(RoutineRow::Step(_)) | Item::Title, text) => {
                         text.split_once('\t').map_or(text, |(label, _)| label)
                     }
                     (_, text) => text,
@@ -1039,7 +1104,7 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                     item,
                     Item::Device(_, true) | Item::Routine(RoutineRow::Pick(_, _, true))
                 ),
-                detail: matches!(item, Item::Routine(RoutineRow::Step(_)))
+                detail: matches!(item, Item::Routine(RoutineRow::Step(_)) | Item::Title)
                     .then(split)
                     .flatten(),
                 icon: icons.get(index).and_then(|icon| icon.as_deref()),
@@ -1075,14 +1140,18 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                     Item::Routine(part) if routine => Some(part),
                     _ => None,
                 },
-                grid: grid || matches!(item, Item::Eject(_)),
-                heading: grid && index == 0,
+                grid: grid || matches!(item, Item::Eject(_) | Item::Title),
+                heading: grid && index == 0 || item == Item::Title,
                 rect: match (cards, flow) {
                     (Some(rects), _) => rects[index],
                     (_, Some(rects)) => rects[index - offset],
                     _ => {
                         let mut row = popup_row(dpi, panel, index - offset, hero);
                         row.y += drops[index - offset];
+                        if item == Item::Title {
+                            row.x += dock::px(TITLE_INSET, dpi);
+                            row.width -= 2 * dock::px(TITLE_INSET, dpi);
+                        }
                         row
                     }
                 },
@@ -1102,11 +1171,11 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
             ..ListRow::plain(rect)
         });
     }
-    if headed(items) && drops.first().is_some_and(|&drop| drop > 0) {
-        let mut rect = popup_row(dpi, panel, 0, 0);
+    if headed(items) && drops.get(1).is_some_and(|&drop| drop > 0) {
+        let mut rect = popup_row(dpi, panel, 1, hero);
         rect.height = dock::px(HEADING_H, dpi);
         rows.push(ListRow {
-            name: heading,
+            name: "Recent",
             heading: true,
             ..ListRow::plain(rect)
         });
@@ -1180,7 +1249,6 @@ impl Menu {
             jump: crate::jump::Jump::default(),
             canvas,
             window,
-            app: spec.app,
             dock: spec.dock,
             slot: spec.slot,
             identity: spec.identity,
@@ -1252,35 +1320,34 @@ impl Menu {
         );
         self.drawn = None;
     }
-    /// Icons that arrived after the menu opened: repaints at once.
+    /// The listed files' icons that arrived after the menu opened: repaints at once.
     pub fn set_icons(&mut self, icons: Vec<Option<Arc<IconPixels>>>) -> Result<()> {
-        self.icons = icons;
+        self.icons = file_icons(&self.items, icons);
         self.drawn = None;
         self.paint()
     }
-    /// Puts the app's recent files, tasks and Run as administrator above its own actions. The menu stands on the dock
-    /// and grows upward, so no row under the pointer moves. A menu that shows something else by now stays as it is.
+    /// Puts the app's recent files, tasks and Run as administrator above its own actions, under its name. The menu
+    /// stands on the dock and grows upward, so no row under the pointer moves. A menu that shows something else by now
+    /// stays as it is.
     pub fn add_jump(
         &mut self,
         jump: crate::jump::Jump,
         icons: Vec<Option<Arc<IconPixels>>>,
     ) -> Result<()> {
-        let mut rows = jump_rows(&jump);
-        if rows.is_empty() || self.items.first() != Some(&Item::NewInstance) {
+        let (rows, words): (Vec<_>, Vec<_>) = jump_rows(&jump).into_iter().unzip();
+        let [Item::Title, actions @ ..] = &self.items[..] else {
+            return Ok(());
+        };
+        if rows.is_empty() || actions.first() != Some(&Item::NewInstance) {
             return Ok(());
         }
         let added = rows.len();
-        let titles = jump
-            .files
-            .iter()
-            .map(|(name, _)| name)
-            .chain(jump.tasks.iter().map(|task| &task.title))
-            .cloned()
-            .collect();
-        rows.extend_from_slice(&self.items);
+        let items = [&[Item::Title], &rows[..], actions].concat();
+        let titles = self.titles.iter().take(1).cloned().chain(words).collect();
+        let icons = file_icons(&items, icons);
         let (selected, armed) = (self.selected, self.armed);
         self.jump = jump;
-        self.relist(rows, titles, icons)?;
+        self.relist(items, titles, icons)?;
         self.armed = armed.map(|(index, item)| (index + added, item));
         self.selected = selected.map(|index| index + added);
         self.drawn = None;
@@ -1523,9 +1590,7 @@ impl Menu {
         let flow = self.flow(panel);
         // A folder's grid keeps the control panel's rounder corners.
         let command = flow.is_some();
-        let heading = format!("Recent in {}", self.app);
         let rows = list_rows(&Shown {
-            heading: &heading,
             items: &self.items,
             titles: &self.titles,
             icons: &self.icons,
@@ -1721,7 +1786,8 @@ impl Menu {
                         && !command::inert(self.items[row])
                         && !matches!(
                             self.items[row],
-                            Item::Label
+                            Item::Title
+                                | Item::Label
                                 | Item::Routine(
                                     RoutineRow::Head | RoutineRow::Count(_) | RoutineRow::Shown(_)
                                 )
@@ -1840,7 +1906,8 @@ impl Menu {
                     if card::inert(self.items[row])
                         || matches!(
                             self.items[row],
-                            Item::Battery
+                            Item::Title
+                                | Item::Battery
                                 | Item::Limit(_)
                                 | Item::LimitHead
                                 | Item::LimitWait
@@ -1897,6 +1964,17 @@ impl Menu {
         }
         Event::Consumed
     }
+}
+
+/// An icon for each row of `items`, from one for each of its files: a title over them has none.
+fn file_icons(
+    items: &[Item],
+    mut icons: Vec<Option<Arc<IconPixels>>>,
+) -> Vec<Option<Arc<IconPixels>>> {
+    if items.first() == Some(&Item::Title) {
+        icons.insert(0, None);
+    }
+    icons
 }
 
 /// Refresh and Set city: the actions that start something outside the card, so one click is a press and a release

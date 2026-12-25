@@ -189,7 +189,7 @@ fn is_loss(code: HRESULT) -> bool {
 pub struct DockSlot<'a> {
     pub icon: Option<&'a IconPixels>,
     pub mini: Vec<Option<&'a IconPixels>>,
-    /// A routine: this letter on a tile, in place of an icon.
+    /// A letter on a tile while there is no icon: a routine's, or an app's whose picture cannot be had.
     pub letter: Option<char>,
     pub running: bool,
     /// A recently closed app: its icon is drawn at half strength.
@@ -2070,6 +2070,8 @@ fn draw_slot(
                     glyphs::draw(context, mini, Glyph::Apps, with_alpha(p.glyph, 1.0))?;
                 }
             }
+        } else if let Some(pixels) = slot.icon {
+            dock_art::app_icon(context, frame, pixels, slot.faded, p)?;
         } else if let Some(letter) = slot.letter {
             let brush = context.CreateSolidColorBrush(&tint(p.track(HOVER)), None)?;
             context.FillRoundedRectangle(&rounded(frame, size * 0.3), &brush);
@@ -2082,10 +2084,8 @@ fn draw_slot(
             };
             let ink = with_alpha(p.glyph, 1.0);
             draw_text(context, letter.encode_utf8(&mut [0; 4]), &font, frame, ink)?;
-        } else if let Some(pixels) = slot.icon {
-            dock_art::app_icon(context, frame, pixels, slot.faded, p)?;
         } else {
-            // A real group whose icon is unavailable or still loading: neutral tile, never a fake app icon.
+            // A real group whose icon is still loading: neutral tile, never a fake app icon.
             let brush = context.CreateSolidColorBrush(&color(p.tile), None)?;
             // A capsule disc, the one tile shape.
             context.FillRoundedRectangle(&rounded(frame, size / 2.0), &brush);

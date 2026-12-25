@@ -95,7 +95,9 @@ fn mono_tone(pixels: &[u8]) -> Option<Mono> {
     }
 }
 
-type Extracted = (Identity, u32, Option<Arc<IconPixels>>);
+/// An app's picture, or the first letter of its name when it definitely has none.
+type Picture = std::result::Result<Arc<IconPixels>, char>;
+type Extracted = (Identity, u32, Picture);
 
 pub struct Request {
     identity: Identity,
@@ -119,8 +121,8 @@ pub struct IconService {
     requests: Option<Sender<Job>>,
     results: Option<Receiver<Extracted>>,
     worker: Option<JoinHandle<()>>,
-    /// `None` records a definitive failure so it is not retried every refresh.
-    cache: HashMap<Identity, Option<Arc<IconPixels>>>,
+    /// A letter records a definitive failure, so it is not retried every refresh.
+    cache: HashMap<Identity, Picture>,
     pending: HashSet<Identity>,
     size: u32,
 }
@@ -163,6 +165,9 @@ impl IconService {
                     } else {
                         None
                     };
+                    let icon = icon.ok_or_else(|| {
+                        crate::pins::first_letter(&crate::pins::display_name(&request.identity))
+                    });
                     if result_tx
                         .send((request.identity, request.size, icon))
                         .is_err()
@@ -204,7 +209,7 @@ impl IconService {
             self.publish();
         }
         if let Some(icon) = self.cache.get(identity) {
-            return icon.clone();
+            return icon.clone().ok();
         }
         if sources.is_empty()
             || self.pending.contains(identity)
@@ -226,7 +231,11 @@ impl IconService {
 
     /// The icon already loaded for `identity`, at whatever size the dock asked: nothing is queued.
     pub fn cached(&self, identity: &Identity) -> Option<Arc<IconPixels>> {
-        self.cache.get(identity).cloned().flatten()
+        self.cache.get(identity)?.clone().ok()
+    }
+    /// The letter that stands for `identity`, once it is known to have no icon.
+    pub fn letter(&self, identity: &Identity) -> Option<char> {
+        self.cache.get(identity)?.as_ref().err().copied()
     }
 
     /// The worker's queue, for album art. The worker stops only once every clone is dropped.
@@ -624,7 +633,7 @@ mod tests {
             }
             for request in incoming.try_iter().map(icon) {
                 completed
-                    .send((request.identity, request.size, None))
+                    .send((request.identity, request.size, Err('A')))
                     .unwrap();
             }
             service.collect();
@@ -647,14 +656,14 @@ mod tests {
         let requests: Vec<_> = incoming.try_iter().map(icon).collect();
         for request in &requests[..2] {
             completed
-                .send((request.identity.clone(), 40, None))
+                .send((request.identity.clone(), 40, Err('A')))
                 .unwrap();
         }
         assert!(service.collect());
         service.retain(|id| id == &identity(1));
         assert_eq!(service.cache.len(), 1);
         assert!(service.pending.is_empty());
-        completed.send((identity(2), 40, None)).unwrap();
+        completed.send((identity(2), 40, Err('A'))).unwrap();
         assert!(!service.collect());
         request(&mut service, &identity(1), 40);
         assert!(incoming.try_recv().is_err());
@@ -669,15 +678,31 @@ mod tests {
         request(&mut service, &id, 40);
         request(&mut service, &id, 60);
         assert_eq!(incoming.try_iter().count(), 2);
-        completed.send((id.clone(), 40, None)).unwrap();
+        completed.send((id.clone(), 40, Err('A'))).unwrap();
         assert!(!service.collect());
         request(&mut service, &id, 60);
         assert!(incoming.try_recv().is_err());
         assert!(service.pending.contains(&id));
-        completed.send((id.clone(), 60, None)).unwrap();
+        completed.send((id.clone(), 60, Err('A'))).unwrap();
         assert!(service.collect());
         assert!(service.cache.contains_key(&id));
         assert!(service.pending.is_empty());
+    }
+
+    #[test]
+    fn an_app_without_a_picture_leaves_its_first_letter() {
+        let mut service = IconService::create().unwrap();
+        let gone = Identity::Executable(r"C:\ROQA has no such folder\ledger.exe".into());
+        let ask = |service: &mut IconService| service.icon(&gone, sources(&gone, None), 40);
+        assert!(ask(&mut service).is_none());
+        assert_eq!(service.letter(&gone), None, "it may still have a picture");
+        let answer = service.results.as_ref().unwrap();
+        let (id, size, picture) = answer.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!((&id, size, picture.as_ref().err()), (&gone, 40, Some(&'L')));
+        service.cache.insert(id, picture);
+        assert!(ask(&mut service).is_none());
+        assert_eq!(service.letter(&gone), Some('L'));
+        assert!(service.cached(&gone).is_none());
     }
 
     #[test]
