@@ -480,6 +480,31 @@ mod tests {
     }
 
     #[test]
+    fn a_countrys_own_authority_is_its_usual_method() {
+        let countries = include_str!("../assets/cities/countries.txt");
+        for (country, method) in [
+            ("Egypt", Method::Egyptian),
+            ("Saudi Arabia", Method::UmmAlQura),
+            ("United States", Method::Isna),
+            ("Canada", Method::Isna),
+            ("Pakistan", Method::Karachi),
+            ("Turkey", Method::Diyanet),
+            ("Kuwait", Method::Kuwait),
+            ("Qatar", Method::Qatar),
+            ("Iran", Method::Tehran),
+            ("Malaysia", Method::Malaysia),
+            ("Singapore", Method::Singapore),
+            ("Indonesia", Method::Indonesia),
+        ] {
+            assert_eq!(Method::usual(country), Some(method), "{country}");
+            // By the name the city list gives it.
+            let listed = |line: &str| line.get(3..) == Some(country);
+            assert!(countries.lines().any(listed), "{country}");
+        }
+        assert_eq!(Method::usual("United Kingdom"), None);
+    }
+
+    #[test]
     fn a_shift_adds_its_minutes_to_that_prayer_only_and_moves_the_next_prayer() {
         let plain = times(&CAIRO, NOV12).unwrap();
         let shifted = Params {
@@ -718,6 +743,10 @@ mod tests {
         let night = 86_400 - (t[4] - t[1]);
         assert!((t[1] - t[0] - night * 18 / 60).abs() <= 60);
         assert!((t[5] - t[4] - night * 17 / 60).abs() <= 60);
+        // 2026-05-10, the same source: the sun does get 18 degrees down, at 02:29, but that is more than the night's
+        // share before sunrise.
+        let t = times(&london, (2026, 5, 10)).unwrap();
+        matches(t, [(2, 41), (5, 17), (12, 57), (17, 5), (20, 38), (23, 5)]);
     }
 
     #[test]
@@ -730,6 +759,28 @@ mod tests {
         };
         assert!(times(&arctic, (2026, 6, 21)).is_none());
         assert!(next_prayer(&arctic, (2026, 6, 21), 0).is_none());
+        // Tromso: the first day the sun is back after the dark weeks has its times, though the day before had none.
+        let tromso = Params {
+            lat: 69.65,
+            lon: 18.96,
+            utc_offset_min: 60,
+            ..CAIRO
+        };
+        let back = (2..=31)
+            .find(|&d| times(&tromso, (2026, 1, d)).is_some())
+            .unwrap();
+        assert!(times(&tromso, (2026, 1, back - 1)).is_none());
+        let line = timeline(&tromso, (2026, 1, back)).unwrap();
+        assert!(line.iter().any(|e| e.day == 0) && line.iter().all(|e| e.day >= 0));
+    }
+
+    #[test]
+    fn the_julian_date_counts_the_days_of_the_calendar() {
+        let day_number = crate::prayer_tab::day_number;
+        for day in day_number((2023, 12, 1))..day_number((2028, 5, 1)) {
+            let ymd = crate::widgets::civil(day);
+            assert_eq!(julian(ymd), 2_440_587.5 + day as f64, "{ymd:?}");
+        }
     }
 
     #[test]
@@ -874,10 +925,11 @@ mod tests {
         }
     }
 
-    /// Every time within two minutes of the authority's own table, across the year.
+    /// Every time within two minutes of the authority's own table, and within one on average, across the year.
     #[test]
     fn official_timetables_agree() {
         let mut days = 0;
+        let mut sums = std::collections::HashMap::<&str, ([i32; 6], i32)>::new();
         for row in include_str!("../tests/prayer-times.csv").lines() {
             if row.starts_with('#') {
                 continue;
@@ -897,10 +949,23 @@ mod tests {
                 let (h, m) = want.split_once(':').unwrap();
                 let off = (got[i] - hm(number(h), number(m))) / 60;
                 assert!(off.abs() <= 2, "{row}: {:?} {off} min off", Prayer::ALL[i]);
+                sums.entry(cell[1]).or_default().0[i] += off;
             }
+            sums.entry(cell[1]).or_default().1 += 1;
             days += 1;
         }
         assert!(days > 90, "{days} days read");
+        // So a minute an authority adds is not lost. Umm al-Qura's Fajr is the one that is: a minute early here.
+        for (method, (off, days)) in sums {
+            for (i, off) in off.into_iter().enumerate() {
+                let kept = (method, i) == ("uaq", Prayer::Fajr as usize) || off.abs() < days;
+                assert!(
+                    kept,
+                    "{method}: {:?} {off} min in {days} days",
+                    Prayer::ALL[i]
+                );
+            }
+        }
     }
 
     #[test]

@@ -208,10 +208,30 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_time_already_past_here_is_tomorrows() {
+        // 14 December 21:30 UTC is 23:30 here, and 15 December 01:00 UTC is 20:00 on the 14th in New York.
+        for (text, wall, offset, minutes) in [
+            ("at 22:00 x", utc((2026, 12, 14), 21, 30), 120, 22 * 60 + 30),
+            ("at 23:45 x", utc((2026, 12, 14), 21, 30), 120, 15),
+            ("at 19:00 x", utc((2026, 12, 15), 1, 0), -300, 23 * 60),
+            (
+                "tomorrow at 9 am x",
+                utc((2026, 12, 15), 1, 0),
+                -300,
+                13 * 60,
+            ),
+        ] {
+            let (ahead, _) = wait(text, None, wall, |_| offset).unwrap();
+            assert_eq!(ahead, minutes * 60, "{text}");
+        }
+    }
+
+    #[test]
     fn the_box_says_when_the_words_will_ring() {
         let day = |day: &str| Some(day.to_owned());
         for (said, words) in [
             (comes("Rings", 45, None, "5:00 pm"), "Rings in 45 sec."),
+            (comes("Rings", 60, None, "5:00 pm"), "Rings at 5:00 pm."),
             (comes("Ends", 1200, None, "5:00 pm"), "Ends at 5:00 pm."),
             (
                 comes("Rings", 70_000, day("Tomorrow"), "9:00 am"),

@@ -365,6 +365,7 @@ mod tests {
             ("in 45 sec tea", 45, "tea"),
             ("in 20 min, stretch", 20 * MIN, "stretch"),
             ("in 1 hour and walk the dog", HOUR, "and walk the dog"),
+            ("in 20 min 10 min walk", 20 * MIN, "10 min walk"),
             // A clock time, first or last.
             ("at 17:30 call mum", 5 * HOUR + 30 * MIN, "call mum"),
             ("17:30 call mum", 5 * HOUR + 30 * MIN, "call mum"),
@@ -376,6 +377,7 @@ mod tests {
             ("Call Mum at 5pm.", 5 * HOUR, "Call Mum"),
             ("at 5:30PM tea", 5 * HOUR + 30 * MIN, "tea"),
             ("at 5.30pm tea", 5 * HOUR + 30 * MIN, "tea"),
+            ("at 5:59 pm tea", 5 * HOUR + 59 * MIN, "tea"),
             ("at 12:30 pm lunch", 30 * MIN, "lunch"),
             ("at 12:00 am bed", 12 * HOUR, "bed"),
             ("at 9:05 am walk", 21 * HOUR + 5 * MIN, "walk"),
@@ -415,6 +417,8 @@ mod tests {
             ("Remind me in 20 min to stretch", 20 * MIN, "stretch"),
             ("in 20 min remind me to stretch", 20 * MIN, "stretch"),
             ("remind me at 5 to call mum", 5 * HOUR, "call mum"),
+            ("remind me in 20 min tea", 20 * MIN, "tea"),
+            ("remind sam at 5pm", 5 * HOUR, "remind sam"),
             ("to do list at 5pm", 5 * HOUR, "to do list"),
             // A time inside the label stays there.
             ("friday prayer in 20 min", 20 * MIN, "friday prayer"),
@@ -424,6 +428,8 @@ mod tests {
             ("look at 5 houses in 20 min", 20 * MIN, "look at 5 houses"),
             ("take 20mg at 5pm", 5 * HOUR, "take 20mg"),
             ("at 5pm in the office", 5 * HOUR, "in the office"),
+            ("at 5pm meet sam at 6pm", 5 * HOUR, "meet sam at 6pm"),
+            ("on friday plan on monday", 21 * HOUR, "plan on monday"),
         ] {
             assert_eq!(heard(text), Some((ahead, label.to_owned())), "{text:?}");
         }
@@ -448,6 +454,7 @@ mod tests {
             ("half an hour", 1800),
             ("An hour and a half", 5400),
             ("24 hours", 86_400),
+            ("a day", 86_400),
         ] {
             assert_eq!(length(text), Some(secs), "{text:?}");
         }
@@ -464,6 +471,7 @@ mod tests {
             "2 days",
             "1441",
             "min",
+            "20m10m",
         ] {
             assert_eq!(length(bad), None, "{bad:?}");
         }
@@ -494,6 +502,8 @@ mod tests {
             "5 eggs",
             "run 5km",
             "take a week",
+            "noon nap",
+            "midnight snack",
         ] {
             assert_eq!(heard(bad), None, "{bad:?}");
         }
@@ -517,6 +527,21 @@ mod tests {
             11 * HOUR,
             "in the morning"
         );
+        assert_eq!(at("today at 9 tea", evening), HOUR, "tonight");
+    }
+
+    #[test]
+    fn a_day_of_the_week_is_the_next_one_from_any_day() {
+        let saturday = NOON + 2 * DAY;
+        for (text, days) in [
+            ("on sunday at 12:00 x", 1),
+            ("on monday at 12:00 x", 2),
+            ("on friday at 12:00 x", 6),
+            ("on saturday at 12:00 x", 7), // noon is now
+        ] {
+            let at = read(text).unwrap().0.next(saturday, None).unwrap();
+            assert_eq!(at - saturday, days * DAY, "{text}");
+        }
     }
 
     #[test]

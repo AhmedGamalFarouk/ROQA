@@ -458,6 +458,7 @@ mod tests {
             (41.02, 28.97, "Istanbul, Turkey"), // nearer to its district Eminönü
             (51.51, -0.13, "London, United Kingdom"),
             (1.47, 103.76, "Johor Bahru, Malaysia"), // across the water from Singapore
+            (63.93, -21.0, "Reykjavík, Iceland"),    // a degree east, but only 50 km this far north
             (0.0, -30.0, "Current location"),        // the open sea
         ] {
             let here = Place::located(lat, lon).unwrap();
@@ -468,6 +469,7 @@ mod tests {
                 (here.lat, here.lon, true),
                 "it stays where it is"
             );
+            assert_eq!(named.zone.is_empty(), named == here, "{expected}'s clock");
         }
     }
 
@@ -616,6 +618,7 @@ mod tests {
             };
             assert!(same_clock("Africa/Cairo", pc), "{month}");
             assert!(same_clock("Asia/Beirut", pc), "{month}");
+            assert!(same_clock("Africa/Tripoli", pc), "one season in common");
             assert!(!same_clock("Europe/Oslo", pc), "{month}");
         }
     }
@@ -643,9 +646,12 @@ mod tests {
             ("Al-Ay", "alay"), // too little left without the article
             ("Łódź", "lodz"),
             ("Straße", "strasse"),
+            ("Þæœøđðıəħŋ", "thaeoeoddiehn"),
+            ("مکىٱ", "مكيا"),
             ("المدينة المنوّرة", "مدينهالمنوره"),
             ("إربد", "اربد"),
             ("Каир", ""),
+            ("Cairo Каир", ""),
         ] {
             assert_eq!(key(&split_accents(name)), expected, "{name}");
         }
@@ -676,6 +682,8 @@ mod tests {
         let line = kept.area_line().unwrap();
         let read = Place::from_line(&kept.to_line()).unwrap();
         assert_eq!(read.clone().with_area_line(&line), kept);
+        let typed = Place::new("Cairo", 30.06, 31.25, false).unwrap();
+        assert_eq!(Place::from_line(&typed.to_line()), Some(typed));
         for junk in [
             "",
             "Egypt",

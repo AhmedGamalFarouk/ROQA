@@ -82,7 +82,7 @@ Priorities, in order: light and fast, the smallest complete change, one consiste
 - Pictures first. Anything new on screen, or a changed layout, starts as pictures in its own folder under `design/`. Build it after the owner says yes, and build what the pictures show (2026-11-23).
 - Approved: the notch in `design/notch/`, with exact positions in its `kit.js` (2026-12-23). Tabs sit on top and never move; the open notch is 400 wide with a 24 margin and 8 gaps; a 40 row to read at y 52, a 36 row to press at y 104; pages grow downward only.
 - Approved: every Settings page uses General's Glance layout (2026-12-22).
-- `design/two-dots/` is built on branch `two-dots` (2026-12-23), on the owner's word to implement the plans; they have not seen it run, and it is not merged. It keeps the notch's approved layout.
+- `design/two-dots/` is built on branch `two-dots` (2026-12-23), on the owner's word to implement the plans. The owner runs that branch since 2026-12-24; it is not merged. It keeps the notch's approved layout.
 - Approved: `design/ease/` (2026-12-24), built on `two-dots`: a new person's first minutes, the city box, changeable shortcuts, a menu for each dock button, any timer length, help, and where Settings rows sit. Problem reports go to GitHub only until the owner gives an email address.
 - Do not build from `design/ROQA/`: it is an earlier direction.
 - FigCraft (the `figcraft` tools) can read the owner's design files and saves only inside `design/`.
