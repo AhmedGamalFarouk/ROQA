@@ -266,6 +266,7 @@ mod tests {
         );
         let file = dir.join("prayers.roqa");
         assert!(rescue(&dir, &record(2), true, &file, "d").is_err());
+        assert!(any(&file, &none, true), "one that cannot be listed might");
         assert!(any(&dir, &record(1), true));
         let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(to));
     }
@@ -311,9 +312,15 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(dir.join("prayers-odd.roqa-prayers"), "roqa-prayers=2\n").unwrap();
+        // The person's own files, older than all of them.
+        let own = ["prayers-notes.txt", "mine.roqa-prayers"].map(|name| dir.join(name));
+        for path in &own {
+            std::fs::write(path, record(1).text()).unwrap();
+        }
         // The clock went back since: the copy just written is the oldest by its time, and still stays.
         assert!(keep(&dir, &record(7), "new").unwrap());
         assert!(dir.join("prayers-odd.roqa-prayers").exists());
+        assert!(own.iter().all(|path| path.exists()));
         std::fs::remove_file(dir.join("prayers-odd.roqa-prayers")).unwrap();
         assert_eq!(days(&dir), [3, 4, 5, 6, 7, 40]);
         let _ = std::fs::remove_dir_all(dir);

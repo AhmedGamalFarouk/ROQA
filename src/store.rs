@@ -1035,6 +1035,7 @@ mod tests {
 
     #[test]
     fn first_steps_require_a_real_missing_store_at_an_available_path() {
+        assert!(default_path().unwrap().ends_with(r"ROQA\store.roqa"));
         assert_eq!(open_with_provenance(None).2, Load::Unreadable);
         let dir = Dir::new("guide-provenance");
         assert_eq!(open_with_provenance(Some(dir.file())).2, Load::Missing);
@@ -1247,6 +1248,23 @@ mod tests {
         std::fs::create_dir(history_path(&blocked.file())).unwrap();
         assert!(sample().save(&blocked.file()).is_err());
         assert!(!blocked.file().exists());
+        // One that is there but cannot be read is held, not taken for a first start.
+        assert!(load(&blocked.file()).0.history_hold);
+    }
+
+    #[test]
+    fn every_new_mark_reaches_the_record_and_decades_of_them_fit() {
+        let dir = Dir::new("marks");
+        let mut store = Store::default();
+        store.history.start(20_000);
+        for year in 0..30 {
+            for day in 0..365 {
+                let day = 20_000 + year * 365 + day;
+                store.history.set(day, 0, crate::tracking::State::OnTime);
+            }
+            store.save(&dir.file()).unwrap();
+            assert_eq!(load(&dir.file()).0.history, store.history, "year {year}");
+        }
     }
 
     #[test]
@@ -1375,7 +1393,7 @@ mod tests {
 
     #[test]
     fn unknown_fields_and_junk_lines_are_ignored() {
-        let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\ntimertotal=77,300\ntimertotal=78,5\ntimertotal=x\npomo=1,x,2,3\nheld=5\nfuture2=x=y\nend\nafter end=ignored\n";
+        let text = "version=1\nfuture=1\npin=a\nno equals here\nshelf=b\ntimer=77\ntimer=x\ntimer=-1\ntimertotal=77,300\ntimertotal=78,5\ntimertotal=x\npomo=1,x,2,3\nheld=5\nadhkarprev=x\npin=\nfolder=\nroutine=\nhide=\nshelf=\nfuture2=x=y\nend\nafter end=ignored\n";
         assert_eq!(
             parse(text),
             Some(Store {
@@ -1499,10 +1517,11 @@ mod tests {
 
     #[test]
     fn corrupt_empty_truncated_and_non_utf8_load_defaults_and_move_aside() {
-        let cases: [&[u8]; 4] = [
+        let cases: [&[u8]; 5] = [
             b"",
             b"garbage\x00\x01",
             b"version=1\npin=C:\\half\\writ",
+            b"version=2\npin=C:\\half\\writ",
             b"version=1\npin=\xff\xfe\nend\n",
         ];
         for (index, bytes) in cases.iter().enumerate() {
@@ -1530,6 +1549,16 @@ mod tests {
         std::fs::write(dir.file(), body).unwrap();
         assert_eq!(load(&dir.file()), (Store::default(), Load::Quarantined));
         assert!(dir.0.join("store.roqa.bad").exists());
+        // The cap itself still loads. One byte more is not even looked through, however early its `end` comes.
+        let start = "version=2\npin=a\nend\n";
+        for (size, expected) in [
+            (MAX_BYTES, Load::Loaded),
+            (MAX_BYTES + 1, Load::Quarantined),
+        ] {
+            let body = start.to_owned() + &"x".repeat(size as usize - start.len());
+            std::fs::write(dir.file(), body).unwrap();
+            assert_eq!(load(&dir.file()).1, expected, "{size} bytes");
+        }
     }
 
     #[test]
@@ -1626,10 +1655,8 @@ end
             pins: vec!["y".repeat(MAX_BYTES as usize)],
             ..Store::default()
         };
-        assert_eq!(
-            huge.save(&dir.file()).unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
+        let error = huge.save(&dir.file()).unwrap_err();
+        assert_eq!(reason(&error), "There is too much to save.");
         assert_eq!(load(&dir.file()), (sample(), Load::Loaded));
     }
 
@@ -1742,6 +1769,21 @@ end
     }
 
     #[test]
+    fn a_background_write_lands_and_says_so_once() {
+        let _writes = Writes::alone();
+        let dir = Dir::new("background");
+        assert!(!save_in_background(), "nothing is held");
+        keep_unsaved(&dir.file(), &sample(), true, 1);
+        assert!(save_in_background());
+        let done = (0..1000).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            take_done()
+        });
+        assert_eq!((done, take_done()), (Some((1, true)), None));
+        assert_eq!(load(&dir.file()).0, sample());
+    }
+
+    #[test]
     fn a_run_of_failed_saves_is_told_once_and_the_next_run_again() {
         let t0 = Instant::now();
         let mut pending = Pending::default();
@@ -1775,6 +1817,7 @@ end
             (112, "The disk is full."),
             (5, "Windows refused access to the file."),
             (32, "Another app is using the file."),
+            (19, "The disk is read-only."),
             (1, "Windows couldn't write the file."),
         ] {
             assert_eq!(reason(&io::Error::from_raw_os_error(code)), words);
@@ -1830,6 +1873,7 @@ end
         // A change waits for its write, and a background save of it is out, when the folder goes.
         keep_unsaved(&path, &sample(), true, 2);
         assert!(delete_folder(&dir.0));
+        assert!(delete_folder(&dir.0), "gone already");
         save_unsaved().unwrap();
         assert!(!dir.0.exists(), "a sign-out wrote the held copy back");
         write_rev(&NEWEST, &path, &sample().serialize(), 3, Some("x")).unwrap();
@@ -1941,6 +1985,7 @@ end
         pending.mark(t0);
         let first = pending.rev();
         pending.fly();
+        assert!(pending.flying());
         assert_eq!(
             pending.decision(t0 + MAX_WAIT * 9),
             Flush::Idle,
