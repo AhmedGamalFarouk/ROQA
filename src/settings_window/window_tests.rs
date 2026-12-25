@@ -69,50 +69,69 @@ pub(super) fn sample(width: i32, height: i32) -> SettingsWindow {
 }
 
 #[test]
-fn page_order_picker_never_edits_and_move_keeps_the_selected_identity() {
-    let mut window = sample(1400, 900);
-    window.show_page(page_of(PAGE_PICK)).unwrap();
-    select(window.h(PAGE_PICK), Some(4));
-    window.extra_click(PAGE_PICK).unwrap();
-    assert!(window.take_change().is_none());
-    window.extra_click(PAGE_EARLIER).unwrap();
-    let next = window.take_change().unwrap();
-    assert_eq!(next.page_order[3], crate::tabs::Tab::Shelf);
-    assert_eq!(window.extras.selected, Some(crate::tabs::Tab::Shelf));
-    assert_eq!(chosen_row(window.h(PAGE_PICK)), Some(3));
-    // Shelf goes later twice: past Today, to the end of the six pages.
-    window.extra_click(PAGE_LATER).unwrap();
-    window.extra_click(PAGE_LATER).unwrap();
-    // SAFETY: scalar query on a live hidden test control.
-    assert!(
-        // SAFETY: scalar query on the test window's own live control.
-        !unsafe {
-            windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(window.h(PAGE_LATER))
-        }
-        .as_bool()
-    );
+fn a_privacy_row_opens_the_page_with_its_setting() {
+    for (link, setting) in [
+        (GO, CITY),
+        (GO + 1, LYRICS),
+        (GO + 2, TAB + 5),
+        (GO + 3, UPDCHK),
+    ] {
+        let mut window = sample(900, 700);
+        window.show_page(page_of(GO)).unwrap();
+        click(&mut window, link);
+        assert_eq!(window.page, page_of(setting));
+        assert!(window.take_change().is_none());
+    }
 }
 
 #[test]
-fn zero_pages_disable_movement_and_passive_refresh_keeps_saved_order() {
-    let mut window = sample(1400, 900);
-    let current = Settings {
-        tabs: [false; 8],
-        page_order: crate::tabs::normalize_order("shelf,timer"),
-        ..Default::default()
+fn a_switch_that_waits_on_another_page_shows_a_link_to_it() {
+    let mut window = sample(900, 700);
+    let shown =
+        |window: &SettingsWindow| [GO_SOUND, GO_PAUSE].map(|link| visible_style(window.h(link)));
+    let on = Settings {
+        prayer_remind: true,
+        ..Settings::default()
     };
-    window.set_current(&current).unwrap();
-    assert_eq!(window.extras.selected, None);
-    window.refresh_page_order().unwrap();
-    assert_eq!(window.current.page_order, current.page_order);
-    for id in [PAGE_PICK, PAGE_EARLIER, PAGE_LATER] {
-        // SAFETY: scalar query on owned test controls.
-        assert!(
-            // SAFETY: scalar query on a live test control.
-            !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(window.h(id)) }
-                .as_bool()
-        );
-    }
+    window.set_current(&on).unwrap();
+    assert_eq!(shown(&window), [false, false]);
+    let mut off = on.clone();
+    off.reminder_sounds = false;
+    off.tabs[0] = false;
+    window.set_current(&off).unwrap();
+    assert_eq!(shown(&window), [true, true]);
+
+    window.show_page(page_of(SOUND)).unwrap();
+    let (row, link) = (rect(window.h(SOUND)), rect(window.h(GO_SOUND)));
+    assert!(link.top >= row.top - 6 && link.bottom <= row.bottom);
+    assert!(
+        link.left < row.right - 40 && link.right > row.right,
+        "over the switch"
+    );
+    click(&mut window, GO_SOUND);
+    assert_eq!(window.page, page_of(RSOUNDS));
+    window.show_page(page_of(PPAUSE)).unwrap();
+    click(&mut window, GO_PAUSE);
+    assert_eq!(window.page, page_of(TAB));
+
+    // Prayer reminders is on the same page: that reason needs no link.
+    let quiet = Settings {
+        prayer_remind: false,
+        ..on
+    };
+    window.set_current(&quiet).unwrap();
+    assert_eq!(shown(&window), [false, false]);
+}
+
+#[test]
+fn earlier_and_later_stand_on_one_line() {
+    let mut window = sample(900, 700);
+    window.show_page(page_of(EARLIER)).unwrap();
+    let (earlier, later) = (rect(window.h(EARLIER)), rect(window.h(LATER)));
+    assert_eq!((earlier.top, later.left), (later.top, earlier.right + 8));
+    assert_eq!(earlier.right - earlier.left, later.right - later.left);
+    let row = |id| window.items.iter().find(|i| i.id == id).unwrap().row.get();
+    assert_eq!(row(EARLIER), row(LATER));
 }
 
 #[test]
@@ -464,9 +483,11 @@ fn general_groups_the_native_switches_and_reveals_the_last_privacy_control() {
         .unwrap();
     let px = |dip| (f64::from(dip) * window.font.as_ref().unwrap().scale).round() as i32;
     let dock = rect(window.h(DOCK));
+    let taskbar = rect(window.h(HIDE_TASKBAR));
     let notch = rect(window.h(NOTCH));
     assert_eq!(dock.bottom - dock.top, px(46));
-    assert_eq!(dock.bottom, notch.top);
+    assert_eq!(dock.bottom + px(6), taskbar.top);
+    assert_eq!(taskbar.bottom, notch.top);
     let first = rect(window.h(MONITOR + 1));
     let second = rect(window.h(MONITOR));
     let third = rect(window.h(MONITOR + 2));
@@ -601,24 +622,21 @@ fn tab_order_is_the_rail_search_local_tab_page_then_close() {
     let mut w = sample(1400, 900);
     let ids = |list: &[usize]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
     let mut want: Vec<String> = vec!["rail".into(), "search".into()];
+    want.push("tab Basics".into());
     want.extend(ids(&[
         DOCK,
+        HIDE_TASKBAR,
         NOTCH,
         MONITOR,
         MONITOR + 1,
         AUTOSTART,
-        HIDE_CAPTURE,
         RSOUNDS,
         FSHIDE,
         CLICK_THRU,
         CLICK_KEY,
     ]));
     want.push("close".into());
-    assert_eq!(
-        tab_order(&w),
-        want,
-        "General: no tab, only its own controls"
-    );
+    assert_eq!(tab_order(&w), want, "General: one tab, its own controls");
 
     // Dock's Apps page: one stop in the tabs (the current one), then only that page's controls.
     w.show_page(page_of(PIN)).unwrap();
@@ -1259,10 +1277,7 @@ fn button_rows_say_what_they_are_for() {
         .collect();
     bare.sort_unstable();
     let mut want = vec![
-        EARLIER,
         LATER,
-        SHOW,
-        START,
         PLOG_RESTORE,
         PLOG_CLEAR_YES,
         BACKUP_UNDO,

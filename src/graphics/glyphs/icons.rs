@@ -79,6 +79,7 @@ impl Glyph {
             Glyph::Notch => {
                 "M2.4 6H4.4C6.2 6 6.8 7 6.8 8.8V11.6A5.2 5.2 0 0 0 17.2 11.6V8.8C17.2 7 17.8 6 19.6 6H21.6"
             }
+            Glyph::Dock => "M7 7.6H17A4.4 4.4 0 0 1 17 16.4H7A4.4 4.4 0 0 1 7 7.6ZM11.4 12H16",
             Glyph::Keys => {
                 "M6 6.4H18A3.4 3.4 0 0 1 21.4 9.8V14.8A3.4 3.4 0 0 1 18 18.2H6A3.4 3.4 0 0 1 2.6 14.8V9.8A3.4 3.4 0 0 1 6 6.4ZM7 14.6H13.4"
             }
@@ -202,6 +203,7 @@ impl Glyph {
             Glyph::RepeatOne => Some((12.0, 12.0, 3.0, 6.8)),
             Glyph::Gear | Glyph::Cog => round(15.4, 8.0, 5.4),
             Glyph::Notch => round(12.0, 11.0, 4.4),
+            Glyph::Dock => round(7.6, 12.0, 3.4),
             Glyph::Keys => round(16.4, 10.4, 3.4),
             Glyph::Info => round(12.0, 7.8, 3.0),
             Glyph::Sun | Glyph::Clear => round(12.0, 12.0, 9.0),

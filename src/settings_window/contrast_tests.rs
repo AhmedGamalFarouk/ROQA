@@ -56,7 +56,7 @@ fn print(window: &SettingsWindow) -> Shot {
         for item in &window.items {
             let over = match item.kind {
                 Kind::Check => item.cap,
-                _ if (KEYS..=KEYS_END).contains(&item.id) => item.h,
+                _ if (KEYS..=KEYS_END).contains(&item.id) || is_link(item.id) => item.h,
                 _ => continue,
             };
             if usize::from(item.page) != window.page || over.is_invalid() || !visible_style(over) {
@@ -205,6 +205,14 @@ fn every_page_draws_in_the_lamp_and_paper_themes() {
         window.set_hotkeys(notes);
         click(&mut window, KEYS + 2);
         print(&window).still(&format!("{name}-settings-keys"));
+        // A switch that waits on another page shows the way there.
+        let quiet = Settings {
+            reminder_sounds: false,
+            ..settings
+        };
+        window.set_current(&quiet).expect("applies");
+        window.show_page(page_of(SOUND)).expect("the page opens");
+        print(&window).still(&format!("{name}-settings-waits"));
     }
 }
 

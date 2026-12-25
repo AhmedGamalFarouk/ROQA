@@ -830,7 +830,6 @@ impl Desktop {
                         eyes.wink(now);
                     }
                 }
-                self.sync_water();
                 Button::Water
             }
             CalendarDates => {

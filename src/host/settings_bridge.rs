@@ -171,7 +171,6 @@ impl Desktop {
             work,
         )?);
         self.sync_settings_pins(0);
-        self.sync_water();
         self.show_prayer_log();
         self.sync_settings_hotkeys();
         self.sync_settings_place();
@@ -246,21 +245,17 @@ impl Desktop {
             );
         }
     }
-    /// Takes what the settings window produced in its last message: a change to apply live and a timer to
-    /// start. The window is told how the timer went.
+    /// Takes what the settings window produced in its last message and applies it live.
     pub(super) fn settings_changed(&mut self, catalog: &Catalog) -> Result<()> {
         self.shown_widgets.take(); // a setting may change what shows
         let Some(window) = &mut self.settings_window else {
             return Ok(());
         };
-        let (change, start, movement, show, sound, drank, pomo) = (
+        let (change, movement, show, sound) = (
             window.take_change(),
-            window.take_start(),
             window.take_move(),
             window.take_show(),
             window.take_sound_action(),
-            window.take_drank(),
-            window.take_pomo(),
         );
         match sound {
             Some(SoundAction::Browse) => {
@@ -299,7 +294,6 @@ impl Desktop {
             .settings_window
             .as_mut()
             .and_then(SettingsWindow::take_foot);
-        let changed = change.is_some();
         if let Some(next) = change {
             self.apply_settings(next)?;
         }
@@ -309,32 +303,6 @@ impl Desktop {
         }
         if let Some(action) = foot {
             self.foot_action(action)?;
-        }
-        if drank {
-            self.water_drink();
-        }
-        if let Some(skip) = pomo {
-            let status = if self.pages.tabs.on(Tab::Timer) {
-                self.pomo_act(skip)
-            } else {
-                "Turn on the Timer tab first.".to_owned()
-            };
-            if let Some(window) = &self.settings_window {
-                let _ = window.say(&status);
-            }
-        }
-        if drank || changed {
-            self.sync_water();
-        }
-        if let Some(seconds) = start {
-            let status = if self.pages.tabs.on(Tab::Timer) {
-                self.start_timer(seconds)
-            } else {
-                "Turn on the Timer tab first.".to_owned()
-            };
-            if let Some(window) = &self.settings_window {
-                let _ = window.say(&status);
-            }
         }
         Ok(())
     }

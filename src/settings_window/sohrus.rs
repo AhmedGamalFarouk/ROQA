@@ -1,12 +1,7 @@
-//! Page order, inline backups and the update and reset rows. Host data never lives in a draft Settings clone.
+//! Inline backups, the update and reset rows and the links between pages. Host data never lives in a draft Settings clone.
 use super::*;
 use crate::removal::{self, Step};
-use crate::tabs::{Tab, Visible};
 
-pub(super) const PAGE_SUMMARY: usize = 0x210;
-pub(super) const PAGE_PICK: usize = 0x211;
-pub(super) const PAGE_EARLIER: usize = 0x212;
-pub(super) const PAGE_LATER: usize = 0x213;
 pub(super) const BACKUP_TEXT: usize = 0x220;
 pub(super) const BACKUP_EXPORT: usize = 0x221;
 pub(super) const BACKUP_IMPORT: usize = 0x222;
@@ -96,7 +91,6 @@ pub struct BackupView {
 #[derive(Default)]
 pub(super) struct Extras {
     pub owner: u64,
-    pub selected: Option<Tab>,
     pub action: Option<ExtraAction>,
     pub backup: BackupView,
     /// The Reset row asks before it resets: Keep and Reset replace its button.
@@ -114,6 +108,8 @@ pub(super) struct Extras {
     pub area: String,
     /// Why the mascot is not where it lives; empty at home.
     pub mascot: &'static str,
+    /// Whether the greyed switches show their links (`beside_switch`, from `GO_SOUND`).
+    pub links: [Cell<bool>; 2],
 }
 /// The removal steps and what happened to each (`None` until it ran), the delete switch, and whether it runs now.
 #[derive(Default)]
@@ -167,6 +163,7 @@ impl Extras {
             PLOG_KEEP | PLOG_RESTORE => self.log.question.is_some(),
             PLOG_CLEAR => !self.clearing,
             PLOG_CLEAR_KEEP | PLOG_CLEAR_YES => self.clearing,
+            GO_SOUND | GO_PAUSE => self.links[id - GO_SOUND].get(),
             _ => true,
         }
     }
@@ -216,7 +213,6 @@ impl SettingsWindow {
             }
         }
         self.show(settings);
-        self.refresh_page_order()?;
         if restyle {
             self.relayout()
         } else {
@@ -528,86 +524,9 @@ impl SettingsWindow {
         }
         Ok(())
     }
-    pub(super) fn refresh_page_order(&mut self) -> Result<()> {
-        let visible = Visible::ordered(self.current.tabs, self.current.page_order);
-        let tabs = visible.as_slice();
-        if !self.extras.selected.is_some_and(|t| visible.contains(t)) {
-            self.extras.selected = tabs.first().copied();
-        }
-        self.note(
-            PAGE_SUMMARY,
-            if tabs.is_empty() {
-                "No tabs on."
-            } else {
-                "Drag a tab, or use the buttons."
-            },
-        )?;
-        let h = self.h(PAGE_PICK);
-        // SAFETY: our own combo, strings are synchronously copied.
-        unsafe {
-            SendMessageW(h, CB_RESETCONTENT, None, None);
-        }
-        for (i, t) in tabs.iter().enumerate() {
-            add_row(h, &format!("{} ({} of {})", t.name(), i + 1, tabs.len()));
-        }
-        if tabs.is_empty() {
-            add_row(h, "No tabs on.");
-        }
-        let at = self.extras.selected.and_then(|t| visible.position(t));
-        select(h, Some(at.unwrap_or(0)));
-        for (id, enabled) in [
-            (PAGE_PICK, !tabs.is_empty()),
-            (PAGE_EARLIER, at.is_some_and(|i| i > 0)),
-            (PAGE_LATER, at.is_some_and(|i| i + 1 < tabs.len())),
-        ] {
-            // SAFETY: live owned controls.
-            unsafe {
-                let _ = EnableWindow(self.h(id), enabled);
-            }
-        }
-        Ok(())
-    }
     pub(super) fn extra_click(&mut self, id: usize) -> Result<bool> {
         match id {
-            PAGE_PICK => {
-                self.extras.selected = chosen_row(self.h(id)).and_then(|i| {
-                    Visible::ordered(self.current.tabs, self.current.page_order)
-                        .as_slice()
-                        .get(i)
-                        .copied()
-                });
-                self.refresh_page_order()?;
-            }
-            PAGE_EARLIER | PAGE_LATER => {
-                if let Some(tab) = self.extras.selected {
-                    self.commit()?;
-                    if crate::tabs::move_page(
-                        &mut self.current.page_order,
-                        self.current.tabs,
-                        tab,
-                        id == PAGE_LATER,
-                    ) {
-                        self.change = Some(self.current.clone());
-                        self.refresh_page_order()?;
-                        self.layout()?;
-                        let v = Visible::ordered(self.current.tabs, self.current.page_order);
-                        self.say(&format!(
-                            "{} moved to {} of {}.",
-                            tab.name(),
-                            v.position(tab).unwrap_or(0) + 1,
-                            v.as_slice().len()
-                        ))?;
-                        // SAFETY: scalar query of the move button, then owned focus.
-                        if !unsafe {
-                            windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(self.h(id))
-                        }
-                        .as_bool()
-                        {
-                            self.focus_extra(PAGE_PICK)?;
-                        }
-                    }
-                }
-            }
+            id if is_link(id) => self.focus_extra(LEADS_TO[id - GO])?,
             CITY | PLOC => self.extras.action = Some(ExtraAction::City),
             GUIDE_SHOW => {
                 self.extras.action = Some(ExtraAction::Hello);

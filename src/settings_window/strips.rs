@@ -305,7 +305,6 @@ impl SettingsWindow {
         self.commit()?;
         if to != usize::MAX && moved(&mut self.current, id, to) {
             self.change = Some(self.current.clone());
-            self.refresh_page_order()?;
             if let Some(strip) = of(id) {
                 let now = ids(strip, &self.current);
                 let at = now.iter().position(|&i| i == id).unwrap_or(0);

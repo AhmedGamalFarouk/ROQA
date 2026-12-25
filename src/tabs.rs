@@ -48,27 +48,6 @@ pub fn normalize_order(text: &str) -> Order {
 pub fn order_line(order: Order) -> String {
     order.map(Tab::key).join(",")
 }
-pub fn move_page(order: &mut Order, flags: Flags, selected: Tab, later: bool) -> bool {
-    let visible = Visible::ordered(flags, *order);
-    let Some(at) = visible.position(selected) else {
-        return false;
-    };
-    let next = if later {
-        at.checked_add(1)
-    } else {
-        at.checked_sub(1)
-    };
-    let Some(other) = next.and_then(|n| visible.as_slice().get(n)) else {
-        return false;
-    };
-    let a = order.iter().position(|t| *t == selected);
-    let b = order.iter().position(|t| t == other);
-    if let (Some(a), Some(b)) = (a, b) {
-        order.swap(a, b);
-        return true;
-    }
-    false
-}
 
 /// The Media slot's name while nothing plays (`cook/design/idle-page.md`); Settings keeps `Tab::name`.
 pub const IDLE_NAME: &str = "Now";
@@ -275,24 +254,11 @@ mod tests {
     }
 
     #[test]
-    fn visible_moves_keep_hidden_slots_and_active_identity() {
+    fn an_own_order_keeps_hidden_slots_and_active_identity() {
         let mut flags = Tab::DEFAULT;
         flags[Tab::Weather.index()] = false;
         flags[Tab::Timer.index()] = false;
-        let mut order = DEFAULT_ORDER;
-        assert!(move_page(&mut order, flags, Tab::Shelf, false));
-        assert_eq!(
-            order,
-            [
-                Tab::Media,
-                Tab::Weather,
-                Tab::Shelf,
-                Tab::Timer,
-                Tab::Prayer,
-                Tab::Widgets,
-                Tab::Dhikr
-            ]
-        );
+        let order = normalize_order("media,weather,shelf,timer,prayer,widgets,dhikr");
         let tabs = Tabs {
             order,
             choice: Some(Tab::Shelf),
@@ -308,21 +274,6 @@ mod tests {
             Visible::ordered(flags, order).position(Tab::Weather),
             Some(1)
         );
-    }
-    #[test]
-    fn zero_one_and_boundary_moves_are_inert_without_enabling_any_page() {
-        for flags in [
-            [false; 8],
-            [false, false, false, false, true, false, false, false],
-        ] {
-            let mut order = DEFAULT_ORDER;
-            assert!(!move_page(&mut order, flags, Tab::Shelf, false));
-            assert!(!move_page(&mut order, flags, Tab::Shelf, true));
-            assert_eq!(order, DEFAULT_ORDER);
-        }
-        let mut order = DEFAULT_ORDER;
-        assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Media, false));
-        assert!(!move_page(&mut order, Tab::DEFAULT, Tab::Widgets, true));
     }
     #[test]
     fn malformed_local_order_keeps_first_occurrences_and_completes_default_identities() {

@@ -21,8 +21,6 @@ pub(super) struct Geometry {
     pub brand: Option<RECT>,
     /// The choices drawn as pictures.
     pub picks: Vec<pictures::Pick>,
-    /// Today's water as drops: the line they sit on, how many are drunk and the goal.
-    pub water: Option<(RECT, u8, u8)>,
     /// This month's prayers as dots.
     pub month: Option<prayers::Month>,
     /// The dock's pins as pictures.
@@ -166,12 +164,12 @@ impl SettingsWindow {
                 }
                 if matches!(
                     item.id,
-                    BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH | RESET_YES | REMOVE_YES
+                    BACKUP_KEEP | BACKUP_APPLY | BACKUP_REFRESH | RESET_YES | REMOVE_YES | LATER
                 ) {
                     continue; // These share the preceding navigation/action row.
                 }
-                if (KEYS..=KEYS_END).contains(&item.id) {
-                    continue; // The keys stand on their switch's row, which comes next.
+                if matches!(item.id, KEYS..=KEYS_END | GO_SOUND | GO_PAUSE) {
+                    continue; // They stand on their switch's row, which comes next.
                 }
                 // Import's caption, what it would change, is read before the Cancel | Import line.
                 let caption = self
@@ -276,17 +274,6 @@ impl SettingsWindow {
                         y = month.rect.bottom + px(8);
                     }
                 }
-                if item.id == WDRANK {
-                    let goal = self.current.water_cfg[0].clamp(1, 30) as u8;
-                    let line = RECT {
-                        left: px(18),
-                        top: y + px(14),
-                        right: width - px(18),
-                        bottom: y + px(32),
-                    };
-                    geometry.water = Some((line, self.water.get(), goal));
-                    y += px(36);
-                }
                 if is_dock_button(item.id) {
                     // Two across, in their order; the first lays them all out.
                     if item.id == DBTN {
@@ -350,6 +337,9 @@ impl SettingsWindow {
                 let beside = match item.id {
                     RESET_KEEP => RESET_YES,
                     REMOVE_KEEP => REMOVE_YES,
+                    EARLIER => LATER,
+                    SOUND => GO_SOUND,
+                    PPAUSE => GO_PAUSE,
                     HOTKEY..=227 => KEYS + (item.id - HOTKEY),
                     _ => 0,
                 };
@@ -457,6 +447,14 @@ impl SettingsWindow {
             unsafe { DrawTextW(dc, &mut words, &mut r, DT_CALCRECT | DT_WORDBREAK) };
             r.bottom
         };
+        // How wide a button's words are on one line.
+        let words = |h: HWND| {
+            let mut words: Vec<u16> = text(h, 256).encode_utf16().collect();
+            let mut r = RECT::default();
+            // SAFETY: measures a local buffer on the caller's live DC.
+            unsafe { DrawTextW(dc, &mut words, &mut r, DT_CALCRECT | DT_SINGLELINE) };
+            r.right
+        };
         let put = |h: HWND, x: i32, y: i32, w: i32, ht: i32| -> Result<()> {
             if h.0.is_null() {
                 return Ok(());
@@ -477,9 +475,13 @@ impl SettingsWindow {
         };
         match item.kind {
             Kind::Check => {
-                // A shortcut's keys stand between its words and its switch.
+                // A shortcut's keys stand between its words and its switch, a greyed switch's link in its place.
                 let keys = self.keys_width(item.id, scale, dc);
-                let w = b - a - px(58) - keys;
+                let link = beside_switch(item.id)
+                    .map(|(link, _)| link)
+                    .filter(|&link| self.extras.visible(link));
+                let link_width = link.map_or(0, |link| words(self.h(link)) + px(26));
+                let w = b - a - px(8) - (px(50) + keys).max(link_width);
                 let cap = lines(item.cap, w);
                 let top = if cap > 0 { px(6) } else { 0 };
                 let height = if cap > 0 {
@@ -495,6 +497,11 @@ impl SettingsWindow {
                     let keys_item = KEYS + (item.id - HOTKEY);
                     let middle = y + (height - px(BOX)) / 2;
                     put(self.h(keys_item), b - px(50) - keys, middle, keys, px(BOX))?;
+                }
+                if let Some(link) = link {
+                    let middle = y + (height - px(BOX)) / 2;
+                    let wide = link_width + px(10);
+                    put(self.h(link), b - link_width, middle, wide, px(BOX))?;
                 }
                 if !item.cap.0.is_null() {
                     // The switch spans the caption's line; above it the caption shows (it was hidden under it).
@@ -567,26 +574,26 @@ impl SettingsWindow {
             }
             Kind::Btn(_) => {
                 // The button is as wide as its text plus margins (never narrower than 96 DIP), so no label clips.
-                let mut words: Vec<u16> = text(item.h, 256).encode_utf16().collect();
-                let mut measured = RECT::default();
-                // SAFETY: measures a local buffer on the caller's live DC.
-                unsafe { DrawTextW(dc, &mut words, &mut measured, DT_CALCRECT | DT_SINGLELINE) };
-                // Keep and Reset share one place: 84 each, 8 apart.
-                // Remove's pair grows with its words ("Quit anyway"): two equal halves, each text plus 32, never under 84.
-                let width = if item.id == RESET_KEEP {
-                    px(176).min(b - a)
-                } else if item.id == REMOVE_KEEP && self.extras.visible(REMOVE_YES) {
-                    let mut yes: Vec<u16> = text(self.h(REMOVE_YES), 64).encode_utf16().collect();
-                    let mut other = RECT::default();
-                    // SAFETY: measures a local buffer on the caller's live DC.
-                    unsafe { DrawTextW(dc, &mut yes, &mut other, DT_CALCRECT | DT_SINGLELINE) };
-                    let half = (measured.right.max(other.right) + px(32)).max(px(84));
-                    (half * 2 + px(8)).min(b - a)
-                } else {
-                    (measured.right + px(32))
-                        .max(px(if item.id >= 0x200 { 112 } else { 96 }))
-                        .min(b - a)
+                let measured = words(item.h);
+                // The button that shares this one's place: two equal halves, each its text plus 32, never under 84,
+                // and 8 apart.
+                let pair = match item.id {
+                    RESET_KEEP => Some(RESET_YES),
+                    REMOVE_KEEP => Some(REMOVE_YES).filter(|&id| self.extras.visible(id)),
+                    EARLIER => Some(LATER),
+                    _ => None,
                 };
+                // A link's arrow ends where the switches do, its ring 10 further.
+                let past = if is_link(item.id) { px(10) } else { 0 };
+                let width = if let Some(other) = pair {
+                    let half = (measured.max(words(self.h(other))) + px(32)).max(px(84));
+                    half * 2 + px(8)
+                } else if is_link(item.id) {
+                    measured + px(26)
+                } else {
+                    (measured + px(32)).max(px(if item.id >= 0x200 { 112 } else { 96 }))
+                }
+                .min(b - a);
                 let side = b - a - width - px(8);
                 let stacked = side < px(160) && !item.label.0.is_null();
                 let wide = if stacked { b - a } else { side };
@@ -605,24 +612,13 @@ impl SettingsWindow {
                     },
                     if stacked { b - a } else { width },
                 );
-                if item.id == RESET_KEEP
-                    || (item.id == REMOVE_KEEP && self.extras.visible(REMOVE_YES))
-                {
+                if let Some(other) = pair {
                     let half = (w - px(8)) / 2;
                     put(item.h, x, top, half, px(BOX))?;
-                    put(
-                        self.h(if item.id == RESET_KEEP {
-                            RESET_YES
-                        } else {
-                            REMOVE_YES
-                        }),
-                        x + half + px(8),
-                        top,
-                        w - half - px(8),
-                        px(BOX),
-                    )?;
+                    let rest = w - half - px(8);
+                    put(self.h(other), x + half + px(8), top, rest, px(BOX))?;
                 } else {
-                    put(item.h, x, top, w, px(BOX))?;
+                    put(item.h, x, top, w + past, px(BOX))?;
                 }
                 let top = match (stacked, c > 0) {
                     (true, _) => y + px(6),

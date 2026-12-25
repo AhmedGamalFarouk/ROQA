@@ -87,7 +87,7 @@ impl SettingsWindow {
             &[LIMCODEX, LIMAGY, LIMGROUP],
             settings.tabs[crate::tabs::Tab::Limits.index()],
             TAB + 5,
-            "Turn on AI limits in Dock, Buttons.",
+            "Turn on AI limits above.",
         );
         for item in &self.items {
             let mut mine = rules.iter().filter(|rule| rule.0 == item.id).peekable();
@@ -116,6 +116,13 @@ impl SettingsWindow {
                 Ink::Greyed
             };
             draw::set_ink(item.label, ink);
+            if let Some((link, _)) = beside_switch(item.id) {
+                let shown = off.is_some_and(|rule| rule.2 == LEADS_TO[link - GO]);
+                self.extras.links[link - GO_SOUND].set(shown);
+                // SAFETY: our own live child; its page's window still says whether it can be seen.
+                let _ =
+                    unsafe { ShowWindow(self.h(link), if shown { SW_SHOWNA } else { SW_HIDE }) };
+            }
         }
     }
 }

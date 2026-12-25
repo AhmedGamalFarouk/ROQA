@@ -167,8 +167,22 @@ mod tests {
         assert!(
             matches("tab order", &[])
                 .iter()
-                .any(|hit| hit.label == "Tab to move")
+                .any(|hit| hit.label == "Media tab")
         );
+    }
+
+    #[test]
+    fn a_way_to_another_page_is_not_a_setting() {
+        for word in ["weather", "lyrics", "limits", "updates", "general", "notch"] {
+            let found = matches(word, &[]);
+            assert!(!found.is_empty(), "{word}");
+            assert!(
+                found
+                    .iter()
+                    .all(|hit| !matches!(hit.target, Target::Setting(id) if is_link(id))),
+                "{word}"
+            );
+        }
     }
 
     #[test]
@@ -184,6 +198,8 @@ mod tests {
             ("hotkeys mute", HOTKEY + 4),
             ("add all hooks", ADD_ALL),
             ("claude code hook", AGENT_BTN),
+            ("pin to move", PIN),
+            ("move pin later", EARLIER),
             ("diagnostics", DIAGNOSTICS),
         ] {
             assert!(
@@ -356,7 +372,7 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
     let query = query.to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
     let mut hits = Vec::new();
-    for page in PAGES {
+    for (at, page) in PAGES.iter().enumerate() {
         let route = ROUTES[usize::from(page.route)].name;
         for (index, card) in page.cards.iter().enumerate() {
             let location = [route, page.name, card.label];
@@ -378,23 +394,27 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                 }
             };
             for row in card.rows.iter().filter(|row| row.kind != Kind::Note) {
-                if matches!(
-                    row.id,
-                    BACKUP_CANCEL
-                        | BACKUP_APPLY
-                        | BACKUP_REFRESH
-                        | BACKUP_UNDO
-                        | BACKUP_KEEP
-                        | RESET_KEEP
-                        | RESET_YES
-                        | REMOVE_DATA
-                        | REMOVE_KEEP
-                        | REMOVE_YES
-                        | PLOG_KEEP
-                        | PLOG_RESTORE
-                        | PLOG_CLEAR_KEEP
-                        | PLOG_CLEAR_YES
-                ) {
+                // Answers to a row's question, the second of two buttons and the ways to other pages.
+                if is_link(row.id)
+                    || matches!(
+                        row.id,
+                        LATER
+                            | BACKUP_CANCEL
+                            | BACKUP_APPLY
+                            | BACKUP_REFRESH
+                            | BACKUP_UNDO
+                            | BACKUP_KEEP
+                            | RESET_KEEP
+                            | RESET_YES
+                            | REMOVE_DATA
+                            | REMOVE_KEEP
+                            | REMOVE_YES
+                            | PLOG_KEEP
+                            | PLOG_RESTORE
+                            | PLOG_CLEAR_KEEP
+                            | PLOG_CLEAR_YES
+                    )
+                {
                     continue;
                 }
                 let aliases = match row.id {
@@ -411,7 +431,8 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                     DOCK_RESERVE => "work area maximize",
                     EDGE_VOLUME => "sound audio mixer speakers",
                     CLIP => "clipboard history",
-                    PCFG..=191 | PSTART | PSKIP => "pomodoro",
+                    PCFG..=191 => "pomodoro",
+                    PIN | EARLIER => "pin order later reorder",
                     SYSBAR => "cpu ram memory disk network",
                     PILLPRAY => "salah pill clock time countdown",
                     EYES => "mascot eyes face character",
@@ -459,7 +480,7 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                     _ => add(target, row.title, aliases),
                 }
             }
-            if page.route == 0 && index == DISPLAYS_CARD {
+            if at == 0 && index == DISPLAYS_CARD {
                 for (index, device) in devices.iter().enumerate() {
                     add(
                         Target::Display(device.clone()),

@@ -26,6 +26,24 @@ pub(super) const SUHOOR_ROWS: [&str; 5] = [
     "60 minutes before",
 ];
 
+/// Rows that lead to another page, drawn as links, and the setting each leads to. The last two stand on a switch that
+/// waits on that setting (`beside_switch`).
+pub(super) const GO: usize = 0x270;
+pub(super) const LEADS_TO: [usize; 6] = [CITY, LYRICS, TAB + 5, UPDCHK, RSOUNDS, TAB];
+pub(super) const GO_SOUND: usize = GO + 4;
+pub(super) const GO_PAUSE: usize = GO + 5;
+pub(super) fn is_link(id: usize) -> bool {
+    (GO..GO + LEADS_TO.len()).contains(&id)
+}
+/// The link a greyed switch shows in its place, and its words.
+pub(super) fn beside_switch(id: usize) -> Option<(usize, &'static str)> {
+    match id {
+        SOUND => Some((GO_SOUND, "General")),
+        PPAUSE => Some((GO_PAUSE, "Notch")),
+        _ => None,
+    }
+}
+
 /// How a row's control looks: the title is the checkbox text, or the label before the control.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -81,12 +99,12 @@ pub(super) const ROUTES: [Route; 12] = [
     Route {
         name: "Appearance",
         caption: "Make ROQA feel like yours",
-        glyph: Glyph::Sliders,
+        glyph: Glyph::Theme,
     },
     Route {
         name: "Dock",
         caption: "Choose what stays close",
-        glyph: Glyph::TaskView,
+        glyph: Glyph::Dock,
     },
     Route {
         name: "Notch",
@@ -149,12 +167,18 @@ pub(super) fn caption(id: usize) -> &'static str {
 pub(super) const PAGES: &[Page] = &[
     Page {
         route: 0,
-        name: "",
+        name: "Basics",
         cards: &[
             Card {
                 label: "Show ROQA",
                 rows: &[
                     r(DOCK, C, "Show the dock", ""),
+                    r(
+                        HIDE_TASKBAR,
+                        C,
+                        "Hide Windows taskbar",
+                        "On every display while ROQA shows.",
+                    ),
                     r(NOTCH, C, "Show the notch", ""),
                 ],
             },
@@ -163,20 +187,11 @@ pub(super) const PAGES: &[Page] = &[
                 rows: &[],
             },
             Card {
-                label: "Startup and privacy",
+                label: "Startup and sound",
                 rows: &[
                     r(AUTOSTART, C, "Start with Windows", ""),
-                    r(
-                        HIDE_CAPTURE,
-                        C,
-                        "Hide from screen sharing",
-                        "Recordings and shared screens skip ROQA.",
-                    ),
+                    r(RSOUNDS, C, "Reminder sounds", "Timer and prayer sounds."),
                 ],
-            },
-            Card {
-                label: "Sound",
-                rows: &[r(RSOUNDS, C, "Reminder sounds", "Timer and prayer sounds.")],
             },
             Card {
                 label: "Around other apps",
@@ -200,6 +215,82 @@ pub(super) const PAGES: &[Page] = &[
                         "The key you hold.",
                     ),
                 ],
+            },
+        ],
+    },
+    Page {
+        route: 0,
+        name: "Dates and units",
+        cards: &[
+            Card {
+                label: "Calendar",
+                rows: &[
+                    r(WEEK1, Kind::Combo(160), "Week starts on", ""),
+                    r(WEEKNO, C, "Week numbers", ""),
+                    r(CALDATE, Kind::Combo(170), "Calendar dates", ""),
+                ],
+            },
+            Card {
+                label: "System and battery",
+                rows: &[
+                    r(NETU, Kind::Combo(160), "Network speed", ""),
+                    r(DISKD, Kind::Combo(160), "Disk to show", ""),
+                    r(LOWAT, Kind::Combo(160), "Low battery at", ""),
+                    r(PILLLOW, C, "Low battery bolt when closed", ""),
+                ],
+            },
+        ],
+    },
+    Page {
+        route: 0,
+        name: "Privacy",
+        cards: &[
+            Card {
+                label: "On your screen",
+                rows: &[r(
+                    HIDE_CAPTURE,
+                    C,
+                    "Hide from screen sharing",
+                    "Recordings and shared screens skip ROQA.",
+                )],
+            },
+            Card {
+                label: "What leaves this PC",
+                rows: &[
+                    r(
+                        GO,
+                        Kind::Btn("Weather"),
+                        "Weather",
+                        "Your location goes to Open-Meteo.",
+                    ),
+                    r(
+                        GO + 1,
+                        Kind::Btn("Notch"),
+                        "Lyrics",
+                        "Song, artist, album and length go to LRCLIB.",
+                    ),
+                    r(
+                        GO + 2,
+                        Kind::Btn("AI limits"),
+                        "AI limits",
+                        "Codex asks OpenAI, Antigravity asks Google.",
+                    ),
+                    r(
+                        GO + 3,
+                        Kind::Btn("About"),
+                        "Updates",
+                        "Asks GitHub for a newer version.",
+                    ),
+                ],
+            },
+            Card {
+                label: "What never leaves",
+                rows: &[r(
+                    LABEL,
+                    Kind::Note,
+                    "Copied text, notifications and prayers stay here.",
+                    "",
+                )],
             },
         ],
     },
@@ -234,24 +325,6 @@ pub(super) const PAGES: &[Page] = &[
                 label: "Motion",
                 rows: &[r(ANIM, Kind::Combo(120), "Animation speed", "")],
             },
-            Card {
-                label: "Edge timing",
-                rows: &[
-                    r(LABEL, Kind::Note, "For the dock and notch.", ""),
-                    r(
-                        REVEAL,
-                        Kind::Combo(120),
-                        "Reveal delay",
-                        "How long to rest at the edge.",
-                    ),
-                    r(
-                        HIDE,
-                        Kind::Combo(120),
-                        "Hide delay",
-                        "How long before it slides away.",
-                    ),
-                ],
-            },
         ],
     },
     Page {
@@ -271,6 +344,11 @@ pub(super) const PAGES: &[Page] = &[
                         "Show estimated notification badges",
                         "Counts are inferred from window titles.",
                     ),
+                ],
+            },
+            Card {
+                label: "Hiding",
+                rows: &[
                     r(
                         DOCK_HIDE,
                         C,
@@ -283,6 +361,18 @@ pub(super) const PAGES: &[Page] = &[
                         "Reserve space for the dock",
                         "Maximized windows stop above the dock.",
                     ),
+                    r(
+                        REVEAL,
+                        Kind::Combo(120),
+                        "Reveal delay",
+                        "How long to rest at the edge.",
+                    ),
+                    r(
+                        HIDE,
+                        Kind::Combo(120),
+                        "Hide delay",
+                        "The notch uses these two as well.",
+                    ),
                 ],
             },
             Card {
@@ -294,12 +384,6 @@ pub(super) const PAGES: &[Page] = &[
                         Kind::Combo(170),
                         "Middle-click on an app",
                         "With several windows open, Close shows their list.",
-                    ),
-                    r(
-                        HIDE_TASKBAR,
-                        C,
-                        "Hide Windows taskbar",
-                        "On every display while ROQA shows.",
                     ),
                 ],
             },
@@ -322,7 +406,6 @@ pub(super) const PAGES: &[Page] = &[
                 r(EDGE_VOLUME, C, "Volume button on the dock", ""),
                 r(EDGE_BRIGHTNESS, C, "Brightness button on the dock", ""),
                 r(PMOON, C, "Moon on the dock", ""),
-                r(TAB + 5, C, "Show AI limits in the dock", ""),
             ],
         }],
     },
@@ -374,16 +457,21 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "Pinned apps",
                 rows: &[
-                    r(PIN, Kind::Combo(200), "Pin to move", ""),
-                    r(EARLIER, Kind::Btn("Move pin earlier"), "", ""),
-                    r(LATER, Kind::Btn("Move pin later"), "", ""),
+                    r(
+                        PIN,
+                        Kind::Combo(200),
+                        "App to move",
+                        "Or drag it on the dock.",
+                    ),
+                    r(EARLIER, Kind::Btn("Earlier"), "Move it", ""),
+                    r(LATER, Kind::Btn("Later"), "", ""),
                 ],
             },
             Card {
                 label: "Hidden apps",
                 rows: &[
                     r(HIDDEN, Kind::Combo(200), "Hidden app", ""),
-                    r(SHOW, Kind::Btn("Show in dock"), "", ""),
+                    r(SHOW, Kind::Btn("Show in dock"), "Bring it back", ""),
                 ],
             },
         ],
@@ -487,71 +575,36 @@ pub(super) const PAGES: &[Page] = &[
     },
     Page {
         route: 3,
-        name: "Tabs and tiles",
-        cards: &[
-            Card {
-                label: "Tabs, in order",
-                rows: &[
-                    r(TAB, C, "Media tab", ""),
-                    r(TAB + 1, C, "Weather tab", ""),
-                    r(TAB + 2, C, "Prayer tab", ""),
-                    r(TAB + 3, C, "Timer tab", ""),
-                    r(TAB + 4, C, "Shelf tab", ""),
-                    r(TAB + 6, C, "Today tab", ""),
-                    r(TAB + 7, C, "Dhikr tab", ""),
-                    r(PAGE_SUMMARY, Kind::Note, "", ""),
-                    r(PAGE_PICK, Kind::Combo(216), "Tab to move", ""),
-                    r(
-                        PAGE_EARLIER,
-                        Kind::Btn("Move earlier"),
-                        "Move this tab earlier",
-                        "",
-                    ),
-                    r(
-                        PAGE_LATER,
-                        Kind::Btn("Move later"),
-                        "Move this tab later",
-                        "",
-                    ),
-                ],
-            },
-            Card {
-                label: "Calendar, system and battery",
-                rows: &[
-                    r(NETU, Kind::Combo(160), "Network speed", ""),
-                    r(DISKD, Kind::Combo(160), "Disk to show", ""),
-                    r(WEEK1, Kind::Combo(160), "Week starts on", ""),
-                    r(WEEKNO, C, "Week numbers", ""),
-                    r(CALDATE, Kind::Combo(170), "Calendar dates", ""),
-                    r(LOWAT, Kind::Combo(160), "Low battery at", ""),
-                    r(PILLLOW, C, "Low battery bolt when closed", ""),
-                ],
-            },
-        ],
-    },
-    Page {
-        route: 4,
-        name: "Timer",
+        name: "Tabs",
         cards: &[Card {
-            label: "Timer",
+            label: "Tabs, in order",
             rows: &[
-                r(SOUND, C, "Finish sound", "Play a sound when a timer ends."),
-                r(
-                    TIMER,
-                    Kind::Edit(120),
-                    "Timer length",
-                    "Minutes, m:ss or h:mm:ss.",
-                ),
-                r(START, Kind::Btn("Start timer"), "", ""),
+                r(TAB, C, "Media tab", ""),
+                r(TAB + 1, C, "Weather tab", ""),
+                r(TAB + 2, C, "Prayer tab", ""),
+                r(TAB + 3, C, "Timer tab", ""),
+                r(TAB + 4, C, "Shelf tab", ""),
+                r(TAB + 6, C, "Today tab", ""),
+                r(TAB + 7, C, "Dhikr tab", ""),
+                r(LABEL, Kind::Note, "Drag to move, or use Ctrl+arrows.", ""),
             ],
         }],
     },
     Page {
         route: 4,
-        name: "Focus rounds",
+        name: "",
         cards: &[
             Card {
-                label: "Timing",
+                label: "Timer",
+                rows: &[r(
+                    SOUND,
+                    C,
+                    "Finish sound",
+                    "Play a sound when a timer ends.",
+                )],
+            },
+            Card {
+                label: "Focus rounds",
                 rows: &[
                     r(PLINE, Kind::Note, "", ""),
                     r(PCFG, Kind::Edit(70), pomo::LABELS[0], "1 to 120"),
@@ -560,55 +613,32 @@ pub(super) const PAGES: &[Page] = &[
                     r(PCFG + 3, Kind::Edit(70), pomo::LABELS[3], "1 to 12"),
                 ],
             },
-            Card {
-                label: "Now",
-                rows: &[
-                    r(
-                        PSTART,
-                        Kind::Btn("Start / pause"),
-                        "Focus round",
-                        "Starts or pauses the round.",
-                    ),
-                    r(PSKIP, Kind::Btn("Skip"), "Next phase", "Ends this one now."),
-                ],
-            },
         ],
     },
     Page {
         route: 5,
         name: "",
-        cards: &[
-            Card {
-                label: "Today",
-                rows: &[r(
-                    WDRANK,
-                    Kind::Btn("I drank a glass"),
-                    "Glasses today",
-                    "Adds one to today's count.",
-                )],
-            },
-            Card {
-                label: "Reminders",
-                rows: &[
-                    r(
-                        WATER,
-                        C,
-                        "Water reminders",
-                        "Drink reminders during your active hours.",
-                    ),
-                    r(WCFG, Kind::Edit(70), water::LABELS[0], "1 to 30"),
-                    r(WCFG + 1, Kind::Edit(70), water::LABELS[1], "50 to 1000"),
-                    r(WCFG + 2, Kind::Edit(70), water::LABELS[2], "Hour, 0 to 23"),
-                    r(
-                        WCFG + 3,
-                        Kind::Edit(70),
-                        water::LABELS[3],
-                        "Hour after the start, to 24",
-                    ),
-                    r(WCFG + 4, Kind::Edit(70), water::LABELS[4], "10 to 240"),
-                ],
-            },
-        ],
+        cards: &[Card {
+            label: "Reminders",
+            rows: &[
+                r(
+                    WATER,
+                    C,
+                    "Water reminders",
+                    "Drink reminders during your active hours.",
+                ),
+                r(WCFG, Kind::Edit(70), water::LABELS[0], "1 to 30"),
+                r(WCFG + 1, Kind::Edit(70), water::LABELS[1], "50 to 1000"),
+                r(WCFG + 2, Kind::Edit(70), water::LABELS[2], "Hour, 0 to 23"),
+                r(
+                    WCFG + 3,
+                    Kind::Edit(70),
+                    water::LABELS[3],
+                    "Hour after the start, to 24",
+                ),
+                r(WCFG + 4, Kind::Edit(70), water::LABELS[4], "10 to 240"),
+            ],
+        }],
     },
     Page {
         route: 6,
@@ -910,6 +940,10 @@ pub(super) const PAGES: &[Page] = &[
         name: "",
         cards: &[
             Card {
+                label: "On the dock",
+                rows: &[r(TAB + 5, C, "Show AI limits in the dock", "")],
+            },
+            Card {
                 label: "Permissions",
                 rows: &[
                     r(
@@ -1145,21 +1179,14 @@ mod tests {
             (
                 "General",
                 cat(&[
-                    vec![DOCK, NOTCH],
-                    vec![
-                        AUTOSTART,
-                        HIDE_CAPTURE,
-                        RSOUNDS,
-                        FSHIDE,
-                        CLICK_THRU,
-                        CLICK_KEY,
-                    ],
+                    vec![DOCK, HIDE_TASKBAR, NOTCH],
+                    vec![AUTOSTART, RSOUNDS, FSHIDE, CLICK_THRU, CLICK_KEY],
+                    vec![WEEK1, WEEKNO, CALDATE, NETU, DISKD, LOWAT, PILLLOW],
+                    vec![HIDE_CAPTURE],
+                    range(GO, 4),
                 ]),
             ),
-            (
-                "Appearance",
-                vec![THEME, TEXT_CONTRAST, MATCH_ACCENT, ANIM, REVEAL, HIDE],
-            ),
+            ("Appearance", vec![THEME, TEXT_CONTRAST, MATCH_ACCENT, ANIM]),
             (
                 "Dock",
                 cat(&[
@@ -1171,12 +1198,13 @@ mod tests {
                         DOCK_BADGES,
                         DOCK_HIDE,
                         DOCK_RESERVE,
+                        REVEAL,
+                        HIDE,
                         DESKTOP,
                         MIDDLE_CLICK,
-                        HIDE_TASKBAR,
                     ],
                     range(DBTN, 8),
-                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5],
+                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON],
                     range(WIDGET_FIRST, 6),
                     vec![WIDGET_LIMIT, DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
                     vec![PIN, EARLIER, LATER, HIDDEN, SHOW],
@@ -1205,19 +1233,10 @@ mod tests {
                     ],
                     range(TAB, 5),
                     vec![TAB + 6, TAB + 7],
-                    vec![PAGE_PICK, PAGE_EARLIER, PAGE_LATER],
-                    vec![NETU, DISKD, WEEK1, WEEKNO, CALDATE, LOWAT, PILLLOW],
                 ]),
             ),
-            (
-                "Timers",
-                cat(&[
-                    vec![SOUND, TIMER, START],
-                    range(PCFG, 4),
-                    vec![PSTART, PSKIP],
-                ]),
-            ),
-            ("Water", cat(&[vec![WDRANK, WATER], range(WCFG, 5)])),
+            ("Timers", cat(&[vec![SOUND], range(PCFG, 4)])),
+            ("Water", cat(&[vec![WATER], range(WCFG, 5)])),
             ("Weather", vec![CITY, DETECT, UNITS]),
             (
                 "Prayer",
@@ -1237,7 +1256,7 @@ mod tests {
             ),
             (
                 "AI limits",
-                vec![LIMCODEX, LIMAGY, LIMGROUP, LIMSNIP, LIMCOPY],
+                vec![TAB + 5, LIMCODEX, LIMAGY, LIMGROUP, LIMSNIP, LIMCOPY],
             ),
             (
                 "Agents",
@@ -1289,7 +1308,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 190);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 186);
     }
 
     #[test]
@@ -1320,6 +1339,13 @@ mod tests {
         assert!(rows().any(|r| r.title == "Location goes to Open-Meteo for forecasts."));
         let lyrics = rows().find(|r| r.id == LYRICS).expect("row");
         assert_eq!(lyrics.caption, "Sends song, artist, album and length.");
+        let told = [
+            "Your location goes to Open-Meteo.",
+            "Song, artist, album and length go to LRCLIB.",
+            "Codex asks OpenAI, Antigravity asks Google.",
+            "Asks GitHub for a newer version.",
+        ];
+        assert_eq!([0, 1, 2, 3].map(|n| caption(GO + n)), told);
     }
 
     #[test]

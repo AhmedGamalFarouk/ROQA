@@ -149,7 +149,6 @@ fn dock_button(id: usize) -> Option<(&'static str, Glyph)> {
         EDGE_VOLUME => Some(("Volume", Glyph::Speaker)),
         EDGE_BRIGHTNESS => Some(("Brightness", Glyph::Sun)),
         PMOON => Some(("Moon", Glyph::MoonTheme)),
-        _ if id == TAB + 5 => Some(("AI limits", Glyph::Limits)),
         _ => buttons.get(id.checked_sub(DBTN)?).copied(),
     }
 }
@@ -360,6 +359,9 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
     if (KEYS..=KEYS_END).contains(&id) {
         return shortcuts::draw(note, p);
     }
+    if is_link(id) {
+        return draw_link(note, p);
+    }
     if id == DISMISS {
         let (dc, rect) = (note.hdc, note.rc);
         let size = (24.0 * p.scale).round() as i32;
@@ -386,7 +388,7 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
         });
         return;
     }
-    let primary = matches!(id, START | PSTART | WDRANK | BACKUP_APPLY)
+    let primary = id == BACKUP_APPLY
         || (id == foot::ACT && text(h, 64) == "Keep")
         || (id == UPD_BTN && matches!(text(h, 64).as_str(), "Update" | "Restart" | "Try again"));
     let back = if matches!(id, CLOSE | foot::RESTORE | foot::ACT) {
@@ -395,6 +397,41 @@ fn draw_push(note: &NMCUSTOMDRAW, p: &Paint) {
         p.pal.card
     };
     push_face(note, p, primary, back);
+}
+
+/// A row's way to another page: that page's name and an arrow, in full ink under the pointer.
+fn draw_link(note: &NMCUSTOMDRAW, p: &Paint) {
+    let px = |v: i32| (f64::from(v) * p.scale).round() as i32;
+    let (dc, r, h) = (note.hdc, note.rc, note.hdr.hwndFrom);
+    let over = note.uItemState.0 & (CDIS_HOT.0 | CDIS_SELECTED.0) != 0;
+    let ink = if over || p.pal.contrast {
+        p.pal.text
+    } else {
+        p.pal.dim
+    };
+    let middle = (r.top + r.bottom) / 2;
+    let arrow = RECT {
+        left: r.right - px(24),
+        top: middle - px(7),
+        right: r.right - px(10),
+        bottom: middle + px(7),
+    };
+    let name = RECT {
+        right: arrow.left - px(2),
+        ..r
+    };
+    // SAFETY: the DC and rectangle come from this custom-draw notification.
+    unsafe {
+        fill(dc, r, p.pal.card);
+        batch_gdi(dc, r, |b| {
+            if focus_ring(h) {
+                ringed_in(b, r, (r.bottom - r.top) / 2, p.pal.card, true, p);
+            }
+            b.glyph(arrow, Glyph::Forward, swap(ink));
+        });
+        SelectObject(dc, p.font.into());
+        write(dc, &text(h, 64), name, ink, DT_RIGHT | DT_NOPREFIX);
+    }
 }
 
 /// The push capsule itself, on `back` (the surface round its corners).

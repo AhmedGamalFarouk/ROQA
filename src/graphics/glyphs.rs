@@ -76,6 +76,8 @@ pub enum Glyph {
     Share,
     /// Settings' Notch page: the notch hanging from the screen edge, with its eyes.
     Notch,
+    /// Settings' Dock page: the bar with its first button lit.
+    Dock,
     /// Settings' About page.
     Info,
     /// The dock's Places button: a hard drive.
@@ -138,7 +140,7 @@ pub enum Glyph {
     Trash,
     Eject,
 }
-pub(super) const ALL: [Glyph; 83] = [
+pub(super) const ALL: [Glyph; 84] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -181,6 +183,7 @@ pub(super) const ALL: [Glyph; 83] = [
     Glyph::Close,
     Glyph::Share,
     Glyph::Notch,
+    Glyph::Dock,
     Glyph::Info,
     Glyph::Drive,
     Glyph::Keys,
@@ -1594,14 +1597,6 @@ impl GdiBatch<'_> {
             draw();
             self.target.SetTransform(&before);
         }
-    }
-
-    /// One of today's glasses as a dot across `rect`: water's blue once drunk, else `rest` (a COLORREF).
-    pub fn water_dot(&self, rect: RECT, palette: &crate::theme::Palette, rest: Option<u32>) {
-        let [r, g, b] = water_colors(palette).0;
-        let drunk = u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r);
-        let fill = rest.unwrap_or(drunk);
-        self.round(rect, (rect.right - rect.left) / 2, fill, fill);
     }
 
     /// An app's icon across `rect`.

@@ -1,7 +1,7 @@
 //! The settings window: a sidebar of pages and a card pane, built from the `PAGES` table (one loop creates the controls, one lays them out, `commit`/`show` read and write them by id).
 //! Standard child controls give mouse use and text scaling (screen readers are deliberately not supported; keyboard use is `keyboard.rs`); only the background, cards and sidebar are drawn here, in GDI with stock objects.
 //! It owns no timer or thread: it exists only while open and does work only in the message loop turns its own controls cause (and, while a wheel glide runs, the host's frames: `scroll.rs`).
-//! A change goes to the host (`take_change`) which applies it live; a timer request likewise (`take_start`).
+//! A change goes to the host (`take_change`) which applies it live.
 
 use crate::{
     agent_hooks,
@@ -19,7 +19,7 @@ use crate::{
     prayer::Method,
     prayer_os,
     prayer_tab::{self, IMSAKS, LEADS, SILENT, SUHOORS},
-    settings::{DOCK_SIZES, MAX_OFF, MAX_SHIFT, NOTCH_SIZES, Settings, parse_timer},
+    settings::{DOCK_SIZES, MAX_OFF, MAX_SHIFT, NOTCH_SIZES, Settings},
     theme::Theme,
     topology::Monitor,
     water,
@@ -59,8 +59,6 @@ const NOTCH: usize = 101;
 const SOUND: usize = 102;
 const SHELF: usize = 103;
 const DIAGNOSTICS: usize = 104;
-const TIMER: usize = 105;
-const START: usize = 106;
 const STATUS: usize = 107;
 const RESET: usize = 108;
 const LABEL: usize = 109;
@@ -102,14 +100,11 @@ const ANIM: usize = 177;
 const FSHIDE: usize = 178;
 const RSOUNDS: usize = 179;
 const PPAUSE: usize = 180;
-/// Water reminders: the switch, the five numbers (`water::Config` order) and the "I drank" button.
+/// Water reminders: the switch and the five numbers (`water::Config` order).
 const WATER: usize = 181;
 const WCFG: usize = 182;
-const WDRANK: usize = 187;
-/// Pomodoro: the four numbers (`pomo::Config` order), start or pause, skip.
+/// Pomodoro: the four numbers (`pomo::Config` order).
 const PCFG: usize = 188;
-const PSTART: usize = 192;
-const PSKIP: usize = 193;
 /// The line under the four numbers: one session drawn to scale, and how long it lasts.
 const PLINE: usize = 195;
 const READ_NOTE: usize = 197;
@@ -195,8 +190,6 @@ const DISMISS: usize = 95;
 /// `SS_NOTIFY`: the footer message takes clicks, so scrolled rows cannot be hit under it.
 const SS_NOTIFY: u32 = 0x100;
 const SS_NOPREFIX: u32 = 0x80;
-/// Timer length shown when the window opens.
-const FIRST_TIMER: &str = "5";
 /// The footer's line when nothing needs saying.
 const DEFAULT_STATUS: &str = "Changes apply as you go";
 /// DIPs: the window's preferred client size.
@@ -252,8 +245,6 @@ pub struct SettingsWindow {
     frame: view::Frame,
     move_pin: Option<(usize, usize)>,
     pinned: std::cell::RefCell<Vec<pins::Pinned>>,
-    /// Glasses drunk today, for the drops.
-    water: Cell<u8>,
     show_hidden: Option<usize>,
     /// The work area it opens in: the monitor ROQA is used on.
     work: Bounds,
@@ -278,10 +269,6 @@ pub struct SettingsWindow {
     /// What the host last got; a change is a difference from this.
     current: Settings,
     change: Option<Settings>,
-    start: Option<u64>,
-    drank: bool,
-    /// A Pomodoro request: false start or pause, true skip.
-    pomo: Option<bool>,
     return_to: Option<WindowKey>,
     closed: bool,
 }
@@ -485,7 +472,7 @@ use routes::*;
 /// A combo row kept inside `len` items; `CB_ERR` (no selection) becomes the first row.
 /// The dock's buttons and the other things that sit on it, pictured two across.
 fn is_dock_button(id: usize) -> bool {
-    (DBTN..DBTN + 8).contains(&id) || [EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON, TAB + 5].contains(&id)
+    (DBTN..DBTN + 8).contains(&id) || [EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON].contains(&id)
 }
 
 fn clamp_selection(row: isize, len: usize) -> usize {
@@ -723,7 +710,6 @@ impl SettingsWindow {
             frame: view::Frame::default(),
             move_pin: None,
             pinned: Default::default(),
-            water: Cell::new(0),
             show_hidden: None,
             devices: Vec::new(),
             monitors: Vec::new(),
@@ -739,9 +725,6 @@ impl SettingsWindow {
             corrected: false,
             current: current.clone(),
             change: None,
-            start: None,
-            drank: false,
-            pomo: None,
             return_to: foreground_key(),
             closed: false,
             work,
@@ -752,7 +735,6 @@ impl SettingsWindow {
         this.fill_sounds(&current.prayer_sound);
         this.fill_isound(&current.iftar_sound);
         this.show(current);
-        this.refresh_page_order()?;
         this.refresh_extra_visibility();
         this.relayout()?;
         // SAFETY: our own dialog.
@@ -998,7 +980,6 @@ Everything else stays. A copy of the file is kept.",
                     _ => 0,
                 };
                 let initial = match id {
-                    TIMER => FIRST_TIMER,
                     LIMSNIP => crate::limits::SNIPPET,
                     _ => "",
                 };
@@ -1028,7 +1009,6 @@ Everything else stays. A copy of the file is kept.",
         let limit = match id {
             SHELF => 3,
             PSHIFT..=174 | WCFG..=186 | PCFG..=191 => 4,
-            TIMER => 8,
             _ => 0,
         };
         // SAFETY: scalar limits and strings on our own controls; Windows bounds what a user can type or paste.
@@ -1228,6 +1208,11 @@ Everything else stays. A copy of the file is kept.",
                     if (HOTKEY..HOTKEY + hotkeys::COUNT).contains(&row.id) {
                         self.items.push(self.keys_item(row.id, page, card)?);
                     }
+                    if let Some((link, words)) = beside_switch(row.id) {
+                        // Before its switch, so that it lies over the pill.
+                        let link = self.add(link, Kind::Btn(words), "", "", page, card)?;
+                        self.items.push(link);
+                    }
                     let item = self.add(row.id, row.kind, row.title, row.caption, page, card)?;
                     self.items.push(item);
                     if row.id == NOTCH {
@@ -1400,7 +1385,7 @@ Everything else stays. A copy of the file is kept.",
         }
     }
 
-    /// Writes `settings` into the controls (not the timer length, which is not a setting).
+    /// Writes `settings` into the controls.
     fn show(&self, settings: &Settings) {
         let mut copy = settings.clone();
         for item in &self.items {
@@ -1661,7 +1646,6 @@ Everything else stays. A copy of the file is kept.",
                 self.relayout()?;
             }
         }
-        self.refresh_page_order()?;
         self.refresh_extra_visibility();
         self.layout()
     }
@@ -1686,7 +1670,6 @@ Everything else stays. A copy of the file is kept.",
             self.show(&next);
             self.current = next.clone();
             self.change = Some(next);
-            self.refresh_page_order()?;
             self.layout()?;
         }
         Ok(())
@@ -1717,33 +1700,6 @@ Everything else stays. A copy of the file is kept.",
     /// The newest settings the user chose since the host last asked.
     pub fn take_change(&mut self) -> Option<Settings> {
         self.change.take()
-    }
-
-    pub fn take_pomo(&mut self) -> Option<bool> {
-        self.pomo.take()
-    }
-
-    /// The user pressed "I drank a glass".
-    pub fn take_drank(&mut self) -> bool {
-        std::mem::take(&mut self.drank)
-    }
-
-    /// Today's water progress: the drops above the button's row, and its caption.
-    pub fn set_water(&self, progress: &str, today: u8) {
-        if self.water.replace(today) != today {
-            // SAFETY: a scalar message to our own window.
-            let _ = unsafe { PostMessageW(Some(self.window), RELAYOUT, WPARAM(0), LPARAM(0)) };
-        }
-        if let Some(item) = self.items.iter().find(|i| i.id == WDRANK)
-            && text(item.cap, 64) != progress
-        {
-            let _ = set_text(item.cap, progress);
-        }
-    }
-
-    /// A timer length in seconds the user asked to start.
-    pub fn take_start(&mut self) -> Option<u64> {
-        self.start.take()
     }
 
     fn any_combo_dropped(&self) -> bool {
@@ -1786,9 +1742,8 @@ Everything else stays. A copy of the file is kept.",
                 let id = message.wParam.0 & 0xffff;
                 let notification = (message.wParam.0 >> 16) as u32;
                 let kind = self.items.iter().find(|i| i.id == id).map(|i| i.kind);
-                if ((notification == BN_CLICKED
-                    && matches!(kind, Some(Kind::Btn(_) | Kind::Check)))
-                    || (id == PAGE_PICK && notification == CBN_SELCHANGE))
+                if notification == BN_CLICKED
+                    && matches!(kind, Some(Kind::Btn(_) | Kind::Check))
                     && self.extra_click(id)?
                 {
                     return Ok(true);
@@ -1830,7 +1785,6 @@ Everything else stays. A copy of the file is kept.",
                     (SHOW, _) if notification == BN_CLICKED => {
                         self.show_hidden = chosen_row(self.h(HIDDEN));
                     }
-                    (WDRANK, _) if notification == BN_CLICKED => self.drank = true,
                     (AGENT_BTN..=221, _) if notification == BN_CLICKED => {
                         self.agent_click(id - AGENT_BTN)
                     }
@@ -1845,15 +1799,6 @@ Everything else stays. A copy of the file is kept.",
                             SendMessageW(edit, WM_COPY, None, None);
                         }
                         self.say("Copied.")?;
-                    }
-                    (PSTART | PSKIP, _) if notification == BN_CLICKED => {
-                        self.pomo = Some(id == PSKIP)
-                    }
-                    (START, _) if notification == BN_CLICKED => {
-                        match parse_timer(&text(self.h(TIMER), 8)) {
-                            Some(seconds) => self.start = Some(seconds),
-                            None => self.say("Use 1 second to 24 hours.")?,
-                        }
                     }
                     (RESET | RESET_KEEP, _) if notification == BN_CLICKED => {
                         self.confirm_reset(id == RESET)?
