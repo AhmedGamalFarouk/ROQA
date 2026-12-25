@@ -164,7 +164,11 @@ impl Desktop {
             if let Some(tab) =
                 selected.and_then(|index| self.pages.tabs.visible().as_slice().get(index).copied())
             {
+                let other = tab != self.page();
                 self.select_tab(tab);
+                if other {
+                    self.tab_clicked();
+                }
             }
         }
         consumed

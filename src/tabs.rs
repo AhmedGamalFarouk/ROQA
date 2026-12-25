@@ -148,6 +148,8 @@ pub struct Tabs {
     pub order: Order,
     pub choice: Option<Tab>,
     pub last: Tab,
+    /// Clicks on another tab since ROQA opened, for the hint that the wheel does it too (`host/offers.rs`).
+    pub clicks: u8,
 }
 
 impl Tabs {
@@ -157,6 +159,7 @@ impl Tabs {
             order: DEFAULT_ORDER,
             choice: None,
             last,
+            clicks: 0,
         }
     }
     pub fn visible(&self) -> Visible {

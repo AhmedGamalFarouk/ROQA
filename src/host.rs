@@ -2319,6 +2319,7 @@ impl Desktop {
         };
         let to = (at as i32 + by).clamp(0, visible.as_slice().len() as i32 - 1);
         if let Some(&tab) = visible.as_slice().get(to as usize) {
+            self.know_wheel();
             self.select_tab(tab);
         }
     }
@@ -3748,7 +3749,7 @@ impl Desktop {
                 let slot = surface.dock_hit(message.lParam, slots).and_then(Hit::slot);
                 let pinned = slot.is_some_and(|index| {
                     self.dock_items.get(index).is_some_and(|item| {
-                        item.letter.is_some()
+                        matches!(item.identity, Identity::Routine(_))
                             || crate::pins::launch_target(&item.identity).is_some()
                     })
                 });

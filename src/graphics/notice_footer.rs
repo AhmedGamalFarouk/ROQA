@@ -106,7 +106,12 @@ pub(super) fn draw(
             let wash = footer.hover == Some(layout::Part::Row);
             return adhkar_row(context, scene, (plate, wash), lines, p);
         }
-        if let Some(read) = scene.water.filter(|_| scene.extra.mark() == Mark::Glass) {
+        let mark = match scene.extra {
+            // The open notch is narrower than this row alone: the words take the mark's place.
+            Extra::Offer(Offer::Taskbar) if !footer.compact => Mark::None,
+            extra => extra.mark(),
+        };
+        if let Some(read) = scene.water.filter(|_| mark == Mark::Glass) {
             // The glass is the mark itself: the tile's glass, level and ripple.
             let disc = rect(footer.disc());
             let size = disc.right - disc.left;
@@ -119,11 +124,11 @@ pub(super) fn draw(
                 (p, footer.compact),
                 ink(STRONG),
             )?;
-        } else if let Some(glyph) = mark_glyph(scene.extra.mark()) {
+        } else if let Some(glyph) = mark_glyph(mark) {
             // Each notice's object plays one move while the row reveals (the notice tween, no clock of its own).
             let disc = rect(footer.disc());
             let size = disc.right - disc.left;
-            let (dx, dy, grow) = entry_move(scene.extra.mark(), scene.fx.notice);
+            let (dx, dy, grow) = entry_move(mark, scene.fx.notice);
             let size = size * grow;
             glyphs::draw(
                 context,
@@ -264,6 +269,8 @@ pub(super) fn draw(
             Extra::Offer(Offer::City) => ("", "Change"),
             Extra::Offer(Offer::Updated) => ("", "What's new"),
             Extra::Offer(Offer::Crashed) => ("No", "Report"),
+            Extra::Offer(Offer::Taskbar) => ("Show it", "Keep hidden"),
+            Extra::Offer(Offer::Startup) => ("No", "Yes"),
             _ => return Ok(()),
         };
         // Stop sound, Cancel and Change are quiet buttons, and the hint's Skip is bare words.
@@ -501,6 +508,9 @@ fn mark_glyph(mark: Mark) -> Option<Glyph> {
         Mark::Check => Glyph::Check,
         Mark::Moon => Glyph::MoonTheme,
         Mark::Pin => Glyph::Pin,
+        Mark::Dock => Glyph::Dock,
+        Mark::Power => Glyph::Power,
+        Mark::Mouse => Glyph::Mouse,
         Mark::Beads => Glyph::Dhikr,
         // A coding agent: a terminal prompt.
         Mark::Eyes => Glyph::Prompt,

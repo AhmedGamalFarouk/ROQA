@@ -37,7 +37,7 @@ struct Greeting {
 }
 /// What the hello waits on now.
 struct Seen {
-    /// Settings is closed and the first run is marked.
+    /// Settings is closed, the first run is marked and the message about the taskbar is over.
     ready: bool,
     open: bool,
     /// The Shelf tab is on and has room for a file without pushing out an older one.
@@ -56,7 +56,8 @@ fn greeting_line(g: &Greeting, s: &Seen) -> Option<Line> {
         Line::Menu
     };
     let next = match g.line {
-        Line::Wait => s.ready.then_some(Line::Open),
+        // "Hover to open me" is for a closed notch.
+        Line::Wait => (s.ready && !s.open).then_some(Line::Open),
         Line::Open | Line::Drop if g.kept => Some(Line::Drag),
         Line::Open => (g.clicked || g.opened).then_some(if s.shelf { Line::Drop } else { offer }),
         Line::Drop => (g.clicked || (g.opened && !s.open)).then_some(offer),
@@ -204,10 +205,14 @@ impl Desktop {
             self.add_shelf_files(&paths);
         }
     }
-    /// A new install: the guide is marked seen at once and the notch says hello (Settings stays closed).
+    /// A new install: the guide is marked seen at once and the notch says hello (Settings stays closed), after saying
+    /// where the Windows taskbar went.
     pub(super) fn start_first_guide(&mut self) {
         if self.preferences.first_run {
             self.mark_guide_seen();
+            if self.taskbar.is_some() {
+                self.show_offer(offers::TASKBAR.into(), power::Offer::Taskbar);
+            }
             self.refresh_greeting();
         }
     }
@@ -246,7 +251,9 @@ impl Desktop {
         let open = self.surfaces.iter().any(Surface::expanded);
         let user_open = open && self.power.text().is_none();
         let seen = Seen {
-            ready: self.settings_window.is_none() && !self.preferences.first_run,
+            ready: self.settings_window.is_none()
+                && !self.preferences.first_run
+                && !self.power.holds(offers::TASKBAR),
             open,
             shelf: self.pages.tabs.on(Tab::Shelf)
                 && self.shelf.shelf.entries().len() < self.settings.shelf_cap,
@@ -956,6 +963,7 @@ mod tests {
             ..seen(false)
         };
         assert_eq!(greeting_line(&at(Line::Wait), &closed), None);
+        assert_eq!(greeting_line(&at(Line::Wait), &seen(true)), None);
         assert_eq!(
             greeting_line(&at(Line::Wait), &seen(false)),
             Some(Line::Open)

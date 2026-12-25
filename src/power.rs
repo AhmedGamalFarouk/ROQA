@@ -145,6 +145,12 @@ pub enum Mark {
     Moon,
     /// A place.
     Pin,
+    /// ROQA's dock, where the Windows taskbar was.
+    Dock,
+    /// Starting with Windows.
+    Power,
+    /// The wheel.
+    Mouse,
     /// The dhikr nudges (`Kind::Dhikr`, the adhkar, a random dhikr): a ring of six beads. Unlike `Notice` it never
     /// shows over a full-screen app.
     Beads,
@@ -199,6 +205,10 @@ pub enum Offer {
     Updated,
     /// ROQA came back from a crash: Report opens a report with the versions filled in.
     Crashed,
+    /// The first run hid the Windows taskbar: Show it brings it back.
+    Taskbar,
+    /// Opened by hand once more: Yes opens ROQA with Windows from now on.
+    Startup,
 }
 
 /// The update notice's steps: an offer (Later, Update), the download (its progress and Cancel), the verified file
@@ -223,6 +233,8 @@ pub const STOP_NOTICE_BUTTON: u8 = 5;
 pub const CHANGE_NOTICE_BUTTON: u8 = 6;
 /// A question's "No" and its short answer.
 pub const ANSWER_NOTICE_BUTTONS: u8 = 7;
+/// "Show it" and "Keep hidden".
+pub const KEEP_NOTICE_BUTTONS: u8 = 8;
 
 impl Extra {
     pub fn footer(self) -> bool {
@@ -264,6 +276,8 @@ impl Extra {
             Self::Offer(Offer::City) => Mark::Pin,
             Self::Offer(Offer::Updated) => Mark::Check,
             Self::Offer(Offer::Crashed) => Mark::Info,
+            Self::Offer(Offer::Taskbar) => Mark::Dock,
+            Self::Offer(Offer::Startup) => Mark::Power,
             _ => Mark::None,
         }
     }
@@ -284,7 +298,8 @@ impl Extra {
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             Self::Offer(Offer::City) => CHANGE_NOTICE_BUTTON,
             Self::Offer(Offer::Updated) => STOP_NOTICE_BUTTON,
-            Self::Offer(Offer::Crashed) => ANSWER_NOTICE_BUTTONS,
+            Self::Offer(Offer::Crashed | Offer::Startup) => ANSWER_NOTICE_BUTTONS,
+            Self::Offer(Offer::Taskbar) => KEEP_NOTICE_BUTTONS,
             _ => 0,
         }
     }
@@ -1128,7 +1143,8 @@ mod tests {
 
     #[test]
     fn an_offer_is_a_row_with_buttons_that_waits_its_turn() {
-        for offer in [Offer::City, Offer::Updated, Offer::Crashed].map(Extra::Offer) {
+        use Offer::{City, Crashed, Startup, Taskbar, Updated};
+        for offer in [City, Updated, Crashed, Taskbar, Startup].map(Extra::Offer) {
             assert!(offer.footer() && offer.row() && offer.plain());
             assert!(offer.buttons() > 0 && offer.mark() != Mark::None);
         }

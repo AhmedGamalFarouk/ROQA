@@ -81,7 +81,8 @@ impl Desktop {
         }
     }
     /// Said once at start when the settings could not be read (this run keeps no change), a damaged file was set
-    /// aside and started fresh, ROQA came back from a crash, or this is a new version.
+    /// aside and started fresh, ROQA came back from a crash, or this is a new version. Then the question about
+    /// starting with Windows, when it is time for it.
     pub(super) fn startup_notice(&mut self) {
         if let Some(words) = self.preferences.damaged.take() {
             self.show_notice(words.into(), Instant::now());
@@ -92,7 +93,8 @@ impl Desktop {
                 Instant::now(),
             );
         }
-        match std::env::args().nth(1).as_deref() {
+        let start = std::env::args().nth(1);
+        match start.as_deref() {
             Some(crate::crash::RETURNED) => {
                 self.show_offer(crate::crash::NOTICE.into(), power::Offer::Crashed);
             }
@@ -102,6 +104,7 @@ impl Desktop {
             ),
             _ => {}
         }
+        self.ask_startup(start.is_none());
         // The PC may have crossed a border while ROQA was closed.
         self.check_place_clock(Instant::now());
     }

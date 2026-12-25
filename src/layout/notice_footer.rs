@@ -1,7 +1,7 @@
 use super::*;
 use crate::power::{
-    ANSWER_NOTICE_BUTTONS, CHANGE_NOTICE_BUTTON, STOP_NOTICE_BUTTON, THREE_NOTICE_BUTTONS,
-    WIDE_NOTICE_BUTTON,
+    ANSWER_NOTICE_BUTTONS, CHANGE_NOTICE_BUTTON, KEEP_NOTICE_BUTTONS, STOP_NOTICE_BUTTON,
+    THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON,
 };
 
 const PLATE_HEIGHT: f32 = 44.0;
@@ -49,6 +49,7 @@ fn widths(buttons: u8) -> &'static [f32] {
         STOP_NOTICE_BUTTON => &[92.0],
         CHANGE_NOTICE_BUTTON => &[72.0],
         ANSWER_NOTICE_BUTTONS => &[60.0, 44.0],
+        KEEP_NOTICE_BUTTONS => &[96.0, 64.0],
         _ => &[64.0, 72.0],
     }
 }
@@ -56,7 +57,7 @@ fn widths(buttons: u8) -> &'static [f32] {
 /// The closed notch's width with a notice of `buttons`.
 fn compact_width(buttons: u8) -> f32 {
     match buttons {
-        THREE_NOTICE_BUTTONS => 420.0,
+        THREE_NOTICE_BUTTONS | KEEP_NOTICE_BUTTONS => 420.0,
         0 => 320.0,
         _ => 376.0,
     }

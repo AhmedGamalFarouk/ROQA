@@ -50,6 +50,10 @@ pub struct Store {
     pub settings: Settings,
     /// Local provenance marker, excluded from transferable settings.
     pub guide_seen: bool,
+    /// "Open ROQA with Windows?" was asked, or needs no asking any more (`host/offers.rs`).
+    pub startup_asked: bool,
+    /// The person knows the wheel changes tabs: they did it, or ROQA said so.
+    pub wheel_known: bool,
     /// The notch tab used last (a state, not a setting: the settings window must not write it back).
     pub last_tab: Tab,
     /// The weather place and the last report (features W1): shown at once on the next start.
@@ -341,6 +345,8 @@ fn parse(text: &str) -> Option<Store> {
         }
         match line.split_once('=') {
             Some(("guideseen", value)) => store.guide_seen = value == "1",
+            Some(("startupasked", value)) => store.startup_asked = value == "1",
+            Some(("wheelknown", value)) => store.wheel_known = value == "1",
             Some(("pin", value)) if !value.is_empty() => store.pins.push(value.into()),
             Some(("folder", value)) if !value.is_empty() => store.folders.push(value.into()),
             Some(("routine", value)) if !value.is_empty() => store.routines.push(value.into()),
@@ -537,7 +543,13 @@ impl Store {
                 out.push_str(&format!("wxdata={}\n", report.to_line()));
             }
         }
-        out.push_str(&format!("guideseen={}\n", u8::from(self.guide_seen)));
+        for (key, said) in [
+            ("guideseen", self.guide_seen),
+            ("startupasked", self.startup_asked),
+            ("wheelknown", self.wheel_known),
+        ] {
+            out.push_str(&format!("{key}={}\n", u8::from(said)));
+        }
         self.settings.write_lines(&mut out);
         out.push_str("end\n");
         out
@@ -917,6 +929,8 @@ mod tests {
     fn sample() -> Store {
         Store {
             guide_seen: true,
+            startup_asked: true,
+            wheel_known: true,
             folders: vec!["Together\tapp:One\tapp:Two".into()],
             routines: vec!["1\tNight\tvolume:20".into()],
             pins: vec![
@@ -1366,6 +1380,8 @@ mod tests {
             parse(text),
             Some(Store {
                 guide_seen: false,
+                startup_asked: false,
+                wheel_known: false,
                 folders: Vec::new(),
                 routines: Vec::new(),
                 hidden: Vec::new(),
