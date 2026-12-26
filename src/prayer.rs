@@ -141,6 +141,7 @@ impl Method {
     /// table has it (`tests/prayer-times.csv`).
     fn minutes(self) -> [f64; 6] {
         match self {
+            Method::UmmAlQura => [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             Method::Diyanet => [0.0, -7.0, 5.0, 4.0, 7.0, 0.0],
             Method::Malaysia => [2.0, 0.0, 2.0, 1.0, 1.0, 1.0],
             Method::Singapore => [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
@@ -949,18 +950,20 @@ mod tests {
                 let (h, m) = want.split_once(':').unwrap();
                 let off = (got[i] - hm(number(h), number(m))) / 60;
                 assert!(off.abs() <= 2, "{row}: {:?} {off} min off", Prayer::ALL[i]);
+                if place.method == Method::UmmAlQura && i == Prayer::Fajr as usize {
+                    assert!(off.abs() <= 1, "{row}: Fajr {off} min off");
+                }
                 sums.entry(cell[1]).or_default().0[i] += off;
             }
             sums.entry(cell[1]).or_default().1 += 1;
             days += 1;
         }
         assert!(days > 90, "{days} days read");
-        // So a minute an authority adds is not lost. Umm al-Qura's Fajr is the one that is: a minute early here.
+        // Catch a missing minute even when individual days still fall within the tolerance.
         for (method, (off, days)) in sums {
             for (i, off) in off.into_iter().enumerate() {
-                let kept = (method, i) == ("uaq", Prayer::Fajr as usize) || off.abs() < days;
                 assert!(
-                    kept,
+                    off.abs() < days,
                     "{method}: {:?} {off} min in {days} days",
                     Prayer::ALL[i]
                 );
