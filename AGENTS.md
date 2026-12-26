@@ -34,12 +34,14 @@ Short and plain: what changed, what is left, what they must decide. No code, no 
 | Open or close the owner's ROQA | `scripts\run.ps1 start`, `scripts\run.ps1 quit` |
 | Test live | `scripts\run.ps1 start -Test`, then `scripts\run.ps1 quit` |
 | Get pictures without opening ROQA | `$env:ROQA_STILLS = '<existing folder>'; scripts\cargo.ps1 test --locked contrast_tests` |
+| Prepare a version for people | `scripts\release.ps1 -Notes <file>` |
 | See which pictures a change altered | `scripts\pictures.ps1 check`; `scripts\pictures.ps1 keep` once the look is right |
 
 - `verify.ps1` checks formatting, lints, file sizes, all tests and a release build. It takes several minutes after a change, so run it in the background; logs go to `artifacts/verification`. If it fails in files you did not touch, another thread is probably mid-edit: wait and run it again.
 - `start` builds first. `start -Test` uses the second monitor and a private copy of the settings, and refuses while ROQA is running: quit it first, and start the owner's again when you are done.
 - A test shares Windows' own start-up entry, so never turn on Start with Windows there. Apps installed for one person show their letter there, not their picture: the private copy is why.
 - The pictures are `.bmp` files of most notch pages in Classic, Light and high contrast, and of every Settings page. `dock_menu` in place of `contrast_tests` gives the menus. `pictures.ps1` draws them all and puts each changed one beside the kept one in `artifacts/pictures/changed`.
+- `release.ps1` builds, signs and leaves a draft on GitHub that only the owner publishes. Raise the version in `Cargo.toml` first. The signing key is `%LOCALAPPDATA%\ROQA\keys\update-p256.key`: never commit, replace or delete it.
 - There is one build, `target/release/roqa.exe`. Do not make other target folders. If the file is locked, quit ROQA, build, then start it again.
 - After changing a dependency or a bundled font, run `scripts\third-party-notices.ps1`. `src/dhikr/seen.rs` is written by `scripts\adhkar-import.ps1`, and `assets/cities/` by a test (its `PROVENANCE.md` says how); do not edit them by hand.
 - `baseline.ps1`, `measure-idle.ps1` and `recovery.ps1` take over the computer. Run them only when the owner asks.
@@ -82,8 +84,8 @@ Priorities, in order: light and fast, the smallest complete change, one consiste
 - Pictures first. Anything new on screen, or a changed layout, starts as pictures in its own folder under `design/`. Build it after the owner says yes, and build what the pictures show (2026-11-23).
 - Approved: the notch in `design/notch/`, with exact positions in its `kit.js` (2026-12-23). Tabs sit on top and never move; the open notch is 400 wide with a 24 margin and 8 gaps; a 40 row to read at y 52, a 36 row to press at y 104; pages grow downward only.
 - Approved: every Settings page uses General's Glance layout (2026-12-22).
-- `design/two-dots/` is built on branch `two-dots` (2026-12-23), on the owner's word to implement the plans. The owner runs that branch since 2026-12-24; it is not merged. It keeps the notch's approved layout.
-- Approved: `design/ease/` (2026-12-24), built on `two-dots`: a new person's first minutes, the city box, changeable shortcuts, a menu for each dock button, any timer length, help, and where Settings rows sit. Problem reports go to GitHub only until the owner gives an email address.
+- Built: `design/two-dots/` (2026-12-23), merged into `main` on 2026-12-26. It keeps the notch's approved layout.
+- Approved: `design/ease/` (2026-12-24), built: a new person's first minutes, the city box, changeable shortcuts, a menu for each dock button, any timer length, help, and where Settings rows sit. Problem reports go to GitHub only until the owner gives an email address.
 - Do not build from `design/ROQA/`: it is an earlier direction.
 - FigCraft (the `figcraft` tools) can read the owner's design files and saves only inside `design/`.
 
