@@ -260,7 +260,7 @@ pub(super) fn draw(
             Extra::Peek(Mark::Glass) if buttons_fade > 0.0 => ("Later", "Drank"),
             Extra::Eject(_) => ("", "Eject"),
             Extra::Peek(Mark::Prayer) => ("", "Stop sound"),
-            Extra::Catch(_) => ("", "Record"),
+            Extra::Catch(_) => ("Dismiss", "Record"),
             Extra::Update(Step::Offer) => ("Later", "Update"),
             Extra::Update(Step::OpenRelease) => ("", "Open release page"),
             Extra::Update(Step::Getting(_)) => ("", "Cancel"),

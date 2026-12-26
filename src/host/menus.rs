@@ -209,14 +209,30 @@ impl Desktop {
             self.menu = Some(menu);
             return;
         }
-        let titles = crate::device_battery::titles();
-        if menu
-            .relist(vec![Item::Battery; titles.len()], titles, Vec::new())
-            .is_ok()
+        let titles = battery_rows();
+        if !titles.is_empty()
+            && menu
+                .relist(vec![Item::Battery; titles.len()], titles, Vec::new())
+                .is_ok()
         {
             self.menu = Some(menu);
         } else {
             dock::restore_foreground(menu.hwnd(), menu.return_to);
+        }
+    }
+    /// The battery button and its open popup follow the laptop's charge and the connected devices.
+    pub(super) fn sync_dock_battery(&mut self) {
+        let want = self.dock_buttons();
+        let stale = self.surfaces.iter().any(|dock| {
+            dock.kind() == SurfaceKind::Dock
+                && (dock.dock_buttons.battery, dock.dock_buttons.charge)
+                    != (want.battery, want.charge)
+        });
+        if !stale {
+            return;
+        }
+        if let Err(error) = self.relayout_docks() {
+            eprintln!("Dock battery: {error}");
         }
     }
     /// Today's moon (`pages.moon`, for the dock button and its popup), rebuilt once the date or hemisphere
@@ -847,6 +863,7 @@ impl Desktop {
     /// states for an open quick settings popup in place (`quick::refresh`), and opens that failed.
     pub(super) fn worker_answers(&mut self) {
         if crate::device_battery::changed() {
+            self.sync_dock_battery();
             self.refresh_battery_menu();
         }
         if let Some(answer) = crate::places::answer() {
@@ -869,6 +886,9 @@ impl Desktop {
         for line in launch::failures() {
             self.show_notice(line, Instant::now());
         }
+        if self.native_popup.no_hidden_icons() {
+            self.show_notice("No hidden icons to show".into(), Instant::now());
+        }
     }
     /// A taskbar button: the shell shortcut it stands for (sent on this click only), or its own popup.
     pub(super) fn press_button(&mut self, hwnd: HWND, button: Button) {
@@ -878,7 +898,7 @@ impl Desktop {
         }
         match (button, button.keys()) {
             (Button::Battery, _) => {
-                let titles = crate::device_battery::titles();
+                let titles = battery_rows();
                 let items = vec![Item::Battery; titles.len()];
                 self.open_status_menu(hwnd, button, (items, titles));
             }
@@ -1724,6 +1744,15 @@ fn keeps_glance(button: Button) -> bool {
 fn shows(origin: Option<Hit>, closing: bool, popup_dock: HWND, hit: Hit, hwnd: HWND) -> bool {
     origin == Some(hit) && !closing && popup_dock == hwnd
 }
+/// The battery popup's lines: the laptop first (on one that has a battery), then each connected device.
+fn battery_rows() -> Vec<String> {
+    let laptop = crate::power::Raw::read().and_then(super::command_center::laptop_row);
+    laptop
+        .into_iter()
+        .chain(crate::device_battery::listed())
+        .collect()
+}
+
 /// The dock button whose own popup lists these rows, so a second click on it closes that popup.
 fn toggled_by(items: &[Item]) -> Option<Button> {
     match items.first()? {

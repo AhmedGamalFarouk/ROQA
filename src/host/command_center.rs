@@ -444,8 +444,42 @@ fn battery_line(battery: power::Raw) -> Option<String> {
     })
 }
 
+/// The laptop's line in the Batteries popup, its percent first; `None` without a battery.
+pub(super) fn laptop_row(battery: power::Raw) -> Option<String> {
+    let (percent, plugged) = battery.charge()?;
+    let words = if plugged {
+        format!("{percent}%, plugged in")
+    } else if battery.left.is_some() {
+        battery_line(battery)?
+    } else {
+        format!("{percent}%")
+    };
+    Some(format!("This laptop  \u{b7}  {words}"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_laptop_row_leads_with_its_percent() {
+        let row = |ac, flag, left| {
+            let percent = 62;
+            super::laptop_row(crate::power::Raw {
+                ac,
+                flag,
+                percent,
+                left,
+            })
+        };
+        assert_eq!(
+            row(0, 1, Some(3 * 3600)).as_deref(),
+            Some("This laptop  \u{b7}  62%, about 3 hours")
+        );
+        assert_eq!(
+            row(1, 1, None).as_deref(),
+            Some("This laptop  \u{b7}  62%, plugged in")
+        );
+        assert_eq!(row(1, 128, None), None, "no battery, no row");
+    }
     #[test]
     fn the_battery_line_says_how_long_in_hours_once_it_is_long() {
         let battery = |ac, left| power::Raw {

@@ -354,6 +354,12 @@ pub(super) const PAGES: &[Page] = &[
                     r(DOCK_LEFT, C, "Icons at the start", "For a full-width dock."),
                     r(DOCK_MAG, C, "Magnify icons under the pointer", ""),
                     r(
+                        DOCK_RECENT,
+                        C,
+                        "Show recently closed apps",
+                        "Faded, at the end.",
+                    ),
+                    r(
                         DOCK_BADGES,
                         C,
                         "Show estimated notification badges",
@@ -1273,6 +1279,7 @@ mod tests {
                         DOCK_SIZE,
                         DOCK_LEFT,
                         DOCK_MAG,
+                        DOCK_RECENT,
                         DOCK_BADGES,
                         DOCK_HIDE,
                         DOCK_RESERVE,
@@ -1388,7 +1395,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 188);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 189);
     }
 
     #[test]

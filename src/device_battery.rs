@@ -23,9 +23,7 @@ const NAME: &str = "System.ItemNameDisplay";
 const READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 89;
 static ROWS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CHANGED: AtomicBool = AtomicBool::new(false);
-static STARTED: AtomicBool = AtomicBool::new(false);
 static WATCHERS: Mutex<Vec<DeviceWatcher>> = Mutex::new(Vec::new());
-static ERROR: AtomicBool = AtomicBool::new(false);
 /// The "Buds connected." lines of headphones that connected since the host last read, and when the latest did.
 static ARRIVALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ARRIVED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -202,23 +200,9 @@ pub fn recent() -> bool {
         .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
 }
 
-pub fn titles() -> Vec<String> {
-    if ERROR.load(Ordering::Acquire) {
-        return vec!["Device reports unavailable".into()];
-    }
-    let rows = ROWS.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if rows.is_empty() {
-        vec![
-            if STARTED.load(Ordering::Acquire) {
-                "No wireless devices reported"
-            } else {
-                "Reading devices"
-            }
-            .into(),
-        ]
-    } else {
-        rows
-    }
+/// The connected devices' lines: empty while there is none, or Windows cannot say.
+pub fn listed() -> Vec<String> {
+    ROWS.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 pub fn changed() -> bool {
@@ -380,8 +364,7 @@ impl Catalog {
         }
         let next = rows(&self.containers, &self.devices);
         let mut last = ROWS.lock().unwrap_or_else(PoisonError::into_inner);
-        let initial = !STARTED.swap(true, Ordering::AcqRel);
-        if !initial && *last == next {
+        if *last == next {
             return;
         }
         *last = next;
@@ -467,7 +450,6 @@ fn watcher(
         Ok(())
     }))?;
     watcher.Stopped(&TypedEventHandler::new(move |_, _| {
-        ERROR.store(true, Ordering::Release);
         ROWS.lock().unwrap_or_else(PoisonError::into_inner).clear();
         wake(host);
         Ok(())
@@ -503,8 +485,6 @@ pub fn start() {
             };
             if let Err(error) = setup() {
                 eprintln!("Device battery: {error}");
-                ERROR.store(true, Ordering::Release);
-                wake(host);
             }
             if com {
                 // SAFETY: balances this worker's successful initialization.
@@ -513,8 +493,6 @@ pub fn start() {
         });
     if let Err(error) = spawned {
         eprintln!("Device battery worker: {error}");
-        ERROR.store(true, Ordering::Release);
-        wake(host);
     }
 }
 

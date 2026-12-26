@@ -135,12 +135,13 @@ fn reminder_words(prayer: usize, minutes: i32) -> String {
     }
 }
 
-/// The after-sleep line; its Record button (or a click on the row) opens the calendar.
+/// The after-sleep line, short enough for two buttons: Record (or a click on the row) opens the calendar, Dismiss
+/// does not.
 fn catch_up_words(open: usize) -> String {
     if open == 1 {
-        "Welcome back\n1 prayer isn't recorded yet.".to_owned()
+        "Welcome back\n1 prayer to record".to_owned()
     } else {
-        format!("Welcome back\n{open} prayers aren't recorded yet.")
+        format!("Welcome back\n{open} prayers to record")
     }
 }
 
@@ -865,10 +866,7 @@ mod tests {
             (0, None),
             "nothing left: the offer goes"
         );
-        assert_eq!(
-            catch_up_words(1),
-            "Welcome back\n1 prayer isn't recorded yet."
-        );
+        assert_eq!(catch_up_words(1), "Welcome back\n1 prayer to record");
         assert!(!catch_up_words(3).contains("Right-click"));
     }
 

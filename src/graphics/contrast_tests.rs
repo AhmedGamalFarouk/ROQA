@@ -160,6 +160,15 @@ fn weather() -> crate::weather::View {
                 temp: "23°".into(),
             })
             .into(),
+        // The widest readings, in Fahrenheit.
+        days: ["Wed", "Thu", "Fri", "Sat", "Sun", "Mon"]
+            .map(|label| crate::weather::DayCell {
+                label,
+                icon: Default::default(),
+                hi: "108°".into(),
+                lo: "100°".into(),
+            })
+            .into(),
         ..Default::default()
     }
 }
@@ -239,6 +248,19 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     );
     shot.still(&format!("{theme}-weather"));
     check(&shot, dips(32.0, 106.0, 330.0, 32.0), "weather hours");
+    let shot = page(
+        &NotchScene {
+            weather: Some(&view),
+            fx: Fx {
+                days: 1.0,
+                ..Fx::REST
+            },
+            ..scene(Tab::Weather)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-weather-days"));
+    check(&shot, dips(32.0, 106.0, 330.0, 32.0), "weather days");
     let empty = crate::weather::View {
         message: Some("Set a city to see the weather."),
         action: crate::weather::Action::SetCity,
@@ -1105,6 +1127,32 @@ fn dock_readings_are_drawn_over_their_lines() {
     }
 }
 
+/// The laptop's battery button: on battery, plugged in, low and full.
+#[test]
+fn the_dock_battery_says_its_charge() {
+    for theme in [Theme::Classic, Theme::Light] {
+        let p = theme.palette();
+        let shot = offscreen((384, 112), &p, |context, _| {
+            let states = [(62, false), (40, true), (12, false), (100, true)];
+            for (slot, charge) in states.into_iter().enumerate() {
+                let at = ((48.0 + 96.0 * slot as f32, 56.0), 192);
+                dock_art::battery(context, at, charge, &p)?;
+            }
+            Ok(())
+        });
+        shot.still(&format!("{}-dock-battery", theme.key()));
+        for slot in 0..4 {
+            let number = Bounds {
+                x: 96 * slot + 16,
+                y: 56,
+                width: 64,
+                height: 32,
+            };
+            assert_reads(&shot, number, "the battery's percent");
+        }
+    }
+}
+
 /// Every block of the dock's hover cards, drawn on the card's body in the lamp and paper themes.
 #[test]
 fn the_hover_cards_are_drawn() {
@@ -1256,6 +1304,13 @@ fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str))
             Extra::Offer(crate::power::Offer::Startup),
             "Open ROQA with Windows?\nIt starts when you sign in",
             crate::power::ANSWER_NOTICE_BUTTONS,
+            376.0,
+        ),
+        (
+            "catch-up",
+            Extra::Catch(0),
+            "Welcome back\n10 prayers to record",
+            2,
             376.0,
         ),
     ] {

@@ -53,6 +53,8 @@ pub struct Settings {
     pub dock_reserve: bool,
     /// Show notification indicators inferred from window titles.
     pub dock_badges: bool,
+    /// Recently closed apps stay faded at the end of the dock (`dock::with_recent`).
+    pub dock_recent: bool,
     /// Which taskbar-style buttons the dock shows (`dock::Buttons`).
     pub dock_buttons: Buttons,
     /// The dock lists only windows on the current virtual desktop (pins stay).
@@ -220,6 +222,7 @@ impl Default for Settings {
             middle_click: MiddleClick::New,
             dock_reserve: false,
             dock_badges: false,
+            dock_recent: false,
             dock_buttons: Buttons::default(),
             desktop_only: false,
             // Off until a native run proves the 2 px strips leave edge scrollbars alone; a stored value wins.
@@ -531,6 +534,7 @@ impl Settings {
             "dock" => flag(value).map(|v| self.dock = v).is_some(),
             "notch" => flag(value).map(|v| self.notch = v).is_some(),
             "dockbadge" => flag(value).map(|v| self.dock_badges = v).is_some(),
+            "dockrecent" => flag(value).map(|v| self.dock_recent = v).is_some(),
             "matchaccent" => flag(value).map(|v| self.match_accent = v).is_some(),
             "sound" => flag(value).map(|v| self.timer_sound = v).is_some(),
             "desktop" => flag(value).map(|v| self.desktop_only = v).is_some(),
@@ -919,11 +923,13 @@ limgroup={}
 notchauto={}
 dockleft={}
 dockmag={}
+dockrecent={}
 ",
             u8::from(self.dock_hide),
             u8::from(self.notch_hide),
             u8::from(self.dock_left),
-            u8::from(self.dock_magnify)
+            u8::from(self.dock_magnify),
+            u8::from(self.dock_recent)
         ));
         out.push_str(&format!(
             "revealdelay={}
@@ -1408,6 +1414,7 @@ mod tests {
         assert_eq!((delays.reveal_delay, delays.hide_delay), (2, 2));
         assert_eq!(d.open_wait, 1, "Short is today's hover wait");
         assert!(d.dock_magnify, "magnify starts on");
+        assert!(!d.dock_recent, "recently closed apps start hidden");
         assert!(!d.fullscreen_strip, "Hide stays the full-screen default");
         let mut wait = Settings::default();
         assert!(wait.set("openwait", "9"));
@@ -1767,6 +1774,7 @@ mod tests {
             dock_size: 140,
             middle_click: MiddleClick::Close,
             dock_badges: true,
+            dock_recent: true,
             dock_buttons: Buttons::of([false, false, true, false, false, true, false, true]),
             desktop_only: true,
             edge_volume: true,

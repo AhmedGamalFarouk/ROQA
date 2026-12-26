@@ -1008,7 +1008,8 @@ fn gauge(item: Item, title: &str) -> (&str, &str, Option<u8>) {
         _ => title
             .split_once("  \u{b7}  ")
             .map_or((title, "", None), |(name, right)| {
-                (name, right, right.trim_end_matches('%').parse().ok())
+                let percent = right.split_once('%').and_then(|(n, _)| n.parse().ok());
+                (name, right, percent)
             }),
     }
 }
@@ -1023,7 +1024,9 @@ fn gauge_glyph(item: Item, name: &str, part: Option<u8>) -> crate::graphics::Gly
         _ => {
             let name = name.to_lowercase();
             let named = |words: &[&str]| words.iter().any(|word| name.contains(word));
-            if named(&["mouse"]) {
+            if named(&["this laptop"]) {
+                Glyph::Battery
+            } else if named(&["mouse"]) {
                 Glyph::Mouse
             } else if named(&["keyboard", "keys"]) {
                 Glyph::Keys

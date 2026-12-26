@@ -166,6 +166,8 @@ const DOCK_SIZE: usize = 252;
 const MIDDLE_CLICK: usize = 253;
 /// Dock "Magnify icons under the pointer".
 const DOCK_MAG: usize = 245;
+/// Dock "Show recently closed apps".
+const DOCK_RECENT: usize = 255;
 /// Notch "Synced lyrics" (`lyrics.rs`).
 const LYRICS: usize = 246;
 /// Notch "System readings" (`sysbar.rs`).
@@ -566,6 +568,7 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         NOTCH_HIDE => &mut s.notch_hide,
         DOCK_LEFT => &mut s.dock_left,
         DOCK_MAG => &mut s.dock_magnify,
+        DOCK_RECENT => &mut s.dock_recent,
         311..=316 => &mut s.dock_buttons.widgets[id - WIDGET_FIRST],
         PILLLOW => &mut s.widgets.pill_low,
         WEEKNO => &mut s.widgets.week_numbers,
@@ -659,23 +662,22 @@ fn fill_combo(h: HWND, id: usize) {
 }
 
 impl SettingsWindow {
-    pub fn create(
+    pub fn present(&self) {
+        // SAFETY: explicit user request only. Windows retains its normal foreground restrictions.
+        unsafe {
+            let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE);
+            let _ = SetForegroundWindow(self.window);
+        }
+    }
+
+    /// Builds the window, its controls and their values, and leaves it hidden: the host fills in what it knows and
+    /// then `present`s it, painted once and whole (shown first, every update repainted all of it).
+    pub fn open(
         current: &Settings,
         monitors: &[Monitor],
         factor: f64,
         work: Bounds,
     ) -> Result<Self> {
-        let this = Self::open(current, monitors, factor, work)?;
-        // SAFETY: explicit user request only. Windows retains its normal foreground restrictions.
-        unsafe {
-            let _ = ShowWindow(this.window, SW_SHOWNOACTIVATE);
-            let _ = SetForegroundWindow(this.window);
-        }
-        Ok(this)
-    }
-
-    /// Builds the window, its controls and their values, and leaves it hidden.
-    fn open(current: &Settings, monitors: &[Monitor], factor: f64, work: Bounds) -> Result<Self> {
         // Composited: the dialog and its children paint into one back buffer shown whole, never half drawn.
         let window = empty_dialog(480, 300, Some(settings_proc), WS_EX_COMPOSITED)?;
         if crate::dock::system_rtl() {

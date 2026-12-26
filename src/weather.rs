@@ -15,7 +15,7 @@ pub const GEOCODE_HOST: &str = "geocoding-api.open-meteo.com";
 /// The hours kept after "now", and the longest city the settings keep.
 pub(crate) const HOURS: usize = 6;
 /// The days after today kept for the Weather page's days tile.
-const DAYS: usize = 4;
+const DAYS: usize = 6;
 pub const MAX_CITY: usize = 64;
 /// Cached data older than this is refetched when the Weather page opens; the background rhythm is slower.
 const OPEN_STALE: u64 = 3600;
@@ -474,10 +474,11 @@ pub fn forecast_path(place: &Place) -> String {
     format!(
         "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day\
          &hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min\
-         &forecast_days=5&forecast_hours={}&timezone=auto",
+         &forecast_days={}&forecast_hours={}&timezone=auto",
         fixed(place.lat),
         fixed(place.lon),
-        HOURS + 1 // Open-Meteo includes the current hour.
+        DAYS + 1,  // Today comes first.
+        HOURS + 1  // Open-Meteo includes the current hour.
     )
 }
 
@@ -1238,7 +1239,7 @@ mod tests {
     #[test]
     fn the_days_tile_names_later_days_only_in_the_chosen_units() {
         let mut data = report(1_000);
-        data.days = (20_788..20_794)
+        data.days = (20_788..20_796)
             .map(|day| Day {
                 day,
                 hi: 300,
@@ -1266,7 +1267,9 @@ mod tests {
                 ("Wed", "30°", "-5°"),
                 ("Thu", "30°", "-5°"),
                 ("Fri", "30°", "-5°"),
-                ("Sat", "30°", "-5°")
+                ("Sat", "30°", "-5°"),
+                ("Sun", "30°", "-5°"),
+                ("Mon", "30°", "-5°")
             ]
         );
         assert_eq!(page.days[0].icon, Icon::Rain);
@@ -1275,13 +1278,13 @@ mod tests {
             &feed,
             true,
             true,
-            (1_000, 20_791, 0, Instant::now()),
+            (1_000, 20_793, 0, Instant::now()),
             &label,
         );
         assert_eq!(later.days.len(), 2);
         assert_eq!(
             (later.days[0].label, later.days[0].hi.as_str()),
-            ("Sat", "86°")
+            ("Mon", "86°")
         );
     }
 
@@ -1448,7 +1451,7 @@ mod tests {
         let path = forecast_path(&place);
         assert!(
             path.contains("daily=weather_code,temperature_2m_max,temperature_2m_min&")
-                && path.contains("&forecast_days=5&forecast_hours=7&"),
+                && path.contains("&forecast_days=7&forecast_hours=7&"),
             "{path}"
         );
         assert!(path.contains("latitude=30.04&longitude=-1.20&"), "{path}");
@@ -1874,10 +1877,10 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_day_reads_its_forecast_tomorrow_to_four_days_ahead() {
+    fn a_picked_day_reads_its_forecast_tomorrow_to_six_days_ahead() {
         let today = 20_000;
         let mut data = report(0);
-        data.days = (1..=6)
+        data.days = (1..=8)
             .map(|ahead| Day {
                 day: today + ahead,
                 hi: 240,
@@ -1888,13 +1891,13 @@ mod tests {
         let today = i64::from(today);
         let row = |day: i64| day_forecast(&data, day, today, false);
         assert_eq!(row(today + 1).as_deref(), Some("Rain\tH 24°  L 15°"));
-        assert!(row(today + 4).is_some());
+        assert!(row(today + 6).is_some());
         assert_eq!(
             day_forecast(&data, today + 1, today, true).as_deref(),
             Some("Rain\tH 75°  L 59°")
         );
-        // Today (the page hero has it), past days, +5 and later: no row; nor a day the report lacks.
-        for day in [today, today - 1, today + 5, today + 6] {
+        // Today (the page hero has it), past days, +7 and later: no row; nor a day the report lacks.
+        for day in [today, today - 1, today + 7, today + 8] {
             assert_eq!(row(day), None, "{}", day - today);
         }
         data.days.remove(1);

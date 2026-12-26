@@ -43,6 +43,7 @@ const KEYS: &[(&str, &str)] = &[
     ("openwait", "Hover wait"),
     ("dockleft", "Icons at the start"),
     ("dockmag", "Magnify icons under the pointer"),
+    ("dockrecent", "Show recently closed apps"),
     ("notchopen", "Open the notch"),
     ("notchsize", "Notch size"),
     ("animspeed", "Animation speed"),

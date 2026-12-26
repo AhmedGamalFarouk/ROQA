@@ -1918,7 +1918,13 @@ fn draw_button(
             dock::Button::Places => Glyph::Drive,
             dock::Button::Tray => Glyph::Chevron,
             dock::Button::Notices => Glyph::Bell,
-            dock::Button::Battery => Glyph::Battery,
+            dock::Button::Battery => match layout.charge {
+                Some(charge) => {
+                    let at = ((centre.X, centre.Y), scene.dpi);
+                    return dock_art::battery(context, at, charge, p);
+                }
+                None => Glyph::Battery,
+            },
             dock::Button::Limits => Glyph::Limits,
             dock::Button::Volume => Glyph::Speaker,
             dock::Button::Brightness => Glyph::Sun,

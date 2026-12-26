@@ -1,17 +1,18 @@
 //! Native shell popups share the host's WinEvent stream; only requested, identified windows hold a surface.
+mod chevron;
 use crate::{dock, layout::Bounds, taskbar, window_model::WindowKey, window_source};
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
 const OPEN_WAIT: Duration = Duration::from_secs(2);
-const ENTER_DELAY: Duration = Duration::from_millis(250);
+const PRESS_DELAY: Duration = Duration::from_millis(250);
 
 use windows::Win32::{
     Foundation::{HWND, RECT},
     System::SystemInformation::GetTickCount,
     UI::{
-        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_B, VK_ESCAPE, VK_LWIN, VK_N, VK_RETURN, VK_S},
+        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_B, VK_ESCAPE, VK_LWIN, VK_N, VK_S},
         WindowsAndMessaging::*,
     },
 };
@@ -106,8 +107,8 @@ struct Request {
     due: Option<Instant>,
     window: Option<WindowKey>,
     tray_entered: bool,
-    /// When to send Enter: a beat after the taskbar gets focus, so it lands on the chevron, not Start or Search.
-    enter_at: Option<Instant>,
+    /// When to press the arrow: a beat after the taskbar gets focus, so it has settled.
+    press_at: Option<Instant>,
     anchor: (i32, i32),
     work: Bounds,
 }
@@ -175,7 +176,7 @@ impl Native {
             due: Some(Instant::now() + OPEN_WAIT),
             window: None,
             tray_entered: false,
-            enter_at: None,
+            press_at: None,
             anchor,
             work,
         }) {
@@ -252,19 +253,29 @@ impl Native {
             self.cancel();
         }
         if let Some(r) = self.request.as_mut()
-            && r.enter_at.is_some_and(|at| now >= at)
+            && r.press_at.is_some_and(|at| now >= at)
         {
-            r.enter_at = None;
-            // SAFETY: scalar foreground query; Enter goes only if the real taskbar still holds focus.
-            if taskbar::is_taskbar(unsafe { GetForegroundWindow() })
-                && !dock::send_keys(&[VK_RETURN])
-            {
-                self.cancel();
+            r.press_at = None;
+            // SAFETY: scalar foreground query; the arrow is pressed only if the real taskbar still holds focus.
+            if taskbar::is_taskbar(unsafe { GetForegroundWindow() }) {
+                chevron::press();
             }
         }
         self.request
             .as_ref()
-            .and_then(|r| [r.due, r.enter_at].into_iter().flatten().min())
+            .and_then(|r| [r.due, r.press_at].into_iter().flatten().min())
+    }
+    /// True once when the taskbar had no hidden-icons arrow: the request ends and Windows' focus leaves the taskbar.
+    pub fn no_hidden_icons(&mut self) -> bool {
+        if !chevron::failed() || self.request.as_ref().is_none_or(|r| r.kind != Kind::Tray) {
+            return false;
+        }
+        // SAFETY: scalar foreground query; Esc goes only to the taskbar this request focused.
+        if taskbar::is_taskbar(unsafe { GetForegroundWindow() }) && !dock::send_keys(&[VK_ESCAPE]) {
+            eprintln!("Shell popup: Windows refused the Esc key");
+        }
+        self.cancel();
+        true
     }
     fn tray_focus(&mut self) {
         let Some(r) = self
@@ -274,11 +285,11 @@ impl Native {
         else {
             return;
         };
-        // SAFETY: scalar foreground query; Enter is sent only while the real taskbar owns focus.
+        // SAFETY: scalar foreground query; the press waits only while the real taskbar owns focus.
         let foreground = unsafe { GetForegroundWindow() };
         if taskbar::is_taskbar(foreground) {
             r.tray_entered = true;
-            r.enter_at = Some(Instant::now() + ENTER_DELAY);
+            r.press_at = Some(Instant::now() + PRESS_DELAY);
         }
     }
     // Retain tray positioning only after identifying the exact requested Explorer window.

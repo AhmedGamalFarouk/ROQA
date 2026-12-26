@@ -32,7 +32,7 @@ use windows::Win32::{
             NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
             WTSUnRegisterSessionNotification,
         },
-        SystemServices::GUID_CONSOLE_DISPLAY_STATE,
+        SystemServices::{GUID_BATTERY_PERCENTAGE_REMAINING, GUID_CONSOLE_DISPLAY_STATE},
     },
     UI::{
         HiDpi::GetDpiForWindow,
@@ -285,7 +285,7 @@ impl Drop for WindowClass {
 }
 
 /// The window and, for a notch, its display-state notification (unlock is a session notification, released by Drop).
-pub struct NativeWindow(pub HWND, Option<HPOWERNOTIFY>, Vec<HDEVNOTIFY>);
+pub struct NativeWindow(pub HWND, Vec<HPOWERNOTIFY>, Vec<HDEVNOTIFY>);
 impl NativeWindow {
     pub fn create(bounds: Bounds, kind: SurfaceKind) -> Result<Self> {
         let title = match kind {
@@ -304,12 +304,19 @@ impl NativeWindow {
         // SAFETY: our own live HWND; the registrations end in Drop, before the window is destroyed.
         unsafe {
             let _ = WTSRegisterSessionNotification(self.0, NOTIFY_FOR_THIS_SESSION);
-            self.1 = RegisterPowerSettingNotification(
-                HANDLE(self.0.0),
-                &GUID_CONSOLE_DISPLAY_STATE,
-                DEVICE_NOTIFY_WINDOW_HANDLE,
-            )
-            .ok();
+            // The percent too: the broadcast alone can skip a few, and the dock shows the number.
+            for setting in [
+                GUID_CONSOLE_DISPLAY_STATE,
+                GUID_BATTERY_PERCENTAGE_REMAINING,
+            ] {
+                if let Ok(handle) = RegisterPowerSettingNotification(
+                    HANDLE(self.0.0),
+                    &setting,
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                ) {
+                    self.1.push(handle);
+                }
+            }
             // Camera and speaker interfaces arrive here; a drive letter arrives as a plain broadcast.
             for class in [CAMERA, SPEAKER] {
                 let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
@@ -366,7 +373,7 @@ impl NativeWindow {
                 None,
             )?;
             capture_affinity(hwnd);
-            Ok(Self(hwnd, None, Vec::new()))
+            Ok(Self(hwnd, Vec::new(), Vec::new()))
         }
     }
     /// A hidden topmost popup that never takes focus, for a DWM thumbnail.
@@ -389,7 +396,7 @@ impl NativeWindow {
                 None,
             )?;
             capture_affinity(hwnd);
-            Ok(Self(hwnd, None, Vec::new()))
+            Ok(Self(hwnd, Vec::new(), Vec::new()))
         }
     }
     /// A hidden topmost popup that never takes focus and shows a per-pixel-alpha picture (`present`): its
@@ -573,9 +580,11 @@ impl Drop for NativeWindow {
     fn drop(&mut self) {
         // SAFETY: sole owner destroys its HWND on its creating thread, after composition teardown.
         unsafe {
-            if let Some(handle) = self.1.take() {
-                let _ = UnregisterPowerSettingNotification(handle);
+            if !self.1.is_empty() {
                 let _ = WTSUnRegisterSessionNotification(self.0);
+            }
+            for handle in self.1.drain(..) {
+                let _ = UnregisterPowerSettingNotification(handle);
             }
             for handle in self.2.drain(..) {
                 let _ = UnregisterDeviceNotification(handle);
@@ -899,7 +908,13 @@ unsafe extern "system" fn window_proc(
 fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: callback HWND/parameters come from Windows; no pointer parameters are dereferenced here.
     unsafe {
-        if message == WM_POWERBROADCAST && wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize {
+        let percent = message == WM_POWERBROADCAST
+            && wparam.0 == PBT_POWERSETTINGCHANGE as usize
+            && lparam.0 != 0
+            && (*(lparam.0 as *const POWERBROADCAST_SETTING)).PowerSetting
+                == GUID_BATTERY_PERCENTAGE_REMAINING;
+        if percent || message == WM_POWERBROADCAST && wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize
+        {
             // Every window gets the broadcast: one thread post until the host has read the status.
             if claim(&POWER_PENDING)
                 && PostMessageW(None, POWER_STATUS, WPARAM(0), LPARAM(0)).is_err()

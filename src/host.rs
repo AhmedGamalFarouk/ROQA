@@ -2014,9 +2014,12 @@ impl Desktop {
         self.buttons_with(widgets, group)
     }
     fn buttons_with(&self, widgets: [bool; 6], group: Option<Button>) -> Buttons {
+        let charge = power::Raw::read().and_then(power::Raw::charge);
         Buttons {
             rtl: self.rtl,
-            battery: true,
+            // A laptop's battery, or a connected device's: with neither there is nothing to show.
+            battery: charge.is_some() || !crate::device_battery::listed().is_empty(),
+            charge,
             settings: true,
             limits: self.settings.tabs[Tab::Limits.index()],
             moon: self.settings.dock_moon.then(|| self.pages.moon.icon()),
@@ -2994,13 +2997,17 @@ impl Desktop {
             }
             self.dock_generation = Some(model.generation);
             let mut items = dock::items_with_pins(model, &self.pins, self.settings.desktop_only);
-            dock::with_recent(
-                &mut items,
-                &mut self.recent,
-                &self.dock_items,
-                &self.pins,
-                model,
-            );
+            if self.settings.dock_recent {
+                dock::with_recent(
+                    &mut items,
+                    &mut self.recent,
+                    &self.dock_items,
+                    &self.pins,
+                    model,
+                );
+            } else {
+                self.recent.clear();
+            }
             for item in &mut items {
                 stand_in(item, &self.icons);
                 if !self.settings.dock_badges {
@@ -4125,8 +4132,11 @@ impl Desktop {
         }
         self.take_clips();
         self.take_shots();
-        if native_window::power_read() && self.power.update(power::Raw::read(), Instant::now()) {
-            self.present_notice();
+        if native_window::power_read() {
+            if self.power.update(power::Raw::read(), Instant::now()) {
+                self.present_notice();
+            }
+            self.sync_dock_battery();
         }
         self.device_wakes();
         if native_window::wake_read() {

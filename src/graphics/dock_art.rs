@@ -25,6 +25,80 @@ pub(super) fn caption(
     (font, room)
 }
 
+/// The laptop's battery in the dock (`design/battery`): the battery filled to its charge in Lamp, a bolt while it
+/// is plugged in, and the percent under it. Drawn here, not from `Glyph::Battery`, whose dot would hide the level.
+pub(super) fn battery(
+    context: &ID2D1DeviceContext,
+    ((x, y), dpi): ((f32, f32), u32),
+    (percent, plugged): (u8, bool),
+    p: &Palette,
+) -> Result<()> {
+    let scale = dpi as f32 / 96.0;
+    let side = dock::px(20, dpi) as f32;
+    let square = pixel_square(x - side / 2.0, y - 16.0 * scale, side);
+    // Places on the icons' 24 unit box.
+    let unit = (square.right - square.left) / 24.0;
+    let at = |x: f32, y: f32| Vector2 {
+        X: square.left + x * unit,
+        Y: square.top + y * unit,
+    };
+    let part = |left: f32, top: f32, right: f32, bottom: f32| D2D_RECT_F {
+        left: at(left, top).X,
+        top: at(left, top).Y,
+        right: at(right, bottom).X,
+        bottom: at(right, bottom).Y,
+    };
+    let ink = text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Dock, false).color;
+    // SAFETY: live draw context between BeginDraw and EndDraw; the brush is scoped to this call.
+    let pen = unsafe { context.CreateSolidColorBrush(&ink, None)? };
+    let cell = D2D1_ROUNDED_RECT {
+        rect: part(2.6, 7.0, 19.4, 17.0),
+        radiusX: 3.6 * unit,
+        radiusY: 3.6 * unit,
+    };
+    // SAFETY: the same live context and brush.
+    unsafe { context.DrawRoundedRectangle(&cell, &pen, 1.75 * unit, None) };
+    let nub = (p.glyph, 1.0);
+    capsule(context, part(21.0, 9.8, 23.0, 14.2), nub)?;
+    let full = 12.4 * f32::from(percent.min(100)) / 100.0;
+    capsule(
+        context,
+        part(4.8, 9.2, 4.8 + full.max(2.0), 14.8),
+        p.accent_dim(false, 1.0),
+    )?;
+    if plugged {
+        // SAFETY: the factory, path and sink are local; the sink is closed before the path is drawn.
+        unsafe {
+            let bolt = context.GetFactory()?.CreatePathGeometry()?;
+            let sink = bolt.Open()?;
+            sink.BeginFigure(at(13.0, 4.0), D2D1_FIGURE_BEGIN_FILLED);
+            for (x, y) in [
+                (7.0, 12.8),
+                (10.8, 12.8),
+                (9.6, 20.0),
+                (15.8, 11.2),
+                (12.0, 11.2),
+            ] {
+                sink.AddLine(at(x, y));
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            // A rim in the dock's own colour keeps the bolt clear of the fill and the outline.
+            let crate::theme::Rgba(r, g, b, _) = p.body;
+            let rim = context.CreateSolidColorBrush(&with_alpha((r, g, b), 1.0), None)?;
+            context.DrawGeometry(&bolt, &rim, 2.0 * unit, None);
+            context.FillGeometry(&bolt, &pen, None);
+        }
+    }
+    let value = format!("{percent}%");
+    let under = (
+        x - numerals::SMALL.width(&value) * scale / 2.0,
+        y + 2.0 * scale,
+    );
+    numerals::draw(context, &value, numerals::SMALL, under, scale, (ink, None))?;
+    Ok(())
+}
+
 /// A capsule of `color` over `rect`.
 fn capsule(
     context: &ID2D1DeviceContext,

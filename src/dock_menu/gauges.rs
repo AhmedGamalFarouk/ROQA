@@ -24,7 +24,7 @@ pub fn is(items: &[Item]) -> bool {
 }
 
 pub fn title(items: &[Item]) -> &'static str {
-    if drives(items) { "Drives" } else { "Devices" }
+    if drives(items) { "Drives" } else { "Batteries" }
 }
 
 /// Each row's rectangle from the panel's corner, in DIPs, and the panel's height.

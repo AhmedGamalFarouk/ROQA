@@ -420,7 +420,9 @@ impl Desktop {
                         if let (power::Extra::Offer(offer), Some(button)) = (extra, part) {
                             self.offer_clicked(offer, button);
                         }
-                        if let power::Extra::Catch(day) = extra {
+                        if let power::Extra::Catch(day) = extra
+                            && part != Some(layout::Part::Quiet)
+                        {
                             self.open_catch_up(day);
                         }
                     }

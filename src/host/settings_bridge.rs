@@ -164,7 +164,7 @@ impl Desktop {
             window.raise(work);
             return Ok(());
         }
-        self.settings_window = Some(SettingsWindow::create(
+        self.settings_window = Some(SettingsWindow::open(
             &self.settings,
             &self.monitors,
             self.text_factor,
@@ -176,7 +176,11 @@ impl Desktop {
         self.sync_settings_place();
         self.push_taskbar_state();
         self.preferences.owner_opened();
-        self.sync_preferences(false)
+        let synced = self.sync_preferences(false);
+        if let Some(window) = &self.settings_window {
+            window.present();
+        }
+        synced
     }
     /// Settings on the prayer method, for the row that names it.
     pub(super) fn open_method_settings(&mut self) {
@@ -495,6 +499,7 @@ impl Desktop {
         }
         if old.desktop_only != self.settings.desktop_only
             || old.dock_badges != self.settings.dock_badges
+            || old.dock_recent != self.settings.dock_recent
         {
             self.dock_generation = None; // the dock is rebuilt on the next pass
         }

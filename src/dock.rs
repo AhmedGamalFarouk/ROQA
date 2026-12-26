@@ -503,6 +503,8 @@ pub fn parse_order(text: &str) -> Option<[u8; 6]> {
 pub struct Buttons {
     pub shown: [bool; 8],
     pub battery: bool,
+    /// The laptop's percent and whether it is plugged in, drawn on that button; `None` without a battery.
+    pub charge: Option<(u8, bool)>,
     /// The Settings cog; the host always sets it.
     pub settings: bool,
     pub limits: bool,
@@ -539,6 +541,7 @@ impl Buttons {
         Self {
             shown,
             battery: false,
+            charge: None,
             settings: false,
             limits: false,
             moon: None,

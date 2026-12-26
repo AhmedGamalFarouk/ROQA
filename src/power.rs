@@ -87,6 +87,12 @@ impl Raw {
         self.state().map(|(state, percent)| text(state, percent))
     }
 
+    /// The percent and whether it is plugged in, for the dock's battery; `None` without a battery.
+    pub fn charge(self) -> Option<(u8, bool)> {
+        self.state()
+            .map(|(state, percent)| (percent, state == State::Charging))
+    }
+
     /// The state and charge to announce; `None` without a battery or with an unknown reading.
     // shortcut: plugged in reads "Charging" even when full or held back; refine with the charging flag
     // if a device reports it reliably at the moment of the event.
@@ -288,12 +294,10 @@ impl Extra {
             Self::Snooze
             | Self::Water
             | Self::Track(false)
+            | Self::Catch(_)
             | Self::Update(Step::Offer | Step::Ready) => 2,
             Self::Track(true) => THREE_NOTICE_BUTTONS,
-            Self::Eject(_)
-            | Self::Update(Step::Getting(_))
-            | Self::Hello(true)
-            | Self::Catch(_) => 1,
+            Self::Eject(_) | Self::Update(Step::Getting(_)) | Self::Hello(true) => 1,
             Self::Peek(Mark::Prayer) => STOP_NOTICE_BUTTON,
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             Self::Offer(Offer::City) => CHANGE_NOTICE_BUTTON,
@@ -1154,7 +1158,7 @@ mod tests {
     fn the_after_sleep_offer_opens_the_calendar_and_is_no_adhan() {
         let offer = Extra::Catch(20_000);
         assert!(offer.footer() && offer.row() && offer.plain());
-        assert_eq!((offer.buttons(), offer.mark()), (1, Mark::Prayer));
+        assert_eq!((offer.buttons(), offer.mark()), (2, Mark::Prayer));
         assert_ne!(
             offer,
             Extra::Peek(Mark::Prayer),
