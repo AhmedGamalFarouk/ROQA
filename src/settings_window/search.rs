@@ -281,16 +281,34 @@ unsafe extern "system" fn edit_proc(
         }
         _ => {}
     }
-    // SAFETY: forwards the native subclass message unchanged.
-    let result = unsafe { DefSubclassProc(edit, message, wparam, lparam) };
-    if message == WM_PAINT {
-        cue(edit);
+    if message == WM_PAINT && wparam.0 == 0 {
+        let mut paint = PAINTSTRUCT::default();
+        // SAFETY: BeginPaint/EndPaint bracket this live edit's DC, which its own procedure takes in wparam.
+        unsafe {
+            let dc = BeginPaint(edit, &mut paint);
+            let result = search_paint(edit, dc, lparam);
+            let _ = EndPaint(edit, &paint);
+            return result;
+        }
     }
+    if message == WM_PAINT {
+        return search_paint(edit, HDC(wparam.0 as *mut _), lparam);
+    }
+    // SAFETY: forwards the native subclass message unchanged.
+    unsafe { DefSubclassProc(edit, message, wparam, lparam) }
+}
+
+/// The edit, then its cue, on the one paint DC: a DC of the cue's own made the double-buffered dialog paint again
+/// without end.
+fn search_paint(edit: HWND, dc: HDC, lparam: LPARAM) -> LRESULT {
+    // SAFETY: the native procedure of the live edit paints on the DC given in wparam.
+    let result = unsafe { DefSubclassProc(edit, WM_PAINT, WPARAM(dc.0 as usize), lparam) };
+    cue(edit, dc);
     result
 }
 
 /// The empty field's cue in Settings ink: the native cue banner is a fixed grey that Classic cannot read.
-fn cue(edit: HWND) {
+fn cue(edit: HWND, dc: HDC) {
     // SAFETY: a scalar length query of the live edit.
     if unsafe { GetWindowTextLengthW(edit) } != 0 {
         return;
@@ -299,7 +317,7 @@ fn cue(edit: HWND) {
         let Ok(guard) = cell.try_borrow() else { return };
         let Some(p) = guard.as_ref() else { return };
         let mut at = RECT::default();
-        // SAFETY: the live edit, its own DC (released below) and a local rectangle.
+        // SAFETY: the live edit, the DC of its current paint and a local rectangle.
         unsafe {
             SendMessageW(
                 edit,
@@ -307,7 +325,6 @@ fn cue(edit: HWND) {
                 None,
                 Some(LPARAM(&mut at as *mut RECT as isize)),
             );
-            let dc = GetDC(Some(edit));
             let previous = SelectObject(dc, p.font.into());
             SetBkMode(dc, TRANSPARENT);
             let ink = if p.pal.contrast {
@@ -317,7 +334,6 @@ fn cue(edit: HWND) {
             };
             write(dc, "Search settings", at, ink, DT_LEFT | DT_NOPREFIX);
             SelectObject(dc, previous);
-            ReleaseDC(Some(edit), dc);
         }
     });
 }

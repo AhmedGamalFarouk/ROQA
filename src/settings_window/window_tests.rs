@@ -1704,3 +1704,22 @@ fn moving_sound_for_back_to_all_prayers_never_saves_silent_from_the_old_list() {
     assert_eq!(saved, shown.prayer_sound, "the shared sound is untouched");
     assert_eq!(w.sound_for(), 0);
 }
+
+/// Drawn on a DC of its own, the cue marked the whole double-buffered window for paint again, without end.
+#[test]
+fn the_empty_search_cue_is_drawn_in_the_edits_own_paint() {
+    let window = sample(1400, 900);
+    let edit = window.search.edit;
+    let bounds = rect(edit);
+    let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+    let mut inked = false;
+    crate::graphics::sample(width.max(height), |dc, _| {
+        // SAFETY: a live test-owned control paints on this offscreen DC, which is then only read.
+        unsafe {
+            SendMessageW(edit, WM_PAINT, Some(WPARAM(dc.0 as usize)), None);
+            let paper = GetPixel(dc, width - 1, height / 2);
+            inked = (0..height).any(|y| (0..width).any(|x| GetPixel(dc, x, y) != paper));
+        }
+    });
+    assert!(inked);
+}
