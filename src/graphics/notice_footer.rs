@@ -107,8 +107,8 @@ pub(super) fn draw(
             return adhkar_row(context, scene, (plate, wash), lines, p);
         }
         let mark = match scene.extra {
-            // The open notch is narrower than this row alone: the words take the mark's place.
-            Extra::Offer(Offer::Taskbar) if !footer.compact => Mark::None,
+            // The open notch is narrower than this row alone: the reminder's words take the mark's place.
+            Extra::Snooze if !footer.compact => Mark::None,
             extra => extra.mark(),
         };
         if let Some(read) = scene.water.filter(|_| mark == Mark::Glass) {
@@ -252,7 +252,7 @@ pub(super) fn draw(
             .and_then(|read| read.answering(Instant::now()))
             .map_or(0.0, |fade| fade.0);
         let labels = match scene.extra {
-            Extra::Snooze => ("Snooze", "Done"),
+            Extra::Snooze => ("Snooze 10 min", "Done"),
             Extra::Water => ("Later", "Drank"),
             // Dismiss takes Later's place when it could not ask again (and its own slot beside Later otherwise).
             Extra::Track(later) => (if later { "Later" } else { "Dismiss" }, "Prayed"),
@@ -269,7 +269,7 @@ pub(super) fn draw(
             Extra::Offer(Offer::City) => ("", "Change"),
             Extra::Offer(Offer::Updated) => ("", "What's new"),
             Extra::Offer(Offer::Crashed) => ("No", "Report"),
-            Extra::Offer(Offer::Taskbar) => ("Show it", "Keep hidden"),
+            Extra::Offer(Offer::Taskbar) => ("Keep", "Hide"),
             Extra::Offer(Offer::Startup) => ("No", "Yes"),
             _ => return Ok(()),
         };

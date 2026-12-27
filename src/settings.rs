@@ -198,7 +198,7 @@ pub struct Settings {
     pub hide_capture: bool,
     /// The Caps Lock pill; off releases the key (`keys.rs`).
     pub caps_pill: bool,
-    /// Hide the Windows taskbar while ROQA runs (`taskbar.rs`).
+    /// Hide the Windows taskbar while ROQA runs (`taskbar.rs`); off until the person says so (`host/offers.rs`).
     pub hide_taskbar: bool,
     /// Holding `click_key` lets clicks fall through the dock and notch (`click_key.rs`).
     pub click_through: bool,
@@ -305,7 +305,7 @@ impl Default for Settings {
             autostart: false,
             hide_capture: false,
             caps_pill: true,
-            hide_taskbar: true,
+            hide_taskbar: false,
             click_through: true,
             click_key: crate::click_key::Key::Alt,
             download_pill: false,
@@ -1404,7 +1404,8 @@ mod tests {
         let d = Settings::default();
         assert!(d.hide_fullscreen && d.reminder_sounds && !d.open_click && !d.anim_fast);
         assert!(!d.dock_hide && !d.notch_hide);
-        assert!(d.caps_pill && d.hide_taskbar, "both switches start on");
+        assert!(d.caps_pill, "on from the start");
+        assert!(!d.hide_taskbar, "only a yes hides the taskbar");
         assert!(d.click_through && d.click_key == crate::click_key::Key::Alt);
         assert!(!d.download_pill, "the folder watch is opt-in");
         assert_eq!((d.reveal_delay, d.hide_delay), (0, 0));
@@ -1454,7 +1455,7 @@ mod tests {
             autostart: true,
             hide_capture: true,
             caps_pill: false,
-            hide_taskbar: false,
+            hide_taskbar: true,
             click_through: false,
             click_key: crate::click_key::Key::Shift,
             download_pill: true,
@@ -1466,7 +1467,7 @@ mod tests {
             "autostart=1",
             "hidecapture=1",
             "capspill=0",
-            "hidetaskbar=0",
+            "hidetaskbar=1",
             "clickthru=0",
             "clickkey=shift",
             "dlpill=1",
@@ -1564,6 +1565,7 @@ mod tests {
         let devices = names(&["projector"]);
         let previous = Settings {
             off_monitors: devices.clone(),
+            hide_taskbar: true,
             ..Settings::default()
         };
         let mut next = previous.clone();
@@ -1883,7 +1885,7 @@ mod tests {
             autostart: true,
             hide_capture: true,
             caps_pill: false,
-            hide_taskbar: false,
+            hide_taskbar: true,
             click_through: false,
             click_key: crate::click_key::Key::Ctrl,
             download_pill: true,

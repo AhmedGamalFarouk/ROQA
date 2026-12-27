@@ -1,7 +1,7 @@
-//! The Windows taskbar's way back (`cook/design/desktop-safety.md`): every new request to hide it is a
+//! The Windows taskbar's way back (`cook/design/desktop-safety.md`): every request to hide it from Settings is a
 //! 15 second "Keep this desktop?" trial in the Settings footer, a plain second launch offers the way back there,
 //! and the switch's caption says what holds. One host deadline, ticking once a second only during a trial;
-//! a pending hide is never saved.
+//! a pending hide is never saved. Hide on the first run's question (`offers.rs`) needs no trial.
 
 use super::*;
 use crate::settings_window::{Bar, Foot, FootAction};
@@ -38,6 +38,8 @@ impl Trial {
 #[derive(Default)]
 pub(super) struct Safety {
     pub trial: Option<Trial>,
+    /// The change being applied is a Hide on the notice row.
+    agreed: bool,
     /// The crash watcher would not start, so Windows was left alone.
     pub failed: bool,
     /// When to look whether Windows really showed the taskbar after "Show taskbar".
@@ -58,9 +60,34 @@ pub(super) fn saved(store: &store::Store, trial: bool) -> Cow<'_, store::Store> 
 }
 
 impl Desktop {
+    /// Hides the taskbar for a person who chose Hide on the notice row, without a trial. The same guard brings it back
+    /// on a quit or a crash.
+    pub(super) fn hide_taskbar_agreed(&mut self) {
+        self.safety.agreed = true;
+        let hidden = self.change_settings(|settings| settings.hide_taskbar = true);
+        self.safety.agreed = false;
+        self.recover(hidden, "Hide taskbar");
+        if !self.settings.hide_taskbar {
+            self.show_notice("Couldn't hide the taskbar.".into(), Instant::now());
+        }
+    }
+
+    /// The switch in Settings answered the first run's question: it goes.
+    fn retire_taskbar_question(&mut self) {
+        let question = power::Extra::Offer(power::Offer::Taskbar);
+        self.power.forget(question);
+        if self.power.extra() == question && self.power.clear() {
+            self.close_retired_notice(question);
+            self.request_notches(Repaint::Full, |_| true);
+        }
+    }
+
     /// After a settings change: a new request to hide starts a trial (only with Settings showing), turning the
     /// switch off ends one, and a watcher that will not start puts the switch back.
     pub(super) fn taskbar_changed(&mut self, old: &Settings) {
+        if old.hide_taskbar != self.settings.hide_taskbar {
+            self.retire_taskbar_question();
+        }
         match (old.hide_taskbar, self.settings.hide_taskbar) {
             (true, false) => {
                 self.safety.failed = false;
@@ -68,6 +95,7 @@ impl Desktop {
                     self.end_trial(Some("Settings changed. Taskbar is back."));
                 }
             }
+            (false, true) if self.safety.agreed => self.safety.failed = false,
             (false, true) => {
                 self.safety.failed = false;
                 match self
@@ -87,7 +115,7 @@ impl Desktop {
             _ => {}
         }
         self.sync_taskbar();
-        if self.safety.trial.is_some() {
+        if self.safety.trial.is_some() || self.safety.agreed {
             if self.taskbar.is_none() {
                 // The watcher would not start: nothing was hidden, the caption says why.
                 self.end_trial(None);

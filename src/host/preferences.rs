@@ -37,7 +37,7 @@ struct Greeting {
 }
 /// What the hello waits on now.
 struct Seen {
-    /// Settings is closed, the first run is marked and the message about the taskbar is over.
+    /// Settings is closed, the first run is marked and the question about the taskbar is over.
     ready: bool,
     open: bool,
     /// The Shelf tab is on and has room for a file without pushing out an older one.
@@ -205,14 +205,12 @@ impl Desktop {
             self.add_shelf_files(&paths);
         }
     }
-    /// A new install: the guide is marked seen at once and the notch says hello (Settings stays closed), after saying
-    /// where the Windows taskbar went.
+    /// A new install: the guide is marked seen at once and the notch says hello (Settings stays closed), after asking
+    /// whether to hide the Windows taskbar (until then, and with no answer, it stays).
     pub(super) fn start_first_guide(&mut self) {
         if self.preferences.first_run {
             self.mark_guide_seen();
-            if self.taskbar.is_some() {
-                self.show_offer(offers::TASKBAR.into(), power::Offer::Taskbar);
-            }
+            self.show_offer(offers::TASKBAR.into(), power::Offer::Taskbar);
             self.refresh_greeting();
         }
     }

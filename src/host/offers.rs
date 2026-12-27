@@ -8,7 +8,7 @@ use power::Offer;
 /// A question waits this long for its answer.
 const QUESTION: Duration = Duration::from_secs(20);
 /// The first thing a new person reads: the hello waits for it.
-pub(super) const TASKBAR: &str = "Windows taskbar hidden\nSettings can bring it back";
+pub(crate) const TASKBAR: &str = "Hide the Windows taskbar?\nChange it later in Settings";
 const STARTUP: &str = "Open ROQA with Windows?\nIt starts when you sign in";
 const WHEEL: &str = "Scroll to change tabs";
 /// The clicks on other tabs after which the row says that the wheel does it too.
@@ -19,6 +19,11 @@ const CLICKS: u8 = 3;
 /// update or a crash starts ROQA.
 fn startup_question(known: bool, by_hand: bool, on: bool) -> Option<bool> {
     (on || known && by_hand).then_some(!on)
+}
+
+/// Whether a click on the taskbar's question hides it: only Hide does.
+fn hides(button: layout::Part) -> bool {
+    button == layout::Part::Primary
 }
 
 impl Desktop {
@@ -37,10 +42,7 @@ impl Desktop {
             (Offer::City, _) => self.open_method_settings(),
             (Offer::Updated, _) => open_page(crate::update::notes()),
             (Offer::Crashed, layout::Part::Primary) => open_page(crate::problem::page()),
-            (Offer::Taskbar, layout::Part::Quiet) => {
-                let shown = self.change_settings(|settings| settings.hide_taskbar = false);
-                self.recover(shown, "Show taskbar");
-            }
+            (Offer::Taskbar, button) if hides(button) => self.hide_taskbar_agreed(),
             (Offer::Startup, layout::Part::Primary) => {
                 let on = self.change_settings(|settings| settings.autostart = true);
                 self.recover(on, "Start with Windows");
@@ -99,6 +101,27 @@ pub(super) fn open_page(link: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layout::Part;
+
+    #[test]
+    fn only_the_hide_button_hides_the_taskbar() {
+        assert!(hides(Part::Primary));
+        for keeps in [Part::Quiet, Part::Row, Part::Dismiss] {
+            assert!(!hides(keeps), "{keeps:?}");
+        }
+    }
+
+    #[test]
+    fn the_taskbar_question_goes_without_an_answer_or_with_a_click_beside_it() {
+        let (mut power, now) = (Power::default(), Instant::now());
+        let question = power::Extra::Offer(Offer::Taskbar);
+        assert!(power.announce(TASKBAR.into(), now, QUESTION, question));
+        assert!(power.holds(TASKBAR), "the hello waits");
+        assert!(!power.over(now + QUESTION / 2) && power.over(now + QUESTION));
+        assert!(!power.holds(TASKBAR) && !power.promote(now + QUESTION));
+        assert!(power.announce(TASKBAR.into(), now, QUESTION, question));
+        assert!(power.clear_plain());
+    }
 
     #[test]
     fn starting_with_windows_is_asked_when_a_person_opens_roqa_again() {

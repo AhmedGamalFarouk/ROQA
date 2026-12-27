@@ -85,7 +85,7 @@ Priorities, in order: light and fast, the smallest complete change, one consiste
 - Approved: the notch in `design/notch/`, with exact positions in its `kit.js` (2026-12-23). Tabs sit on top and never move; the open notch is 400 wide with a 24 margin and 8 gaps; a 40 row to read at y 52, a 36 row to press at y 104; pages grow downward only.
 - Approved: every Settings page uses General's Glance layout (2026-12-22).
 - Built: `design/two-dots/` (2026-12-23), merged into `main` on 2026-12-26. It keeps the notch's approved layout.
-- Approved: `design/ease/` (2026-12-24), built: a new person's first minutes, the city box, changeable shortcuts, a menu for each dock button, any timer length, help, and where Settings rows sit. Problem reports go to GitHub only until the owner gives an email address.
+- Approved: `design/ease/` (2026-12-24), built: a new person's first minutes, the city box, changeable shortcuts, a menu for each dock button, any timer length, help, and where Settings rows sit. One change since (2026-12-26): a new install keeps the Windows taskbar and asks once on the notice row whether to hide it; no answer keeps it, and saved settings keep their choice. Problem reports go to GitHub only until the owner gives an email address.
 - Do not build from `design/ROQA/`: it is an earlier direction.
 - FigCraft (the `figcraft` tools) can read the owner's design files and saves only inside `design/`.
 

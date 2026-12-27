@@ -329,6 +329,15 @@ fn version(text: &str) -> Option<u32> {
         .ok()
 }
 
+/// What a saved file's settings start from. A file that does not mention the taskbar is from when ROQA hid it without
+/// asking, so it stays hidden there; only a new install (`Settings::default`) keeps it until asked.
+fn unsaid() -> Settings {
+    Settings {
+        hide_taskbar: true,
+        ..Settings::default()
+    }
+}
+
 fn parse(text: &str) -> Option<Store> {
     let version = version(text)?;
     if version == 0 || version > VERSION {
@@ -336,7 +345,10 @@ fn parse(text: &str) -> Option<Store> {
     }
     let mut lines = text.lines();
     lines.next();
-    let mut store = Store::default();
+    let mut store = Store {
+        settings: unsaid(),
+        ..Store::default()
+    };
     let mut ended = false;
     for line in lines {
         if line == "end" {
@@ -447,7 +459,7 @@ fn parse(text: &str) -> Option<Store> {
 fn migrate(from: u32, store: &mut Store) {
     if from < 2 {
         // v1 had no settings section: whatever a stray line said, a v1 file means the defaults.
-        store.settings = Settings::default();
+        store.settings = unsaid();
     }
     store.settings = std::mem::take(&mut store.settings).clamped();
 }
@@ -1409,7 +1421,7 @@ mod tests {
                 pomo: None,              // as are junk Pomodoro and paused lines
                 held: None,
                 reminders: Vec::new(),
-                settings: Settings::default(),
+                settings: unsaid(),
                 last_tab: Tab::Media,
                 place: None,
                 report: None,
@@ -1455,11 +1467,11 @@ mod tests {
         assert!(!dir.0.join("store.roqa.bad").exists());
         let mut store = sample();
         migrate(1, &mut store);
-        // Only the settings differ: version 1 had none, so they reset to the defaults.
+        // Only the settings differ: version 1 had none, so they reset to what an old file means.
         assert_eq!(
             store,
             Store {
-                settings: Settings::default(),
+                settings: unsaid(),
                 ..sample()
             }
         );
@@ -1467,7 +1479,7 @@ mod tests {
         assert_eq!(
             store,
             Store {
-                settings: Settings::default(),
+                settings: unsaid(),
                 ..sample()
             }
         );
@@ -1477,12 +1489,37 @@ mod tests {
     }
 
     #[test]
+    fn a_new_install_keeps_the_taskbar_and_no_answer_is_kept_for_good() {
+        let dir = Dir::new("taskbar-new");
+        let (mut store, _, state) = open_with_provenance(Some(dir.file()));
+        assert_eq!((state, store.settings.hide_taskbar), (Load::Missing, false));
+        // The question was shown and nobody answered: the next start keeps the taskbar and finds no new install.
+        store.guide_seen = true;
+        store.save(&dir.file()).unwrap();
+        let (store, _, state) = open_with_provenance(Some(dir.file()));
+        assert_eq!((state, store.settings.hide_taskbar), (Load::Loaded, false));
+    }
+
+    #[test]
+    fn saved_settings_keep_their_taskbar_choice_and_a_file_without_one_still_hides_it() {
+        for (text, hidden) in [
+            ("version=2\nguideseen=1\nhidetaskbar=1\nend\n", true),
+            ("version=2\nguideseen=1\nhidetaskbar=0\nend\n", false),
+            ("version=2\nguideseen=1\nend\n", true),
+            ("version=2\nhidetaskbar=x\nend\n", true),
+            ("version=1\npin=a\nend\n", true),
+        ] {
+            let store = parse(text).unwrap();
+            assert_eq!(store.settings.hide_taskbar, hidden, "{text}");
+            let again = parse(&store.serialize()).unwrap();
+            assert_eq!(again.settings.hide_taskbar, hidden, "saved again: {text}");
+        }
+    }
+
+    #[test]
     fn a_version_1_file_migrates_to_default_settings_and_a_v2_one_is_clamped() {
         let v1 = parse("version=1\npin=a\ndock=0\nshelfcap=2\nend\n").unwrap();
-        assert_eq!(
-            (v1.pins, v1.settings),
-            (vec!["a".to_string()], Settings::default())
-        );
+        assert_eq!((v1.pins, v1.settings), (vec!["a".to_string()], unsaid()));
         let v2 = parse("version=2\ndock=0\nnotch=0\nshelfcap=999\nsound=0\noff=D2\nend\n").unwrap();
         assert_eq!(
             v2.settings,
@@ -1492,21 +1529,15 @@ mod tests {
                 timer_sound: false,
                 shelf_cap: crate::shelf::MAX,
                 off_monitors: vec!["D2".into()],
-                ..Settings::default()
+                ..unsaid()
             }
         );
         // No settings lines in a v2 file means the defaults too.
-        assert_eq!(
-            parse("version=2\nend\n").unwrap().settings,
-            Settings::default()
-        );
+        assert_eq!(parse("version=2\nend\n").unwrap().settings, unsaid());
         let dir = Dir::new("v1");
         std::fs::write(dir.file(), "version=1\nshelf=C:\\a\nend\n").unwrap();
         let (loaded, state) = load(&dir.file());
-        assert_eq!(
-            (state, loaded.settings.clone()),
-            (Load::Loaded, Settings::default())
-        );
+        assert_eq!((state, loaded.settings.clone()), (Load::Loaded, unsaid()));
         loaded.save(&dir.file()).unwrap();
         assert!(
             std::fs::read_to_string(dir.file())

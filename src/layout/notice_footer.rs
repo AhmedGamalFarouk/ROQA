@@ -1,6 +1,6 @@
 use super::*;
 use crate::power::{
-    ANSWER_NOTICE_BUTTONS, CHANGE_NOTICE_BUTTON, KEEP_NOTICE_BUTTONS, STOP_NOTICE_BUTTON,
+    ANSWER_NOTICE_BUTTONS, CHANGE_NOTICE_BUTTON, SNOOZE_NOTICE_BUTTONS, STOP_NOTICE_BUTTON,
     THREE_NOTICE_BUTTONS, WIDE_NOTICE_BUTTON,
 };
 
@@ -49,7 +49,7 @@ fn widths(buttons: u8) -> &'static [f32] {
         STOP_NOTICE_BUTTON => &[92.0],
         CHANGE_NOTICE_BUTTON => &[72.0],
         ANSWER_NOTICE_BUTTONS => &[60.0, 44.0],
-        KEEP_NOTICE_BUTTONS => &[96.0, 64.0],
+        SNOOZE_NOTICE_BUTTONS => &[64.0, 100.0],
         _ => &[64.0, 72.0],
     }
 }
@@ -57,7 +57,7 @@ fn widths(buttons: u8) -> &'static [f32] {
 /// The closed notch's width with a notice of `buttons`.
 fn compact_width(buttons: u8) -> f32 {
     match buttons {
-        THREE_NOTICE_BUTTONS | KEEP_NOTICE_BUTTONS => 420.0,
+        THREE_NOTICE_BUTTONS | SNOOZE_NOTICE_BUTTONS => 420.0,
         0 => 320.0,
         _ => 376.0,
     }
@@ -356,6 +356,23 @@ mod tests {
         assert_eq!((primary.height, primary.y), (28, 16));
         assert_eq!(primary.x - (quiet.x + quiet.width), 6, "button gap");
         assert_eq!(quiet.x - (row.text.x + row.text.width), 6, "text to button");
+    }
+
+    #[test]
+    fn a_reminder_beside_the_wider_snooze_button_keeps_its_room() {
+        let row = |buttons| {
+            let shape = NotchShape {
+                width: compact_width(buttons),
+                height: 60.0,
+                radius: 30.0,
+                ..NOTCH
+            };
+            let body = notch_body(480, 96, shape);
+            NoticeFooter::new(body, 30.0, 480, 96, COMPACT_TOP, true, buttons)
+        };
+        let (snooze, pair) = (row(SNOOZE_NOTICE_BUTTONS), row(2));
+        assert!(snooze.text.width >= pair.text.width);
+        assert!(snooze.text.x + snooze.text.width < snooze.quiet.unwrap().x);
     }
 
     #[test]

@@ -78,6 +78,8 @@ use crate::{
     window_model::{Identity, WindowKey, WindowModel},
 };
 use interactions::{KeysMode, Ring};
+#[cfg(test)]
+pub(crate) use offers::TASKBAR;
 use rail::RailFx;
 use std::{
     cell::Cell,

@@ -526,16 +526,16 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         (
             "snooze",
             Extra::Snooze,
-            "Tea\nIn the kitchen",
-            2,
+            LONG_REMINDER,
+            crate::power::SNOOZE_NOTICE_BUTTONS,
             Some(layout::Part::Quiet),
         ),
         ("progress", Extra::Progress(40), "Downloading", 0, None),
         (
             "taskbar",
             Extra::Offer(crate::power::Offer::Taskbar),
-            "Windows taskbar hidden\nSettings can bring it back",
-            crate::power::KEEP_NOTICE_BUTTONS,
+            crate::host::TASKBAR,
+            crate::power::ANSWER_NOTICE_BUTTONS,
             None,
         ),
         (
@@ -1238,6 +1238,9 @@ fn the_hover_cards_are_drawn() {
     }
 }
 
+/// Wider than its row: it must end in dots before the buttons.
+const LONG_REMINDER: &str = "Call the garage about the winter tyres\nReminder";
+
 /// The closed notch holding a notice (`design/two-dots`, "Notices"): each words and buttons read on the panel.
 fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     const K: f32 = 2.0;
@@ -1245,9 +1248,9 @@ fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str))
         (
             "reminder",
             Extra::Snooze,
-            "Call the garage\nReminder, 5:27",
-            2,
-            376.0,
+            LONG_REMINDER,
+            crate::power::SNOOZE_NOTICE_BUTTONS,
+            420.0,
         ),
         (
             "prayer",
@@ -1295,9 +1298,9 @@ fn closed_notices(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str))
         (
             "taskbar",
             Extra::Offer(crate::power::Offer::Taskbar),
-            "Windows taskbar hidden\nSettings can bring it back",
-            crate::power::KEEP_NOTICE_BUTTONS,
-            420.0,
+            crate::host::TASKBAR,
+            crate::power::ANSWER_NOTICE_BUTTONS,
+            376.0,
         ),
         (
             "startup",

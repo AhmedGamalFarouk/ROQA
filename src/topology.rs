@@ -136,6 +136,7 @@ mod tests {
     fn taskbar_pause_tracks_only_settled_displays() {
         let settings = crate::settings::Settings {
             off_monitors: vec!["projector".into()],
+            hide_taskbar: true,
             ..Default::default()
         };
         let projector = monitor("projector", 0, 0, 96);
@@ -164,7 +165,10 @@ mod tests {
 
     #[test]
     fn taskbar_pause_tracks_explicit_hides_not_fullscreen_or_tuck() {
-        let settings = crate::settings::Settings::default();
+        let settings = crate::settings::Settings {
+            hide_taskbar: true,
+            ..Default::default()
+        };
         let monitors = [monitor("desk", 0, 0, 96)];
         let both = [SurfaceKind::Dock, SurfaceKind::Notch];
         let hidden = |shown: &[SurfaceKind], all, dock, notch| {

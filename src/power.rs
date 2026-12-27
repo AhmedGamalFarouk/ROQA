@@ -211,7 +211,7 @@ pub enum Offer {
     Updated,
     /// ROQA came back from a crash: Report opens a report with the versions filled in.
     Crashed,
-    /// The first run hid the Windows taskbar: Show it brings it back.
+    /// The first run asks whether to hide the Windows taskbar: Hide does, and everything else keeps it.
     Taskbar,
     /// Opened by hand once more: Yes opens ROQA with Windows from now on.
     Startup,
@@ -237,10 +237,10 @@ pub const THREE_NOTICE_BUTTONS: u8 = 4;
 pub const STOP_NOTICE_BUTTON: u8 = 5;
 /// One quiet button: "Change".
 pub const CHANGE_NOTICE_BUTTON: u8 = 6;
-/// A question's "No" and its short answer.
+/// A question's "No" or "Keep" and its short answer.
 pub const ANSWER_NOTICE_BUTTONS: u8 = 7;
-/// "Show it" and "Keep hidden".
-pub const KEEP_NOTICE_BUTTONS: u8 = 8;
+/// "Snooze 10 min" and "Done".
+pub const SNOOZE_NOTICE_BUTTONS: u8 = 8;
 
 impl Extra {
     pub fn footer(self) -> bool {
@@ -291,8 +291,8 @@ impl Extra {
     /// How many buttons the footer row carries: the quiet one and the primary one.
     pub fn buttons(self) -> u8 {
         match self {
-            Self::Snooze
-            | Self::Water
+            Self::Snooze => SNOOZE_NOTICE_BUTTONS,
+            Self::Water
             | Self::Track(false)
             | Self::Catch(_)
             | Self::Update(Step::Offer | Step::Ready) => 2,
@@ -302,8 +302,7 @@ impl Extra {
             Self::Update(Step::OpenRelease) => WIDE_NOTICE_BUTTON,
             Self::Offer(Offer::City) => CHANGE_NOTICE_BUTTON,
             Self::Offer(Offer::Updated) => STOP_NOTICE_BUTTON,
-            Self::Offer(Offer::Crashed | Offer::Startup) => ANSWER_NOTICE_BUTTONS,
-            Self::Offer(Offer::Taskbar) => KEEP_NOTICE_BUTTONS,
+            Self::Offer(Offer::Crashed | Offer::Taskbar | Offer::Startup) => ANSWER_NOTICE_BUTTONS,
             _ => 0,
         }
     }
