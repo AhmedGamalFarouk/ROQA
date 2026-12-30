@@ -2479,33 +2479,6 @@ impl Desktop {
         }
         self.mic_use(was, used.mic);
     }
-    /// A new song while every notch is closed opens them for `PEEK_TIME`; the first song after start does not.
-    fn peek_song(&mut self) {
-        let Some(title) = self
-            .pages
-            .track(&self.media)
-            .filter(|track| track.playing)
-            .map(|track| track.title.clone())
-        else {
-            return;
-        };
-        if self.peek_title.as_ref() == Some(&title) {
-            return;
-        }
-        let first = self.peek_title.replace(title).is_none();
-        let now = Instant::now();
-        if first
-            || !self
-                .surfaces
-                .iter()
-                .filter(|s| s.kind() == SurfaceKind::Notch)
-                .all(|s| s.collapsed(now))
-        {
-            return;
-        }
-        self.open_notches();
-        self.peek = Some(now + motion::PEEK_TIME);
-    }
     /// Opens every visible notch; a notch hidden by a full-screen app stays hidden.
     fn open_notches(&mut self) {
         self.open_notches_in(Duration::ZERO);

@@ -17,7 +17,40 @@ fn cached_hijri(
     }
 }
 
+/// Whether a new song opens the notches by itself.
+fn song_opens(first: bool, all_closed: bool, full_screen: bool) -> bool {
+    !first && all_closed && !full_screen
+}
 impl Desktop {
+    /// A new song while every notch is closed opens them for `PEEK_TIME`; the first song after start does not,
+    /// and no song does over a full-screen app.
+    pub(super) fn peek_song(&mut self) {
+        let Some(title) = self
+            .pages
+            .track(&self.media)
+            .filter(|track| track.playing)
+            .map(|track| track.title.clone())
+        else {
+            return;
+        };
+        if self.peek_title.as_ref() == Some(&title) {
+            return;
+        }
+        let first = self.peek_title.replace(title).is_none();
+        let now = Instant::now();
+        let closed = self
+            .surfaces
+            .iter()
+            .filter(|s| s.kind() == SurfaceKind::Notch)
+            .all(|s| s.collapsed(now));
+        // The candidate also catches a game the shell has not confirmed, or one with "hide" off.
+        let full = !self.fullscreen.is_empty() || native_window::fullscreen_candidate().is_some();
+        if !song_opens(first, closed, full) {
+            return;
+        }
+        self.open_notches();
+        self.peek = Some(now + motion::PEEK_TIME);
+    }
     /// Opens every visible notch `wait` from now (at once for zero); a notch hidden by a full-screen app stays hidden.
     pub(super) fn open_notches_in(&mut self, wait: Duration) {
         self.peek_tucked_notches();
@@ -1446,5 +1479,17 @@ mod tests {
         );
         assert_eq!(timer::clock(59), "0:59");
         assert_eq!(timer::clock(25 * 60), "25:00");
+    }
+}
+
+#[cfg(test)]
+mod song_tests {
+    use super::song_opens;
+
+    #[test]
+    fn a_new_song_never_opens_over_a_full_screen_app() {
+        assert!(song_opens(false, true, false));
+        assert!(!song_opens(false, true, true));
+        assert!(!song_opens(true, true, false) && !song_opens(false, false, false));
     }
 }
