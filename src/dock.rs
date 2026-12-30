@@ -315,15 +315,16 @@ pub fn items_with_pins(model: &WindowModel, pins: &Pins, desktop_only: bool) -> 
 }
 
 /// Taskbar-style buttons beside the app slots (features D2). Start, Search and Task View sit left of the
-/// slots; quick settings, the hidden-icons chevron and the show-desktop pill sit at the right end.
+/// slots; the status button, the hidden-icons chevron and the show-desktop pill sit at the right end.
 pub(crate) const BTN_DIPS: i32 = 52;
+/// The status button's cell, 8 wider than its capsule on each side: with the laptop's battery, and without one.
+const STATUS_DIPS: i32 = 165;
+const STATUS_BARE_DIPS: i32 = 100;
 /// The Timer tile: wide enough for `59:59`, and for `h:mm:ss` once an hour or more is left.
 pub const TIMER_DIPS: u16 = 88;
 pub const TIMER_LONG_DIPS: u16 = 96;
 /// The room, with a hairline centred in it, between the lead or tail buttons and the slots.
 const SEP_DIPS: i32 = 8;
-/// The room, with a hairline centred in it, between the tail's sets.
-const GROUP_DIPS: i32 = 8;
 /// A button beside a hairline reaches this far into its room, so its 28 DIP glyph sits 12 from the hairline,
 /// the same as an app icon's edge (40 in a 56 slot) on the other side.
 const INNER_DIPS: i32 = 4;
@@ -337,7 +338,8 @@ pub enum Button {
     Search,
     TaskView,
     Desktop,
-    /// Volume, Wi-Fi, Bluetooth and power mode in ROQA's own popover.
+    /// The status button: whether Windows is online, the sound and the laptop's charge in one capsule, which opens
+    /// the Command center.
     Quick,
     /// The Recycle Bin and the drives, in ROQA's own popup.
     Places,
@@ -345,20 +347,10 @@ pub enum Button {
     Tray,
     /// Windows' own notification panel, opened with Win+N.
     Notices,
-    /// Connected wireless-device battery reports. Always present; no stored setting.
-    Battery,
     /// AI plan limits: hover or a click shows them, the Refresh row reads. Shown by the Limits switch; no button key.
     Limits,
     /// Today's moon phase; hover or a click shows the moon's popup. Shown by "Moon on the dock"; no button key.
     Moon,
-    /// The master volume and one brightness slider per monitor, in a hover popup. Shown by "Volume on the dock" and
-    /// "Brightness on the dock"; no button key.
-    Volume,
-    Brightness,
-    /// ROQA's own Settings: a cog after the chevron. Always present; no stored setting.
-    Settings,
-    /// Hides the dock like the Dock shortcut. Always present; no stored setting. Rides on `Buttons::settings`.
-    Hide,
     Weather,
     Prayer,
     Calendar,
@@ -378,36 +370,14 @@ impl Button {
         Self::Timer,
     ];
 
-    /// The tail set: 0 glanceable readings, 1 device controls, 2 Windows shortcuts and Settings.
-    fn set(self) -> u8 {
-        match self {
-            Button::Limits
-            | Button::Quick
-            | Button::Volume
-            | Button::Brightness
-            | Button::Battery => 1,
-            Button::Tray | Button::Notices | Button::Settings | Button::Hide | Button::Desktop => 2,
-            _ => 0,
-        }
-    }
-
     pub fn widget(self) -> Option<usize> {
         self.index()
             .checked_sub(Self::Weather.index())
             .filter(|&index| index < Self::WIDGETS.len())
     }
     /// The buttons a switch elsewhere shows, after the configurable ones.
-    pub const EXTRA: [Button; 8] = [
-        Button::Battery,
-        Button::Limits,
-        Button::Moon,
-        Button::Volume,
-        Button::Brightness,
-        Button::Settings,
-        Button::Hide,
-        Button::Group,
-    ];
-    /// Configurable buttons; Battery is fixed and never stored.
+    pub const EXTRA: [Button; 3] = [Button::Limits, Button::Moon, Button::Group];
+    /// Configurable buttons.
     pub const ALL: [Button; 8] = [
         Button::Start,
         Button::Search,
@@ -432,13 +402,8 @@ impl Button {
             Button::Places => "Drives and Recycle Bin",
             Button::Tray => "Hidden icons",
             Button::Notices => "Notifications",
-            Button::Battery => "Batteries",
             Button::Limits => "AI limits",
             Button::Moon => "Moon",
-            Button::Volume => "Volume",
-            Button::Brightness => "Brightness",
-            Button::Settings => "Settings",
-            Button::Hide => "Hide dock",
             Button::Weather => "Weather",
             Button::Prayer => "Prayer",
             Button::Calendar => "Calendar",
@@ -466,13 +431,8 @@ impl Button {
             | Button::Places
             | Button::Tray
             | Button::Notices
-            | Button::Battery
             | Button::Limits
             | Button::Moon
-            | Button::Volume
-            | Button::Brightness
-            | Button::Settings
-            | Button::Hide
             | Button::Weather
             | Button::Prayer
             | Button::Calendar
@@ -498,22 +458,19 @@ pub fn parse_order(text: &str) -> Option<[u8; 6]> {
     (parts.next().is_none() && every).then_some(order)
 }
 
-/// Which buttons are on, and the dock's reading direction. Default: Start, Search, quick settings, the hidden-icons chevron, the notifications bell and show-desktop; Task View and Places off.
+/// Which buttons are on, and the dock's reading direction. Default: Start, Search, the status button, the hidden-icons chevron, the notifications bell and show-desktop; Task View and Places off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Buttons {
     pub shown: [bool; 8],
-    pub battery: bool,
-    /// The laptop's percent and whether it is plugged in, drawn on that button; `None` without a battery.
+    /// What the status button shows: Windows is online, the sound is off, and the laptop's percent with whether it
+    /// is plugged in (`None` without a battery).
+    pub online: bool,
+    pub muted: bool,
     pub charge: Option<(u8, bool)>,
-    /// The Settings cog; the host always sets it.
-    pub settings: bool,
     pub limits: bool,
     /// The moon button with today's phase as its icon draws it: lit share in percent and the lit limb on the
     /// right; `None` with the switch off.
     pub moon: Option<(u8, bool)>,
-    /// The volume and brightness buttons.
-    pub volume: bool,
-    pub brightness: bool,
     pub widgets: [bool; 6],
     /// The order the reading tiles stand in, as indices into `Button::WIDGETS`; dragged in Settings.
     pub order: [u8; 6],
@@ -540,13 +497,11 @@ impl Buttons {
     pub const fn of(shown: [bool; 8]) -> Self {
         Self {
             shown,
-            battery: false,
+            online: false,
+            muted: false,
             charge: None,
-            settings: false,
             limits: false,
             moon: None,
-            volume: false,
-            brightness: false,
             widgets: [false; 6],
             order: ORDER,
             group: None,
@@ -581,12 +536,8 @@ impl Buttons {
             return self.widgets[index];
         }
         match button {
-            Button::Battery => self.battery,
-            Button::Settings | Button::Hide => self.settings,
             Button::Limits => self.limits,
             Button::Moon => self.moon.is_some(),
-            Button::Volume => self.volume,
-            Button::Brightness => self.brightness,
             Button::Group => self.group.is_some(),
             _ => self.shown[button.index()],
         }
@@ -605,18 +556,7 @@ impl Buttons {
     fn has_tail(self) -> bool {
         self.tail().next().is_some()
     }
-    /// Each tail button and whether a group hairline comes before it: its set (readings, controls, system)
-    /// differs from the previous shown button's, never before the first.
-    fn tail_gaps(self) -> impl Iterator<Item = (Button, bool)> {
-        let mut before = None;
-        self.tail().map(move |button| {
-            let set = button.set();
-            let line = before.is_some_and(|last| last != set);
-            before = Some(set);
-            (button, line)
-        })
-    }
-    /// Glanceable readings, device controls, then Windows shortcuts.
+    /// Glanceable readings, the status button, then Windows shortcuts.
     fn tail(self) -> impl Iterator<Item = Button> {
         // The moon stays after the calendar wherever that goes.
         let readings = self.order.map(|index| {
@@ -629,13 +569,8 @@ impl Buttons {
         let controls = [
             Button::Limits,
             Button::Quick,
-            Button::Volume,
-            Button::Brightness,
-            Button::Battery,
             Button::Tray,
             Button::Notices,
-            Button::Settings,
-            Button::Hide,
             Button::Desktop,
         ];
         readings
@@ -750,15 +685,9 @@ fn tail_px(buttons: Buttons, dpi: u32) -> i32 {
     }
     px(SEP_DIPS - INNER_DIPS, dpi)
         + buttons
-            .tail_gaps()
-            .map(|(button, line)| {
-                gap_px(line, dpi)
-                    + if button == Button::Desktop {
-                        0
-                    } else {
-                        cell_width(buttons, button, dpi)
-                    }
-            })
+            .tail()
+            .filter(|button| *button != Button::Desktop)
+            .map(|button| cell_width(buttons, button, dpi))
             .sum::<i32>()
         + px(
             if buttons.on(Button::Desktop) {
@@ -770,15 +699,16 @@ fn tail_px(buttons: Buttons, dpi: u32) -> i32 {
         )
 }
 
-/// How far a wide bar pushes the slots right so they sit in the middle of the room between the buttons.
+/// How far a wide bar pushes the slots right so they sit in the bar's own middle, under the notch, or as near it as
+/// the buttons leave room: a tile that comes or goes in the tail does not move them.
 fn centre_px(buttons: Buttons, width_px: i32, dpi: u32) -> i32 {
-    let room = width_px - lead_px(buttons, dpi) - tail_px(buttons, dpi);
-    let used = px(SLOT_DIPS, dpi) * buttons.centre as i32;
     if buttons.centre == 0 {
-        0
-    } else {
-        ((room - used) / 2).max(0)
+        return 0;
     }
+    let lead = lead_px(buttons, dpi);
+    let used = px(SLOT_DIPS, dpi) * buttons.centre as i32;
+    let last = width_px - tail_px(buttons, dpi) - used;
+    ((width_px - used) / 2).min(last).max(lead) - lead
 }
 
 /// Total width in pixels, the sum of the scaled parts so no cell is clipped by rounding. With no buttons:
@@ -828,6 +758,7 @@ fn button_dips(button: Button) -> i32 {
         Button::Water => 76,
         Button::Timer => TIMER_DIPS as i32,
         Button::Prayer => 124,
+        Button::Quick => STATUS_DIPS,
         _ => BTN_DIPS,
     }
 }
@@ -848,12 +779,13 @@ pub fn timer_dips(long: bool, grow: f32) -> u16 {
     (f32::from(full) * grow.clamp(0.0, 1.0)).round() as u16
 }
 
-/// A button's cell width in pixels: the Timer tile's is the animated one in `buttons`.
+/// A button's cell width in pixels: the Timer tile's is the animated one in `buttons`, and the status button is
+/// shorter without a battery to show.
 fn cell_width(buttons: Buttons, button: Button, dpi: u32) -> i32 {
-    if button == Button::Timer {
-        px(i32::from(buttons.timer_dips), dpi)
-    } else {
-        button_width(button, dpi)
+    match button {
+        Button::Timer => px(i32::from(buttons.timer_dips), dpi),
+        Button::Quick if buttons.charge.is_none() => px(STATUS_BARE_DIPS, dpi),
+        _ => button_width(button, dpi),
     }
 }
 
@@ -875,17 +807,11 @@ fn ltr_span(buttons: Buttons, width_px: i32, dpi: u32, hit: Hit) -> (i32, i32) {
             };
             // Each button sits left of the tail buttons after it (all but the pill).
             let beside = buttons
-                .tail_gaps()
-                .skip_while(|(b, _)| *b != button)
+                .tail()
+                .skip_while(|next| *next != button)
                 .skip(1)
-                .map(|(next, line)| {
-                    gap_px(line, dpi)
-                        + if next == Button::Desktop {
-                            0
-                        } else {
-                            cell_width(buttons, next, dpi)
-                        }
-                })
+                .filter(|next| *next != Button::Desktop)
+                .map(|next| cell_width(buttons, next, dpi))
                 .sum::<i32>();
             let width = cell_width(buttons, button, dpi);
             (width_px - px(end, dpi) - width - beside, width)
@@ -948,27 +874,6 @@ pub fn separators(buttons: Buttons, width_px: i32, dpi: u32) -> [Option<i32>; 2]
             .has_tail()
             .then(|| at(width_px - tail_px(buttons, dpi) + room)),
     ]
-}
-
-/// The pixels between two tail cells: none in a set; the group room less both neighbours' inner reach.
-fn gap_px(line: bool, dpi: u32) -> i32 {
-    if line {
-        px(GROUP_DIPS - 2 * INNER_DIPS, dpi)
-    } else {
-        0
-    }
-}
-
-/// Window x of the hairline in each gap between the tail's sets, mirrored like `separators`.
-pub fn group_lines(buttons: Buttons, width_px: i32, dpi: u32) -> impl Iterator<Item = i32> {
-    buttons
-        .tail_gaps()
-        .filter(|(_, line)| *line)
-        .map(move |(button, _)| {
-            let (left, _) = ltr_span(buttons, width_px, dpi, Hit::Button(button));
-            let x = left - gap_px(true, dpi) / 2;
-            if buttons.rtl { width_px - x } else { x }
-        })
 }
 
 /// How long a file dragged over a dock slot rests there before that app's window comes forward.

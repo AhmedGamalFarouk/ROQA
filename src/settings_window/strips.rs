@@ -26,7 +26,9 @@ pub(super) enum Strip {
 
 /// The strip the control `id` is a tile of.
 pub(super) fn of(id: usize) -> Option<Strip> {
-    if (TAB..TAB + 8).contains(&id) && id != TAB + Tab::Limits.index() {
+    // Limits is the dock's, and Now is always there and always first.
+    let fixed = [Tab::Limits, Tab::Now].map(|tab| TAB + tab.index());
+    if (TAB..TAB + 8).contains(&id) && !fixed.contains(&id) {
         Some(Strip::Tabs)
     } else if (WIDGET_FIRST..WIDGET_FIRST + 6).contains(&id) {
         Some(Strip::Readings)
@@ -38,8 +40,7 @@ pub(super) fn of(id: usize) -> Option<Strip> {
 /// The strip's controls in the order the user has them.
 pub(super) fn ids(strip: Strip, settings: &Settings) -> Vec<usize> {
     match strip {
-        Strip::Tabs => settings
-            .page_order
+        Strip::Tabs => settings.page_order[1..]
             .iter()
             .map(|tab| TAB + tab.index())
             .collect(),
@@ -72,7 +73,7 @@ pub(super) fn moved(settings: &mut Settings, id: usize, to: usize) -> bool {
         return false;
     };
     match strip {
-        Strip::Tabs => shift(&mut settings.page_order, from, to),
+        Strip::Tabs => shift(&mut settings.page_order[1..], from, to),
         Strip::Readings => shift(&mut settings.dock_buttons.order, from, to),
     }
     true
@@ -403,10 +404,10 @@ mod tests {
         let mut window = window_tests::sample(880, 900);
         window.move_tile(TAB, 1).expect("moves");
         let change = window.take_change().expect("saved");
-        assert_eq!(change.page_order[1], Tab::Media);
+        assert_eq!(change.page_order[..3], [Tab::Now, Tab::Weather, Tab::Media]);
         window.nudge_tile(TAB, false).expect("moves back");
         assert_eq!(
-            window.take_change().expect("saved").page_order[0],
+            window.take_change().expect("saved").page_order[1],
             Tab::Media
         );
         window

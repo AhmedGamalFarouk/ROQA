@@ -135,6 +135,16 @@ fn earlier_and_later_stand_on_one_line() {
 }
 
 #[test]
+fn the_dock_buttons_card_ends_at_its_last_row() {
+    let mut window = sample(1400, 900);
+    window.show_page(page_of(DBTN)).unwrap();
+    let rows = window.items.iter().filter(|i| is_dock_button(i.id));
+    let last = rows.map(|i| i.row.get().1).max().unwrap();
+    let card = PAINT.with_borrow(|p| p.as_ref().unwrap().geometry.cards[0]);
+    assert_eq!(card.bottom, last + 1);
+}
+
+#[test]
 fn preview_stale_matching_and_undo_states_have_only_their_real_actions() {
     let mut window = sample(600, 472);
     let text = format!(

@@ -3,7 +3,6 @@
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
-    #[default]
     Media,
     Weather,
     Prayer,
@@ -11,8 +10,9 @@ pub enum Tab {
     Shelf,
     /// Plan-limit percentages for Claude, Codex and Antigravity; off until the user switches it on.
     Limits,
-    /// The Today page: water, the date and the system, three tiles on the plain panel.
-    Widgets,
+    /// The page the notch opens on: the time, the date, weather, prayer, water and what is on. Always there.
+    #[default]
+    Now,
     /// The tasbih counter; off until the user switches it on.
     Dhikr,
 }
@@ -22,20 +22,21 @@ pub type Flags = [bool; 8];
 /// Presentation order only; flags and Tab::ALL keep stable identities.
 pub type Order = [Tab; 7];
 pub const DEFAULT_ORDER: Order = [
+    Tab::Now,
     Tab::Media,
     Tab::Weather,
     Tab::Prayer,
     Tab::Timer,
     Tab::Shelf,
-    Tab::Widgets,
     Tab::Dhikr,
 ];
+/// Every tab once: Now first, then those `text` names, then the rest.
 pub fn normalize_order(text: &str) -> Order {
     let mut result = DEFAULT_ORDER;
     let mut n = 0;
-    for tab in text
-        .split(',')
-        .filter_map(Tab::from_key)
+    for tab in [Tab::Now]
+        .into_iter()
+        .chain(text.split(',').filter_map(Tab::from_key))
         .chain(DEFAULT_ORDER)
     {
         if tab.available() && !result[..n].contains(&tab) {
@@ -49,9 +50,6 @@ pub fn order_line(order: Order) -> String {
     order.map(Tab::key).join(",")
 }
 
-/// The Media slot's name while nothing plays (`cook/design/idle-page.md`); Settings keeps `Tab::name`.
-pub const IDLE_NAME: &str = "Now";
-
 impl Tab {
     pub const ALL: [Tab; 8] = [
         Tab::Media,
@@ -60,7 +58,7 @@ impl Tab {
         Tab::Timer,
         Tab::Shelf,
         Tab::Limits,
-        Tab::Widgets,
+        Tab::Now,
         Tab::Dhikr,
     ];
     /// Every tab is on by default except Limits, which reads other tools' files and runs nothing until asked, and
@@ -72,15 +70,19 @@ impl Tab {
     pub fn available(self) -> bool {
         self != Tab::Limits
     }
+    /// Whether the notch shows it with these switches. Now has no switch.
+    fn shown(self, flags: &Flags) -> bool {
+        self == Tab::Now || self.available() && flags[self.index()]
+    }
     pub fn index(self) -> usize {
         self as usize
     }
     pub fn name(self) -> &'static str {
         [
-            "Media", "Weather", "Prayer", "Timer", "Shelf", "Limits", "Today", "Dhikr",
+            "Media", "Weather", "Prayer", "Timer", "Shelf", "Limits", "Now", "Dhikr",
         ][self.index()]
     }
-    /// The store key suffix: `tab<key>=0|1`.
+    /// The store key suffix: `tab<key>=0|1`. Now took the place of a page called widgets.
     pub fn key(self) -> &'static str {
         [
             "media", "weather", "prayer", "timer", "shelf", "limits", "widgets", "dhikr",
@@ -99,17 +101,13 @@ pub struct Visible {
 }
 
 impl Visible {
-    #[cfg(test)]
-    pub fn new(flags: Flags) -> Self {
-        Self::ordered(flags, DEFAULT_ORDER)
-    }
     pub fn ordered(flags: Flags, order: Order) -> Self {
         let mut visible = Self {
             tabs: Tab::ALL,
             len: 0,
         };
         for tab in order {
-            if tab.available() && flags[tab.index()] {
+            if tab.shown(&flags) {
                 visible.tabs[visible.len] = tab;
                 visible.len += 1;
             }
@@ -125,40 +123,24 @@ impl Visible {
     pub fn slide(&self, previous: Tab, next: Tab, open: bool) -> Option<f32> {
         crate::motion::page_switch(self.position(previous)?, self.position(next)?, open)
     }
-    pub fn contains(&self, tab: Tab) -> bool {
-        self.position(tab).is_some()
-    }
 }
 
-/// The tab to show: the user's pick during this open, else Media while a session exists, else the last
-/// one used, else the first shown. `None` only when every tab is off.
-pub fn pick(visible: &Visible, choice: Option<Tab>, media_live: bool, last: Tab) -> Option<Tab> {
-    let shown = |tab: Tab| visible.contains(tab).then_some(tab);
-    choice
-        .and_then(shown)
-        .or_else(|| media_live.then_some(Tab::Media).and_then(shown))
-        .or_else(|| shown(last))
-        .or_else(|| visible.as_slice().first().copied())
-}
-
-/// What the host keeps: switches, the open pick and the last used tab (persisted).
+/// What the host keeps: switches, their order and the open pick.
 #[derive(Clone, Copy, Debug)]
 pub struct Tabs {
     pub flags: Flags,
     pub order: Order,
     pub choice: Option<Tab>,
-    pub last: Tab,
     /// Clicks on another tab since ROQA opened, for the hint that the wheel does it too (`host/offers.rs`).
     pub clicks: u8,
 }
 
 impl Tabs {
-    pub fn new(flags: Flags, last: Tab) -> Self {
+    pub fn new(flags: Flags) -> Self {
         Self {
             flags,
             order: DEFAULT_ORDER,
             choice: None,
-            last,
             clicks: 0,
         }
     }
@@ -166,78 +148,21 @@ impl Tabs {
         Visible::ordered(self.flags, self.order)
     }
     pub fn on(&self, tab: Tab) -> bool {
-        tab.available() && self.flags[tab.index()]
+        tab.shown(&self.flags)
     }
-    pub fn active(&self, media_live: bool) -> Option<Tab> {
-        pick(&self.visible(), self.choice, media_live, self.last)
+    /// The tab to show: the pick during this open while it is on, else Now.
+    pub fn active(&self) -> Tab {
+        self.choice.filter(|&tab| self.on(tab)).unwrap_or(Tab::Now)
     }
     /// The user (or a finished timer) picked `tab`; true when that changes what shows.
-    pub fn select(&mut self, tab: Tab, media_live: bool) -> bool {
+    pub fn select(&mut self, tab: Tab) -> bool {
         if !self.on(tab) {
             return false;
         }
-        let before = self.active(media_live);
+        let before = self.active();
         self.choice = Some(tab);
-        self.last = tab;
-        before != Some(tab)
+        before != tab
     }
-}
-
-/// What the Now page's row says (`glance`) and the tab a click on it opens.
-pub struct Glance {
-    pub text: String,
-    /// The clock time it speaks of; empty without one.
-    pub time: String,
-    pub tab: Tab,
-}
-
-/// The plain Media page's line under the eyes (`cook/design/lumabar-redesign.md`, `idle-page.md`): the next thing that matters,
-/// from a tab that is on, and the tab a click opens. `None` keeps "Nothing playing". Built from views the host
-/// already holds; nothing is fetched for it.
-pub fn glance(
-    tabs: &Tabs,
-    timer: Option<&crate::timer::View>,
-    prayer: &crate::prayer_tab::View,
-    weather: &crate::weather::View,
-    reminder: Option<(u64, String)>,
-) -> Option<Glance> {
-    if let Some(view) = timer.filter(|view| tabs.on(Tab::Timer) && !view.done && !view.watch) {
-        return Some(Glance {
-            text: format!("Timer, {} min left", view.left.div_ceil(60)),
-            time: String::new(),
-            tab: Tab::Timer,
-        });
-    }
-    // The next reminder within the hour, by its clock time only: its words never show (shared screens).
-    if tabs.on(Tab::Timer)
-        && let Some((_, time)) = reminder.filter(|(left, _)| *left <= 3600)
-    {
-        return Some(Glance {
-            text: "Reminder".into(),
-            time,
-            tab: Tab::Timer,
-        });
-    }
-    if tabs.on(Tab::Prayer) && prayer.message.is_none() && !prayer.next.is_empty() {
-        return Some(Glance {
-            text: format!("{} {}", prayer.next, prayer.left),
-            time: prayer.at.clone(),
-            tab: Tab::Prayer,
-        });
-    }
-    let ready = tabs.on(Tab::Weather) && weather.message.is_none() && !weather.temp.is_empty();
-    ready.then(|| {
-        let text = if weather.stale {
-            weather.temp.clone()
-        } else {
-            format!("{}, {}", weather.temp, weather.cond.to_lowercase())
-        };
-        Glance {
-            text,
-            time: String::new(),
-            tab: Tab::Weather,
-        }
-    })
 }
 
 #[cfg(test)]
@@ -246,8 +171,7 @@ mod tests {
 
     #[test]
     fn slide_follows_the_visible_order_not_the_stored_identity() {
-        let mut order = DEFAULT_ORDER;
-        order.swap(0, 4);
+        let order = normalize_order("shelf,weather,prayer,timer,media");
         let visible = Visible::ordered(Tab::DEFAULT, order);
         assert_eq!(visible.slide(Tab::Media, Tab::Shelf, true), Some(-1.0));
         assert_eq!(visible.slide(Tab::Shelf, Tab::Media, true), Some(1.0));
@@ -257,36 +181,31 @@ mod tests {
     }
 
     #[test]
-    fn an_own_order_keeps_hidden_slots_and_active_identity() {
+    fn an_own_order_keeps_hidden_slots_and_now_stays_first() {
         let mut flags = Tab::DEFAULT;
         flags[Tab::Weather.index()] = false;
         flags[Tab::Timer.index()] = false;
         let order = normalize_order("media,weather,shelf,timer,prayer,widgets,dhikr");
-        let tabs = Tabs {
-            order,
-            choice: Some(Tab::Shelf),
-            ..Tabs::new(flags, Tab::Prayer)
-        };
-        assert_eq!(tabs.active(true), Some(Tab::Shelf));
         assert_eq!(
-            tabs.visible().as_slice(),
-            &[Tab::Media, Tab::Shelf, Tab::Prayer, Tab::Widgets]
+            Visible::ordered(flags, order).as_slice(),
+            &[Tab::Now, Tab::Media, Tab::Shelf, Tab::Prayer]
         );
         flags[Tab::Weather.index()] = true;
         assert_eq!(
             Visible::ordered(flags, order).position(Tab::Weather),
-            Some(1)
+            Some(2)
         );
     }
+
     #[test]
-    fn malformed_local_order_keeps_first_occurrences_and_completes_default_identities() {
+    fn a_malformed_order_keeps_first_occurrences_and_adds_the_missing_tabs() {
         let order = normalize_order("shelf,unknown,timer,shelf,limits,widgets,media");
         assert_eq!(
             order,
             [
+                Tab::Now,
                 Tab::Shelf,
                 Tab::Timer,
-                Tab::Widgets,
                 Tab::Media,
                 Tab::Weather,
                 Tab::Prayer,
@@ -295,118 +214,28 @@ mod tests {
         );
         assert_eq!(normalize_order(&order_line(order)), order);
         assert_eq!(normalize_order(""), DEFAULT_ORDER);
-        let tabs = Tabs {
-            order,
-            ..Tabs::new(Tab::DEFAULT, Tab::Limits)
-        };
-        assert_eq!(tabs.active(false), Some(Tab::Shelf));
-    }
-
-    #[test]
-    fn the_glance_says_the_next_thing_from_a_tab_that_is_on() {
-        let prayer = crate::prayer_tab::View {
-            next: "Maghrib".into(),
-            left: "in 12 min".into(),
-            at: "5:01".into(),
-            ..Default::default()
-        };
-        let weather = crate::weather::View {
-            temp: "29°".into(),
-            cond: "Clear".into(),
-            ..Default::default()
-        };
-        let timer = crate::timer::View::paused(1050, 1500, String::new(), None);
-        let all = Tabs::new(Tab::DEFAULT, Tab::Media);
-        let said = |glance: Option<Glance>| glance.map(|said| (said.text, said.time, said.tab));
-        let line = |text: &str, time: &str, tab| Some((text.to_owned(), time.to_owned(), tab));
-        let text =
-            |tabs: &Tabs, timer, prayer: &_| said(glance(tabs, timer, prayer, &weather, None));
-        assert_eq!(
-            text(&all, Some(&timer), &prayer),
-            line("Timer, 18 min left", "", Tab::Timer)
-        );
-        assert_eq!(
-            text(&all, None, &prayer),
-            line("Maghrib in 12 min", "5:01", Tab::Prayer)
-        );
-        // A switched-off tab never speaks; with none left the page keeps "Nothing playing".
-        let mut flags = Tab::DEFAULT;
-        flags[Tab::Timer.index()] = false;
-        flags[Tab::Prayer.index()] = false;
-        let quiet = Tabs::new(flags, Tab::Media);
-        assert_eq!(
-            text(&quiet, Some(&timer), &prayer),
-            line("29°, clear", "", Tab::Weather)
-        );
-        let stale = crate::weather::View {
-            stale: true,
-            cond: "From 9 h ago".into(),
-            temp: weather.temp.clone(),
-            ..Default::default()
-        };
-        assert_eq!(
-            said(glance(&quiet, None, &prayer, &stale, None)),
-            line(&weather.temp, "", Tab::Weather)
-        );
-        flags[Tab::Weather.index()] = false;
-        assert_eq!(text(&Tabs::new(flags, Tab::Media), None, &prayer), None);
-        // A reminder within the hour comes after a running timer and before prayer, by time only.
-        let soon = |left| Some((left, "11:30".to_string()));
-        let with =
-            |tabs: &Tabs, timer, left| said(glance(tabs, timer, &prayer, &weather, soon(left)));
-        let reminder = line("Reminder", "11:30", Tab::Timer);
-        assert_eq!(
-            with(&all, Some(&timer), 600).unwrap().0,
-            "Timer, 18 min left"
-        );
-        assert_eq!(with(&all, None, 3600), reminder);
-        assert_eq!(with(&all, None, 3601).unwrap().2, Tab::Prayer);
-        let mut flags = Tab::DEFAULT;
-        flags[Tab::Timer.index()] = false;
-        assert_eq!(
-            with(&Tabs::new(flags, Tab::Media), None, 60).unwrap().2,
-            Tab::Prayer
-        );
     }
 
     #[test]
     fn weather_and_prayer_switch_independently() {
-        let mut flags = Tab::DEFAULT;
-        flags[Tab::Prayer.index()] = false;
-        let tabs = Tabs::new(flags, Tab::Media);
-        assert!(tabs.on(Tab::Weather) && !tabs.on(Tab::Prayer));
-        flags = Tab::DEFAULT;
-        flags[Tab::Weather.index()] = false;
-        let tabs = Tabs::new(flags, Tab::Media);
-        assert!(tabs.on(Tab::Prayer) && !tabs.on(Tab::Weather));
+        for (off, other) in [(Tab::Prayer, Tab::Weather), (Tab::Weather, Tab::Prayer)] {
+            let mut flags = Tab::DEFAULT;
+            flags[off.index()] = false;
+            let tabs = Tabs::new(flags);
+            assert!(tabs.on(other) && !tabs.on(off));
+        }
     }
 
     #[test]
-    fn tabs_keep_their_order_and_dock_features_stay_out_of_the_notch() {
-        let all = Visible::new(Tab::DEFAULT);
+    fn now_is_there_with_every_switch_off_and_limits_never_is() {
+        let none = Tabs::new([false; 8]);
+        assert_eq!(none.visible().as_slice(), [Tab::Now]);
+        assert_eq!(none.active(), Tab::Now);
         assert_eq!(
-            all.as_slice(),
-            [
-                Tab::Media,
-                Tab::Weather,
-                Tab::Prayer,
-                Tab::Timer,
-                Tab::Shelf,
-                Tab::Widgets
-            ]
+            Tabs::new([true; 8]).visible().as_slice(),
+            DEFAULT_ORDER,
+            "Limits lives in the dock"
         );
-        assert!(
-            Tab::Weather.available()
-                && Tab::Prayer.available()
-                && !Tab::Limits.available()
-                && Tab::Widgets.available()
-        );
-        assert_eq!(
-            Visible::new([false, true, true, true, true, false, false, false]).as_slice(),
-            [Tab::Weather, Tab::Prayer, Tab::Timer, Tab::Shelf]
-        );
-        assert_eq!(all.position(Tab::Shelf), Some(4));
-        assert_eq!(all.position(Tab::Prayer), Some(2));
         for tab in Tab::ALL {
             assert_eq!(Tab::from_key(tab.key()), Some(tab));
         }
@@ -414,70 +243,23 @@ mod tests {
     }
 
     #[test]
-    fn the_live_tab_wins_then_the_last_used_one() {
-        let visible = Visible::new(Tab::DEFAULT);
-        assert_eq!(pick(&visible, None, true, Tab::Shelf), Some(Tab::Media));
-        assert_eq!(pick(&visible, None, false, Tab::Shelf), Some(Tab::Shelf));
-        // An explicit pick during this open beats both.
-        assert_eq!(
-            pick(&visible, Some(Tab::Timer), true, Tab::Shelf),
-            Some(Tab::Timer)
-        );
-        // A hidden tab is never shown: fall back.
-        let no_media = Visible::new([false, true, true, true, true, false, false, false]);
-        assert_eq!(pick(&no_media, None, true, Tab::Timer), Some(Tab::Timer));
-        let no_prayer = Visible::new([false, true, false, true, true, false, false, false]);
-        assert_eq!(
-            pick(&no_prayer, None, false, Tab::Prayer),
-            Some(Tab::Weather)
-        );
-        assert_eq!(
-            pick(&no_media, Some(Tab::Media), false, Tab::Shelf),
-            Some(Tab::Shelf)
-        );
-        assert_eq!(
-            pick(&Visible::new([false; 8]), None, true, Tab::Media),
-            None
-        );
-    }
-
-    #[test]
-    fn selecting_remembers_the_tab_and_reports_a_change() {
-        let mut tabs = Tabs::new(Tab::DEFAULT, Tab::Media);
-        assert_eq!(tabs.active(false), Some(Tab::Media));
-        assert!(tabs.select(Tab::Shelf, false));
-        assert_eq!(
-            (tabs.active(true), tabs.last),
-            (Some(Tab::Shelf), Tab::Shelf)
-        );
-        assert!(
-            !tabs.select(Tab::Shelf, true),
-            "same tab: nothing to repaint"
-        );
+    fn a_pick_shows_until_the_notch_closes_and_then_it_is_now_again() {
+        let mut tabs = Tabs::new(Tab::DEFAULT);
+        assert_eq!(tabs.active(), Tab::Now);
+        assert!(tabs.select(Tab::Shelf));
+        assert_eq!(tabs.active(), Tab::Shelf);
+        assert!(!tabs.select(Tab::Shelf), "same tab: nothing to repaint");
         tabs.flags[Tab::Timer.index()] = false;
         assert!(
-            !tabs.select(Tab::Timer, true),
+            !tabs.select(Tab::Timer),
             "a switched-off tab cannot be picked"
         );
-        // Closing the panel forgets the pick, not the last-used tab.
+        assert_eq!(tabs.active(), Tab::Shelf);
+        tabs.flags[Tab::Shelf.index()] = false;
+        assert_eq!(tabs.active(), Tab::Now, "its switch went off meanwhile");
+        // Closing the panel forgets the pick.
+        tabs.flags = Tab::DEFAULT;
         tabs.choice = None;
-        assert_eq!(tabs.active(false), Some(Tab::Shelf));
-        assert_eq!(tabs.active(true), Some(Tab::Media));
-    }
-
-    #[test]
-    fn a_file_dropped_on_the_notch_selects_shelf_unless_the_tab_is_off() {
-        let mut tabs = Tabs::new(Tab::DEFAULT, Tab::Media);
-        assert!(tabs.select(Tab::Shelf, true), "was Media, now Shelf");
-        assert_eq!(tabs.active(true), Some(Tab::Shelf));
-        assert!(!tabs.select(Tab::Shelf, true), "already there");
-        let mut flags: Flags = Tab::DEFAULT;
-        flags[Tab::ALL.iter().position(|&t| t == Tab::Shelf).unwrap()] = false;
-        let mut off = Tabs::new(flags, Tab::Media);
-        assert!(
-            !off.select(Tab::Shelf, true),
-            "disabled: behaviour unchanged"
-        );
-        assert_eq!(off.active(true), Some(Tab::Media));
+        assert_eq!(tabs.active(), Tab::Now);
     }
 }

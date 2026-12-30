@@ -277,11 +277,11 @@ impl SettingsWindow {
                 if is_dock_button(item.id) {
                     // Two across, in their order; the first lays them all out.
                     if item.id == DBTN {
-                        let half = (width - px(36) - px(24)) / 2;
+                        let (first, half) = (y, (width - px(36) - px(24)) / 2);
                         let all = self.items.iter().filter(|i| is_dock_button(i.id));
                         for (at, button) in all.enumerate() {
                             let x = px(18) + (at as i32 % 2) * (half + px(24));
-                            let top = y + at as i32 / 2 * px(44);
+                            let top = first + at as i32 / 2 * px(44);
                             // SAFETY: our own live child controls; their order stays the order Tab visits them.
                             unsafe {
                                 SetWindowPos(
@@ -294,9 +294,9 @@ impl SettingsWindow {
                                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
                                 )?;
                             }
-                            button.row.set((top, top + px(44)));
+                            y = top + px(44);
+                            button.row.set((top, y));
                         }
-                        y += px(44 * 6);
                     }
                     continue;
                 }

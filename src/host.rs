@@ -14,6 +14,7 @@ mod menus;
 mod notch_clicks;
 mod notice_grace;
 mod notices;
+mod now;
 mod offers;
 mod practice;
 mod prayer_log;
@@ -42,7 +43,7 @@ use crate::{
     eyes::{self, Eyes},
     graphics::{
         COVER_DIPS, Canvas, DockScene, DockSlot, Fx, Graphics, Grip, ListPlace, NotchScene, Pulled,
-        RailScene, ShelfSlot, Status,
+        RailScene, ShelfSlot,
     },
     hotkeys,
     icons::{self, IconPixels, IconService},
@@ -196,10 +197,9 @@ struct Pages {
     /// The mic and camera dots: what is in use and their fade.
     dots: privacy::Dots,
     /// The last pointer input on a notch, and the local hour at the last clock tick: what the
-    /// mascot's sleepy mood reads. Then that tick's Hijri date, empty with the Prayer tab off.
+    /// mascot's sleepy mood reads.
     last_input: Instant,
     hour: u8,
-    hijri: String,
     /// The Weather page's text, rebuilt by `refresh_weather` only while that page shows, and the feed
     /// revision and minute it was built for; then its tile's hours (0) or days (1) switch, for the session.
     weather: weather::View,
@@ -226,7 +226,7 @@ struct Pages {
     system: crate::widgets::SystemSample,
     system_opened: Option<Instant>,
     widget_readings: crate::graphics::Readings,
-    /// The Today page's readings, rebuilt by `refresh_today`.
+    /// The day's words and the glasses, kept by `refresh_today`.
     today: crate::graphics::Today,
     practice: practice::Practice,
     /// The Pomodoro's phase rules; its running phase is a tagged timer in `Desktop::timers`.
@@ -247,11 +247,11 @@ struct Pages {
     update: crate::update::Updater,
 }
 impl Pages {
-    fn new(settings: &Settings, last: Tab) -> Self {
+    fn new(settings: &Settings) -> Self {
         let mut pages = Self {
             tabs: Tabs {
                 order: settings.page_order,
-                ..Tabs::new(settings.tabs, last)
+                ..Tabs::new(settings.tabs)
             },
             eyes: settings.eyes.then(|| {
                 // Start-up is a wake: the eyes open once, then give way to the time.
@@ -263,7 +263,6 @@ impl Pages {
             dots: privacy::Dots::default(),
             last_input: Instant::now(),
             hour: 12,
-            hijri: String::new(),
             weather: weather::View::default(),
             weather_key: None,
             days_fx: Tween::rest(0.0),
@@ -363,8 +362,8 @@ impl Pages {
             .then(|| media.view().shown())
             .flatten()
     }
-    /// The page the open panel shows. With every tab off the panel is the plain clock (the Media page).
-    fn page(&self, media_live: bool) -> Tab {
+    /// The page the open panel shows.
+    fn page(&self) -> Tab {
         // The adhkar reading page is the Dhikr page's own, even with that tab off.
         if self.practice.reading.is_some() {
             return Tab::Dhikr;
@@ -372,12 +371,12 @@ impl Pages {
         if self.practice.track.log.is_some() {
             return Tab::Prayer;
         }
-        self.tabs.active(media_live).unwrap_or(Tab::Media)
+        self.tabs.active()
     }
-    /// The tab row's layout; `None` with every tab off.
-    fn rail(&self, media_live: bool) -> Option<layout::Rail> {
+    /// The tab row's layout; `None` over a page whose own tab is off.
+    fn rail(&self) -> Option<layout::Rail> {
         let visible = self.tabs.visible();
-        let active = visible.position(self.page(media_live))?;
+        let active = visible.position(self.page())?;
         Some(layout::Rail {
             count: visible.as_slice().len(),
             active,
@@ -426,6 +425,8 @@ struct Surface {
     rail_fx: RailFx,
     /// Notch: the Shelf list's row under the pointer.
     row_hover: Option<usize>,
+    /// Notch: the part of Now the pointer is on, or was last (its light fades out there).
+    over: Option<layout::now::Part>,
     /// Notch: what the closed one says beside its clock.
     closed: closed_pill::ClosedPill,
     /// Notch: the keyboard focus ring while keys mode shows it (`interactions::Ring`).
@@ -576,11 +577,12 @@ impl Surface {
             tab_hover: None,
             rail_fx: RailFx::new(),
             row_hover: None,
+            over: None,
             closed: closed_pill::ClosedPill::new(),
             ring: None,
             grip: Grip::default(),
             volume_fill: Tween::rest(0.0),
-            page_at: Tab::Media,
+            page_at: Tab::Now,
             page_from: None,
             last_notice: String::new(),
             last_notice_extra: power::Extra::None,
@@ -688,7 +690,7 @@ impl Surface {
             self.live = true;
         }
     }
-    /// The pointer is on a tab (or left it): its disc shows, and its name at the row's end.
+    /// The pointer is on a tab, or left it.
     fn set_tab_hover(&mut self, tab: Option<usize>) {
         if tab == self.tab_hover {
             return;
@@ -749,7 +751,7 @@ impl Surface {
     #[allow(clippy::too_many_arguments)]
     fn paint_notch(
         &mut self,
-        (time, date): (&str, &str),
+        time: &str,
         media: &Media,
         audio: &Audio,
         timers: &Timers,
@@ -758,14 +760,10 @@ impl Surface {
         pages: &Pages,
     ) -> Result<()> {
         let track = pages.track(media);
-        let page = pages.page(track.is_some());
+        let page = pages.page();
         let now = Instant::now();
-        // A switched-off Timer tab draws and ticks nothing.
-        let timer = pages
-            .tabs
-            .on(Tab::Timer)
-            .then(|| pages.timer_view(timers, now))
-            .flatten();
+        let timer = pages.shown_timer(timers, now);
+        let on = pages.on_now(media, timers, now);
         // The idle Timer page lists the reminders waiting and grows to hold them.
         let reminders = if page == Tab::Timer && timer.as_ref().is_none_or(|view| view.done) {
             pages.reminder_rows()
@@ -778,6 +776,7 @@ impl Surface {
             layout::prayer_log::LOG_HEIGHT
         } else {
             match page {
+                Tab::Now => layout::now::height(on),
                 Tab::Dhikr => layout::THREE_ROWS,
                 Tab::Prayer if pages.fast_tick_visible() => layout::THREE_ROWS,
                 Tab::Media if track.is_some_and(|t| t.players.len() >= 2) => layout::THREE_ROWS,
@@ -785,15 +784,16 @@ impl Surface {
                 _ => layout::reminders_height(reminders.len()),
             }
         });
-        layout::set_lyric(pages.lyrics.band.value(now));
-        layout::set_output(page == Tab::Media && audio.output().is_some());
+        let music_page = page == Tab::Media;
+        layout::set_lyric(pages.lyrics.band.value(now), music_page);
+        layout::set_volume_row(
+            music_page && audio.output().is_some(),
+            music_page && track.is_none(),
+        );
         let low = pages.pill_low && power::Raw::read().is_some_and(power::Raw::low);
-        // A notice or lyrics take the closed pill's prayer's place.
-        let free =
-            power.text().is_none() && !shelf.shots.showing() && pages.lyrics.band.target() == 0.0;
         self.live |= self.closed.step(
             pages,
-            (timer.as_ref(), free),
+            (timer.as_ref(), track.is_some()),
             (time, low, self.visible),
             now,
         )?;
@@ -896,21 +896,19 @@ impl Surface {
                 .retarget(level, VOLUME_EASE, motion::SETTLE);
         }
         let volume_fill = self.volume_fill.value(now);
-        // The panel's row needs the bar's width; the collapsed pill shows only the elapsed time, so a
-        // 1 px bar keeps its repaints to whole seconds.
-        let width = if motion::reveal(progress) > 0.0 {
-            layout::media_progress(self.dpi).width
-        } else {
-            1
-        };
-        self.played = track.and_then(|track| track.progress(media::now_ticks(), width));
+        let revealed = motion::reveal(progress) > 0.0;
+        let leaving = self.page_from;
+        let drawing = |tab| revealed && (page == tab || leaving == Some(tab));
+        self.played = track.filter(|_| drawing(Tab::Media)).and_then(|track| {
+            track.progress(media::now_ticks(), layout::media_progress(self.dpi).width)
+        });
         // Paused bars lie flat at once; the meter stops on the next pass.
         let peaks = match track {
             Some(track) if track.playing => audio.peaks(),
             _ => [0.0; audio::BARS],
         };
         self.bars = layout::meter_heights(peaks, self.dpi);
-        let rail = pages.rail(track.is_some());
+        let rail = pages.rail();
         let next = motion::next_frame(self.drawn.replace(now), now);
         let slim_next = self.slim(next);
         let Role::Notch { shadow, area, .. } = &mut self.role else {
@@ -958,8 +956,6 @@ impl Surface {
             self.window.set_notch_region(&rows)?;
             *area = rows;
         }
-        let revealed = motion::reveal(progress) > 0.0;
-        let drawing = |tab| revealed && (page == tab || self.page_from == Some(tab));
         let shelf_on = drawing(Tab::Shelf) && pages.tabs.on(Tab::Shelf);
         let copied = shelf_on && shelf.copied;
         let previews: Vec<String> = if copied {
@@ -1000,12 +996,13 @@ impl Surface {
             ..pages.practice.view(now)
         });
         let reading = pages.practice.read_view(now);
+        let reminder = pages.near_reminder();
+        let status = media.view().status();
         let scene = NotchScene {
             time,
-            hour: pages.hour,
-            date,
-            hijri: &pages.hijri,
             track,
+            music: self.closed.music(now),
+            status: status.filter(|_| pages.tabs.on(Tab::Media)),
             art: media.art(),
             progress,
             dpi: self.dpi,
@@ -1027,10 +1024,14 @@ impl Surface {
                 counts: [shelf.shelf.entries().len(), shelf.clips.items().len()],
             },
             next: self.closed.prayer(now),
+            day: self.closed.day(now),
             shelf_all: shots::all_scene((&shelf.shelf, &shelf.shots), page, copied, now),
             clips: copied,
             clips_paused: pages.clips_paused,
             tab: page,
+            on,
+            over: self.over,
+            reminder: reminder.as_deref(),
             log: pages.practice.track.log.as_ref().map(|log| &log.1),
             low_battery: low,
             colon: self.colon,
@@ -1038,7 +1039,6 @@ impl Surface {
                 layout,
                 tabs: visible.as_slice(),
                 hover: self.rail_fx.hover(now),
-                pointed: Ring::open_cell(self.ring, self.tab_hover),
                 ind: self.rail_fx.ind.value(now),
                 pop: self.rail_fx.pop.value(now),
                 press: self.rail_fx.press.value(now),
@@ -1054,14 +1054,14 @@ impl Surface {
             privacy: pages.dots.alpha(),
             grip: self.grip,
             line_wash: self.rail_fx.line.value(now),
-            output: audio.output().filter(|_| page == Tab::Media),
+            output: audio.output().filter(|_| music_page),
             volume_fill,
-            weather: drawing(Tab::Weather).then_some(&pages.weather),
-            prayer: drawing(Tab::Prayer).then_some(&pages.prayer),
+            weather: (drawing(Tab::Weather) || drawing(Tab::Now)).then_some(&pages.weather),
+            prayer: (drawing(Tab::Prayer) || drawing(Tab::Now)).then_some(&pages.prayer),
             dhikr: dhikr.as_ref(),
             reading: reading.as_ref(),
-            today: drawing(Tab::Widgets).then_some(&pages.today),
-            leaving: self.page_from,
+            today: drawing(Tab::Now).then_some(&pages.today),
+            leaving,
             fx: Fx {
                 page: self.page_fx.value(now),
                 dir: self.page_dir,
@@ -1079,30 +1079,7 @@ impl Surface {
             water: (extra.mark() == power::Mark::Glass).then_some(&pages.widget_readings),
         };
         shadow.paint(&scene, self.window.0)?;
-        let status = track.is_none().then(|| media.view().status()).flatten();
-        let glance = if track.is_none()
-            && status.is_none()
-            && drawing(Tab::Media)
-            && pages.tabs.on(Tab::Media)
-        {
-            pages.glance(timer.as_ref())
-        } else {
-            None
-        };
-        let status = match &glance {
-            Some(glance) => Some(Status {
-                text: &glance.text,
-                time: &glance.time,
-                tab: glance.tab,
-            }),
-            None => status.map(|text| Status {
-                text,
-                time: "",
-                tab: Tab::Media,
-            }),
-        };
-        let status = status.filter(|_| pages.tabs.on(Tab::Media));
-        self.colon_at = self.canvas.paint_notch(&scene, status)?;
+        self.colon_at = self.canvas.paint_notch(&scene)?;
         let presentation = (extra.footer() && notice.is_some() && shown > 0.0)
             .then(|| motion::reveal(progress) == 0.0);
         self.notice_input
@@ -1687,9 +1664,9 @@ struct Desktop {
     /// Windows text size (Accessibility > Text size) scales the whole notch, whose only content is text.
     text: TextSettings,
     text_factor: f64,
-    /// Last drawn time text; the notches repaint only when it changes.
+    /// The last time and date read (`Clock`); the notches repaint only when they change.
     clock: String,
-    date: String,
+    date: [String; 3],
     /// Just after the next minute boundary; until then a wake reuses the drawn text unformatted.
     clock_due: Instant,
     /// The next progress tick, and the scheduled time of the last one that came due: the 1 s
@@ -1834,7 +1811,7 @@ impl Desktop {
             shelf.write_to(&mut store); // the cut list leaves the file with its next write
         }
         let clips = Clips::default();
-        let mut pages = Pages::new(&settings, store.last_tab);
+        let mut pages = Pages::new(&settings);
         let weather = Feed::new(store.place.clone(), store.report.clone(), settings.detect);
         let (timers, missed) = Timers::restore(&store.timers, timer::wall_now(), now);
         // One that came due while ROQA was not running shows at the first pass.
@@ -1932,7 +1909,7 @@ impl Desktop {
             text,
             text_factor,
             clock: String::new(),
-            date: String::new(),
+            date: Default::default(),
             clock_due: Instant::now(),
             progress_due: None,
             progress_tick: Instant::now(),
@@ -2016,17 +1993,13 @@ impl Desktop {
         self.buttons_with(widgets, group)
     }
     fn buttons_with(&self, widgets: [bool; 6], group: Option<Button>) -> Buttons {
-        let charge = power::Raw::read().and_then(power::Raw::charge);
         Buttons {
             rtl: self.rtl,
-            // A laptop's battery, or a connected device's: with neither there is nothing to show.
-            battery: charge.is_some() || !crate::device_battery::listed().is_empty(),
-            charge,
-            settings: true,
+            online: crate::online_os::online(),
+            muted: (self.audio.level()).is_some_and(|level| level.muted || level.percent == 0),
+            charge: power::Raw::read().and_then(power::Raw::charge),
             limits: self.settings.tabs[Tab::Limits.index()],
             moon: self.settings.dock_moon.then(|| self.pages.moon.icon()),
-            volume: self.settings.edge_volume,
-            brightness: self.settings.edge_brightness,
             widgets,
             group,
             timer_dips: self.pages.widget_readings.chip_dips(Instant::now()),
@@ -2093,8 +2066,9 @@ impl Desktop {
         if kind == SurfaceKind::Notch {
             // Advances every existing notch first, so all monitors show the same minute.
             self.refresh_clock()?;
+            self.refresh_today();
             surface.paint_notch(
-                (&self.clock, &self.date),
+                &self.clock,
                 &self.media,
                 &self.audio,
                 &self.timers,
@@ -2137,10 +2111,9 @@ impl Desktop {
     fn refresh_clock(&mut self) -> Result<u32> {
         let now = Instant::now();
         if now >= self.clock_due {
-            let clock = clock::now(self.pages.tabs.on(Tab::Prayer));
+            let clock = clock::now();
             self.clock_due = now + Duration::from_millis(clock.next_minute_ms.into());
             self.pages.hour = clock.hour;
-            self.pages.hijri = clock.hijri;
             self.rain_soon(clock.hour, clock.minute);
             self.refresh_moon()?;
             if clock.time != self.clock || clock.date != self.date {
@@ -2166,7 +2139,7 @@ impl Desktop {
                 _ if !notch.visible => {}
                 Repaint::Nothing => {}
                 Repaint::Full => notch.paint_notch(
-                    (&self.clock, &self.date),
+                    &self.clock,
                     &self.media,
                     &self.audio,
                     &self.timers,
@@ -2185,30 +2158,21 @@ impl Desktop {
     #[inline(never)]
     fn refresh_progress(&mut self) -> Result<u32> {
         let mut next_due = None::<Instant>;
+        // Only the open Media page shows it.
         let media_page = self.page() == Tab::Media;
-        // A visible collapsed notch ticks too: its pill shows the elapsed time while a track plays.
         for notch in self
             .surfaces
             .iter_mut()
-            .filter(|s| s.visible && s.kind() == SurfaceKind::Notch)
+            .filter(|s| media_page && s.expanded())
         {
-            let open = notch.expanded();
-            let Some(track) = self
-                .pages
-                .track(&self.media)
-                .filter(|track| (media_page || !open) && (open || track.playing))
-            else {
+            let Some(track) = self.pages.track(&self.media) else {
                 continue;
             };
             let (now, ticks) = (Instant::now(), media::now_ticks());
             if let Some(due) = self.progress_due.filter(|&due| due <= now) {
                 self.progress_tick = due;
             }
-            let width = if open {
-                layout::media_progress(notch.dpi).width
-            } else {
-                1
-            };
+            let width = layout::media_progress(notch.dpi).width;
             // A running animation paints every frame already.
             if !notch.live && notch.played != track.progress(ticks, width) {
                 notch.request(Repaint::Full);
@@ -2286,6 +2250,13 @@ impl Desktop {
                     now,
                     power::Extra::Peek(power::Mark::Timer),
                 );
+            } else if self.timer_held.is_none() {
+                // The page it opens offers the next timer, so the row says that this one ended.
+                self.show_notice_with(
+                    "Done. Rest a little.".into(),
+                    now,
+                    power::Extra::Peek(power::Mark::Timer),
+                );
             }
             self.request_notches(Repaint::Full, |_| true);
         }
@@ -2293,7 +2264,8 @@ impl Desktop {
             self.surfaces.iter_mut().for_each(Surface::close_alert);
             self.request_notches(Repaint::Full, |_| true);
         }
-        let expanded = self.page() == Tab::Timer && self.surfaces.iter().any(Surface::expanded);
+        let expanded = matches!(self.page(), Tab::Timer | Tab::Now)
+            && self.surfaces.iter().any(Surface::expanded);
         let closed = self.timer_on_pill(now);
         if expanded || closed {
             let panel = self
@@ -2330,7 +2302,7 @@ impl Desktop {
     }
     /// The page the open panel shows now.
     fn page(&self) -> Tab {
-        self.pages.page(self.pages.track(&self.media).is_some())
+        self.pages.page()
     }
     /// A pick for the Media session's deadline only while the Media tab is on.
     fn media_wait(&self) -> u32 {
@@ -2341,22 +2313,15 @@ impl Desktop {
             .deadline()
             .map_or(INFINITE, |due| milliseconds_until(due, Instant::now()))
     }
-    /// The user (or UI Automation, or a finished timer) picked `tab`: it shows now, becomes the last used
-    /// tab (kept in the store) and retires older UI Automation elements.
+    /// The user (or a finished timer) picked `tab`: it shows until the notch closes.
     fn select_tab(&mut self, tab: Tab) {
         // Another page ends the adhkar reading page.
         if self.pages.practice.end_pages() {
             self.request_notches(Repaint::Full, |_| true);
         }
-        let live = self.pages.track(&self.media).is_some();
-        if !self.pages.tabs.select(tab, live) {
-            return;
+        if self.pages.tabs.select(tab) {
+            self.request_notches(Repaint::Full, |_| true);
         }
-        if self.store.last_tab != tab {
-            self.store.last_tab = tab;
-            self.pending.mark(Instant::now());
-        }
-        self.request_notches(Repaint::Full, |_| true);
     }
     /// Limits (features U1): takes a finished worker's answer, starts one job when the dock's Limits popup newly
     /// opens (the worker reads only what changed or aged out), and keeps its rows current while it shows. No
@@ -2619,7 +2584,7 @@ impl Desktop {
             if surface.live {
                 match surface.kind() {
                     SurfaceKind::Notch => surface.paint_notch(
-                        (&self.clock, &self.date),
+                        &self.clock,
                         &self.media,
                         &self.audio,
                         &self.timers,
@@ -3250,9 +3215,6 @@ impl Desktop {
         if hit == Hit::Button(Button::Moon) {
             return self.show_moon_popup(hwnd);
         }
-        if let Hit::Button(button @ (Button::Volume | Button::Brightness)) = hit {
-            return self.show_levels_popup(hwnd, button);
-        }
         if self.show_routine_card(hwnd, hit) {
             return;
         }
@@ -3711,8 +3673,8 @@ impl Desktop {
             }
             return Ok(());
         }
-        // The volume row answers the pointer only on the Media page with a live track.
-        let volume_ui = self.page() == Tab::Media && self.pages.track(&self.media).is_some();
+        // The volume row answers the pointer only on the Media page.
+        let volume_ui = self.page() == Tab::Media;
         let slots = self.dock_slots();
         let hit = |surface: &Surface| surface.window.0 == message.hwnd;
         let Some(at) = self.surfaces.iter().position(hit) else {
@@ -4054,7 +4016,7 @@ impl Desktop {
             if visible && !surface.visible {
                 match surface.kind() {
                     SurfaceKind::Notch => surface.paint_notch(
-                        (&self.clock, &self.date),
+                        &self.clock,
                         &self.media,
                         &self.audio,
                         &self.timers,
@@ -4111,7 +4073,9 @@ impl Desktop {
             if self.power.update(power::Raw::read(), Instant::now()) {
                 self.present_notice();
             }
-            self.sync_dock_battery();
+            self.sync_dock_status();
+            self.refresh_battery_popup();
+            self.refresh_quick_menu();
         }
         self.device_wakes();
         if native_window::wake_read() {
@@ -4202,8 +4166,8 @@ impl Desktop {
             self.peek_song();
         }
         let shown = self.pages.track(&self.media).is_some();
-        if shown || self.settings.notch {
-            // Core Audio loads once a notch can show the level: in a media panel, on the slider, or as a pill.
+        if shown || self.settings.notch || self.settings.dock {
+            // Core Audio loads once something can show the level: the status button, a media panel, the slider, a pill.
             self.audio.start();
         }
         let volume = self.audio.refresh();
@@ -4211,6 +4175,7 @@ impl Desktop {
             self.show_headphones(format!("Sound now on {name}"));
         }
         if volume {
+            self.sync_dock_status();
             self.refresh_quick_menu();
         }
         if self.mic.refresh() && self.pages.dots.set_muted(self.mic.muted(), Instant::now()) {
@@ -4392,6 +4357,7 @@ pub fn run(probe: Probe, diagnostics: Option<std::path::PathBuf>) -> Result<()> 
     // One short worker reads the radios now, so the first Quick settings popup already has their rows.
     quick::refresh(None);
     crate::device_battery::start();
+    crate::online_os::start();
     crate::system_os::ensure_start_shortcut();
     if desktop.settings.autostart {
         crate::system_os::repair_autostart();
@@ -4674,10 +4640,7 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
             {
                 let hit = dock.dock_hit(message.lParam, desktop.dock_slots());
                 match hit {
-                    // The cog keeps ROQA's own menu, whose Settings row says what it is.
-                    Some(Hit::Button(button)) if button != Button::Settings => {
-                        desktop.open_button_menu(message.hwnd, button);
-                    }
+                    Some(Hit::Button(button)) => desktop.open_button_menu(message.hwnd, button),
                     _ => {
                         let slot = hit.and_then(Hit::slot);
                         desktop.open_menu(message.hwnd, slot, message.lParam);
@@ -5068,32 +5031,28 @@ mod clock_wait_tests {
     #[test]
     fn the_tab_row_follows_the_shown_tabs_and_the_active_page() {
         let mut settings = Settings::default();
-        // Enabled tabs show in the row, on Media while a session lives, else on the last tab used.
-        let pages = Pages::new(&settings, Tab::Shelf);
-        let rail = |pages: &Pages, live| pages.rail(live).map(|r| (r.count, r.active));
-        assert_eq!(rail(&pages, true), Some((6, 0)));
-        assert_eq!(rail(&pages, false), Some((6, 4)));
-        assert_eq!(pages.page(false), Tab::Shelf);
+        let rail = |pages: &Pages| pages.rail().map(|r| (r.count, r.active));
+        assert_eq!(rail(&Pages::new(&settings)), Some((6, 0)));
         // A pick during one open wins until it ends.
         settings.tabs[Tab::Timer.index()] = false;
         settings.tabs[Tab::Weather.index()] = false;
-        let mut pages = Pages::new(&settings, Tab::Media);
-        assert_eq!(rail(&pages, false), Some((4, 0)));
-        assert!(pages.tabs.select(Tab::Shelf, true));
-        assert_eq!(rail(&pages, true), Some((4, 2)));
-        // One tab still has its icon and name. None: the plain clock panel is the Media page.
-        settings.tabs = [true, false, false, false, false, false, false, false];
-        assert_eq!(rail(&Pages::new(&settings, Tab::Media), true), Some((1, 0)));
+        let mut pages = Pages::new(&settings);
+        assert!(pages.tabs.select(Tab::Shelf));
+        assert_eq!(rail(&pages), Some((4, 3)));
+        // With every tab off Now is still there, and the calendar over it has no place in the row.
         settings.tabs = [false; 8];
-        let none = Pages::new(&settings, Tab::Shelf);
-        assert_eq!((rail(&none, true), none.page(true)), (None, Tab::Media));
+        let mut none = Pages::new(&settings);
+        assert_eq!((rail(&none), none.page()), (Some((1, 0)), Tab::Now));
+        let week = crate::tracking::Calendar::new(crate::tracking::Zoom::Week, 20_797);
+        none.practice.track.log = Some((week, Default::default()));
+        assert_eq!((rail(&none), none.page()), (None, Tab::Prayer));
     }
 
     #[test]
     fn the_mascot_has_no_state_with_the_setting_off() {
         let mut settings = Settings::default();
-        assert!(Pages::new(&settings, Tab::Media).eyes.is_some());
+        assert!(Pages::new(&settings).eyes.is_some());
         settings.eyes = false;
-        assert!(Pages::new(&settings, Tab::Media).eyes.is_none());
+        assert!(Pages::new(&settings).eyes.is_none());
     }
 }

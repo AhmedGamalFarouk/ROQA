@@ -11,13 +11,14 @@ mod list;
 mod page_tests;
 pub use list::*;
 mod notice_footer;
+pub mod now;
 pub mod prayer_log;
 mod rail;
 pub use rail::*;
 mod room;
 pub use room::{
-    lyric_room, lyric_top, output_shown, set_lyric, set_output, set_pill_width, set_sysbar_width,
-    sysbar_width,
+    lyric_room, lyric_top, output_shown, set_lyric, set_pill_width, set_sysbar_width,
+    set_volume_row, sysbar_width,
 };
 mod strip;
 pub use notice_footer::{
@@ -47,14 +48,6 @@ pub const NOTCH_EXPANDED: NotchShape = NotchShape {
     radius: 40.0,
     ears: 14.0,
 };
-/// While media is playing with a title or artist the pill widens for the cover slot and title, and the panel grows
-/// for the cover, title, progress, controls and volume rows (direction B, provisional;
-/// docs/design/roqa-visual-spec.md).
-pub const MEDIA_NOTCH: NotchShape = NotchShape {
-    width: 262.0,
-    ..NOTCH
-};
-const MEDIA_EXPANDED: NotchShape = NOTCH_EXPANDED;
 
 /// The one grid every tab page sits on, in DIPs from the body's left and top edges (`design/notch/`). Pages differ in
 /// content, never in padding: a 24 margin, the tab row, a read row from `BODY_Y`, a press row at `ROW_Y`, a third row
@@ -164,7 +157,7 @@ fn pill(from: NotchShape, to: NotchShape, percent: u16) -> NotchShape {
     }
 }
 
-/// Shape at an animation progress, for the media or the plain clock notch: size follows the
+/// Shape at an animation progress, with room for a track's lyric line (`media`) or without: size follows the
 /// spring's overshoot; corners and ears never overshoot.
 pub fn notch_shape(progress: f32, media: bool) -> NotchShape {
     notch_shape_with_notice(progress, media, true)
@@ -173,11 +166,7 @@ pub fn notch_shape(progress: f32, media: bool) -> NotchShape {
 pub fn notch_shape_with_notice(progress: f32, media: bool, compact: bool) -> NotchShape {
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let settled = progress.clamp(0.0, 1.0);
-    let (from, to) = if media {
-        room::media_shapes()
-    } else {
-        room::plain_shapes()
-    };
+    let (from, to) = room::shapes(media);
     let from = pill(from, to, PILL_PERCENT.load(Relaxed));
     let shown = f32::from(NOTICE_SHOWN.load(Relaxed)) / 1000.0;
     let from = if compact {
@@ -294,8 +283,11 @@ const MEDIA_CONTROLS: [(f32, f32, f32, f32); 4] = [
     (232.0, ROW_Y, 36.0, ROW_H),
     (276.0, ROW_Y, 30.0, ROW_H),
 ];
-/// The volume level bar's hit box, right of the mute toggle and ending at the right margin.
-const VOLUME_BAR: (f32, f32, f32, f32) = (306.0, ROW_Y, 70.0, ROW_H);
+/// Where the volume level bar's hit box starts, right of the mute toggle; it ends at the right margin.
+const VOLUME_BAR: f32 = 306.0;
+/// The mute toggle and the bar's start with nothing playing: the row begins under the page's words.
+const IDLE_MUTE: (f32, f32, f32, f32) = (122.0, ROW_Y, 30.0, ROW_H);
+const IDLE_BAR: f32 = 156.0;
 
 pub fn scaled_bounds((x, y, width, height): (f32, f32, f32, f32), dpi: u32) -> Bounds {
     Bounds {
@@ -307,24 +299,33 @@ pub fn scaled_bounds((x, y, width, height): (f32, f32, f32, f32), dpi: u32) -> B
 }
 
 /// The media controls in pixels from the body's left and top edges. They keep their panel position
-/// while the body morphs: the body clip reveals them, and they fade in with `motion::reveal`.
-pub fn media_controls(dpi: u32) -> [Bounds; 4] {
-    MEDIA_CONTROLS.map(|control| scaled_bounds(control, dpi))
+/// while the body morphs: the body clip reveals them, and they fade in with `motion::reveal`. With nothing playing
+/// (`idle`) only the mute toggle is there, and starts the row.
+pub fn media_controls(dpi: u32, idle: bool) -> [Bounds; 4] {
+    let [previous, play, next, mute] = MEDIA_CONTROLS;
+    let mute = if idle { IDLE_MUTE } else { mute };
+    [previous, play, next, mute].map(|control| scaled_bounds(control, dpi))
 }
 
 /// The volume bar's hit box in pixels from the body's left and top edges, placed like the controls; it gives its
-/// end to the output button while that shows.
-pub fn volume_bar(dpi: u32) -> Bounds {
-    volume_bar_at(dpi, output_shown())
-}
-fn volume_bar_at(dpi: u32, output: bool) -> Bounds {
-    let (x, y, width, height) = VOLUME_BAR;
-    let width = if output {
-        OUTPUT_BUTTON.0 - 8.0 - x
+/// end to the output button when there is one.
+pub fn volume_bar(dpi: u32, output: bool, idle: bool) -> Bounds {
+    let (from, gap) = if idle {
+        (IDLE_BAR, 28.0)
     } else {
-        width
+        (VOLUME_BAR, 8.0)
     };
-    scaled_bounds((x, y, width, height), dpi)
+    let to = if output {
+        OUTPUT_BUTTON.0 - gap
+    } else {
+        PAD + CONTENT
+    };
+    scaled_bounds((from, ROW_Y, to - from, ROW_H), dpi)
+}
+
+/// The bar as the open Media page has it now.
+fn shown_volume_bar(dpi: u32) -> Bounds {
+    volume_bar(dpi, output_shown(), room::media_idle())
 }
 
 /// The output button at the press row's right margin, opening the output list.
@@ -388,7 +389,7 @@ pub fn media_cover_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32
 /// The volume a click at a window point sets: 0 at the bar's first pixel to 1 at its last; none
 /// outside the bar or while the row is not drawn.
 pub fn volume_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> Option<f32> {
-    let bar = volume_bar(dpi);
+    let bar = shown_volume_bar(dpi);
     panel_offset(window_width, dpi, progress, bar, (x, y))
         .map(|offset| offset as f32 / (bar.width - 1).max(1) as f32)
 }
@@ -399,7 +400,7 @@ pub fn volume_fraction(window_width: i32, dpi: u32, progress: f32, x: i32) -> Op
     if motion::reveal(progress) <= 0.0 {
         return None;
     }
-    let bar = volume_bar(dpi);
+    let bar = shown_volume_bar(dpi);
     let body = notch_body(window_width, dpi, notch_shape(progress, true));
     let offset = (x - body.left - bar.x) as f32;
     Some((offset / (bar.width - 1).max(1) as f32).clamp(0.0, 1.0))
@@ -440,32 +441,6 @@ pub fn days_switch_at(
     (0..2).find(|&index| {
         let half = days_switch(dpi, index);
         on_slot(half, window, dpi, progress, media, at.0, at.1)
-    })
-}
-
-/// The left edges of the Today page's three columns: water, the date and the system.
-pub const TODAY_COLUMNS: [f32; 3] = [PAD, 152.0, 288.0];
-/// Water drop `index` of a `goal` glasses day: its press target and the drop's width, which sits at the target's left.
-/// Two rows, four to a row up to eight glasses and closer together past that.
-pub fn water_drop(goal: u16, index: usize) -> ((f32, f32, f32, f32), f32) {
-    let row = usize::from(goal).div_ceil(2).max(4);
-    let pitch = (104.0 / row as f32).min(20.0);
-    let x = PAD + pitch * (index % row) as f32;
-    let y = 86.0 + 20.0 * (index / row) as f32;
-    ((x, y, pitch, 20.0), (pitch * 0.6).min(12.0))
-}
-/// The water drop at a window point; none closed.
-pub fn water_drop_at(
-    window: i32,
-    dpi: u32,
-    progress: f32,
-    media: bool,
-    goal: u16,
-    at: (i32, i32),
-) -> Option<u8> {
-    (0..goal.min(u16::from(u8::MAX)) as u8).find(|&index| {
-        let target = scaled_bounds(water_drop(goal, index.into()).0, dpi);
-        on_slot(target, window, dpi, progress, media, at.0, at.1)
     })
 }
 
@@ -632,13 +607,6 @@ pub fn notice_row_at(
     panel_offset_in(window_width, dpi, progress, media, row, (x, y)).is_some()
 }
 
-/// The Now page's press row: a click opens the tab its glance came from.
-pub const GLANCE: (f32, f32, f32, f32) = (PAD, ROW_Y, CONTENT, ROW_H);
-pub fn glance_at(window_width: i32, dpi: u32, progress: f32, (x, y): (i32, i32)) -> bool {
-    let row = scaled_bounds(GLANCE, dpi);
-    on_slot(row, window_width, dpi, progress, false, x, y)
-}
-
 pub fn remind_button(dpi: u32) -> Bounds {
     scaled_bounds((144.0, ROW_Y, 112.0, ROW_H), dpi)
 }
@@ -750,9 +718,14 @@ pub fn media_control_at(
     x: i32,
     y: i32,
 ) -> Option<usize> {
-    media_controls(dpi)
+    let idle = room::media_idle();
+    let first = if idle { crate::audio::MUTE } else { 0 };
+    media_controls(dpi, idle)
         .into_iter()
-        .position(|control| panel_offset(window_width, dpi, progress, control, (x, y)).is_some())
+        .enumerate()
+        .skip(first)
+        .find(|&(_, control)| panel_offset(window_width, dpi, progress, control, (x, y)).is_some())
+        .map(|(index, _)| index)
 }
 
 /// Where a window point falls along the progress bar, from 0 at its left edge towards 1.
@@ -888,11 +861,12 @@ mod tests {
             (big.width, big.height, big.radius, big.ears),
             (225.0, 45.0, 22.5, 15.0)
         );
-        // The media pill would pass its panel's width, so it stops there.
-        assert_eq!(
-            pill(MEDIA_NOTCH, MEDIA_EXPANDED, 200).width,
-            MEDIA_EXPANDED.width
-        );
+        // A wide one would pass the panel's width, so it stops there.
+        let wide = NotchShape {
+            width: 262.0,
+            ..NOTCH
+        };
+        assert_eq!(pill(wide, NOTCH_EXPANDED, 200).width, NOTCH_EXPANDED.width);
     }
     #[test]
     fn buttons_widen_the_floating_dock_around_its_centre_and_the_attached_bar_spans_the_work_area()
@@ -1119,18 +1093,18 @@ mod tests {
     }
 
     #[test]
-    fn media_notch_fits_its_window_at_100_150_and_200_percent() {
+    fn the_notch_fits_its_window_at_100_150_and_200_percent() {
         let work = Bounds {
             x: 0,
             y: 0,
             width: 3840,
             height: 2160,
         };
-        // (dpi, window, media pill, media panel) in physical pixels.
+        // (dpi, window, closed, open) in physical pixels.
         for (dpi, window, pill, panel) in [
-            (96, (480, 480), (262, 30), (400, 164)),
-            (144, (720, 720), (393, 45), (600, 246)),
-            (192, (960, 960), (524, 60), (800, 328)),
+            (96, (480, 480), (150, 30), (400, 164)),
+            (144, (720, 720), (225, 45), (600, 246)),
+            (192, (960, 960), (300, 60), (800, 328)),
         ] {
             let bounds = placement(work, dpi, SurfaceKind::Notch, 0);
             assert_eq!((bounds.width, bounds.height), window);
@@ -1205,7 +1179,7 @@ mod tests {
         for dpi in [144, 192, 240] {
             let window = scaled(480.0, dpi);
             let body = notch_body(window, dpi, notch_shape(1.0, true));
-            let play = media_controls(dpi)[1];
+            let play = media_controls(dpi, false)[1];
             let (x, y) = (body.left + play.x, play.y);
             assert_eq!(media_control_at(window, dpi, 1.0, x, y), Some(1));
             let (right, bottom) = (x + play.width, y + play.height);
@@ -1213,7 +1187,7 @@ mod tests {
             assert_eq!(media_control_at(window, dpi, 1.0, x, bottom), None);
             assert!(
                 bottom <= body.height
-                    && body.left + media_controls(dpi)[2].x < body.left + body.width
+                    && body.left + media_controls(dpi, false)[2].x < body.left + body.width
             );
         }
     }
@@ -1232,7 +1206,7 @@ mod tests {
         for dpi in [96, 144, 192] {
             let window = scaled(480.0, dpi);
             let bar = media_progress(dpi);
-            let controls = media_controls(dpi);
+            let controls = media_controls(dpi, false);
             assert!(controls.iter().all(|c| c.y >= bar.y + bar.height), "{dpi}");
             let body = notch_body(window, dpi, notch_shape(1.0, true));
             for y in 0..body.height {
@@ -1268,9 +1242,13 @@ mod tests {
         assert!((middle - 35.0 / 69.0).abs() < 1e-6);
         // The corner is free: the volume bar ends at the right margin, clear of the controls, in both DPIs.
         for dpi in [96, 144, 192] {
-            let bar = volume_bar(dpi);
-            assert_eq!(bar.x + bar.width, scaled(MEDIA_EXPANDED.width - PAD, dpi));
-            assert!(media_controls(dpi).iter().all(|c| c.x + c.width <= bar.x));
+            let bar = volume_bar(dpi, false, false);
+            assert_eq!(bar.x + bar.width, scaled(NOTCH_EXPANDED.width - PAD, dpi));
+            assert!(
+                media_controls(dpi, false)
+                    .iter()
+                    .all(|c| c.x + c.width <= bar.x)
+            );
         }
     }
 
@@ -1293,7 +1271,7 @@ mod tests {
         for dpi in [144, 192, 240] {
             let window = scaled(480.0, dpi);
             let body = notch_body(window, dpi, notch_shape(1.0, true));
-            let bar = volume_bar(dpi);
+            let bar = volume_bar(dpi, false, false);
             let (left, right) = (body.left + bar.x, body.left + bar.x + bar.width - 1);
             assert_eq!(volume_at(window, dpi, 1.0, left, bar.y), Some(0.0));
             assert_eq!(volume_at(window, dpi, 1.0, right, bar.y), Some(1.0));
@@ -1415,36 +1393,11 @@ mod tests {
     }
 
     #[test]
-    fn every_water_goal_keeps_its_drops_apart_and_inside_the_water_column() {
-        let [water, date, _] = TODAY_COLUMNS;
-        for goal in 1..=30 {
-            let drops: Vec<_> = (0..usize::from(goal))
-                .map(|index| water_drop(goal, index))
-                .collect();
-            for (index, &((x, y, w, h), d)) in drops.iter().enumerate() {
-                assert!(x >= water && x + w <= date, "{goal}: {x} {w}");
-                assert!(y >= BODY_Y && y + h < NOTCH_EXPANDED.height, "{goal}: {y}");
-                assert!(d > 3.0 && d <= w, "{goal}: {d}");
-                assert!(
-                    drops[..index]
-                        .iter()
-                        .all(|&((a, b, c, e), _)| a + c <= x + 0.01 || b + e <= y || x + w <= a),
-                    "{goal}: {index}"
-                );
-            }
-        }
-        // Eight glasses, as designed: two rows of four, twenty apart.
-        assert_eq!(water_drop(8, 0), ((24.0, 86.0, 20.0, 20.0), 12.0));
-        assert_eq!(water_drop(8, 7), ((84.0, 106.0, 20.0, 20.0), 12.0));
-    }
-
-    #[test]
     fn notice_hits_follow_the_plain_body_and_the_entry_rise_the_paint_uses() {
         for dpi in [96, 144] {
             let window = scaled(NOTCH_WINDOW.0 as f32, dpi);
             let button = notice_button(false, dpi, 0);
-            // Near settled the plain pill is still narrower than the media one: its edges are the
-            // button's visible edges.
+            // Near settled the body is still narrower than the panel: its edges are the button's visible edges.
             let progress = 0.96;
             let body = notch_body(window, dpi, notch_shape(progress, false));
             let y = button.y + 2;
@@ -1485,7 +1438,7 @@ mod tests {
         let window = placement(work, dpi, SurfaceKind::Notch, 0);
         let left = notch_body(window.width, dpi, notch_shape(1.0, true)).left;
         for index in 0..7 {
-            let cell = scaled_bounds(rail_cell(index), dpi);
+            let cell = scaled_bounds(rail_cell(7, index as f32), dpi);
             assert!(left + cell.x >= 0 && left + cell.x + cell.width <= window.width);
             assert!(cell.y >= 0 && cell.y + cell.height <= window.height);
         }

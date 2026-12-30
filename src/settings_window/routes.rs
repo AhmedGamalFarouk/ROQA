@@ -424,8 +424,6 @@ pub(super) const PAGES: &[Page] = &[
                 r(DBTN + 5, C, "Drives and Recycle Bin button", ""),
                 r(DBTN + 6, C, "Hidden icons button", ""),
                 r(DBTN + 7, C, "Notifications button", ""),
-                r(EDGE_VOLUME, C, "Volume button on the dock", ""),
-                r(EDGE_BRIGHTNESS, C, "Brightness button on the dock", ""),
                 r(PMOON, C, "Moon on the dock", ""),
             ],
         }],
@@ -605,7 +603,6 @@ pub(super) const PAGES: &[Page] = &[
                 r(TAB + 2, C, "Prayer tab", ""),
                 r(TAB + 3, C, "Timer tab", ""),
                 r(TAB + 4, C, "Shelf tab", ""),
-                r(TAB + 6, C, "Today tab", ""),
                 r(TAB + 7, C, "Dhikr tab", ""),
                 r(LABEL, Kind::Note, "Drag to move, or use Ctrl+arrows.", ""),
             ],
@@ -1289,7 +1286,7 @@ mod tests {
                         MIDDLE_CLICK,
                     ],
                     range(DBTN, 8),
-                    vec![EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON],
+                    vec![PMOON],
                     range(WIDGET_FIRST, 6),
                     vec![WIDGET_LIMIT, DOCK_GROUP, GROUP_STYLE, GROUP_OPEN],
                     vec![PIN, EARLIER, LATER, HIDDEN, SHOW],
@@ -1317,7 +1314,7 @@ mod tests {
                         SHELF,
                     ],
                     range(TAB, 5),
-                    vec![TAB + 6, TAB + 7],
+                    vec![TAB + 7],
                 ]),
             ),
             ("Timers", cat(&[vec![SOUND], range(PCFG, 4)])),
@@ -1395,7 +1392,7 @@ mod tests {
             assert_eq!(&ids_of(route), ids, "{name}");
         }
         // Monitor controls are added at runtime, one per display.
-        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 189);
+        assert_eq!(spec.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 186);
     }
 
     #[test]

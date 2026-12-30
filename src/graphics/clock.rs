@@ -1,5 +1,6 @@
-//! The clock in ROQA's own figures with its half-day word small beside it: on the closed notch, up in the Media page's tab
-//! row, and grown into the Now page's number (`design/two-dots`). Its colon is the two dots Nuqta's eyes come from.
+//! The clock in ROQA's own figures with its half-day word small beside it: in the middle of the closed notch, at the end
+//! of the open one's tab row, and grown into the Now page's number (`design/two-dots`). Its colon is the two dots Nuqta's
+//! eyes come from.
 
 use super::*;
 use crate::companion::{flight::Colon, shape::Point};
@@ -77,17 +78,19 @@ impl<'a> Clock<'a> {
             ..self.word()
         }
     }
-    /// Draws it from `left` around the line `middle`. Returns where the colon's two dots are, the upper one first.
-    pub fn draw(
+    /// Draws it from `left` around the line `middle` at `alpha`, its half-day word at `word` of that. Returns where the
+    /// colon's two dots are, the upper one first.
+    fn draw(
         &self,
         context: &ID2D1DeviceContext,
         (left, middle): (f32, f32),
-        (strength, alpha): (f32, f32),
+        (alpha, word): (f32, f32),
         colon: Colon,
         p: &Palette,
     ) -> Result<Option<[Point; 2]>> {
-        let ink =
-            |strength: f32| text_ink(p, strength, alpha, crate::theme::TextSurface::Body, false);
+        let ink = |strength: f32, alpha: f32| {
+            text_ink(p, strength, alpha, crate::theme::TextSurface::Body, false)
+        };
         let line = |left: f32, middle: f32, width: f32| D2D_RECT_F {
             left,
             right: left + width + self.scale,
@@ -96,11 +99,11 @@ impl<'a> Clock<'a> {
         };
         if !self.drawn() {
             let at = line(left, middle, self.width);
-            draw_text(context, self.time, &self.words(), at, ink(strength))?;
+            draw_text(context, self.time, &self.words(), at, ink(1.0, alpha))?;
             return Ok(None);
         }
         let top = (middle - self.size.height / 2.0 * self.scale).round();
-        let color = ink(strength).color;
+        let color = ink(1.0, alpha).color;
         let mut dots = if colon.lit {
             with_alpha(p.accent, p.ink_alpha(1.0) * alpha)
         } else {
@@ -108,18 +111,48 @@ impl<'a> Clock<'a> {
         };
         dots.a *= 1.0 - colon.hidden;
         let at = (left, top);
-        let (figures, half) = ((color, Some(dots)), self.half);
+        let figures = (color, Some(dots));
         numerals::draw(context, self.time, self.size, at, self.scale, figures)?;
         // The word stands beside small figures and on the line of large ones.
         let under = middle + UNDER * self.open * self.scale;
         let from = left + self.figures + self.gap();
         let place = line(from, under, self.width - self.figures);
-        draw_text(context, half, &self.word(), place, ink(SECONDARY))?;
+        let word = ink(SECONDARY, alpha * word);
+        draw_text(context, self.half, &self.word(), place, word)?;
         Ok(self
             .size
             .colon(self.time)
             .map(|dots| dots.map(|(x, y)| (left + x * self.scale, top + y * self.scale))))
     }
+}
+
+/// The notch's one clock: in the middle of the closed one, and on `page` grown into Now's number or, on any other, its
+/// figures alone at the end of the tab row. `alpha` is how much of it shows and `slid` how far that page has slid, in
+/// pixels. Returns where its colon is.
+pub(super) fn time(
+    context: &ID2D1DeviceContext,
+    scene: &NotchScene,
+    body: &D2D_RECT_F,
+    (page, alpha, slid): (Tab, f32, f32),
+    p: &Palette,
+) -> Result<Option<[Point; 2]>> {
+    let scale = scene.dpi as f32 / 96.0;
+    let open = motion::smooth(scene.progress);
+    let now = page == Tab::Now;
+    let clock = Clock::new(scene.time, if now { open } else { 0.0 }, scale)?;
+    let (left, middle, word) = if now {
+        let left = body.left + layout::PAD * scale + slid;
+        (left, tab_art::FIGURE_MIDDLE, 1.0)
+    } else {
+        let left = body.right - layout::PAD * scale - clock.figures;
+        (left, layout::RAIL_MIDDLE, 1.0 - open)
+    };
+    let closed = (body.left + body.right - clock.width) / 2.0;
+    let at = (
+        closed + (left - closed) * open,
+        body.top + (closed_line::MIDDLE + (middle - closed_line::MIDDLE) * open) * scale,
+    );
+    clock.draw(context, at, (alpha, word), scene.colon, p)
 }
 
 /// Nuqta's eyes over the notch, on their way out of the clock or back into it; under its edge the mascot's own window

@@ -20,134 +20,78 @@ fn scrolling_shows_a_later_run_of_slots_and_clamps_at_the_end() {
 }
 
 #[test]
-fn the_settings_cog_follows_the_bell_and_hits_its_own_cell() {
-    for dpi in [96, 144] {
-        for rtl in [false, true] {
-            let buttons = Buttons {
-                settings: true,
-                rtl,
-                ..Buttons::default()
-            };
-            let width = width_px(buttons, 3, dpi);
-            let (left, size) = span(buttons, width, dpi, Hit::Button(Button::Settings));
-            assert_eq!(size, px(BTN_DIPS, dpi));
-            assert_eq!(
-                hit_at(buttons, left + size / 2, width, dpi, 3),
-                Some(Hit::Button(Button::Settings))
-            );
-            let bell = cell_index(buttons, 3, Hit::Button(Button::Notices)).unwrap();
-            let cog = cell_index(buttons, 3, Hit::Button(Button::Settings)).unwrap();
-            let pill = cell_index(buttons, 3, Hit::Button(Button::Desktop)).unwrap();
-            let hide = cell_index(buttons, 3, Hit::Button(Button::Hide)).unwrap();
-            assert_eq!((cog, hide, pill), (bell + 1, bell + 2, bell + 3));
-        }
-    }
-}
-
-#[test]
-fn battery_is_beside_tray_and_hits_its_own_cell_at_all_scales() {
+fn the_status_button_is_beside_the_tray_and_wider_with_a_battery() {
+    let middle = |buttons, width, dpi, button| {
+        let (left, size) = span(buttons, width, dpi, Hit::Button(button));
+        (left + size / 2, size)
+    };
     for dpi in [96, 120, 144, 192] {
         for rtl in [false, true] {
-            let buttons = Buttons {
-                battery: true,
+            let bare = Buttons {
                 rtl,
                 ..Buttons::default()
             };
-            let width = width_px(buttons, 3, dpi);
-            let (left, size) = span(buttons, width, dpi, Hit::Button(Button::Battery));
-            assert_eq!(
-                hit_at(buttons, left + size / 2, width, dpi, 3),
-                Some(Hit::Button(Button::Battery))
-            );
-            let tray = cell_index(buttons, 3, Hit::Button(Button::Tray)).unwrap();
-            let battery = cell_index(buttons, 3, Hit::Button(Button::Battery)).unwrap();
-            assert_eq!(tray, battery + 1);
-            assert_eq!(
-                cell(buttons, 3, battery),
-                Some(Hit::Button(Button::Battery))
-            );
-            assert_eq!(size, px(BTN_DIPS, dpi));
-            // AI limits leads the tail and has its own hit when switched on.
-            let with = Buttons {
-                limits: true,
-                ..buttons
+            let laptop = Buttons {
+                charge: Some((82, false)),
+                ..bare
             };
-            let width = width_px(with, 3, dpi);
-            assert_eq!(width - width_px(buttons, 3, dpi), px(BTN_DIPS, dpi));
-            let limits = cell_index(with, 3, Hit::Button(Button::Limits)).unwrap();
-            assert_eq!(limits, battery - 1);
-            let (left, _) = span(with, width, dpi, Hit::Button(Button::Limits));
-            let (beside, _) = span(with, width, dpi, Hit::Button(Button::Battery));
-            assert_eq!(left - beside, if rtl { 2 * size } else { -2 * size });
-            assert_eq!(
-                hit_at(with, left + size / 2, width, dpi, 3),
-                Some(Hit::Button(Button::Limits))
-            );
-            assert_eq!(cell_index(buttons, 3, Hit::Button(Button::Limits)), None);
-            // The moon sits before limits, with its own hit.
-            let moon = Buttons {
-                moon: Some((84, true)),
-                ..with
-            };
-            let width = width_px(moon, 3, dpi);
-            assert_eq!(cell_index(moon, 3, Hit::Button(Button::Moon)), Some(limits));
-            let (left, _) = span(moon, width, dpi, Hit::Button(Button::Moon));
-            assert_eq!(
-                hit_at(moon, left + size / 2, width, dpi, 3),
-                Some(Hit::Button(Button::Moon))
-            );
-            assert_eq!(cell_index(with, 3, Hit::Button(Button::Moon)), None);
-            // Volume and brightness each take a cell and their own hit, and are absent when off.
-            let both = Buttons {
-                volume: true,
-                brightness: true,
-                ..moon
-            };
-            let width = width_px(both, 3, dpi);
-            assert_eq!(
-                width - width_px(moon, 3, dpi),
-                2 * px(BTN_DIPS, dpi),
-                "two cells"
-            );
-            for button in [Button::Volume, Button::Brightness] {
-                let (left, _) = span(both, width, dpi, Hit::Button(button));
+            for (buttons, dips) in [(bare, 100), (laptop, 165)] {
+                let width = width_px(buttons, 3, dpi);
+                let (at, size) = middle(buttons, width, dpi, Button::Quick);
+                assert_eq!(size, px(dips, dpi));
                 assert_eq!(
-                    hit_at(both, left + size / 2, width, dpi, 3),
-                    Some(Hit::Button(button))
+                    hit_at(buttons, at, width, dpi, 3),
+                    Some(Hit::Button(Button::Quick))
                 );
-                assert_eq!(cell_index(moon, 3, Hit::Button(button)), None);
+                let index = |button| cell_index(buttons, 3, Hit::Button(button));
+                assert_eq!(
+                    index(Button::Tray),
+                    index(Button::Quick).map(|quick| quick + 1)
+                );
+                // AI limits stand before it and the moon before those, each with its own hit; neither is there when off.
+                assert_eq!((index(Button::Limits), index(Button::Moon)), (None, None));
+                let more = Buttons {
+                    limits: true,
+                    moon: Some((84, true)),
+                    ..buttons
+                };
+                let wide = width_px(more, 3, dpi);
+                assert_eq!(wide - width, 2 * px(BTN_DIPS, dpi));
+                for (button, before) in [(Button::Moon, 2), (Button::Limits, 1)] {
+                    let (at, _) = middle(more, wide, dpi, button);
+                    assert_eq!(hit_at(more, at, wide, dpi, 3), Some(Hit::Button(button)));
+                    let quick = cell_index(more, 3, Hit::Button(Button::Quick)).unwrap();
+                    assert_eq!(cell(more, 3, quick - before), Some(Hit::Button(button)));
+                }
             }
         }
     }
 }
 
 #[test]
-fn tail_groups_readings_before_controls_and_windows_shortcuts() {
+fn the_tail_is_readings_then_the_status_button_then_windows_own() {
     use Button::{
-        Battery, Brightness, Calendar, Desktop, Limits, Moon, Notices, Prayer, Quick, System,
-        Timer, Tray, Volume, Water, Weather,
+        Calendar, Desktop, Limits, Moon, Notices, Prayer, Quick, System, Timer, Tray, Water,
+        Weather,
     };
     let all = Buttons {
-        battery: true,
         limits: true,
         moon: Some((84, true)),
-        volume: true,
-        brightness: true,
         widgets: [true; 6],
         ..ALL
     };
     let full = [
-        Weather, Prayer, Calendar, Moon, Water, System, Timer, Limits, Quick, Volume, Brightness,
-        Battery, Tray, Notices, Desktop,
+        Weather, Prayer, Calendar, Moon, Water, System, Timer, Limits, Quick, Tray, Notices,
+        Desktop,
     ];
     let sparse = Buttons {
-        brightness: true,
+        limits: true,
         ..only(Tray)
     };
     for (config, expected) in [
         (all, full.as_slice()),
         (Buttons::default(), &[Quick, Tray, Notices, Desktop]),
-        (sparse, &[Brightness, Tray]),
+        (sparse, &[Limits, Tray]),
         (only(Desktop), &[Desktop]),
         (N, &[]),
     ] {
@@ -1087,8 +1031,13 @@ fn width_grows_by_each_button_and_none_keeps_the_old_dock() {
     );
     assert_eq!(
         width_px(ALL, 3, 96),
-        PAD_DIPS + 4 * BTN_DIPS + sep + SLOT_DIPS * 3 + sep + 3 * BTN_DIPS + GROUP_DIPS
-            - 2 * INNER_DIPS
+        PAD_DIPS
+            + 4 * BTN_DIPS
+            + sep
+            + SLOT_DIPS * 3
+            + sep
+            + STATUS_BARE_DIPS
+            + 2 * BTN_DIPS
             + STRIP_DIPS
     );
     assert_eq!(
@@ -1183,7 +1132,6 @@ fn dock_spacing_and_tiles_follow_the_four_dip_grid() {
         RADIUS_DIPS,
         BTN_DIPS,
         SEP_DIPS,
-        GROUP_DIPS,
         INNER_DIPS,
         STRIP_DIPS,
         i32::from(TIMER_LONG_DIPS),
@@ -1191,7 +1139,7 @@ fn dock_spacing_and_tiles_follow_the_four_dip_grid() {
     for size in sizes.into_iter().chain(Button::WIDGETS.map(button_dips)) {
         assert_eq!(px(size, 96) % 4, 0);
     }
-    assert_eq!((SEP_DIPS, GROUP_DIPS), (8, 8));
+    assert_eq!(SEP_DIPS, 8);
 }
 
 #[test]
@@ -1400,31 +1348,19 @@ fn a_mirrored_dock_is_the_exact_mirror_of_the_left_to_right_one() {
 }
 
 #[test]
-fn a_hairline_marks_each_gap_between_tail_sets() {
-    let mut shown = Buttons::default();
-    shown.widgets[0] = true;
-    let width = width_px(shown, 2, 96);
-    let lines: Vec<i32> = group_lines(shown, width, 96).collect();
-    let (quick, _) = span(shown, width, 96, Hit::Button(Button::Quick));
-    assert_eq!(
-        (lines.len(), lines[0]),
-        (2, quick - (GROUP_DIPS - 2 * INNER_DIPS) / 2)
-    );
-}
-
-#[test]
 fn separators_sit_between_the_button_groups_and_the_slots() {
     let width = width_px(Buttons::default(), 2, 96);
     // Lead: pad 8 + two buttons 104 = 112; the last button reaches 4 into the 8 room, so the hairline is on its edge.
     let [lead, tail] = separators(Buttons::default(), width, 96);
     assert_eq!(lead, Some(8 + 104));
-    // Tail: room 4, quick settings 52, hidden icons 52, notifications 52, the desktop control at the right edge.
-    assert_eq!(tail, Some(width - (4 + 3 * 52 + STRIP_DIPS) + 4));
-    // 12 from hairline to a centred 28 DIP glyph (52 cell) and to a 40 DIP icon (56 slot), on both sides.
+    // Tail: room 4, the status button 100, hidden icons 52, notifications 52, the desktop control at the right edge.
+    assert_eq!(tail, Some(width - (4 + 100 + 2 * 52 + STRIP_DIPS) + 4));
+    // 12 from hairline to a centred 28 DIP glyph (52 cell) and to a 40 DIP icon (56 slot); the status capsule stands 8
+    // in from its cell, which starts on the hairline.
     let (slot, _) = span(Buttons::default(), width, 96, Hit::Slot(0));
     let (quick, _) = span(Buttons::default(), width, 96, Hit::Button(Button::Quick));
     assert_eq!(lead.map(|x| slot + 8 - x), Some((BTN_DIPS - 28) / 2));
-    assert_eq!(tail.map(|x| quick + (BTN_DIPS - 28) / 2 - x), Some(12));
+    assert_eq!(tail, Some(quick));
     assert_eq!(separators(N, width, 96), [None, None]);
     assert_eq!(separators(only(Button::Start), width, 96)[1], None);
     assert_eq!(separators(only(Button::Desktop), width, 96)[0], None);
@@ -1438,19 +1374,48 @@ fn a_narrow_bar_hides_the_last_slots() {
 }
 
 #[test]
-fn a_wide_bar_centres_its_slots_only_when_asked() {
-    let b = Buttons::default();
-    let wide = width_px(b, 3, 96) + 400;
-    let left = span(b, wide, 96, Hit::Slot(0)).0;
-    let centred = Buttons { centre: 3, ..b };
-    let mid = span(centred, wide, 96, Hit::Slot(0)).0;
-    assert_eq!(mid - left, 200);
-    let (at, w) = span(centred, wide, 96, Hit::Slot(1));
-    assert_eq!(hit_at(centred, at + w / 2, wide, 96, 3), Some(Hit::Slot(1)));
+fn a_wide_bar_keeps_its_apps_in_its_own_middle() {
+    for dpi in [96, 120, 144, 192] {
+        for rtl in [false, true] {
+            let wide = px(1440, dpi);
+            let b = Buttons {
+                centre: 3,
+                rtl,
+                ..Buttons::default()
+            };
+            let middle = |b| {
+                let (left, cell) = span(b, wide, dpi, Hit::Slot(1));
+                assert_eq!(hit_at(b, left + cell / 2, wide, dpi, 3), Some(Hit::Slot(1)));
+                2 * left + cell
+            };
+            assert!((middle(b) - wide).abs() <= 2);
+            // A timer that starts and a laptop's battery widen the buttons, and the apps stay where they were.
+            let mut busy = Buttons {
+                charge: Some((82, false)),
+                ..b
+            };
+            busy.widgets[5] = true;
+            assert_eq!(middle(busy), middle(b));
+            // Every reading at once leaves no room for the middle: they stand right beside the buttons.
+            let full = Buttons {
+                widgets: [true; 6],
+                ..busy
+            };
+            let (left, cell) = span(full, wide, dpi, Hit::Slot(2));
+            let beside = if rtl { left } else { wide - left - cell };
+            assert_eq!(beside, tail_px(full, dpi));
+            // "Icons at the start" keeps them beside the first buttons.
+            let start = Buttons { centre: 0, ..b };
+            let (left, cell) = span(start, wide, dpi, Hit::Slot(0));
+            let from = if rtl { wide - left - cell } else { left };
+            assert_eq!(from, lead_px(start, dpi));
+        }
+    }
     // A dock exactly as wide as its slots does not move.
+    let b = Buttons::default();
     let snug = width_px(b, 3, 96);
     assert_eq!(
-        span(centred, snug, 96, Hit::Slot(0)).0,
+        span(Buttons { centre: 3, ..b }, snug, 96, Hit::Slot(0)).0,
         span(b, snug, 96, Hit::Slot(0)).0
     );
 }

@@ -443,7 +443,8 @@ impl Desktop {
         self.sync_shortcuts();
         let widgets_changed = old.widgets != self.settings.widgets;
         if old.hijri_adjust != self.settings.hijri_adjust {
-            // Every cached Hijri date (the clock's, the moon's, Ramadan's, the Prayer page and the reminders) is read again.
+            // Every cached Hijri date (the moon's, at the clock's tick, Ramadan's, the Prayer page and the reminders) is
+            // read again.
             self.clock_due = Instant::now();
             self.pages.moon.ymd = (0, 0, 0);
             (self.prayer.hijri, self.prayer.key, self.pages.prayer_key) = (None, None, None);

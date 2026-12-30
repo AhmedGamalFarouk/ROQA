@@ -201,38 +201,32 @@ impl Desktop {
             }
         }
     }
-    fn refresh_battery_menu(&mut self) {
-        let Some(mut menu) = self.menu.take() else {
+    /// The open Batteries popup follows the laptop's charge and the connected devices, and ends with the last of them.
+    pub(super) fn refresh_battery_popup(&mut self) {
+        let Some(popup) = (self.hover_popup.as_mut())
+            .filter(|popup| popup.items().first() == Some(&Item::Battery))
+        else {
             return;
         };
-        if menu.items().first() != Some(&Item::Battery) {
-            self.menu = Some(menu);
-            return;
-        }
         let titles = battery_rows();
-        if !titles.is_empty()
-            && menu
-                .relist(vec![Item::Battery; titles.len()], titles, Vec::new())
-                .is_ok()
+        if titles.is_empty()
+            || popup
+                .update_rows(vec![Item::Battery; titles.len()], titles)
+                .is_err()
         {
-            self.menu = Some(menu);
-        } else {
-            dock::restore_foreground(menu.hwnd(), menu.return_to);
+            self.hover_popup = None;
         }
     }
-    /// The battery button and its open popup follow the laptop's charge and the connected devices.
-    pub(super) fn sync_dock_battery(&mut self) {
-        let want = self.dock_buttons();
-        let stale = self.surfaces.iter().any(|dock| {
-            dock.kind() == SurfaceKind::Dock
-                && (dock.dock_buttons.battery, dock.dock_buttons.charge)
-                    != (want.battery, want.charge)
-        });
-        if !stale {
-            return;
-        }
-        if let Err(error) = self.relayout_docks() {
-            eprintln!("Dock battery: {error}");
+    /// The status button follows the network, the sound and the laptop's charge.
+    pub(super) fn sync_dock_status(&mut self) {
+        let shown = |buttons: Buttons| (buttons.online, buttons.muted, buttons.charge);
+        let want = shown(self.dock_buttons());
+        let stale = self
+            .surfaces
+            .iter()
+            .any(|dock| dock.kind() == SurfaceKind::Dock && shown(dock.dock_buttons) != want);
+        if stale && let Err(error) = self.relayout_docks() {
+            eprintln!("Dock status: {error}");
         }
     }
     /// Today's moon (`pages.moon`, for the dock button and its popup), rebuilt once the date or hemisphere
@@ -258,15 +252,18 @@ impl Desktop {
         }
         Ok(())
     }
-    /// A click on a widget tile, the quick settings, volume, brightness, the moon or Limits opens its popup at once, or keeps the glance hover already
-    /// opened (the press that came first did not close it, and a click never toggles it shut). It never reads:
+    /// A click on a widget tile, the status button, the moon or Limits opens its popup at once, or keeps the glance hover
+    /// already opened (the press that came first did not close it, and a click never toggles it shut). It never reads:
     /// only a card's Refresh does.
     fn open_popup(&mut self, hwnd: HWND, button: Button) {
         let hit = Hit::Button(button);
+        // From a popup one of its arrows opened, the status button goes back to the Command center.
+        let home = button != Button::Quick || self.command_open();
         if let Some(popup) = self
             .hover_popup
             .as_mut()
             .filter(|popup| shows(popup.hover_hit, popup.closing(), popup.dock(), hit, hwnd))
+            .filter(|_| home)
         {
             popup.close_at = None;
             return;
@@ -333,26 +330,9 @@ impl Desktop {
         self.hover_popup = None;
         self.hover_spot = None;
         let hides = self.settings.button_switch(button).is_some();
-        let title = match self.button_reading(button) {
-            Some(reading) => format!("{}\t{reading}", button.name()),
-            None => button.name().into(),
-        };
         let items = dock_menu::button_items(button, hides);
-        self.open_status_menu(hwnd, button, (items, vec![title]));
-    }
-    /// What stands beside a button's name: the volume. The other readings are on their buttons already.
-    fn button_reading(&mut self, button: Button) -> Option<String> {
-        if button != Button::Volume {
-            return None;
-        }
-        self.audio.start();
-        self.audio.refresh();
-        let level = self.audio.level()?;
-        Some(if level.muted {
-            "Muted".into()
-        } else {
-            format!("{}%", level.percent)
-        })
+        let titles = menu_words(&items, button.name(), self.hotkeys.working(2).as_deref());
+        self.open_status_menu(hwnd, button, (items, titles));
     }
     fn open_status_menu(&mut self, hwnd: HWND, button: Button, rows: (Vec<Item>, Vec<String>)) {
         self.dismiss_preview();
@@ -863,8 +843,11 @@ impl Desktop {
     /// states for an open quick settings popup in place (`quick::refresh`), and opens that failed.
     pub(super) fn worker_answers(&mut self) {
         if crate::device_battery::changed() {
-            self.sync_dock_battery();
-            self.refresh_battery_menu();
+            self.refresh_battery_popup();
+            self.refresh_quick_menu();
+        }
+        if crate::online_os::changed() {
+            self.sync_dock_status();
         }
         if let Some(answer) = crate::places::answer() {
             self.stack_ready(answer);
@@ -897,24 +880,6 @@ impl Desktop {
             self.pending_popup = None;
         }
         match (button, button.keys()) {
-            (Button::Battery, _) => {
-                let titles = battery_rows();
-                let items = vec![Item::Battery; titles.len()];
-                self.open_status_menu(hwnd, button, (items, titles));
-            }
-            (Button::Settings, _) => {
-                if let Err(error) = self.open_settings() {
-                    eprintln!("Settings: {error}");
-                }
-            }
-            (Button::Hide, _) => {
-                self.dock_away = true;
-                self.dock_space_visibility_changed();
-                if let Err(error) = self.apply_visibility() {
-                    eprintln!("Hide dock: {error}");
-                }
-                self.show_notice(dock_hidden(self.hotkeys.working(2)), Instant::now());
-            }
             (Button::Group, _) => self.open_group(hwnd),
             (button, _) if keeps_glance(button) => {
                 // A click on the Water tile drinks a glass; its card stays open and refreshes.
@@ -935,6 +900,15 @@ impl Desktop {
             }
             (_, None) => {}
         }
+    }
+    /// Puts the dock away, as its shortcut does, and says how it comes back.
+    fn hide_dock(&mut self) {
+        self.dock_away = true;
+        self.dock_space_visibility_changed();
+        if let Err(error) = self.apply_visibility() {
+            eprintln!("Hide dock: {error}");
+        }
+        self.show_notice(dock_hidden(self.hotkeys.working(2)), Instant::now());
     }
     /// Middle-click on a dock slot does what the owner chose (`dock::middle_click`).
     pub(super) fn middle_click_slot(&mut self, hwnd: HWND, slot: usize) {
@@ -1130,7 +1104,7 @@ impl Desktop {
         let title = shelf_target.clone().filter(|_| prayer);
         let shelf_target = shelf_target.filter(|_| !prayer);
         if surface.kind() == SurfaceKind::Dock {
-            items.insert(0, Item::Routine(RoutineRow::New));
+            items.splice(0..0, [Item::Routine(RoutineRow::New), Item::HideDock]);
         }
         // The dock offers its Downloads stack until it is pinned.
         if surface.kind() == SurfaceKind::Dock
@@ -1143,6 +1117,11 @@ impl Desktop {
         if shelf_menu && !self.shelf.copied && self.shelf.removed.is_some() {
             items.push(Item::UndoShelf);
         }
+        let titles = if surface.kind() == SurfaceKind::Dock {
+            menu_words(&items, "", self.hotkeys.working(2).as_deref())
+        } else {
+            Vec::new()
+        };
         let spec = dock_menu::Spec {
             dock: hwnd,
             slot: dock_menu::APP,
@@ -1153,7 +1132,7 @@ impl Desktop {
             work,
             dpi,
             app: title.unwrap_or_else(|| if shelf_menu { "Shelf" } else { "ROQA" }.into()),
-            titles: Vec::new(),
+            titles,
             icons: Vec::new(),
             x: surface.bounds.x + point(lparam).0,
             below,
@@ -1451,6 +1430,7 @@ impl Desktop {
                 }
                 Item::UndoShelf => self.undo_shelf_removal(),
                 Item::HideButton(button) => self.hide_button(button),
+                Item::HideDock => self.hide_dock(),
                 Item::PrayerMark(_) | Item::PrayerLog => self.prayer_menu(item),
                 _ => self.window_action(item),
             }
@@ -1569,6 +1549,7 @@ impl Desktop {
             }
             Item::Title
             | Item::HideButton(_)
+            | Item::HideDock
             | Item::Settings
             | Item::Quit
             | Item::Quick(_)
@@ -1725,19 +1706,14 @@ fn quote_path(path: &str) -> String {
     format!("\"{path}{tail}\"")
 }
 
-/// Tiles whose popup a click keeps open when the hover glance already shows it: the six widgets, the moon, Limits,
-/// Quick, Volume and Brightness. A second click never closes them; only the pointer leaving or Esc does. The Group
-/// button's press keeps its card too, and its release closes it (`open_group`).
+/// Tiles whose popup a click keeps open when the hover glance already shows it: the six widgets, the moon, Limits and
+/// the status button. A second click never closes them; only the pointer leaving or Esc does. The Group button's press
+/// keeps its card too, and its release closes it (`open_group`).
 fn keeps_glance(button: Button) -> bool {
     button.widget().is_some()
         || matches!(
             button,
-            Button::Moon
-                | Button::Limits
-                | Button::Quick
-                | Button::Volume
-                | Button::Brightness
-                | Button::Group
+            Button::Moon | Button::Limits | Button::Quick | Button::Group
         )
 }
 /// A hover popup is the one `hit` on `hwnd` asks for, and is not closing.
@@ -1745,7 +1721,7 @@ fn shows(origin: Option<Hit>, closing: bool, popup_dock: HWND, hit: Hit, hwnd: H
     origin == Some(hit) && !closing && popup_dock == hwnd
 }
 /// The battery popup's lines: the laptop first (on one that has a battery), then each connected device.
-fn battery_rows() -> Vec<String> {
+pub(super) fn battery_rows() -> Vec<String> {
     let laptop = crate::power::Raw::read().and_then(super::command_center::laptop_row);
     laptop
         .into_iter()
@@ -1757,7 +1733,6 @@ fn battery_rows() -> Vec<String> {
 fn toggled_by(items: &[Item]) -> Option<Button> {
     match items.first()? {
         Item::Quick(_) => Some(Button::Quick),
-        Item::Battery => Some(Button::Battery),
         Item::Place(_) => Some(Button::Places),
         _ => None,
     }
@@ -1788,8 +1763,19 @@ pub(super) fn add_pin(pins: &mut Pins, identity: Identity, full: &mut bool) -> b
         }
     }
 }
-/// What the notch says once the Hide button has put the dock away: its shortcut while that works, else the pill that
-/// stands where the dock was (`dock_pill.rs`).
+/// The words of a dock menu's rows: its `title`, and beside Hide dock the shortcut that does the same (`keys`).
+fn menu_words(items: &[Item], title: &str, keys: Option<&str>) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| match (item, keys) {
+            (Item::Title, _) => title.to_owned(),
+            (Item::HideDock, Some(keys)) => format!("{}\t{keys}", item.label()),
+            _ => item.label().to_owned(),
+        })
+        .collect()
+}
+/// What the notch says once Hide dock has put the dock away: its shortcut while that works, else the pill that stands
+/// where the dock was (`dock_pill.rs`).
 fn dock_hidden(keys: Option<String>) -> String {
     match keys {
         Some(keys) => format!("Dock hidden\n{keys} brings it back."),
@@ -1807,8 +1793,8 @@ fn hand_back(old: Option<dock_menu::Menu>, return_to: Option<WindowKey>, opened:
 #[cfg(test)]
 mod tests {
     use super::{
-        Identity, Pins, add_pin, dock_hidden, keeps_glance, quote_path, shows, toggle_press,
-        toggled_by,
+        Identity, Pins, add_pin, dock_hidden, keeps_glance, menu_words, quote_path, shows,
+        toggle_press, toggled_by,
     };
     use crate::dock::{Button, Hit};
     use crate::dock_menu::{Item, Quick};
@@ -1828,6 +1814,16 @@ mod tests {
     }
 
     #[test]
+    fn hide_dock_says_its_shortcut_only_while_that_works() {
+        let items = [Item::Title, Item::HideDock, Item::Quit];
+        assert_eq!(
+            menu_words(&items, "Search", Some("Ctrl+Alt+D")),
+            ["Search", "Hide dock\tCtrl+Alt+D", "Quit ROQA"]
+        );
+        assert_eq!(menu_words(&items, "Search", None)[1], "Hide dock");
+    }
+
+    #[test]
     fn a_second_press_on_the_same_button_closes_its_popup() {
         let (dock, other) = (HWND(1 as _), HWND(2 as _));
         let press = |hwnd, message| MSG {
@@ -1843,7 +1839,7 @@ mod tests {
             Some((dock, Button::Quick))
         );
         // Another button switches menus, another dock or a right press opens nothing new here.
-        assert_eq!(toggle_press(quick, dock, &left, at(Button::Battery)), None);
+        assert_eq!(toggle_press(quick, dock, &left, at(Button::Limits)), None);
         let elsewhere = press(other, WM_LBUTTONDOWN);
         assert_eq!(
             toggle_press(quick, dock, &elsewhere, at(Button::Quick)),
@@ -1853,24 +1849,21 @@ mod tests {
         assert_eq!(toggle_press(quick, dock, &right, at(Button::Quick)), None);
         // An app's own menu is not a button popup.
         assert_eq!(toggled_by(&[Item::Pin]), None);
-        assert_eq!(toggled_by(&[Item::Battery]), Some(Button::Battery));
         assert_eq!(toggled_by(&[Item::Place(0)]), Some(Button::Places));
     }
 
     #[test]
     fn a_click_keeps_the_hover_popup_of_every_glance_tile() {
-        // Widgets, moon, Limits, Quick, Volume and Brightness: hover opens, a click keeps it, never a flip.
+        // Widgets, moon, Limits and the status button: hover opens, a click keeps it, never a flip.
         for button in Button::WIDGETS.into_iter().chain([
             Button::Moon,
             Button::Limits,
             Button::Quick,
-            Button::Volume,
-            Button::Brightness,
             Button::Group,
         ]) {
             assert!(keeps_glance(button), "{button:?}");
         }
-        assert!(!keeps_glance(Button::Places) && !keeps_glance(Button::Battery));
+        assert!(!keeps_glance(Button::Places));
     }
 
     #[test]

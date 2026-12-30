@@ -26,14 +26,14 @@ fn in_use(start: u64, stop: u64) -> bool {
 }
 
 /// The dots' places in DIPs in a body `height` high: the outer and inner one's distance from its right edge and their
-/// middle line. On the open panel they move out beside the tab row's name.
+/// middle line. On the open panel they move out beside the tab row's time.
 pub fn dot_place(progress: f32, height: f32) -> (f32, f32, f32) {
     let open = motion::reveal(progress);
     let at = |closed: f32, panel: f32| closed + (panel - closed) * open;
     (
         at(14.0, 9.0),
         at(23.0, 18.0),
-        at((height / 2.0).min(15.0), 23.0),
+        at((height / 2.0).min(15.0), crate::layout::RAIL_MIDDLE),
     )
 }
 
@@ -346,10 +346,8 @@ mod tests {
         assert!(on_mic_dot(dot, 96, (dot.0 + 9, dot.1 - 9)));
         assert!(!on_mic_dot(dot, 96, (dot.0 - 10, dot.1)));
         assert!(on_mic_dot((40, 40), 192, (58, 22)));
-        // Open, both dots sit between the page's name and the panel's edge.
-        let (outer, inner, middle) = dot_place(1.0, 164.0);
-        let (_, y, _, h) = crate::layout::RAIL_LABEL;
+        // Open, both dots sit between the tab row's time and the panel's edge.
+        let (outer, inner, _) = dot_place(1.0, 164.0);
         assert!(outer >= 6.0 && inner + 3.0 <= crate::layout::PAD);
-        assert_eq!(middle, y + h / 2.0);
     }
 }

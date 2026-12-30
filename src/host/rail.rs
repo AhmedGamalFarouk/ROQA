@@ -1,7 +1,7 @@
-//! The tab row's state: the disc under the pointed or focused tab, the underline and the press.
+//! The tab row's state: the light on the pointed or focused tab, the chosen one's capsule and the press.
 use super::*;
 
-/// The disc and the sliding underline share the existing frame clock. Reduced motion lands instantly.
+/// The disc and the sliding capsule share the existing frame clock. Reduced motion lands instantly.
 #[derive(Clone, Copy)]
 pub(super) struct RailFx {
     pub(super) ind: Tween,
@@ -12,7 +12,7 @@ pub(super) struct RailFx {
     /// The tab the pointer or the keyboard is on.
     on: Option<usize>,
     pub(super) press: Tween,
-    /// The pointer is on the Now page's row, the output button, or the Timer page's Focus.
+    /// The pointer is on a part of Now, the output button, or the Timer page's Focus.
     pub(super) line: Tween,
     pub(super) active: usize,
     /// The slot the button went down on: a release selects only the slot it started on.
@@ -76,20 +76,21 @@ impl RailFx {
 }
 
 impl Desktop {
-    /// The pointer moved over notch `notch`: its tab, Shelf row, or the control with a wash of its own (the Now page's
-    /// glance or output button, the idle Timer page's Focus) lights.
+    /// The pointer moved over notch `notch`: its tab, Shelf row, or the control with a light of its own (a part of Now,
+    /// the output button, the idle Timer page's Focus) lights.
     pub(super) fn hover_page(&mut self, notch: usize, at: (i32, i32), progress: f32) {
         let surface = &self.surfaces[notch];
         let (width, dpi) = (surface.bounds.width, surface.dpi);
         let live = self.pages.track(&self.media).is_some();
-        let tab = (self.pages.rail(live))
+        let tab = (self.pages.rail())
             .and_then(|rail| layout::rail_tab_at(width, dpi, progress, live, rail, at));
         let page = self.page();
+        let over = (page == Tab::Now)
+            .then(|| self.now_part(notch, at))
+            .flatten();
         let line = match page {
-            Tab::Media if live => layout::output_at(width, dpi, progress, at.0, at.1),
-            Tab::Media => {
-                self.media.view().status().is_none() && layout::glance_at(width, dpi, progress, at)
-            }
+            Tab::Now => over.is_some(),
+            Tab::Media => layout::output_at(width, dpi, progress, at.0, at.1),
             Tab::Timer => {
                 let view = self.pages.timer_view(&self.timers, Instant::now());
                 let controls = timer::controls(view.as_ref());
@@ -106,6 +107,10 @@ impl Desktop {
             .flatten();
         let surface = &mut self.surfaces[notch];
         surface.set_line_hover(line);
+        if over.is_some() && over != surface.over {
+            surface.over = over;
+            surface.request(Repaint::Full);
+        }
         if (tab, row) != (surface.tab_hover, surface.row_hover) {
             surface.row_hover = row;
             surface.set_tab_hover(tab);
@@ -127,7 +132,7 @@ impl Desktop {
         }
         let media = self.pages.track(&self.media).is_some();
         let now = Instant::now();
-        let slot = self.pages.rail(media).and_then(|rail| {
+        let slot = self.pages.rail().and_then(|rail| {
             layout::rail_tab_at(
                 surface.bounds.width,
                 surface.dpi,

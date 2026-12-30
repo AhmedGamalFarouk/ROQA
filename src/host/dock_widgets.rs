@@ -2,7 +2,7 @@ use super::*;
 use crate::{graphics::Under, weather::Icon, widgets};
 
 /// The Hijri text kept for `key` (the day and the adjustment); `read` runs only when the key changes.
-fn cached_hijri(
+pub(super) fn cached_hijri(
     cache: &mut Option<(crate::prayer::Ymd, i8, String)>,
     key: (crate::prayer::Ymd, i8),
     read: impl FnOnce() -> Option<String>,
@@ -92,15 +92,9 @@ impl Desktop {
 
     pub(super) fn refresh_stats(&mut self) -> u32 {
         let answer = widgets::system_answer();
-        // Sampled only while somebody looks: the System popup, or the open notch on the Today page.
+        // Sampled only while somebody looks at the System popup.
         let popup = self.widget_popup_is(Button::System);
-        let wanted =
-            popup || (self.page() == Tab::Widgets && self.surfaces.iter().any(Surface::expanded));
-        if wanted && self.pages.system_opened.is_none() {
-            self.pages.system = Default::default();
-            self.pages.system_opened = Some(Instant::now());
-        }
-        let Some(opened) = self.pages.system_opened.filter(|_| wanted) else {
+        let Some(opened) = self.pages.system_opened.filter(|_| popup) else {
             self.pages.system_opened = None;
             return INFINITE;
         };
@@ -108,9 +102,7 @@ impl Desktop {
             && opened == request
         {
             self.pages.system = sample;
-            if popup {
-                self.refresh_widget_popup(Button::System);
-            }
+            self.refresh_widget_popup(Button::System);
         }
         let now = Instant::now();
         let counters = self.pages.system.counters;
@@ -121,64 +113,6 @@ impl Desktop {
             INFINITE
         } else {
             widgets::STATS_STEP.as_millis() as u32
-        }
-    }
-
-    /// The Today page's readings: the glasses, the date and the System meters from the last sample. Built only
-    /// while that page shows; a change repaints the notch.
-    pub(super) fn refresh_today(&mut self) {
-        if self.page() != Tab::Widgets {
-            return;
-        }
-        let date = prayer_os::local_now().ymd;
-        let weekday = (prayer_tab::day_number(date) + 4).rem_euclid(7) as usize;
-        let system = &self.pages.system;
-        let percent = |usage: &Option<widgets::Usage>| {
-            usage.as_ref().map(|usage| usage.percent.min(100) as u8)
-        };
-        let mode = self.settings.widgets.cal_dates;
-        let hijri = match mode {
-            widgets::CalDates::Only => String::new(),
-            // The Windows calendar formatter runs once per day (and per adjustment), not on every pass.
-            _ => cached_hijri(
-                &mut self.pages.practice.today_hijri,
-                (date, self.settings.hijri_adjust),
-                || prayer_os::hijri(date),
-            ),
-        };
-        let mut today = crate::graphics::Today {
-            drank: self.water_today(),
-            goal: self.settings.water_cfg[0],
-            day: date.2 as u8,
-            weekday: weekday as u8,
-            month: widgets::MONTHS[date.1 as usize - 1],
-            hijri,
-            meters: [
-                system.counters.cpu.map(|cpu| cpu.min(100) as u8),
-                percent(&system.memory),
-                percent(&system.disk),
-            ],
-        };
-        if matches!(
-            mode,
-            widgets::CalDates::Hijri | widgets::CalDates::HijriOnly
-        ) && let Some((day, month, _)) = prayer_tab::hijri_fields(&today.hijri)
-        {
-            today.hijri = if mode == widgets::CalDates::HijriOnly {
-                String::new()
-            } else {
-                format!(
-                    "{} {} {}",
-                    date.2,
-                    &widgets::MONTHS[date.1 as usize - 1][..3],
-                    date.0
-                )
-            };
-            (today.day, today.month) = (day as u8, prayer_tab::MONTHS[month as usize - 1]);
-        }
-        if self.pages.today != today {
-            self.pages.today = today;
-            self.request_notches(Repaint::Full, |_| true);
         }
     }
 
@@ -814,7 +748,7 @@ impl Desktop {
     /// The cached Prayer page is rebuilt only while something shows it (`refresh_prayer`), so it is read only then:
     /// otherwise it is frozen at the last look.
     fn prayer_live(&self) -> bool {
-        matches!(self.page(), Tab::Prayer | Tab::Media) || self.fitted_dock_widgets()[1]
+        matches!(self.page(), Tab::Prayer | Tab::Now) || self.fitted_dock_widgets()[1]
     }
 
     /// The next prayer is under 15 minutes away, whatever page shows: the mascot looks up. It never opens the notch.
@@ -843,10 +777,9 @@ impl Desktop {
                 self.toggle_fast();
                 Button::Prayer
             }
-            WaterAdd | WaterRemove | WaterSet(_) => {
+            WaterAdd | WaterRemove => {
                 let before = self.water_today();
                 self.water_set(match action {
-                    WaterSet(glasses) => glasses,
                     WaterRemove => before.saturating_sub(1),
                     _ => before.saturating_add(1),
                 });
@@ -1414,7 +1347,7 @@ mod tests {
     #[test]
     fn the_water_peek_needs_the_goal_met_and_a_resting_notch() {
         assert!(peek_wanted(8, 8, true));
-        assert!(!peek_wanted(8, 8, false)); // no notch, or Today open
+        assert!(!peek_wanted(8, 8, false)); // no notch, or an open one
         assert!(!peek_wanted(7, 8, true));
     }
 
@@ -1433,7 +1366,7 @@ mod tests {
     fn the_timer_chip_ticks_while_running_and_stays_paused_with_resume_and_cancel() {
         use dock_menu::WidgetAction::{TimerCancel, TimerExtend, TimerPause, TimerResume};
         let now = Instant::now();
-        let mut pages = Pages::new(&Settings::default(), Tab::Timer);
+        let mut pages = Pages::new(&Settings::default());
         let mut timers = Timers::default();
         assert!(
             timer_chip(&pages, &timers, now).is_none(),

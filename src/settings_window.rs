@@ -64,8 +64,6 @@ const RESET: usize = 108;
 const LABEL: usize = 109;
 const THEME: usize = 110;
 const DESKTOP: usize = 111;
-const EDGE_VOLUME: usize = 112;
-const EDGE_BRIGHTNESS: usize = 113;
 const CITY: usize = 114;
 const DETECT: usize = 115;
 const UNITS: usize = 116;
@@ -474,7 +472,7 @@ use routes::*;
 /// A combo row kept inside `len` items; `CB_ERR` (no selection) becomes the first row.
 /// The dock's buttons and the other things that sit on it, pictured two across.
 fn is_dock_button(id: usize) -> bool {
-    (DBTN..DBTN + 8).contains(&id) || [EDGE_VOLUME, EDGE_BRIGHTNESS, PMOON].contains(&id)
+    (DBTN..DBTN + 8).contains(&id) || id == PMOON
 }
 
 fn clamp_selection(row: isize, len: usize) -> usize {
@@ -532,8 +530,6 @@ fn flag(s: &mut Settings, id: usize) -> Option<&mut bool> {
         NOTCH => &mut s.notch,
         SOUND => &mut s.timer_sound,
         DESKTOP => &mut s.desktop_only,
-        EDGE_VOLUME => &mut s.edge_volume,
-        EDGE_BRIGHTNESS => &mut s.edge_brightness,
         EYES => &mut s.eyes,
         PRIVACY => &mut s.privacy,
         CLIP => &mut s.clipboard,
@@ -2346,7 +2342,8 @@ mod tests {
     fn every_tab_button_and_toggle_is_a_row_with_a_setting() {
         let ids: Vec<usize> = rows().iter().map(|r| r.id).collect();
         let mut s = Settings::default();
-        for tab in Tab::ALL {
+        // Now has no switch: it is always there.
+        for tab in Tab::ALL.into_iter().filter(|&tab| tab != Tab::Now) {
             assert!(
                 ids.contains(&(TAB + tab.index())) && flag(&mut s, TAB + tab.index()).is_some()
             );

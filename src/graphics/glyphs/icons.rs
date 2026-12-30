@@ -25,7 +25,7 @@ impl Glyph {
             Glyph::Shelf => {
                 "M3 13.6V16.4A4 4 0 0 0 7 20.4H17A4 4 0 0 0 21 16.4V13.6H16.6C15.8 15.6 14.2 16.4 12 16.4C9.8 16.4 8.2 15.6 7.4 13.6Z"
             }
-            Glyph::Widgets | Glyph::Calendar => {
+            Glyph::Calendar => {
                 "M7.4 4.6H16.6A4 4 0 0 1 20.6 8.6V16.6A4 4 0 0 1 16.6 20.6H7.4A4 4 0 0 1 3.4 16.6V8.6A4 4 0 0 1 7.4 4.6ZM8 2.8V5.6M16 2.8V5.6"
             }
             Glyph::Dhikr => "M12 20.4V22",
@@ -52,9 +52,6 @@ impl Glyph {
             }
             Glyph::Battery => {
                 "M6 7.4H16A3.4 3.4 0 0 1 19.4 10.8V13.2A3.4 3.4 0 0 1 16 16.6H6A3.4 3.4 0 0 1 2.6 13.2V10.8A3.4 3.4 0 0 1 6 7.4ZM22 10.8V13.2"
-            }
-            Glyph::Sliders => {
-                "M7 4.2H17A3.4 3.4 0 0 1 17 11H7A3.4 3.4 0 0 1 7 4.2ZM7 13.6H17A3.4 3.4 0 0 1 17 20.4H7A3.4 3.4 0 0 1 7 13.6Z"
             }
             Glyph::Limits | Glyph::Gauge => "M5.2 17.4A9 9 0 1 1 18.8 17.4M12 13.4L15.6 8.8",
             Glyph::Prompt => {
@@ -179,7 +176,7 @@ impl Glyph {
             Glyph::Prayer => round(12.0, 13.6, 4.8),
             Glyph::Timer => round(12.0, 3.2, 3.6),
             Glyph::Shelf => round(12.0, 8.2, 5.0),
-            Glyph::Widgets | Glyph::Calendar => round(15.4, 15.4, 4.4),
+            Glyph::Calendar => round(15.4, 15.4, 4.4),
             Glyph::Dhikr => round(12.0, 18.4, 4.4),
             Glyph::Focus => round(12.0, 12.0, 6.0),
             Glyph::Bell => round(12.0, 20.4, 3.4),
@@ -192,7 +189,6 @@ impl Glyph {
             Glyph::Awake => round(12.0, 12.0, 5.4),
             Glyph::Theme => round(12.0, 15.0, 4.6),
             Glyph::Battery => round(7.2, 12.0, 4.0),
-            Glyph::Sliders => round(16.8, 7.6, 3.2),
             Glyph::Limits | Glyph::Gauge => round(12.0, 13.4, 4.0),
             Glyph::Prompt => round(15.0, 14.6, 3.6),
             Glyph::Lock => round(12.0, 15.7, 3.4),
@@ -229,7 +225,6 @@ impl Glyph {
                 (19.23, 12.95, 2.8),
                 (16.47, 16.75, 2.8),
             ],
-            Glyph::Sliders => &[(7.2, 17.0, 1.7)],
             Glyph::Keys => &[(7.2, 10.4, 1.9), (11.4, 10.4, 1.9)],
             Glyph::Snow => &[(7.6, 17.8, 2.4), (16.4, 17.8, 2.4)],
             Glyph::More => &[(5.4, 12.0, 2.9), (12.0, 12.0, 2.9), (18.6, 12.0, 2.9)],

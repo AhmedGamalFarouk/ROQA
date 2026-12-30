@@ -21,7 +21,7 @@ pub struct WidgetPreferences {
     pub week_numbers: bool,
     /// A bolt in the closed pill while the battery is low.
     pub pill_low: bool,
-    /// Which dates the Calendar and the Today tile put first.
+    /// Which dates the Calendar and the Now page put first.
     pub cal_dates: CalDates,
 }
 

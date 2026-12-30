@@ -17,7 +17,7 @@ pub(super) struct Practice {
     undo: Option<(Count, Instant)>,
     motion: Option<(Tween, Tween, Tween, Tween, Count)>,
     mark: Option<(usize, Tween)>,
-    /// The Today tile's Hijri date and what it was read for (day, adjustment): the formatter runs once a day.
+    /// Today's Hijri date and what it was read for (day, adjustment): the formatter runs once a day.
     pub today_hijri: Option<(crate::prayer::Ymd, i8, String)>,
     /// The open adhkar reading page (`cook/design/adhkar-spec.md` section 5); the page it makes is `Tab::Dhikr`.
     pub reading: Option<Read>,

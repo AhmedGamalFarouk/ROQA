@@ -59,9 +59,6 @@ pub struct Settings {
     pub dock_buttons: Buttons,
     /// The dock lists only windows on the current virtual desktop (pins stay).
     pub desktop_only: bool,
-    /// The hover sliders on each monitor's right (volume) and left (brightness) edge (`edge.rs`).
-    pub edge_volume: bool,
-    pub edge_brightness: bool,
     /// One switch per notch tab (`Tab::ALL` order). A switched-off tab leaves the bar and stops its work.
     pub tabs: Flags,
     pub page_order: crate::tabs::Order,
@@ -225,9 +222,6 @@ impl Default for Settings {
             dock_recent: false,
             dock_buttons: Buttons::default(),
             desktop_only: false,
-            // Off until a native run proves the 2 px strips leave edge scrollbars alone; a stored value wins.
-            edge_volume: false,
-            edge_brightness: false,
             tabs: Tab::DEFAULT,
             page_order: crate::tabs::DEFAULT_ORDER,
             widgets: WidgetPreferences::default(),
@@ -311,6 +305,13 @@ impl Default for Settings {
             download_pill: false,
         }
     }
+}
+
+/// Whether `text`, a store or a backup from an older build, showed the dock's Volume or Brightness button: the status
+/// button covers both, so it is shown in their place.
+pub fn had_level_button(text: &str) -> bool {
+    text.lines()
+        .any(|line| matches!(line, "edgevol=1" | "edgebri=1"))
 }
 
 fn flag(value: &str) -> Option<bool> {
@@ -493,8 +494,6 @@ impl Settings {
             return Some(&mut self.dock_buttons.widgets[index]);
         }
         match button {
-            Button::Volume => Some(&mut self.edge_volume),
-            Button::Brightness => Some(&mut self.edge_brightness),
             Button::Moon => Some(&mut self.dock_moon),
             _ => self.dock_buttons.shown.get_mut(button.index()),
         }
@@ -508,8 +507,6 @@ impl Settings {
             || old.dock_left != self.dock_left
             || old.tabs[limits] != self.tabs[limits]
             || old.dock_moon != self.dock_moon
-            || old.edge_volume != self.edge_volume
-            || old.edge_brightness != self.edge_brightness
             || old.widget_limit != self.widget_limit
             || old.dock_group != self.dock_group
             || old.dock_group_card != self.dock_group_card
@@ -538,8 +535,6 @@ impl Settings {
             "matchaccent" => flag(value).map(|v| self.match_accent = v).is_some(),
             "sound" => flag(value).map(|v| self.timer_sound = v).is_some(),
             "desktop" => flag(value).map(|v| self.desktop_only = v).is_some(),
-            "edgevol" => flag(value).map(|v| self.edge_volume = v).is_some(),
-            "edgebri" => flag(value).map(|v| self.edge_brightness = v).is_some(),
             "eyes" => flag(value).map(|v| self.eyes = v).is_some(),
             "mascotdock" => flag(value).map(|v| self.mascot_dock = v).is_some(),
             "agents" => flag(value).map(|v| self.agent_status = v).is_some(),
@@ -816,16 +811,14 @@ impl Settings {
         ));
         let one_line = |v: &&String| !v.contains(['\n', '\r']);
         out.push_str(&format!(
-            "dock={}\nnotch={}\nsound={}\nshelfcap={}\ntheme={}\ndarktheme={}\ndesktop={}\nedgevol={}\nedgebri={}\n",
+            "dock={}\nnotch={}\nsound={}\nshelfcap={}\ntheme={}\ndarktheme={}\ndesktop={}\n",
             u8::from(self.dock),
             u8::from(self.notch),
             u8::from(self.timer_sound),
             self.shelf_cap,
             self.theme.key(),
             self.dark_theme.key(),
-            u8::from(self.desktop_only),
-            u8::from(self.edge_volume),
-            u8::from(self.edge_brightness)
+            u8::from(self.desktop_only)
         ));
         out.push_str(&format!(
             "eyes={}\nmascotdock={}\nagents={}\nprivacy={}\ndetect={}\nunits={}\ndockstyle={}\ndocksize={}\nmiddleclick={}\ndockreserve={}\n",
@@ -1298,7 +1291,6 @@ mod tests {
     fn defaults_are_the_pre_settings_behaviour_and_already_clamped() {
         let defaults = Settings::default();
         assert!(defaults.dock && defaults.notch && defaults.timer_sound && !defaults.desktop_only);
-        assert!(!defaults.edge_volume && !defaults.edge_brightness);
         assert_eq!(defaults.shelf_cap, shelf::MAX);
         assert_eq!(defaults.clone().clamped(), defaults);
     }
@@ -1315,8 +1307,6 @@ mod tests {
             dock_style: DockStyle::Attached,
             dock_buttons: Buttons::of([false, true, true, true, true, false, true, false]),
             desktop_only: true,
-            edge_volume: false,
-            edge_brightness: false,
             tabs: Tab::DEFAULT,
             eyes: true,
             privacy: false,
@@ -1374,7 +1364,7 @@ mod tests {
             Theme::Classic,
             "Light is never the dark one"
         );
-        assert!(wild.desktop_only && !wild.edge_volume && !wild.edge_brightness);
+        assert!(wild.desktop_only);
         assert_eq!(
             (wild.city.as_str(), wild.detect, wild.units),
             ("Cairo", true, Units::Fahrenheit)
@@ -1530,17 +1520,8 @@ mod tests {
             assert!(settings.moves_dock(&Settings::default()), "{button:?}");
             hidden.push(settings);
         }
-        assert_eq!(hidden.len(), 17);
-        assert_eq!(
-            without,
-            [
-                Button::Battery,
-                Button::Limits,
-                Button::Settings,
-                Button::Hide,
-                Button::Group
-            ]
-        );
+        assert_eq!(hidden.len(), 15);
+        assert_eq!(without, [Button::Limits, Button::Group]);
     }
 
     #[test]
@@ -1713,7 +1694,6 @@ mod tests {
             dock_style: DockStyle::Attached,
             dock_buttons: Buttons::of([false, true, true, true, true, false, true, false]),
             desktop_only: true,
-            edge_volume: true,
             tabs: [false, true, false, true, false, true, true, false],
             limits_codex: true,
             limits_agy: true,
@@ -1779,16 +1759,14 @@ mod tests {
             dock_recent: true,
             dock_buttons: Buttons::of([false, false, true, false, false, true, false, true]),
             desktop_only: true,
-            edge_volume: true,
-            edge_brightness: true,
             tabs: [false, true, false, true, false, true, true, false],
             page_order: [
+                Tab::Now,
                 Tab::Shelf,
                 Tab::Timer,
                 Tab::Prayer,
                 Tab::Weather,
                 Tab::Media,
-                Tab::Widgets,
                 Tab::Dhikr,
             ],
             widget_limit: 5,
@@ -1939,18 +1917,6 @@ mod tests {
         defaults.write_lines(&mut text);
         assert!(text.contains("detect=0\n") && text.contains("units=auto\n"));
         assert!(!text.contains("city="));
-    }
-
-    #[test]
-    fn edge_sliders_default_off_but_a_stored_choice_is_kept() {
-        let mut stored = Settings::default();
-        // An older store without the keys gets the new default; explicit values survive either way.
-        assert!(!stored.edge_volume && !stored.edge_brightness);
-        assert!(stored.set("edgevol", "1") && stored.set("edgebri", "0"));
-        assert!(stored.edge_volume && !stored.edge_brightness);
-        let mut text = String::new();
-        stored.write_lines(&mut text);
-        assert!(text.contains("edgevol=1\n") && text.contains("edgebri=0\n"));
     }
 
     #[test]

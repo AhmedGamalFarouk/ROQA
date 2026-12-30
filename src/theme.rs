@@ -108,8 +108,6 @@ pub enum Signal {
     Water,
     Microphone,
     Camera,
-    /// Something needs a look: a full disk, a deletion.
-    Alert,
 }
 
 /// Where a control stands. The themes tell these apart by tone. High contrast has no tones: it uses the outline and,
@@ -522,7 +520,6 @@ impl Palette {
             Signal::Water => ((109, 185, 255), (31, 104, 188)),
             Signal::Microphone => ((255, 145, 66), (174, 70, 0)),
             Signal::Camera => ((91, 217, 138), (23, 117, 63)),
-            Signal::Alert => ((255, 138, 124), (194, 54, 43)),
         };
         if self.is_light() { light } else { dark }
     }
@@ -1064,12 +1061,7 @@ mod tests {
                 if glass && backdrop != (0, 0, 0) {
                     continue;
                 }
-                let signals = [
-                    Signal::Water,
-                    Signal::Microphone,
-                    Signal::Camera,
-                    Signal::Alert,
-                ];
+                let signals = [Signal::Water, Signal::Microphone, Signal::Camera];
                 for mark in [palette.accent]
                     .into_iter()
                     .chain(signals.map(|s| palette.signal(s)))
@@ -1087,12 +1079,7 @@ mod tests {
     fn a_dot_has_its_own_colour_everywhere_but_in_high_contrast() {
         let high = Palette::contrast((0, 0, 0), (255, 255, 0), (0, 0, 0), (128, 128, 128));
         let (classic, light) = (Theme::Classic.palette(), Theme::Light.palette());
-        for signal in [
-            Signal::Water,
-            Signal::Microphone,
-            Signal::Camera,
-            Signal::Alert,
-        ] {
+        for signal in [Signal::Water, Signal::Microphone, Signal::Camera] {
             assert_ne!(classic.signal(signal), light.signal(signal), "{signal:?}");
             assert_eq!(high.signal(signal), high.ink, "{signal:?}");
         }

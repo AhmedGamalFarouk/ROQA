@@ -1,4 +1,4 @@
-//! The return pill: a small draggable capsule on each monitor while the dock is hidden by its Hide button or
+//! The return pill: a small draggable capsule on each monitor while the dock is hidden by Hide dock or its
 //! shortcut. A click brings the dock back; a drag moves the pill (its spot is kept for the session only). Each
 //! pill is a per-pixel-alpha overlay (`NativeWindow::present`), so its edge is anti-aliased, and it is event
 //! driven: it paints on creation and on a hover, press or drag change, never on a timer.

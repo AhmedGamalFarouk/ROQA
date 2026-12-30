@@ -30,11 +30,10 @@ const DPI: u32 = 192;
 
 pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
     NotchScene {
-        hour: 0,
         time: "9:50 pm",
-        date: "Tuesday",
-        hijri: "",
         track: None,
+        music: 0.0,
+        status: None,
         art: None,
         progress: 1.0,
         dpi: DPI,
@@ -52,12 +51,16 @@ pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         shelf_undo: false,
         list: ListPlace::default(),
         next: None,
+        day: None,
         shelf_all: None,
         clips: false,
         clips_paused: false,
         low_battery: false,
         colon: Default::default(),
         tab,
+        on: Default::default(),
+        over: None,
+        reminder: None,
         rail: None,
         ring: None,
         privacy: [0.0; 4],
@@ -91,6 +94,7 @@ fn page(scene: &NotchScene, p: &Palette) -> Shot {
         match scene.tab {
             Tab::Dhikr => f32::from(layout::THREE_ROWS),
             Tab::Shelf => f32::from(layout::list_height(scene.shelf.len())),
+            Tab::Now => f32::from(layout::now::height(scene.on)),
             _ => layout::NOTCH_EXPANDED.height,
         }
     };
@@ -100,7 +104,7 @@ fn page(scene: &NotchScene, p: &Palette) -> Shot {
             (height * SCALE) as u32,
         ),
         p,
-        |context, body| tab_art::page(context, scene, (scene.tab, false), &body, SCALE, 1.0, p),
+        |context, body| tab_art::page(context, scene, (scene.tab, false), &body, None, p),
     )
 }
 
@@ -152,6 +156,7 @@ fn weather() -> crate::weather::View {
         title: "Giza".into(),
         temp: "24°".into(),
         cond: "Clear".into(),
+        range: "H 28°  L 18°".into(),
         footer: "Updated 9:40".into(),
         hours: ["9 PM", "10 PM", "11 PM", "12 AM", "1 AM", "2 AM"]
             .map(|label| crate::weather::Cell {
@@ -304,26 +309,50 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     let today = Today {
         drank: 3,
         goal: 8,
-        day: 22,
-        weekday: 2,
-        month: "Dec",
-        hijri: "13 Rajab".into(),
-        meters: [Some(20), Some(55), None],
+        date: "Wednesday, December 23".into(),
+        under: "14 Rajab".into(),
+        short: "Wed 23".into(),
     };
-    let shot = page(
-        &NotchScene {
-            today: Some(&today),
-            ..scene(Tab::Widgets)
-        },
-        p,
-    );
-    shot.still(&format!("{theme}-today"));
-    for x in layout::TODAY_COLUMNS {
-        check(
-            &shot,
-            inside(dips(x, layout::BODY_Y, 88.0, 88.0)),
-            "today column",
+    let (temperature, times) = (weather(), prayer());
+    let song = Track {
+        title: "Weightless".into(),
+        artist: "Marconi Union".into(),
+        playing: true,
+        controls: [true; 3],
+        ..Track::default()
+    };
+    for (name, rows) in [
+        ("now", [false; 3]),
+        ("now-timer", [false, true, false]),
+        ("now-all", [true; 3]),
+    ] {
+        let on = layout::now::On {
+            weather: true,
+            prayer: true,
+            rows,
+        };
+        let shot = page(
+            &NotchScene {
+                today: Some(&today),
+                weather: Some(&temperature),
+                prayer: Some(&times),
+                track: Some(&song),
+                timer: Some(&view),
+                reminder: Some("10:20"),
+                on,
+                over: Some(layout::now::Part::Weather),
+                line_wash: 1.0,
+                ..scene(Tab::Now)
+            },
+            p,
         );
+        shot.still(&format!("{theme}-{name}"));
+        for ((x, y, w, h), part) in layout::now::parts(on) {
+            // Its two small buttons hold an icon, which is no text.
+            if !matches!(part, layout::now::Part::Add | layout::now::Part::Press(..)) {
+                check(&shot, inside(dips(x, y, w.min(200.0), h)), name);
+            }
+        }
     }
 
     let slot = |name, missing| ShelfSlot {
@@ -470,7 +499,6 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             line_wash: 1.0,
             ..scene(Tab::Media)
         },
-        status("On Speakers"),
         p,
     );
     shot.still(&format!("{theme}-media"));
@@ -480,15 +508,27 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         check(&shot, inside(layout::mode_chip(DPI, index)), "mode");
     }
     check(&shot, layout::output_button(DPI), "output");
+    let shot = panel(
+        &NotchScene {
+            volume: Some(Level {
+                percent: 40,
+                muted: false,
+            }),
+            volume_fill: 40.0,
+            output: Some("Speakers"),
+            ..scene(Tab::Media)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-media-silent"));
+    check(&shot, dips(128.0, 58.0, 200.0, 40.0), "nothing playing");
 
     let shot = panel(
         &NotchScene {
-            line_wash: 1.0,
             notice: Some("Bash: cargo test"),
             extra: Extra::Ask(1),
             ..scene(Tab::Media)
         },
-        status("Rain at 6"),
         p,
     );
     shot.still(&format!("{theme}-ask"));
@@ -499,21 +539,6 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             "ask button",
         );
     }
-    let shot = panel(
-        &NotchScene {
-            line_wash: 1.0,
-            ..scene(Tab::Media)
-        },
-        status("Rain at 6"),
-        p,
-    );
-    shot.still(&format!("{theme}-glance"));
-    check(
-        &shot,
-        inside(layout::scaled_bounds(layout::GLANCE, DPI)),
-        "glance",
-    );
-
     closed_notices(theme, p, check);
     sound_popup(theme, p);
 
@@ -592,39 +617,37 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         }
     }
 
-    let rail = layout::Rail {
-        count: 7,
-        active: 1,
-    };
-    let handle = RailScene {
-        layout: rail,
-        tabs: &crate::tabs::DEFAULT_ORDER,
-        hover: Some((3, 1.0)),
-        pointed: Some(3),
-        ind: 1.0,
-        pop: 1.0,
-        press: 0.0,
-    };
-    let shot = offscreen((800, 96), p, |context, body| {
-        tab_art::rail(context, &scene(Tab::Media), &handle, &body, p)
-    });
-    shot.still(&format!("{theme}-rail"));
-    let label = layout::scaled_bounds(layout::RAIL_LABEL, DPI);
-    check(&shot, label, "tab name");
-}
-
-fn status(text: &str) -> Option<Status<'_>> {
-    Some(Status {
-        text,
-        time: "",
-        tab: Tab::Weather,
-    })
+    let tabs = crate::tabs::DEFAULT_ORDER;
+    for count in [6, tabs.len()] {
+        let rail = Some(RailScene {
+            layout: layout::Rail { count, active: 1 },
+            tabs: &tabs[..count],
+            hover: Some((3, 1.0)),
+            ind: 1.0,
+            pop: 1.0,
+            press: 0.0,
+        });
+        // The time and the marks at the row's end are drawn with it.
+        let shot = panel(
+            &NotchScene {
+                rail,
+                privacy: [1.0, 1.0, 0.0, 0.0],
+                ..scene(Tab::Timer)
+            },
+            p,
+        );
+        shot.still(&format!("{theme}-rail-{count}"));
+        for index in 0..count {
+            let (x, _, w, _) = layout::rail_cell(count, index as f32);
+            check(&shot, dips(x, 28.0, w, 14.0), "tab name");
+        }
+    }
 }
 
 /// The open panel's own text, controls and notice row, without the body behind them.
-fn panel(scene: &NotchScene, status: Option<Status>, p: &Palette) -> Shot {
+fn panel(scene: &NotchScene, p: &Palette) -> Shot {
     offscreen((800, 464), p, |context, body| {
-        notch_text(context, scene, &body, SCALE, None, status, p).map(drop)
+        notch_text(context, scene, &body, SCALE, None, p).map(drop)
     })
 }
 
@@ -641,6 +664,15 @@ fn row(name: &str) -> ListRow<'_> {
         name,
         command: true,
         ..ListRow::plain(dips(0.0, 0.0, 180.0, 48.0))
+    }
+}
+
+/// The Command center's Volume row, as wide as the panel lets it be.
+fn slider_row(level: (u8, bool)) -> ListRow<'static> {
+    ListRow {
+        rect: dips(0.0, 0.0, 288.0, 48.0),
+        level: Some(level),
+        ..row("Volume")
     }
 }
 
@@ -715,10 +747,10 @@ fn rows(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
         };
         for hover in [false, true] {
             let what = format!("{theme} {percent} {muted} {hover}");
-            let shot = command(level(), hover, p);
+            let shot = command(slider_row((percent, muted)), hover, p);
             shot.still(&format!("{theme}-slider-{percent}-{muted}-{hover}"));
             check(&shot, dips(16.0, 15.0, 18.0, 18.0), &what);
-            check(&shot, dips(132.0, 10.0, 36.0, 28.0), &what);
+            check(&shot, dips(202.0, 10.0, 36.0, 28.0), &what);
             let shot = offscreen((360, 96), p, |context, cell| {
                 list_row::draw(context, cell, &level(), hover, SCALE, p)
             });
@@ -773,10 +805,10 @@ fn slider_labels_read_over_the_filled_part() {
         let mixer = offscreen((360, 96), &p, |context, cell| {
             list_row::draw(context, cell, &level, false, SCALE, &p)
         });
-        let slider = command(level, false, &p);
+        let slider = command(slider_row((60, false)), false, &p);
         // The mixer is filled from its top; the slider is the line across its middle.
-        for (shot, y) in [(slider, 48), (mixer, 6)] {
-            let seen = contrast(shot.at(120, y), shot.at(210, y));
+        for (shot, y, rest) in [(slider, 48, 330), (mixer, 6, 210)] {
+            let seen = contrast(shot.at(120, y), shot.at(rest, y));
             assert!(seen >= 1.4, "{}: the level at {seen:.2}", theme.key());
         }
     }
@@ -822,6 +854,7 @@ fn the_clock_colon_lights_when_nuqta_is_home() {
     let pill = |lit, hidden| {
         let scene = NotchScene {
             progress: 0.0,
+            dpi: 96,
             colon: Colon {
                 lit,
                 hidden,
@@ -831,9 +864,7 @@ fn the_clock_colon_lights_when_nuqta_is_home() {
         };
         let place = Cell::new(None);
         let shot = offscreen((150, 30), &p, |context, body| {
-            place.set(media::media_page(
-                context, &scene, &body, 1.0, None, None, &p,
-            )?);
+            place.set(notch_text(context, &scene, &body, 1.0, None, &p)?);
             Ok(())
         });
         let (r, _, b) = p.accent;
@@ -855,7 +886,21 @@ fn the_clock_colon_lights_when_nuqta_is_home() {
     assert!(gone.1.iter().all(|&red| red < 20), "{gone:?}");
 }
 
-/// The closed notch with a timer, and with a pulled level: the head is where the design has it, lit only while it moves.
+/// One state of the closed notch: what is on, the next prayer when it is asked for, and a level just pulled.
+#[derive(Default)]
+struct Closed {
+    name: &'static str,
+    music: bool,
+    timer: Option<TimerLine>,
+    prayer: Option<&'static str>,
+    pulled: Option<Pulled>,
+    privacy: [f32; 4],
+    /// Where the line's dot is, in DIPs; none while nothing moves.
+    head: Option<f32>,
+}
+
+/// Every state is drawn as wide as `host::closed_pill` makes it. The dot of its line is where its part is, and lit only
+/// while it moves.
 #[test]
 fn the_closed_line_s_head_is_where_its_part_is_and_lit_only_while_it_moves() {
     const K: f32 = 3.0;
@@ -867,74 +912,102 @@ fn the_closed_line_s_head_is_where_its_part_is_and_lit_only_while_it_moves() {
         watch: true,
         ..timer(false)
     };
-    let level = |percent, muted| Pulled::Sound(crate::audio::Level { percent, muted });
-    let line = |view: &timer::View| Some(TimerLine::of(view).unwrap());
-    type Case = (
-        &'static str,
-        Option<TimerLine>,
-        Option<Pulled>,
-        [f32; 4],
-        Option<f32>,
-    );
-    let cases: [Case; 8] = [
-        ("timer", line(&timer(false)), None, [0.0; 4], Some(136.0)),
-        ("timer-paused", line(&timer(true)), None, [0.0; 4], None),
-        (
-            "timer-marks",
-            line(&timer(false)),
-            None,
-            [1.0, 1.0, 0.0, 1.0],
-            None,
-        ),
-        ("stopwatch", line(&watch), None, [0.0; 4], None),
-        ("sound", None, Some(level(62, false)), [0.0; 4], Some(140.0)),
-        (
-            "sound-full",
-            None,
-            Some(level(100, false)),
-            [0.0; 4],
-            Some(197.0),
-        ),
-        ("sound-muted", None, Some(level(62, true)), [0.0; 4], None),
-        (
-            "light",
-            None,
-            Some(Pulled::Light(80)),
-            [0.0; 4],
-            Some(167.0),
-        ),
+    let line = |view: &timer::View| TimerLine::of(view);
+    let running = line(&timer(false));
+    // From the margin past the figures, along a line of 34.
+    let head = 16.0 + left_width(false, running.as_ref()) - 34.0 * 1122.0 / 1800.0;
+    let state = |name, music, timer: Option<TimerLine>, prayer| Closed {
+        name,
+        music,
+        timer,
+        prayer,
+        ..Closed::default()
+    };
+    let level = |name, pulled, head| Closed {
+        name,
+        pulled: Some(pulled),
+        head,
+        ..Closed::default()
+    };
+    let sound = |percent, muted| Pulled::Sound(crate::audio::Level { percent, muted });
+    let asr = Some("Asr 3:12");
+    let states = [
+        state("rest", false, None, None),
+        state("prayer", false, None, asr),
+        state("music", true, None, None),
+        state("music-prayer", true, None, Some("Maghrib in 24 min")),
+        Closed {
+            head: Some(head),
+            ..state("timer", false, running.clone(), None)
+        },
+        state("timer-paused", false, line(&timer(true)), None),
+        Closed {
+            privacy: [1.0, 1.0, 0.0, 1.0],
+            ..state("timer-marks", false, running.clone(), None)
+        },
+        state("stopwatch", false, line(&watch), None),
+        state("both", true, running.clone(), None),
+        state("both-prayer", true, running, asr),
+        level("sound", sound(62, false), Some(140.0)),
+        level("sound-full", sound(100, false), Some(197.0)),
+        level("sound-muted", sound(62, true), None),
+        level("light", Pulled::Light(80), Some(167.0)),
     ];
+    let song = Track {
+        title: "Song".into(),
+        playing: true,
+        ..Track::default()
+    };
+    let day = "Wed 23";
     for theme in [Theme::Classic, Theme::Light] {
         let p = theme.palette().with_text_contrast(true);
-        for (name, timer, pulled, privacy, head) in &cases {
-            let width = match timer {
-                Some(line) => timer_pill_width("3:27 am", line, *privacy, false).unwrap(),
-                None => PULLED_WIDTH,
+        for state in &states {
+            let left = left_width(state.music, state.timer.as_ref());
+            let next = state.prayer.map(|text| NextPrayer {
+                text,
+                widest: text,
+                shown: 1.0,
+            });
+            let dated = (left > 0.0) != next.is_some();
+            let wide = |text: &str| words_width(text).unwrap();
+            let date = if dated { wide(day) } else { 0.0 };
+            let sides = state
+                .prayer
+                .map_or((left, date), |text| (left.max(date), wide(text)));
+            let width = match state.pulled {
+                Some(_) => PULLED_WIDTH,
+                None => pill_width("3:27 am", sides, state.privacy, false).unwrap(),
             };
             let scene = NotchScene {
                 time: "3:27 am",
                 progress: 0.0,
                 dpi: (96.0 * K) as u32,
-                timer_line: timer.as_ref().map(|line| (line, 1.0)),
-                pulled: pulled.map(|pulled| (pulled, 1.0)),
-                volume_fill: match pulled {
+                track: state.music.then_some(&song),
+                music: if state.music { 1.0 } else { 0.0 },
+                bars: [8, 30, 20, 12, 25],
+                timer_line: state.timer.as_ref().map(|line| (line, 1.0)),
+                next,
+                day: dated.then_some((day, state.prayer.is_some(), 1.0)),
+                pulled: state.pulled.map(|pulled| (pulled, 1.0)),
+                volume_fill: match state.pulled {
                     Some(Pulled::Sound(level)) => f32::from(level.percent),
                     _ => 0.0,
                 },
-                privacy: *privacy,
-                ..scene(Tab::Media)
+                privacy: state.privacy,
+                ..scene(Tab::Now)
             };
             let size = ((width * K) as u32, (30.0 * K) as u32);
             let shot = offscreen(size, &p, |context, body| {
-                notch_text(context, &scene, &body, K, None, None, &p).map(drop)
+                notch_text(context, &scene, &body, K, None, &p).map(drop)
             });
+            let name = state.name;
             shot.still(&format!("closed-{theme:?}-{name}").to_lowercase());
             let row = 15 * K as u32;
             let accent: Vec<u32> = (0..size.0)
                 .filter(|&x| furthest_channel(shot.at(x, row), p.accent) < 12)
                 .collect();
-            let Some(head) = head else {
-                let moves = *name == "timer-marks";
+            let Some(head) = state.head else {
+                let moves = name == "timer-marks";
                 assert_eq!(!accent.is_empty(), moves, "{theme:?} {name}");
                 continue;
             };
@@ -1127,29 +1200,119 @@ fn dock_readings_are_drawn_over_their_lines() {
     }
 }
 
-/// The laptop's battery button: on battery, plugged in, low and full.
+/// Classic, Light and the two high-contrast themes, each with its name.
+fn dock_palettes() -> impl Iterator<Item = (&'static str, Palette)> {
+    let own = [Theme::Classic, Theme::Light].map(|theme| (theme.key(), theme.palette()));
+    own.into_iter().chain(system_palettes())
+}
+
+/// The status button in each state: on battery, offline and muted, full, pointed at, and on a PC without a battery.
 #[test]
-fn the_dock_battery_says_its_charge() {
-    for theme in [Theme::Classic, Theme::Light] {
-        let p = theme.palette();
-        let shot = offscreen((384, 112), &p, |context, _| {
-            let states = [(62, false), (40, true), (12, false), (100, true)];
-            for (slot, charge) in states.into_iter().enumerate() {
-                let at = ((48.0 + 96.0 * slot as f32, 56.0), 192);
-                dock_art::battery(context, at, charge, &p)?;
+fn the_dock_status_button_reads_in_every_state() {
+    use crate::dock::{Button, Buttons, Hit};
+    let state = |online, muted, charge, hover| {
+        let buttons = Buttons {
+            online,
+            muted,
+            charge,
+            ..Buttons::of([true; 8])
+        };
+        (buttons, hover)
+    };
+    let states = [
+        state(true, false, Some((82, false)), 0.0),
+        state(false, true, Some((9, true)), 0.0),
+        state(true, false, Some((100, true)), 0.0),
+        state(true, false, Some((82, false)), 1.0),
+        state(true, false, None, 0.0),
+    ];
+    let high = 64 * SCALE as i32;
+    for (name, p) in dock_palettes() {
+        let size = (330, (high * states.len() as i32) as u32);
+        let shot = offscreen(size, &p, |context, _| {
+            for (row, (buttons, hover)) in states.iter().enumerate() {
+                let wide = crate::dock::span(*buttons, 0, DPI, Hit::Button(Button::Quick)).1;
+                let top = (high * row as i32) as f32;
+                let cell = D2D_RECT_F {
+                    left: 0.0,
+                    top,
+                    right: wide as f32,
+                    bottom: top + high as f32,
+                };
+                dock_art::status(context, (&cell, DPI), *hover, buttons, &p)?;
             }
             Ok(())
         });
-        shot.still(&format!("{}-dock-battery", theme.key()));
-        for slot in 0..4 {
-            let number = Bounds {
-                x: 96 * slot + 16,
-                y: 56,
-                width: 64,
-                height: 32,
-            };
+        shot.still(&format!("{name}-dock-status"));
+        for row in 0..4 {
+            let number = dips(112.0, 64.0 * row as f32 + 20.0, 34.0, 24.0);
             assert_reads(&shot, number, "the battery's percent");
         }
+    }
+}
+
+/// `design/one-place/4-dock.png`: a whole attached bar, its apps in the middle and its readings at the end.
+#[test]
+fn a_whole_dock_is_drawn() {
+    use crate::dock::{Button, Buttons, Hit};
+    let read = Readings::default();
+    let slots = || {
+        let letters = "FTNPMS".chars().enumerate();
+        letters.map(|(index, letter)| DockSlot {
+            icon: None,
+            mini: Vec::new(),
+            letter: Some(letter),
+            running: index < 5,
+            faded: false,
+            windows: usize::from(index < 5),
+            active: index == 1,
+            badge: crate::dock::Badge::None,
+            hover: 0.0,
+            dx: 0.0,
+            held: false,
+        })
+    };
+    let layout = Buttons {
+        online: true,
+        charge: Some((82, false)),
+        limits: true,
+        moon: Some((98, true)),
+        group: Some(Button::Weather),
+        centre: slots().count(),
+        ..Buttons::of([true; 8])
+    };
+    let on = Button::ALL.into_iter().chain(Button::EXTRA);
+    let (width, px) = (1296 * SCALE as i32, |dips: i32| dips as f32 * SCALE);
+    let scene = DockScene {
+        marker: None,
+        slots: slots().collect(),
+        layout,
+        buttons: on
+            .chain(Button::WIDGETS)
+            .filter(|button| layout.on(*button))
+            .map(|button| (button, 0.0))
+            .collect(),
+        widget_readings: &read,
+        inside: 0.0,
+        dpi: DPI,
+        attached: true,
+        slide: 0,
+        magnify: false,
+        group: 0.0,
+    };
+    for (name, p) in dock_palettes() {
+        let shot = offscreen((width as u32, 64 * SCALE as u32), &p, |context, rect| {
+            paint_slots(context, &rect, width, &scene, &px, &p)
+        });
+        shot.still(&format!("{name}-dock"));
+        let (left, wide) = crate::dock::span(layout, width, DPI, Hit::Button(Button::Quick));
+        let status = Bounds {
+            x: left,
+            y: 0,
+            width: wide,
+            height: shot.height as i32,
+        };
+        assert_reads(&shot, inside(status), "the status button");
     }
 }
 

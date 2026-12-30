@@ -1,10 +1,11 @@
-//! What one closed notch says beside its clock, or in place of it: the next prayer (`Settings::pill_prayer`, off by
-//! default), a timer's line, and a pulled level's line for a moment. The prayer's words come from
-//! the Prayer page's own view, so they change with the minute clock and add no timer.
+//! What one closed notch says around its clock, or in place of it (`design/one-place`): what is on at the left (the
+//! music, a timer or both), what comes next at the right (the next prayer with `Settings::pill_prayer`, else the date),
+//! and a pulled level's line for a moment. The prayer's words come from the Prayer page's own view, so they change with
+//! the minute clock and add no timer.
 
 use super::*;
 use crate::graphics::{
-    NextPrayer, PULLED_WIDTH, Pulled, TimerLine, prayer_pill_width, timer_pill_width,
+    NextPrayer, PULLED_WIDTH, Pulled, TimerLine, left_width, pill_width, words_width,
 };
 
 /// One of them and how much of it shows. The last one stays while it fades out.
@@ -47,7 +48,10 @@ fn turn(fx: &mut Tween, to: f32, visible: bool) -> bool {
 pub(super) struct ClosedPill {
     /// The prayer's text and its widest form (`prayer_tab::pill_line`).
     prayer: Shown<[String; 2]>,
+    /// The date, and whether it is at the left.
+    day: Shown<(String, bool)>,
     timer: Shown<TimerLine>,
+    music: Shown<()>,
     pulled: Shown<Pulled>,
     /// The plain pill's width in DIPs.
     width: Tween,
@@ -57,39 +61,56 @@ impl ClosedPill {
     pub(super) fn new() -> Self {
         Self {
             prayer: Shown::new(),
+            day: Shown::new(),
             timer: Shown::new(),
+            music: Shown::new(),
             pulled: Shown::new(),
             width: Tween::rest(layout::NOTCH.width),
         }
     }
-    /// This frame's words, and the plain pill's width for them. True when something starts to move. `free` when nothing
-    /// else has the prayer's place.
+    /// This frame's words, and the closed notch's width for them. True when something starts to move.
     pub(super) fn step(
         &mut self,
         pages: &Pages,
-        (timer, free): (Option<&timer::View>, bool),
+        (timer, music): (Option<&timer::View>, bool),
         (time, low, visible): (&str, bool, bool),
         now: Instant,
     ) -> Result<bool> {
         let dots = pages.dots.alpha();
         let pulled = pages.pulled.map(|(level, _)| level);
         let line = timer.and_then(TimerLine::of);
-        let free = free && timer.is_none();
-        let prayer = free.then(|| pages.closed_prayer()).flatten();
+        let prayer = pages.closed_prayer();
+        let left = left_width(music, line.as_ref());
+        // The system readings stand at both sides while nothing is on.
+        let readings = pages.sysbar.on && left == 0.0;
+        // The date fills the side that what is on, or the prayer, leaves empty. The clock alone needs neither.
+        let dated = !readings && (left > 0.0) != prayer.is_some();
+        let day = dated.then(|| (pages.today.short.clone(), prayer.is_some()));
         let width = if pulled.is_some() {
             PULLED_WIDTH
-        } else if let Some(line) = &line {
-            timer_pill_width(time, line, dots, low)?
-        } else if pages.sysbar.on {
+        } else if readings {
             layout::sysbar_width()
-        } else if let Some([_, widest]) = &prayer {
-            prayer_pill_width(time, widest, dots, low)?.into()
         } else {
-            layout::NOTCH.width
+            let date = match &day {
+                Some((text, _)) => words_width(text)?,
+                None => 0.0,
+            };
+            let sides = match &prayer {
+                Some([_, widest]) => (left.max(date), words_width(widest)?),
+                None => (left, date),
+            };
+            let wide = pill_width(time, sides, dots, low)?;
+            if music && pages.lyrics.band.target() > 0.0 {
+                wide.max(PULLED_WIDTH)
+            } else {
+                wide
+            }
         };
         let moves = [
             self.prayer.set(prayer, visible),
+            self.day.set(day, visible),
             self.timer.set(line, visible),
+            self.music.set(music.then_some(()), visible),
             self.pulled.set(pulled, visible),
             turn(&mut self.width, width, visible),
         ];
@@ -99,7 +120,9 @@ impl ClosedPill {
     pub(super) fn running(&self, now: Instant) -> bool {
         [
             &self.prayer.fx,
+            &self.day.fx,
             &self.timer.fx,
+            &self.music.fx,
             &self.pulled.fx,
             &self.width,
         ]
@@ -114,8 +137,15 @@ impl ClosedPill {
             shown,
         })
     }
+    pub(super) fn day(&self, now: Instant) -> Option<(&str, bool, f32)> {
+        let ((text, left), shown) = self.day.at(now)?;
+        Some((text, *left, shown))
+    }
     pub(super) fn timer(&self, now: Instant) -> Option<(&TimerLine, f32)> {
         self.timer.at(now)
+    }
+    pub(super) fn music(&self, now: Instant) -> f32 {
+        self.music.fx.value(now)
     }
     pub(super) fn pulled(&self, now: Instant) -> Option<(Pulled, f32)> {
         self.pulled.at(now).map(|(level, shown)| (*level, shown))
@@ -159,7 +189,6 @@ impl Desktop {
     pub(super) fn timer_on_pill(&self, now: Instant) -> bool {
         self.pages.tabs.on(Tab::Timer)
             && (self.timers.running() || self.pages.stopwatch.running())
-            && self.pages.track(&self.media).is_none()
             && self.surfaces.iter().any(|s| {
                 s.visible
                     && s.kind() == SurfaceKind::Notch

@@ -449,7 +449,9 @@ fn matches(query: &str, devices: &[String], keys: &[Combo; hotkeys::COUNT]) -> R
                     DOCK_HIDE | NOTCH_HIDE => "autohide auto hide",
                     DOCK_MAG => "zoom magnification",
                     DOCK_RESERVE => "work area maximize",
-                    EDGE_VOLUME => "sound audio mixer speakers",
+                    id if id == DBTN + 4 => {
+                        "wifi internet online volume sound audio mixer speakers brightness battery"
+                    }
                     CLIP => "clipboard history",
                     PCFG..=191 => "pomodoro",
                     PIN | EARLIER => "pin order later reorder",

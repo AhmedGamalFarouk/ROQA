@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dock_menu::{Quick, REFUSED},
+    dock_menu::{Quick, REFUSED, levels::Origin},
     quick::networks::{self, Page},
 };
 
@@ -27,6 +27,8 @@ pub(super) enum Awake {
 }
 
 const AWAKE_HOUR: Duration = Duration::from_secs(3600);
+/// How long a popup that a press just changed stays without the pointer on it.
+const COME_DOWN: Duration = Duration::from_millis(1500);
 
 impl Awake {
     fn next(self, now: Instant, secs: i32) -> Self {
@@ -142,10 +144,29 @@ impl Desktop {
         self.show_owned_dock_popup(hwnd, Button::Quick, items, titles);
     }
 
-    fn command_open(&self) -> bool {
-        self.hover_popup
-            .as_ref()
-            .is_some_and(|popup| popup.hover_hit == Some(Hit::Button(Button::Quick)))
+    /// The Command center shows, not a popup one of its arrows opened over the same button.
+    pub(super) fn command_open(&self) -> bool {
+        self.hover_popup.as_ref().is_some_and(|popup| {
+            popup.hover_hit == Some(Hit::Button(Button::Quick)) && popup.is_command()
+        })
+    }
+
+    /// An arrow of the Command center: what it opens takes its place over the same button.
+    fn open_arrow(&mut self, action: Quick) {
+        let Some(dock) = self.hover_popup.as_ref().map(dock_menu::Menu::dock) else {
+            return;
+        };
+        match action {
+            Quick::Sound => self.show_levels_popup(dock, Origin::Volume),
+            Quick::Screens => self.show_levels_popup(dock, Origin::Brightness),
+            _ => {
+                let titles = menus::battery_rows();
+                if !titles.is_empty() {
+                    let items = vec![Item::Battery; titles.len()];
+                    self.show_owned_dock_popup(dock, Button::Quick, items, titles);
+                }
+            }
+        }
     }
 
     fn command_rows(&self) -> (Vec<Item>, Vec<String>) {
@@ -230,14 +251,24 @@ impl Desktop {
             theme == crate::theme::Theme::Light,
             true,
         );
+        let arrow = |action| (Item::Quick(action), String::new());
         if let Some(level) = self.audio.level() {
             rows.push((Item::Level(level.percent, level.muted), "Volume".into()));
+            rows.push(arrow(Quick::Sound));
         } else {
             rows.push((Item::Label, "No sound device".into()));
         }
         rows.push(self.command_brightness());
-        if let Some(line) = power::Raw::read().and_then(battery_line) {
-            rows.push((Item::Quick(Quick::Power), line));
+        if self.monitors.len() > 1 {
+            rows.push(arrow(Quick::Screens));
+        }
+        let battery = power::Raw::read();
+        let devices = !crate::device_battery::listed().is_empty();
+        if let Some(row) = power_row(battery, devices) {
+            rows.push(row);
+        }
+        if devices {
+            rows.push(arrow(Quick::Devices));
         }
         if let Some(now) = quick::mode() {
             for (index, (name, mode)) in (0..).zip(quick::CHOICES) {
@@ -349,7 +380,8 @@ impl Desktop {
                 self.center.rows = None;
                 self.center.refused = false;
             }
-            Quick::Power | Quick::ThemeNote => {}
+            Quick::Power(_) | Quick::ThemeNote => {}
+            Quick::Sound | Quick::Screens | Quick::Devices => self.open_arrow(action),
             Quick::Choice(index) => {
                 if let Some(&(_, mode)) = quick::CHOICES.get(usize::from(index)) {
                     quick::set_mode(mode);
@@ -390,6 +422,10 @@ impl Desktop {
             }
         }
         self.refresh_quick_menu();
+        // What opened may be shorter than the pointer is high: it waits for the pointer to come down to it.
+        if let Some(popup) = &mut self.hover_popup {
+            popup.close_at = Some(Instant::now() + COME_DOWN);
+        }
     }
 }
 
@@ -429,6 +465,14 @@ impl Desktop {
             .due()
             .map_or(INFINITE, |end| milliseconds_until(end, now))
     }
+}
+
+/// The battery row: the laptop's own charge, or a name for the `devices` behind its arrow; `None` with neither.
+fn power_row(battery: Option<power::Raw>, devices: bool) -> Option<(Item, String)> {
+    let line = battery.and_then(battery_line);
+    let line = line.or_else(|| devices.then(|| "Batteries".into()))?;
+    let charge = battery.and_then(power::Raw::charge);
+    Some((Item::Quick(Quick::Power(charge)), line))
 }
 
 /// "82%, about 4 hours"; `None` without a battery.
@@ -503,6 +547,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_battery_row_is_there_for_a_battery_or_for_devices() {
+        let laptop = power::Raw {
+            ac: 1,
+            flag: 1,
+            percent: 82,
+            left: None,
+        };
+        let charge = Item::Quick(Quick::Power(Some((82, true))));
+        for devices in [false, true] {
+            assert_eq!(
+                power_row(Some(laptop), devices),
+                Some((charge, "Charging 82%".into()))
+            );
+        }
+        let none = Item::Quick(Quick::Power(None));
+        assert_eq!(power_row(None, true), Some((none, "Batteries".into())));
+        assert_eq!(power_row(None, false), None);
+    }
 
     #[test]
     fn keep_awake_cycles_hour_until_stop_off() {

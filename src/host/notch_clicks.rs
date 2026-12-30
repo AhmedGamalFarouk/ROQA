@@ -27,6 +27,8 @@ pub(super) enum Pressed {
     Clip { text: String, remove: bool },
     /// A waiting reminder's cancel.
     Reminder((u64, String)),
+    /// A part of Now: a song or a timer that ends moves the rows.
+    Now(layout::now::Part),
 }
 
 /// The buttons under a Weather or Prayer message, as `layout::page_button_at` takes them: two ways to say the city, or
@@ -222,6 +224,7 @@ impl Desktop {
         match self.page() {
             Tab::Shelf => self.clip_at(notch, point(lparam)),
             Tab::Timer => self.reminder_at(notch, point(lparam)),
+            Tab::Now => self.now_part(notch, point(lparam)).map(Pressed::Now),
             _ => self.recovery_chip_at(notch, lparam),
         }
     }
@@ -676,14 +679,14 @@ impl Desktop {
             }
             return true;
         }
-        // Today: press a drop to fill up to it; press the last full one again to empty it.
-        if page == Tab::Widgets
-            && let Some(drop) =
-                layout::water_drop_at(width, dpi, progress, live, self.pages.today.goal, (x, y))
-        {
-            let glasses = drop.saturating_add(u8::from(self.water_today() != drop + 1));
-            self.press_widget(dock_menu::WidgetAction::WaterSet(glasses));
-            return true;
+        if page == Tab::Now {
+            let part = self.now_part(notch, (x, y));
+            if let Some(part) = part
+                && self.surfaces[notch].pressed.take() == Some(Pressed::Now(part))
+            {
+                self.click_now(part);
+            }
+            return part.is_some();
         }
         // Prayer in Ramadan mode: the fasting tick chip (hidden before Imsak) flips today's tick.
         if page == Tab::Prayer
@@ -749,18 +752,6 @@ impl Desktop {
             message_buttons(action)
         };
         let idle = view.as_ref().is_none_or(|view| view.done);
-        // The plain Media page's glance opens the tab it speaks for (a media status takes its row).
-        if page == Tab::Media
-            && self.pages.tabs.on(Tab::Media)
-            && !live
-            && self.media.view().status().is_none()
-            && layout::glance_at(width, dpi, progress, (x, y))
-        {
-            if let Some(glance) = self.pages.glance(view.as_ref()) {
-                self.select_tab(glance.tab);
-            }
-            return true;
-        }
         if page == Tab::Timer
             && let Some(over) = self.reminder_at(notch, (x, y))
         {
@@ -861,8 +852,21 @@ impl Desktop {
             }
             return false;
         }
-        if page != Tab::Media || !live {
+        if page != Tab::Media {
             return false;
+        }
+        // With nothing playing only the sound's own controls are there (`layout::set_volume_row`).
+        if !live {
+            if layout::output_at(width, dpi, progress, x, y) {
+                self.show_output_popup(notch);
+            } else if let Some(mute) = layout::media_control_at(width, dpi, progress, x, y) {
+                self.press(mute);
+            } else if let Some(volume) = layout::volume_at(width, dpi, progress, x, y) {
+                self.audio.set(volume);
+            } else {
+                return false;
+            }
+            return true;
         }
         let players = self.pages.track(&self.media).map_or(0, |t| t.players.len());
         if let Some(player) = layout::player_at(width, dpi, progress, players, x, y) {
@@ -920,28 +924,33 @@ impl Desktop {
                 .collect();
         }
         match (page, track) {
-            (Tab::Media, None) => {
-                let view = self.pages.timer_view(&self.timers, Instant::now());
-                if self.pages.tabs.on(Tab::Media)
-                    && self.media.view().status().is_none()
-                    && self.pages.glance(view.as_ref()).is_some()
-                {
-                    stops.push(at(layout::GLANCE));
-                }
+            (Tab::Now, _) => {
+                let on = (self.pages).on_now(&self.media, &self.timers, Instant::now());
+                let parts = layout::now::parts(on).into_iter();
+                let pressed = parts.filter(|&(_, part)| part != layout::now::Part::Water);
+                stops.extend(pressed.map(|(rect, _)| at(rect)));
             }
-            (Tab::Media, Some(track)) => {
-                let players = track.players.len();
-                stops.push(at(layout::MEDIA_COVER));
-                stops.extend(layout::media_controls(dpi));
+            (Tab::Media, track) => {
+                let players = track.map_or(0, |track| track.players.len());
+                let (idle, output) = (track.is_none(), self.audio.output().is_some());
+                let controls = layout::media_controls(dpi, idle);
+                if !idle {
+                    stops.push(at(layout::MEDIA_COVER));
+                    stops.extend(controls);
+                } else {
+                    stops.push(controls[audio::MUTE]);
+                }
                 let mut all: Vec<_> = stops.into_iter().map(|b| (b, false)).collect();
-                all.push((layout::volume_bar(dpi), true));
-                if self.audio.output().is_some() {
+                all.push((layout::volume_bar(dpi, output, idle), true));
+                if output {
                     all.push((layout::output_button(dpi), false));
                 }
                 if players >= 2 {
                     all.extend((0..players).map(|i| (layout::player_chip(dpi, players, i), false)));
                 }
-                all.extend((0..2).map(|i| (layout::mode_chip(dpi, i), false)));
+                if !idle {
+                    all.extend((0..2).map(|i| (layout::mode_chip(dpi, i), false)));
+                }
                 return all;
             }
             (Tab::Weather, _) => {
@@ -993,10 +1002,6 @@ impl Desktop {
                     stops.push(layout::shelf_action(dpi, true));
                 }
             }
-            (Tab::Widgets, _) => {
-                let goal = self.pages.today.goal;
-                stops.extend((0..goal).map(|i| at(layout::water_drop(goal, i.into()).0)));
-            }
             (Tab::Dhikr, _) => {
                 if self.pages.practice.resets() {
                     stops.push(at(dhikr::RESET));
@@ -1031,10 +1036,10 @@ impl Desktop {
     }
     /// Presses a shown media control or the mute toggle.
     pub(super) fn press(&mut self, control: usize) {
-        if control != audio::MUTE {
-            self.media.command(control);
-        } else if self.pages.track(&self.media).is_some() {
+        if control == audio::MUTE {
             self.audio.toggle_mute();
+        } else {
+            self.media.command(control);
         }
     }
 }
@@ -1052,14 +1057,6 @@ impl Pages {
             .flatten()
     }
 
-    /// The plain Media page's glance (`tabs::glance`), with the next waiting reminder as (seconds until due, clock time); the paint and the click both read this.
-    pub(super) fn glance(&self, view: Option<&timer::View>) -> Option<crate::tabs::Glance> {
-        let reminder = self.reminders.wait_secs(timer::wall_now()).map(|left| {
-            let day = i64::from(prayer_os::local_now().secs);
-            (left, prayer_os::time_label((day + left as i64) as i32))
-        });
-        crate::tabs::glance(&self.tabs, view, &self.prayer, &self.weather, reminder)
-    }
     /// The Weather page's switch: shows its hours or its days, unless the page shows a message instead of data. True
     /// when that changes what shows.
     pub(super) fn set_days(&mut self, days: bool) -> bool {
@@ -1148,7 +1145,7 @@ mod tests {
     fn the_prayer_calendar_hides_the_ramadan_tick_under_its_fajr_row() {
         use crate::tracking::{Calendar, CalendarView, Zoom};
 
-        let mut pages = Pages::new(&Settings::default(), Tab::Prayer);
+        let mut pages = Pages::new(&Settings::default());
         pages.prayer.fast = Some(prayer_tab::Fasting {
             tick: Some(false),
             ..Default::default()
@@ -1163,7 +1160,7 @@ mod tests {
 
     #[test]
     fn the_weather_page_switches_only_with_data_and_keeps_its_choice() {
-        let mut pages = Pages::new(&Settings::default(), Tab::Weather);
+        let mut pages = Pages::new(&Settings::default());
         pages.weather.message = Some("Loading the weather.");
         assert!(!pages.set_days(true), "nothing to switch");
         assert_eq!(pages.days_fx.target(), 0.0);
@@ -1173,7 +1170,7 @@ mod tests {
         assert_eq!(pages.days_fx.target(), 1.0);
         let landed = Instant::now() + motion::PAGE_TIME;
         assert!(!pages.days_fx.running(landed), "no frames at rest");
-        assert!(pages.tabs.select(Tab::Shelf, true));
+        assert!(pages.tabs.select(Tab::Shelf));
         assert_eq!(pages.days_fx.target(), 1.0, "a tab switch keeps days");
         assert!(pages.set_days(false));
         assert_eq!(pages.days_fx.target(), 0.0);

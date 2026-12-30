@@ -233,7 +233,7 @@ pub(super) fn draw(
         }
         let neutral = !footer.compact
             && match scene.tab {
-                Tab::Media => scene.track.is_some(),
+                Tab::Media | Tab::Now => scene.track.is_some(),
                 Tab::Timer => scene.timer.is_some_and(|timer| !timer.done),
                 _ => false,
             };

@@ -111,12 +111,11 @@ mod tab_art;
 mod theme_picture;
 use ask::wrapped;
 pub use ask::{ask_fits, ask_fits_at};
-pub use closed_line::{PULLED_WIDTH, Pulled, TimerLine, timer_pill_width};
+pub use closed_line::{PULLED_WIDTH, Pulled, TimerLine, left_width, pill_width, words_width};
 pub use glyphs::Glyph;
 #[cfg(test)]
 pub use glyphs::sample;
-use media::media_page;
-pub use media::{COVER_DIPS, NextPrayer, prayer_pill_width};
+pub use media::{COVER_DIPS, NextPrayer};
 pub use shot::ShotScene;
 
 #[derive(Clone)]
@@ -206,19 +205,16 @@ pub struct DockSlot<'a> {
     pub held: bool,
 }
 
-/// What the Today page shows: the glasses and the goal, the date and the system's three meters.
+/// The day as the notch says it: the glasses and the goal, and the date.
 #[derive(Default, PartialEq)]
 pub struct Today {
     pub drank: u8,
     pub goal: u16,
-    pub day: u8,
-    /// 0 is Sunday.
-    pub weekday: u8,
-    pub month: &'static str,
-    /// The Hijri date, empty without one.
-    pub hijri: String,
-    /// Processor, memory and disk in percent; `None` before the first reading or when unavailable.
-    pub meters: [Option<u8>; 3],
+    /// The date in the calendar that leads, "Wednesday 23 December", and in the other one, "14 Rajab" (or nothing).
+    pub date: String,
+    pub under: String,
+    /// "Wed 23", for the closed notch.
+    pub short: String,
 }
 
 pub struct DockScene<'a> {
@@ -269,13 +265,11 @@ impl Fx {
 
 pub struct NotchScene<'a> {
     pub time: &'a str,
-    /// The local hour, 0 to 23: the lit one of the Now page's 24 dots.
-    pub hour: u8,
-    pub date: &'a str,
-    /// The Umm al-Qura date, the Now page's name in the tab row; empty when it is not known.
-    pub hijri: &'a str,
-    /// The media session's track, drawn in the wider media notch; `None` draws the plain clock notch.
+    /// The media session's track, and how much of it shows on the closed notch.
     pub track: Option<&'a Track>,
+    pub music: f32,
+    /// Why there is no music to see, on the empty Media page.
+    pub status: Option<&'a str>,
     /// The track's album art, drawn in its cover slot, and its entry number (`Media::art`).
     pub art: Option<(u64, &'a IconPixels)>,
     /// 0 collapsed, 1 expanded; the open curve briefly overshoots 1.
@@ -307,12 +301,19 @@ pub struct NotchScene<'a> {
     pub shelf_all: Option<ShelfAll>,
     /// The Shelf shows its Copied list: `shelf` then holds copied text (an empty list is the empty state).
     pub clips: bool,
-    /// The closed pill's next prayer (`Settings::pill_prayer`); none while it is off or something else has the pill.
+    /// The closed pill's next prayer (`Settings::pill_prayer`); none while it is off.
     pub next: Option<NextPrayer<'a>>,
+    /// The closed pill's date, whether it is at the left, and how much of it shows.
+    pub day: Option<(&'a str, bool, f32)>,
     /// Copying is paused (`settings.clipboard` off): the Copied header reads Resume and the list says so.
     pub clips_paused: bool,
-    /// The page the open panel shows. Media is the media and clock panel; the others draw their own content.
+    /// The page the open panel shows.
     pub tab: Tab,
+    /// What Now holds, the part of it last pointed at (`line_wash` says how much of that shows) and the time of a
+    /// reminder within the hour.
+    pub on: layout::now::On,
+    pub over: Option<layout::now::Part>,
+    pub reminder: Option<&'a str>,
     pub low_battery: bool,
     /// The clock's colon, and Nuqta's dots on their way between it and the face, in pixels from the window's corner.
     pub colon: Colon,
@@ -324,17 +325,17 @@ pub struct NotchScene<'a> {
     pub privacy: [f32; 4],
     /// The volume bar's pointer state: the thumb grows on hover and press, and a press shows the percent.
     pub grip: Grip,
-    /// The wash behind the Media page's glance line, or the output line's capsule with a track, 0 to 1 (hover).
+    /// The pointer's light on the part of Now it is on, on the output button or on Focus, 0 to 1.
     pub line_wash: f32,
     /// The output line's device name (`Audio::output`); none with fewer than two outputs.
     pub output: Option<&'a str>,
     /// The volume bar's drawn fill in percent: it eases toward `volume`'s percent.
     pub volume_fill: f32,
-    /// The Weather page's text and pictures; `Some` only while that page shows.
+    /// The Weather page's text and pictures; `Some` only while that page or Now shows.
     pub weather: Option<&'a crate::weather::View>,
-    /// The Prayer page's text; `Some` only while that page shows.
+    /// The Prayer page's text; `Some` only while that page or Now shows.
     pub prayer: Option<&'a crate::prayer_tab::View>,
-    /// The Today page's readings; `Some` only while that page shows.
+    /// The Now page's date and water; `Some` only while that page shows.
     pub today: Option<&'a Today>,
     /// The Dhikr page; `Some` only while it is the page.
     pub dhikr: Option<&'a crate::dhikr::View>,
@@ -359,15 +360,6 @@ pub struct NotchScene<'a> {
     pub water: Option<&'a Readings>,
 }
 
-/// The Now page's press row: its text, the clock time at its right and the tab it opens (Media for a media status,
-/// which opens nothing).
-#[derive(Clone, Copy)]
-pub struct Status<'a> {
-    pub text: &'a str,
-    pub time: &'a str,
-    pub tab: Tab,
-}
-
 /// The shown list's place: its first row, the pointed or focused row among those showing, and how many files and
 /// copied texts there are.
 #[derive(Clone, Copy, Default)]
@@ -383,8 +375,6 @@ pub struct RailScene<'a> {
     pub tabs: &'a [Tab],
     /// The tab whose disc is lit or fading, and how much (0 to 1).
     pub hover: Option<(usize, f32)>,
-    /// The tab whose name shows at the right in place of the page's own line.
-    pub pointed: Option<usize>,
     /// The sliding indicator's fractional tab position, its arrival pop (0 to 1, overshoots), the fading
     /// press squash (0 to 1).
     pub ind: f32,
@@ -665,13 +655,9 @@ impl Canvas {
             Ok(())
         })
     }
-    /// Themed notch with concave top ears, a persistent morphing clock and the media track, if any.
-    /// `status` is the one line a plain panel adds when media access failed. Returns where the closed clock's colon is.
-    pub fn paint_notch(
-        &self,
-        scene: &NotchScene,
-        status: Option<Status>,
-    ) -> Result<Option<[Point; 2]>> {
+    /// Themed notch with concave top ears, its one clock and what is around it. Returns where the closed clock's colon
+    /// is.
+    pub fn paint_notch(&self, scene: &NotchScene) -> Result<Option<[Point; 2]>> {
         let colon = Cell::new(None);
         let scale = scene.dpi as f32 / 96.0;
         let shape = layout::notch_shape(scene.progress, scene.track.is_some());
@@ -736,15 +722,7 @@ impl Canvas {
             });
             let drawn = art.and_then(|art| {
                 tab_art::faded(context, 1.0 - scene.slim, || {
-                    colon.set(notch_text(
-                        context,
-                        scene,
-                        &body,
-                        scale,
-                        art.as_ref(),
-                        status,
-                        &p,
-                    )?);
+                    colon.set(notch_text(context, scene, &body, scale, art.as_ref(), &p)?);
                     clock::flying_dots(context, scene, rect, &p)?;
                     shot::chip(context, scene, &body, scale, &p, &self.shots)
                 })
@@ -1084,16 +1062,13 @@ fn draw_shadow(
     Ok(())
 }
 
-/// One bold clock morphs from the pill into the panel, never crossfading, so the time stays readable: it grows from 15
-/// to 34 DIP and moves from the pill to the Now page's first row. A media track draws `media_plan` instead. The tab row
-/// lies over every page and stays put.
+/// Everything in the notch, closed or open. Returns where the clock's colon is.
 fn notch_text(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     body: &D2D_RECT_F,
     scale: f32,
     art: Option<&ID2D1Bitmap1>,
-    status: Option<Status>,
     p: &Palette,
 ) -> Result<Option<[Point; 2]>> {
     let glance = notice_footer::glance_body(scene, *body, scale);
@@ -1110,7 +1085,10 @@ fn notch_text(
     let taken = notice.max(pulled.map_or(0.0, |pulled| pulled.1));
     let mut colon = None;
     tab_art::faded(context, 1.0 - taken, || {
-        colon = notch_page(context, scene, (body, &glance), scale, art, status, p)?;
+        notice_text(context, scene, body, scale, p)?;
+        tab_art::draw_awake(context, scene, &glance, scale, p)?;
+        tab_art::draw_low(context, scene, &glance, scale, p)?;
+        colon = notch_page(context, scene, (body, &glance), art, p)?;
         Ok(())
     })?;
     if let Some(pulled) = pulled.filter(|pulled| pulled.1 > 0.0) {
@@ -1119,40 +1097,46 @@ fn notch_text(
     Ok(colon)
 }
 
-/// The notch's page, and the pill it opens from.
+/// The page, the one a switch leaves fading out beside it, and the closed notch they open from. The clock is never
+/// faded for that: it moves from the closed notch to its place on the page, so the time stays readable. Now has it
+/// large and the other pages at the end of the tab row, so a switch to or from Now shows both for a moment. The tab row
+/// lies over every page and stays put.
 fn notch_page(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     (body, glance): (&D2D_RECT_F, &D2D_RECT_F),
-    scale: f32,
     art: Option<&ID2D1Bitmap1>,
-    status: Option<Status>,
     p: &Palette,
 ) -> Result<Option<[Point; 2]>> {
-    notice_text(context, scene, body, scale, p)?;
-    tab_art::draw_awake(context, scene, glance, scale, p)?;
-    tab_art::draw_low(context, scene, glance, scale, p)?;
-    let mut colon = None;
-    if scene.tab == Tab::Media {
-        colon = media_page(context, scene, glance, scale, art, status, p)?;
-    } else {
-        // Another page: the pill's content fades out as the page fades in.
-        let reveal = motion::reveal(scene.progress);
-        tab_art::faded(context, 1.0 - reveal, || {
-            colon = media_page(context, scene, glance, scale, art, status, p)?;
-            Ok(())
+    closed_line::draw(context, scene, glance, art, p)?;
+    let shown = scene.fx.page.clamp(0.0, 1.0);
+    if let Some(old) = scene.leaving {
+        tab_art::faded(context, 1.0 - shown, || {
+            tab_art::page(context, scene, (old, true), body, art, p)
         })?;
-        if let Some(old) = scene.leaving.filter(|&old| old != Tab::Media) {
-            tab_art::faded(context, 1.0 - scene.fx.page, || {
-                tab_art::page(context, scene, (old, true), body, scale, reveal, p)
-            })?;
-        }
-        tab_art::faded(context, scene.fx.page, || {
-            tab_art::page(context, scene, (scene.tab, false), body, scale, reveal, p)
-        })?;
-        // SAFETY: the page may have left a slide transform on the live context.
-        unsafe { context.SetTransform(&Matrix3x2::identity()) };
     }
+    tab_art::faded(context, shown, || {
+        tab_art::page(context, scene, (scene.tab, false), body, art, p)
+    })?;
+    // SAFETY: the page may have left a slide transform on the live context.
+    unsafe { context.SetTransform(&Matrix3x2::identity()) };
+    let now = |page: Tab| page == Tab::Now;
+    let colon = match scene.leaving.filter(|&old| now(old) != now(scene.tab)) {
+        None => clock::time(context, scene, glance, (scene.tab, 1.0, 0.0), p)?,
+        Some(old) => {
+            let slid = |page, leaving| {
+                if now(page) {
+                    tab_art::slid(scene, leaving)
+                } else {
+                    0.0
+                }
+            };
+            let left = (old, 1.0 - shown, slid(old, true));
+            clock::time(context, scene, glance, left, p)?;
+            let come = (scene.tab, shown, slid(scene.tab, false));
+            clock::time(context, scene, glance, come, p)?
+        }
+    };
     if let Some(handle) = &scene.rail {
         tab_art::rail(context, scene, handle, body, p)?;
     }
@@ -1589,13 +1573,12 @@ fn paint_slots(
     }
     // SAFETY: context is live between surface BeginDraw/EndDraw; the brushes are scoped to this draw.
     unsafe {
-        // Hairlines between the button groups and the slots.
+        // Hairlines between the buttons and the slots.
         // off-ladder: a hairline between groups, not a fill
         let line = context.CreateSolidColorBrush(&tint(p.track(0.22)), None)?;
         for x in dock::separators(scene.layout, width, scene.dpi)
             .into_iter()
             .flatten()
-            .chain(dock::group_lines(scene.layout, width, scene.dpi))
         {
             let at = rect.left + x as f32;
             let hairline = D2D_RECT_F {
@@ -1744,6 +1727,9 @@ fn draw_button(
     if button == dock::Button::Desktop {
         return glyphs::desktop_pill(context, cell, hover, layout.rtl, px, p);
     }
+    if button == dock::Button::Quick {
+        return dock_art::status(context, (cell, scene.dpi), hover, &layout, p);
+    }
     let centre = (
         (cell.left + cell.right) / 2.0,
         (cell.top + cell.bottom) / 2.0,
@@ -1846,11 +1832,10 @@ fn draw_button(
             return glyphs::moon(context, square, f32::from(pct) / 100.0, right, &ink);
         }
         let shape = match button {
-            dock::Button::Start => unreachable!("drawn above"),
+            dock::Button::Start | dock::Button::Quick => unreachable!("drawn above"),
             dock::Button::Search => Glyph::Search,
             dock::Button::TaskView => Glyph::TaskView,
             dock::Button::Desktop => unreachable!("drawn above"),
-            dock::Button::Quick => Glyph::Sliders,
             dock::Button::Weather => match read.weather {
                 Some((crate::weather::Icon::Clear, true)) => Glyph::MoonTheme,
                 Some((icon, _)) => Glyph::weather(icon),
@@ -1918,18 +1903,7 @@ fn draw_button(
             dock::Button::Places => Glyph::Drive,
             dock::Button::Tray => Glyph::Chevron,
             dock::Button::Notices => Glyph::Bell,
-            dock::Button::Battery => match layout.charge {
-                Some(charge) => {
-                    let at = ((centre.X, centre.Y), scene.dpi);
-                    return dock_art::battery(context, at, charge, p);
-                }
-                None => Glyph::Battery,
-            },
             dock::Button::Limits => Glyph::Limits,
-            dock::Button::Volume => Glyph::Speaker,
-            dock::Button::Brightness => Glyph::Sun,
-            dock::Button::Settings => Glyph::Cog,
-            dock::Button::Hide => Glyph::Hide,
             dock::Button::Moon => return Ok(()), // drawn above while switched on
             dock::Button::Group => {
                 let (rest, open) = (with_alpha(p.glyph, ink), tint(p.accent_dim(false, 1.0)));

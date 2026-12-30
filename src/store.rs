@@ -6,7 +6,6 @@
 //! *newer version* is left alone and not saved over, so a downgrade never rewrites it.
 
 use crate::settings::Settings;
-use crate::tabs::Tab;
 use crate::weather::{Place, Report};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,8 +53,6 @@ pub struct Store {
     pub startup_asked: bool,
     /// The person knows the wheel changes tabs: they did it, or ROQA said so.
     pub wheel_known: bool,
-    /// The notch tab used last (a state, not a setting: the settings window must not write it back).
-    pub last_tab: Tab,
     /// The weather place and the last report (features W1): shown at once on the next start.
     pub place: Option<Place>,
     pub report: Option<Report>,
@@ -395,11 +392,6 @@ fn parse(text: &str) -> Option<Store> {
                         .push((expiry, crate::clipboard::decode(label)));
                 }
             }
-            Some(("lasttab", value)) => {
-                store.last_tab = Tab::from_key(value)
-                    .filter(|tab| tab.available())
-                    .unwrap_or_default();
-            }
             Some(("wdrank", value)) => {
                 if let Some((day, n)) = value.split_once(',')
                     && let (Ok(day), Ok(n)) = (day.parse(), n.parse())
@@ -450,6 +442,9 @@ fn parse(text: &str) -> Option<Store> {
     }
     if !ended {
         return None;
+    }
+    if crate::settings::had_level_button(text) {
+        store.settings.set("dbquick", "1");
     }
     migrate(version, &mut store);
     Some(store)
@@ -504,7 +499,6 @@ impl Store {
                 crate::clipboard::encode(label)
             ));
         }
-        out.push_str(&format!("lasttab={}\n", self.last_tab.key()));
         if self.water.1 > 0 {
             out.push_str(&format!("wdrank={},{}\n", self.water.0, self.water.1));
         }
@@ -974,7 +968,6 @@ mod tests {
                 prayer_track: true,
                 ..Settings::default()
             },
-            last_tab: Tab::Shelf,
             place: Some(Place {
                 lat: 300_444,
                 lon: -12_005,
@@ -1422,7 +1415,6 @@ mod tests {
                 held: None,
                 reminders: Vec::new(),
                 settings: unsaid(),
-                last_tab: Tab::Media,
                 place: None,
                 report: None,
                 water: (0, 0), // junk progress lines are skipped
@@ -1514,6 +1506,16 @@ mod tests {
             let again = parse(&store.serialize()).unwrap();
             assert_eq!(again.settings.hide_taskbar, hidden, "saved again: {text}");
         }
+    }
+
+    #[test]
+    fn an_older_volume_or_brightness_button_leaves_the_status_button_on() {
+        let shown = |lines: &str| {
+            let store = parse(&format!("version={VERSION}\n{lines}dbquick=0\nend\n")).unwrap();
+            store.settings.dock_buttons.shown[crate::dock::Button::Quick.index()]
+        };
+        assert!(shown("edgevol=1\nedgebri=0\n") && shown("edgevol=0\nedgebri=1\n"));
+        assert!(!shown("edgevol=0\nedgebri=0\n") && !shown(""));
     }
 
     #[test]

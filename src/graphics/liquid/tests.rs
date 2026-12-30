@@ -215,55 +215,8 @@ fn notch_glass_filters_the_flares_and_the_tab_row_together() {
 /// Reuse the blue test backdrop: the Weather tab's icon stays drawn while its disc fades in under it.
 fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
     let mut scene = NotchScene {
-        hour: 0,
-        time: "9:50 pm",
-        date: "Tuesday",
-        hijri: "",
-        track: None,
-        art: None,
-        progress: 1.0,
         dpi: 96,
-        played: None,
-        volume: None,
-        bars: [0; BARS],
-        timer: None,
-        focus_summary: "",
-        reminders: &[],
-        notice: None,
-        extra: Extra::None,
-        footer: None,
-        shot: None,
-        shelf: &[],
-        shelf_undo: false,
-        list: ListPlace::default(),
-        next: None,
-        shelf_all: None,
-        clips: false,
-        clips_paused: false,
-        low_battery: false,
-        colon: Default::default(),
-        tab: Tab::Media,
-        rail: None,
-        ring: None,
-        privacy: [0.0; 4],
-        grip: Grip::default(),
-        line_wash: 0.0,
-        output: None,
-        volume_fill: 0.0,
-        weather: None,
-        prayer: None,
-        dhikr: None,
-        reading: None,
-        log: None,
-        today: None,
-        leaving: None,
-        fx: Fx::REST,
-        slim: 0.0,
-        lyric: None,
-        sysbar: None,
-        timer_line: None,
-        pulled: None,
-        water: None,
+        ..contrast_tests::scene(Tab::Media)
     };
     let tabs = crate::tabs::DEFAULT_ORDER;
     for amount in [0., 0.35, 0.65, 0.85, 1.] {
@@ -274,14 +227,13 @@ fn check_hover_frames(canvas: &Canvas, x: i32, y: i32) -> Result<()> {
             },
             tabs: &tabs,
             hover: Some((1, amount)),
-            pointed: None,
             ind: 0.,
             pop: 1.,
             press: 0.,
         });
-        canvas.paint_notch(&scene, None)?;
+        canvas.paint_notch(&scene)?;
         let body = layout::notch_body(440, 96, layout::NOTCH_EXPANDED);
-        let weather = layout::scaled_bounds(layout::rail_cell(1), 96);
+        let weather = layout::scaled_bounds(layout::rail_cell(tabs.len(), 1.0), 96);
         let (left, top) = (x + body.left + weather.x + 6, y + weather.y + 6);
         let mut peak = 0;
         // SAFETY: both windows still cover the test area on the secondary display.

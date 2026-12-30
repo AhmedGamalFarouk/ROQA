@@ -175,7 +175,8 @@ impl Desktop {
             return; // no fetch, no worker, no page
         }
         let configured = weather::configured(self.settings.detect, &self.settings.city);
-        let notch_open = self.page() == Tab::Weather && self.surfaces.iter().any(Surface::expanded);
+        let notch_page = matches!(self.page(), Tab::Weather | Tab::Now);
+        let notch_open = notch_page && self.surfaces.iter().any(Surface::expanded);
         let ctx = weather::Ctx {
             enabled: true,
             configured,
@@ -197,8 +198,7 @@ impl Desktop {
             key.as_ref()
                 .is_some_and(|(rev, clock)| *rev == self.weather.rev && *clock == self.clock)
         };
-        let reads = self.page() == Tab::Weather || tile || self.page() == Tab::Media; // and the Media glance (`tabs::glance`)
-        if reads
+        if (notch_page || tile)
             && weather_page_wanted(self.pages.tabs.on(Tab::Weather), tile)
             && !current(&self.pages.weather_key)
         {

@@ -5,8 +5,9 @@
 pub type Config = [u16; 4];
 pub const DEFAULT: Config = [25, 5, 15, 4];
 
+/// What a round is, on the Focus button while it is pointed at.
 pub fn focus_summary([work, rest, ..]: Config) -> String {
-    format!("{work} min work, {rest} min rest")
+    format!("{work} + {rest} min")
 }
 
 pub const LABELS: [&str; 4] = [
@@ -192,7 +193,7 @@ mod tests {
 
     #[test]
     fn focus_summary_uses_the_configured_work_and_short_break() {
-        assert_eq!(focus_summary([120, 60, 90, 3]), "120 min work, 60 min rest");
+        assert_eq!(focus_summary([120, 60, 90, 3]), "120 + 60 min");
     }
 
     #[test]

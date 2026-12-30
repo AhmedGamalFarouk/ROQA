@@ -2,6 +2,7 @@
 //! The notch surface owns the fill and rim behind the tabs.
 
 mod forecast;
+mod now;
 mod prayer_log;
 mod reading;
 use super::*;
@@ -47,11 +48,11 @@ pub(super) fn faded(
     drawn
 }
 
-/// A tab's icon while another page is shown.
-const RAIL_REST: f32 = 0.62;
+/// A tab's name while another page is shown.
+const NAME_REST: f32 = 0.75;
 
-/// The tab row inside the page's top: still icons at the left, and at the right the shown tab's name, or the pointed
-/// one's.
+/// The tab row inside the page's top: each tab's icon over its name. The shown one stands on a capsule, which slides to
+/// the next one with the light.
 pub(super) fn rail(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -72,50 +73,60 @@ pub(super) fn rail(
         p,
     };
     let rail = handle.layout;
-    let glyph_at = |index: usize| match handle.tabs.get(index) {
-        None => Glyph::Clock,
-        Some(Tab::Media) if scene.track.is_none() => Glyph::Clock,
-        Some(&tab) => Glyph::tab(tab),
-    };
     let last = rail.count.saturating_sub(1) as f32;
     let at = handle.ind.clamp(0.0, last);
-    let hops = p.high_contrast.is_none() && (at - rail.active as f32).abs() > 0.02;
-    for index in 0..handle.tabs.len() {
-        let (x, y, w, h) = layout::rail_cell(index);
+    // High contrast has no lighter fill: the shown and the pointed tab are solid ink with the icon cut out.
+    let strict = p.high_contrast.is_some();
+    let hops = !strict && (at - rail.active as f32).abs() > 0.02;
+    if !strict {
+        let (x, y, w, h) = layout::rail_cell(rail.count, at);
+        g.choice(g.at(x, y, w, h), true, Stand::Selected)?;
+    }
+    for (index, &tab) in handle.tabs.iter().enumerate() {
+        let (x, y, w, h) = layout::rail_cell(rail.count, index as f32);
         let active = index == rail.active;
         let wash = handle
             .hover
             .filter(|&(at, _)| at == index)
             .map_or(0.0, |(_, wash)| wash);
-        // High contrast has no lighter fill: the shown and the pointed tab are solid ink with the glyph cut out.
-        let solid = p.high_contrast.is_some() && (active || wash >= 0.5);
+        let solid = strict && (active || wash >= 0.5);
         let squeeze = 1.5 * handle.press * wash;
-        let disc = g.at(
+        let capsule = g.at(
             x + squeeze,
             y + squeeze,
             w - 2.0 * squeeze,
             h - 2.0 * squeeze,
         );
         if solid {
-            g.fill(disc, None, g.ink(1.0))?;
-        } else if wash > 0.0 {
-            g.faded(wash).choice(disc, true, Stand::Hover)?;
+            g.fill(capsule, None, g.ink(1.0))?;
+        } else if wash > 0.0 && !active {
+            g.faded(wash).choice(capsule, false, Stand::Hover)?;
         }
-        let glyph = glyph_at(index);
         let ink = if solid { p.on_ink } else { p.ink };
         let strength = if active {
             1.0
         } else {
-            RAIL_REST + (1.0 - RAIL_REST) * wash
+            SECONDARY + (1.0 - SECONDARY) * wash
         };
         // The tab you are on is the one whose lamp is burning. High contrast shows it by its fill.
         let lit = (active && !hops && !solid).then(|| g.accent(1.0));
         glyphs::draw_lit(
             context,
-            g.at(x + 6.0, y + 6.0, 18.0, 18.0),
-            glyph,
+            g.at(x + ICON.0, y + ICON.1, ICON.2, ICON.2),
+            Glyph::tab(tab),
             with_alpha(ink, p.ink_alpha(strength) * reveal),
             lit,
+        )?;
+        let (weight, strength) = if active {
+            (SEMI, 1.0)
+        } else {
+            (NORMAL, NAME_REST + (1.0 - NAME_REST) * wash)
+        };
+        g.text(
+            tab.name(),
+            &g.font(CAPTION, weight, MIDDLE),
+            g.at(x - 10.0, 28.0, w + 20.0, 14.0),
+            g.text_ink(strength, crate::theme::TextSurface::Body),
         )?;
     }
     if hops {
@@ -123,10 +134,13 @@ pub(super) fn rail(
         let from = at.floor();
         let part = at - from;
         let dot = |index: f32| {
-            let index = index as usize;
-            let (x, y, ..) = layout::rail_cell(index);
-            let (dx, dy, size) = glyph_at(index).light(18.0);
-            (x + 6.0 + dx, y + 6.0 + dy, size)
+            let (x, y, ..) = layout::rail_cell(rail.count, index);
+            let glyph = handle
+                .tabs
+                .get(index as usize)
+                .map_or(Glyph::Clock, |&tab| Glyph::tab(tab));
+            let (dx, dy, size) = glyph.light(ICON.2);
+            (x + ICON.0 + dx, y + ICON.1 + dy, size)
         };
         let (a, b) = (dot(from), dot((from + 1.0).min(last)));
         let mix = |a: f32, b: f32| a + (b - a) * part;
@@ -141,54 +155,11 @@ pub(super) fn rail(
             g.accent(1.0),
         )?;
     }
-    let text = rail_label(scene, handle);
-    let (x, y, w, h) = layout::RAIL_LABEL;
-    let alpha = if handle.pointed.is_some() {
-        1.0
-    } else {
-        STRONG
-    };
-    g.text(
-        text,
-        &g.fitted(text, g.font(LABEL, SEMI, TRAIL), w)?,
-        g.at(x, y, w, h),
-        g.text_ink(alpha, crate::theme::TextSurface::Body),
-    )
+    Ok(())
 }
 
-/// What the tab row says: the pointed tab's name, else what the shown page is about. Nothing over a track, whose
-/// clock travels there from the pill (`media_plan`).
-fn rail_label<'a>(scene: &NotchScene<'a>, handle: &RailScene<'a>) -> &'a str {
-    if let Some(&tab) = handle.pointed.and_then(|at| handle.tabs.get(at)) {
-        return if tab == Tab::Media && scene.track.is_none() {
-            crate::tabs::IDLE_NAME
-        } else {
-            tab.name()
-        };
-    }
-    let own = match scene.tab {
-        Tab::Media if scene.track.is_some() => return "",
-        Tab::Media if scene.hijri.is_empty() => crate::tabs::IDLE_NAME,
-        Tab::Media => scene.hijri,
-        Tab::Weather => scene.weather.map_or("", |view| view.title.as_str()),
-        Tab::Prayer => scene
-            .prayer
-            .filter(|view| view.message.is_none())
-            .map_or("", |view| view.hijri.as_str()),
-        // The pointer on Focus asks what a round is; a finished countdown says so.
-        Tab::Timer if scene.line_wash > 0.0 && scene.timer.is_none_or(|view| view.done) => {
-            scene.focus_summary
-        }
-        Tab::Timer if scene.timer.is_some_and(|view| view.done) => "Done. Rest a little.",
-        Tab::Shelf if scene.clips && scene.clips_paused => "Copying paused",
-        _ => "",
-    };
-    if own.is_empty() {
-        scene.tab.name()
-    } else {
-        own
-    }
-}
+/// A tab's icon in its capsule: its left, its top and its side.
+const ICON: (f32, f32, f32) = (11.0, 3.0, 18.0);
 
 /// What a page draws with: the frame's context, the body's corner, the scale, the page's reveal and the palette.
 /// Everything is placed in DIPs from the body's corner on the shared grid (`layout`), so no page measures its own
@@ -480,7 +451,8 @@ impl Page<'_> {
     /// A button of an 18 icon and its label, centred together.
     fn icon_chip(&self, rect: D2D_RECT_F, glyph: Glyph, label: &str) -> Result<()> {
         self.choice(rect, false, Stand::Rest)?;
-        let font = self.font(LABEL, SEMI, LEAD);
+        let room = (rect.right - rect.left) / self.scale - 42.0;
+        let font = self.fitted(label, self.font(LABEL, SEMI, LEAD), room)?;
         let (side, gap) = (18.0 * self.scale, 8.0 * self.scale);
         let left = (rect.left + rect.right - side - gap - text_width(label, &font)?) / 2.0;
         let top = (rect.top + rect.bottom - side) / 2.0;
@@ -575,64 +547,21 @@ fn round_end(rect: &D2D_RECT_F) -> f32 {
     (rect.bottom - rect.top).min(rect.right - rect.left) / 2.0
 }
 
-/// A page other than Media (`tab`, and whether it is the one leaving a switch), at `reveal` so it arrives as the pill's
-/// content leaves. The tab row over it stays put (`rail`).
+/// The page `tab` and whether it is the one leaving a switch, arriving as the closed notch's content leaves; `art` is the
+/// track's cover. The tab row over it stays put (`rail`).
 pub(super) fn page(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
     (tab, leaving): (Tab, bool),
     body: &D2D_RECT_F,
-    scale: f32,
-    reveal: f32,
-    p: &Palette,
-) -> Result<()> {
-    if reveal <= 0.0 {
-        return Ok(());
-    }
-    let g = Page {
-        context,
-        body,
-        scale,
-        reveal,
-        dpi: scene.dpi,
-        p,
-    };
-    // A tab switch slides the page in from the side it came from; the one that leaves slides out the other way.
-    let t = motion::smooth(scene.fx.page.clamp(0.0, 1.0));
-    let offset = scene.fx.dir * 18.0 * scale * if leaving { -t } else { 1.0 - t };
-    // SAFETY: a transform on the frame's live context; the notch resets it after the page.
-    unsafe { context.SetTransform(&Matrix3x2::translation(offset, 0.0)) };
-    match tab {
-        Tab::Timer => timer_page(&g, scene),
-        Tab::Shelf => shelf_page(&g, scene),
-        Tab::Weather => weather_page(&g, scene),
-        Tab::Prayer => match scene.log {
-            Some(log) => prayer_log::log_page(&g, log),
-            None => prayer_page(&g, scene),
-        },
-        Tab::Widgets => today_page(&g, scene),
-        Tab::Dhikr => match scene.reading {
-            Some(read) => reading::reading_page(&g, read),
-            None => dhikr_page(&g, scene),
-        },
-        _ => Ok(()),
-    }
-}
-
-/// The Now page's own content under its clock (`media::media_page`): the date over the day's 24 hours, and the press row
-/// with the one line that matters now, which opens its tab, or the media status.
-pub(super) fn now_page(
-    context: &ID2D1DeviceContext,
-    scene: &NotchScene,
-    body: &D2D_RECT_F,
-    status: Option<Status>,
+    art: Option<&ID2D1Bitmap1>,
     p: &Palette,
 ) -> Result<()> {
     let reveal = motion::reveal(scene.progress);
     if reveal <= 0.0 {
         return Ok(());
     }
-    let g = &Page {
+    let g = Page {
         context,
         body,
         scale: scene.dpi as f32 / 96.0,
@@ -640,152 +569,35 @@ pub(super) fn now_page(
         dpi: scene.dpi,
         p,
     };
-    g.words(scene.date)?;
-    let hour = usize::from(scene.hour.min(23));
-    g.count(
-        g.pen(true),
-        (BESIDE_X + 2.0, LINE_Y),
-        (24, 172.0 / 23.0),
-        (3.0, 8.0),
-        (hour, Some(hour)),
-    )?;
-    let (x, y, w, h) = layout::GLANCE;
-    let row = g.at(x, y, w, h);
-    g.choice(row, false, Stand::Rest)?;
-    let status = status.unwrap_or(Status {
-        text: "Nothing playing.",
-        time: "",
-        tab: Tab::Media,
-    });
-    if scene.line_wash > 0.0 && status.tab != Tab::Media {
-        g.faded(scene.line_wash).choice(row, true, Stand::Hover)?;
+    // SAFETY: a transform on the frame's live context; the notch resets it after the page.
+    unsafe { context.SetTransform(&Matrix3x2::translation(slid(scene, leaving), 0.0)) };
+    match tab {
+        Tab::Now => now::now_page(&g, scene, art),
+        Tab::Media => match scene.track {
+            Some(track) => media::track_page(context, scene, track, body, art, p),
+            None => now::silent_page(&g, scene),
+        },
+        Tab::Timer => timer_page(&g, scene),
+        Tab::Shelf => shelf_page(&g, scene),
+        Tab::Weather => weather_page(&g, scene),
+        Tab::Prayer => match scene.log {
+            Some(log) => prayer_log::log_page(&g, log),
+            None => prayer_page(&g, scene),
+        },
+        Tab::Dhikr => match scene.reading {
+            Some(read) => reading::reading_page(&g, read),
+            None => dhikr_page(&g, scene),
+        },
+        Tab::Limits => Ok(()),
     }
-    glyphs::draw(
-        context,
-        g.at(x + 14.0, y + 9.0, 18.0, 18.0),
-        Glyph::tab(status.tab),
-        g.icon(STRONG),
-    )?;
-    let raised = crate::theme::TextSurface::Raised;
-    g.text(
-        status.text,
-        &g.font(LABEL, SEMI, LEAD),
-        g.at(x + 44.0, y, 212.0, h),
-        g.text_ink(1.0, raised),
-    )?;
-    g.text(
-        status.time,
-        &g.font(LABEL, NORMAL, TRAIL),
-        g.at(x + 258.0, y, 78.0, h),
-        g.text_ink(SECONDARY, raised),
-    )
 }
 
-/// The Today page: three columns, each a number and its line. The water column shows the glasses against the goal
-/// (press a drop to fill up to it), the date column the day, its place in the week and the Hijri date, and the
-/// system column its three meters (read only while the page is open).
-fn today_page(g: &Page, scene: &NotchScene) -> Result<()> {
-    let Some(today) = scene.today else {
-        return Ok(());
-    };
-    let body = crate::theme::TextSurface::Body;
-    let [water, date, system] = layout::TODAY_COLUMNS;
-    let count = format!("{}/{}", today.drank, today.goal);
-    g.number(&count, numerals::LARGE, (water, 54.0), 1.0)?;
-    let filled = with_alpha(g.p.signal(Signal::Water), g.reveal);
-    let empty = lines::Ink::new(g.p, false, g.reveal).rest;
-    for index in 0..usize::from(today.goal) {
-        let ((x, y, _, h), d) = layout::water_drop(today.goal, index);
-        let color = if index < usize::from(today.drank) {
-            filled
-        } else {
-            empty
-        };
-        g.fill(g.at(x, y + (h - d) / 2.0, d, d), None, color)?;
-    }
-    g.text(
-        "glasses of water",
-        &g.font(BODY, NORMAL, LEAD),
-        g.at(water, 125.0, 112.0, 16.0),
-        g.text_ink(SECONDARY, body),
-    )?;
-    g.number(&today.day.to_string(), numerals::LARGE, (date, 54.0), 1.0)?;
-    let weekday = usize::from(today.weekday.min(6));
-    g.count(
-        g.pen(true),
-        (date + 2.5, 88.0),
-        (7, 82.0 / 6.0),
-        (5.0, 8.0),
-        (weekday, Some(weekday)),
-    )?;
-    g.text(
-        WEEKDAYS[weekday],
-        &g.font(LABEL, SEMI, LEAD),
-        g.at(date, 104.0, 120.0, 20.0),
-        g.text_ink(1.0, body),
-    )?;
-    let under = if today.hijri.is_empty() {
-        today.month
-    } else {
-        &today.hijri
-    };
-    g.text(
-        under,
-        &g.fitted(under, g.font(BODY, NORMAL, LEAD), 128.0)?,
-        g.at(date, 125.0, 128.0, 16.0),
-        g.text_ink(SECONDARY, body),
-    )?;
-    let right = system + 88.0;
-    for (row, (label, meter)) in ["CPU", "Memory", "Disk"]
-        .into_iter()
-        .zip(today.meters)
-        .enumerate()
-    {
-        let top = layout::BODY_Y + 31.0 * row as f32;
-        g.text(
-            label,
-            &g.font(BODY, NORMAL, LEAD),
-            g.at(system, top, 56.0, 16.0),
-            g.text_ink(SECONDARY, body),
-        )?;
-        // No sample yet: an ellipsis and no line, which would read as 0%.
-        let Some(percent) = meter else {
-            g.text(
-                "\u{2026}",
-                &g.font(BODY, SEMI, TRAIL),
-                g.at(right - 40.0, top, 40.0, 16.0),
-                g.text_ink(1.0, body),
-            )?;
-            continue;
-        };
-        let value = format!("{percent}%");
-        let wide = numerals::SMALL.width(&value);
-        g.number(&value, numerals::SMALL, (right - wide, top + 3.0), 1.0)?;
-        let mut pen = g.pen(false);
-        if percent >= FULL {
-            pen.ink.head = with_alpha(g.p.signal(Signal::Alert), g.reveal);
-        }
-        let at = (
-            g.body.left + system * g.scale,
-            g.body.top + (top + 22.0) * g.scale,
-            88.0 * g.scale,
-        );
-        pen.track(at, f32::from(percent.min(100)) / 100.0, lines::LOAD)?;
-    }
-    Ok(())
+/// A tab switch slides the page in from the side it came from, and the one that leaves out the other way: how far that is
+/// now, in pixels.
+pub(super) fn slid(scene: &NotchScene, leaving: bool) -> f32 {
+    let t = motion::smooth(scene.fx.page.clamp(0.0, 1.0));
+    scene.fx.dir * 18.0 * scene.dpi as f32 / 96.0 * if leaving { -t } else { 1.0 - t }
 }
-
-/// The percent from which a meter's head turns to the alert colour.
-const FULL: u8 = 90;
-const WEEKDAYS: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
 
 /// The Timer page. Running or paused: the number, what it counts beside it with the line under that, and the
 /// controls across the press row. Idle or just finished: three lengths and Other, then Focus, Remind and Stopwatch,
@@ -803,8 +615,14 @@ fn timer_page(g: &Page, scene: &NotchScene) -> Result<()> {
                 g.chip(slot, &control.label())?;
             }
         }
-        let focus = layout::page_button(4, 0, scene.dpi);
-        g.icon_chip(g.slot(focus), Glyph::Focus, "Focus")?;
+        // The pointer on Focus asks what a round is.
+        let focus = if scene.line_wash > 0.0 {
+            scene.focus_summary
+        } else {
+            "Focus"
+        };
+        let slot = g.slot(layout::page_button(4, 0, scene.dpi));
+        g.icon_chip(slot, Glyph::Focus, focus)?;
         g.icon_chip(
             g.slot(layout::remind_button(scene.dpi)),
             Glyph::Bell,
@@ -1673,8 +1491,8 @@ pub(super) fn draw_privacy(
 }
 
 /// The Keep awake mark: the tile's 16 DIP sun centred 18 from the closed pill's left, on the privacy dots' middle
-/// line, in secondary ink (never Lamp: the eyes own it). Only on the plain or readings pill: media, a notice, the
-/// screenshot pill, the low-battery bolt (same slot), the open panel and the full-screen strip hide it.
+/// line, in secondary ink (never Lamp: the eyes own it). A notice, the screenshot pill, the low-battery bolt (same
+/// slot), the open panel and the full-screen strip hide it.
 pub(super) fn draw_awake(
     context: &ID2D1DeviceContext,
     scene: &NotchScene,
@@ -1683,12 +1501,7 @@ pub(super) fn draw_awake(
     p: &Palette,
 ) -> Result<()> {
     let alpha = scene.privacy[3] * (1.0 - scene.progress * 4.0).max(0.0) * (1.0 - scene.slim);
-    if alpha <= 0.0
-        || scene.track.is_some()
-        || scene.notice.is_some()
-        || scene.shot.is_some()
-        || scene.low_battery
-    {
+    if alpha <= 0.0 || scene.notice.is_some() || scene.shot.is_some() || scene.low_battery {
         return Ok(());
     }
     let middle = (layout::notch_shape(scene.progress, false).height / 2.0).min(15.0);
@@ -1888,26 +1701,23 @@ mod tests {
     }
 
     #[test]
-    fn every_tab_name_fits_the_row_and_the_longest_page_label_only_shrinks() {
+    fn every_tab_name_fits_its_step_and_the_longest_focus_round_its_button() {
         for scale in [1.0, 1.25, 1.5, 2.0, 4.5] {
-            let font = Font {
+            let font = |size: f32| Font {
                 family: TEXT_FONT,
-                size: LABEL * scale,
+                size: size * scale,
                 weight: SEMI,
                 designator: 1.0,
-                align: TRAIL,
+                align: MIDDLE,
             };
-            let room = layout::RAIL_LABEL.2 * scale;
+            let step = layout::rail_step(crate::tabs::DEFAULT_ORDER.len()) * scale;
             for tab in crate::tabs::DEFAULT_ORDER {
-                assert!(text_width(tab.name(), &font).unwrap() <= room, "{tab:?}");
+                let wide = text_width(tab.name(), &font(CAPTION)).unwrap();
+                assert!(wide < step, "{tab:?} at {scale}");
             }
-            let focus = crate::pomo::focus_summary([120, 60, 90, 3]);
-            for text in [focus.as_str(), "29 Jumada al-Akhirah 1448 AH"] {
-                assert!(
-                    text_width(text, &font).unwrap() * 0.7 <= room,
-                    "{text} at {scale}"
-                );
-            }
+            let round = crate::pomo::focus_summary([120, 60, 90, 3]);
+            let wide = text_width(&round, &font(LABEL)).unwrap();
+            assert!(wide * 0.7 <= 70.0 * scale, "{round} at {scale}");
         }
     }
 }

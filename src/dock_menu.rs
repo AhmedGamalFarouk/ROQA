@@ -23,7 +23,7 @@ mod gauges;
 pub(crate) mod levels;
 mod name_box;
 mod routine_card;
-pub use command::{REFUSED, SLIDER_LEFT, SLIDER_RIGHT};
+pub use command::{REFUSED, SLIDER_END, SLIDER_LEFT, SLIDER_LONG};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::{
@@ -138,6 +138,8 @@ pub enum Item {
     HideButton(Button),
     RemoveShelf,
     UndoShelf,
+    /// Hide the dock, as its shortcut does ("Hide dock" and the shortcut, in `Spec::titles`).
+    HideDock,
     /// The app menu (right-click on the notch or the dock outside an app slot).
     Settings,
     Quit,
@@ -208,8 +210,6 @@ pub enum WidgetAction {
     RemindDay,
     WaterAdd,
     WaterRemove,
-    /// Today's water drops: the day's count becomes this.
-    WaterSet(u8),
     /// A card without a place: open Settings on the city field.
     SetCity,
     TimerPause,
@@ -238,8 +238,13 @@ pub enum Quick {
     Row(bool),
     WiFi,
     Bluetooth,
-    /// The battery line, over the power modes; nothing to press.
-    Power,
+    /// The battery line, over the power modes, with the laptop's charge (`power::Raw::charge`); nothing to press.
+    Power(Option<(u8, bool)>),
+    /// The arrows at the end of the volume, the brightness and the battery rows: each app's sound and where it
+    /// plays, each screen's brightness, and the connected devices.
+    Sound,
+    Screens,
+    Devices,
     /// One of the three power modes (`quick::CHOICES`).
     Choice(u8),
     /// The control panel's round button for ROQA's Settings.
@@ -366,6 +371,7 @@ impl Item {
             Item::RemoveShelf => "Remove from Shelf",
             Item::ShowQr => "Show QR code",
             Item::UndoShelf => "Undo removal",
+            Item::HideDock => "Hide dock",
             Item::Settings => "Settings",
             Item::Quit => "Quit ROQA",
             Item::Quick(_) | Item::QuickTile(..) => "Setting",
@@ -478,30 +484,28 @@ pub fn items(item: &DockItem, pins: &Pins, groupable: bool) -> Vec<Item> {
     list
 }
 
-/// A dock button's own menu: its name, the Windows page behind it, hiding it when Settings has a switch for it
-/// (`hides`), and the app menu.
+/// A dock button's own menu: its name, the Windows pages behind it, hiding it when Settings has a switch for it
+/// (`hides`), hiding the whole dock, and the app menu.
 pub fn button_items(button: Button, hides: bool) -> Vec<Item> {
     use WindowsLink as W;
-    let page = match button {
+    let pages: &[W] = match button {
         Button::Start => {
             return std::iter::once(Item::Title)
                 .chain(W::START.map(Item::WindowsLink))
                 .collect();
         }
-        Button::Search => Some(W::Search),
-        Button::TaskView => Some(W::Multitasking),
-        Button::Quick => Some(W::Network),
-        Button::Places => Some(W::Storage),
-        Button::Tray => Some(W::Taskbar),
-        Button::Notices => Some(W::Notifications),
-        Button::Battery => Some(W::Power),
-        Button::Volume => Some(W::Sound),
-        Button::Brightness => Some(W::Display),
-        _ => None,
+        Button::Search => &[W::Search],
+        Button::TaskView => &[W::Multitasking],
+        Button::Quick => &[W::Network, W::Sound, W::Display, W::Power],
+        Button::Places => &[W::Storage],
+        Button::Tray => &[W::Taskbar],
+        Button::Notices => &[W::Notifications],
+        _ => &[],
     };
     std::iter::once(Item::Title)
-        .chain(page.map(Item::WindowsLink))
+        .chain(pages.iter().copied().map(Item::WindowsLink))
         .chain(hides.then_some(Item::HideButton(button)))
+        .chain([Item::HideDock])
         .chain(APP_ITEMS)
         .collect()
 }
@@ -937,6 +941,7 @@ fn mark(item: Item, app_menu: bool) -> Option<(u8, Option<crate::graphics::Glyph
         Item::Close(_) | Item::CloseAll => (4, Glyph::Close),
         Item::PinDownloads => (0, Glyph::Download),
         Item::Routine(RoutineRow::New) => (0, Glyph::Add),
+        Item::HideDock => (1, Glyph::Hide),
         Item::Settings => (1, Glyph::Gear),
         Item::Quit => (1, Glyph::Power),
         Item::WindowsLink(W::Settings) => (0, Glyph::Gear),
@@ -1087,7 +1092,7 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                     (Item::Pair, text) if cards.is_none() => {
                         text.split_once('\t').map_or(text, |(label, _)| label)
                     }
-                    (Item::Routine(RoutineRow::Step(_)) | Item::Title, text) => {
+                    (Item::Routine(RoutineRow::Step(_)) | Item::Title | Item::HideDock, text) => {
                         text.split_once('\t').map_or(text, |(label, _)| label)
                     }
                     (_, text) => text,
@@ -1107,9 +1112,12 @@ fn list_rows<'a>(shown: &Shown<'a>) -> Vec<ListRow<'a>> {
                     item,
                     Item::Device(_, true) | Item::Routine(RoutineRow::Pick(_, _, true))
                 ),
-                detail: matches!(item, Item::Routine(RoutineRow::Step(_)) | Item::Title)
-                    .then(split)
-                    .flatten(),
+                detail: matches!(
+                    item,
+                    Item::Routine(RoutineRow::Step(_)) | Item::Title | Item::HideDock
+                )
+                .then(split)
+                .flatten(),
                 icon: icons.get(index).and_then(|icon| icon.as_deref()),
                 room: matches!(item, Item::File(_)),
                 level: match item {
@@ -1304,6 +1312,14 @@ impl Menu {
     }
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+    /// The Command center or one of its pages, not what an arrow in it opened.
+    pub fn is_command(&self) -> bool {
+        command::is(&self.items)
+    }
+    /// Which slider popup this is, if it is one.
+    pub(crate) fn origin(&self) -> Option<levels::Origin> {
+        self.levels
     }
     /// A slider is being dragged: the host leaves the rows alone until it ends.
     pub fn held(&self) -> bool {

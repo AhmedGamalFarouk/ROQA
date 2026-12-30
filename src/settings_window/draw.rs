@@ -140,14 +140,12 @@ fn dock_button(id: usize) -> Option<(&'static str, Glyph)> {
         Glyph::Search,
         Glyph::TaskView,
         Glyph::Notch,
-        Glyph::Sliders,
+        Glyph::WiFi,
         Glyph::Drive,
         Glyph::Chevron,
         Glyph::Bell,
     ];
     let (button, glyph) = match id {
-        EDGE_VOLUME => (Button::Volume, Glyph::Speaker),
-        EDGE_BRIGHTNESS => (Button::Brightness, Glyph::Sun),
         PMOON => (Button::Moon, Glyph::MoonTheme),
         _ => {
             let index = id.checked_sub(DBTN)?;

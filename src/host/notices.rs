@@ -65,7 +65,7 @@ impl Desktop {
             if surface.kind() == SurfaceKind::Notch && !surface.visible {
                 // Painted before it shows, as when a full-screen app ends.
                 let shown = surface.paint_notch(
-                    (&self.clock, &self.date),
+                    &self.clock,
                     &self.media,
                     &self.audio,
                     &self.timers,
@@ -1032,8 +1032,8 @@ fn drink_answer(drank: u8, goal: u16) -> (&'static str, Duration) {
 fn prayer_pass(page: Tab, tab_on: bool, tile: bool, remind: bool) -> Option<bool> {
     // The Dhikr page's Morning or Evening entry follows the prayers, so it reads the page's view too.
     let dhikr = page == Tab::Dhikr;
-    // The plain Media page's glance (`tabs::glance`) reads the page's next prayer too.
-    let shown = tile || dhikr || (tab_on && matches!(page, Tab::Prayer | Tab::Media));
+    // Now says the next prayer too.
+    let shown = tile || dhikr || (tab_on && matches!(page, Tab::Prayer | Tab::Now));
     (shown || remind).then_some(shown)
 }
 
@@ -1046,9 +1046,9 @@ mod tests {
     #[test]
     fn prayer_reminders_run_with_the_prayer_tab_and_button_off() {
         use super::{Tab, prayer_pass};
-        assert_eq!(prayer_pass(Tab::Media, false, false, true), Some(false));
-        assert_eq!(prayer_pass(Tab::Media, false, false, false), None);
-        assert_eq!(prayer_pass(Tab::Media, true, false, false), Some(true));
+        assert_eq!(prayer_pass(Tab::Now, false, false, true), Some(false));
+        assert_eq!(prayer_pass(Tab::Now, false, false, false), None);
+        assert_eq!(prayer_pass(Tab::Now, true, false, false), Some(true));
         assert_eq!(prayer_pass(Tab::Timer, true, false, false), None);
         assert_eq!(prayer_pass(Tab::Dhikr, false, false, false), Some(true));
     }

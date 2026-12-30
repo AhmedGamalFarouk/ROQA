@@ -1,10 +1,12 @@
-//! The dock's volume and brightness popups (design `cook/design/roomier-sliders.md`): slider rows over the button, the
-//! master level, the apps playing sound and the output devices, or one row per monitor. One `impl Desktop` block;
-//! the methods are `pub(super)` so the host reaches them. Nothing runs while no popup shows.
+//! The popups behind the Command center's volume and brightness arrows (design `cook/design/roomier-sliders.md`):
+//! slider rows over the status button, the master level, the apps playing sound and the output devices, or one row per
+//! monitor. One `impl Desktop` block; the methods are `pub(super)` so the host reaches them. Nothing runs while no
+//! popup shows.
 
 use super::*;
 use crate::{
     brightness::{Brightness, Target},
+    dock_menu::levels::Origin,
     edge::{READ_LIMIT, Throttle},
     graphics::Pulled,
 };
@@ -35,7 +37,8 @@ struct Screen {
 
 /// The open popup's state; it outlives the popup only while a brightness write waits for its gap.
 pub(super) struct Levels {
-    button: Button,
+    /// The popup these belong to; `None` for the Command center, whose one row is this screen's brightness.
+    origin: Option<Origin>,
     apps: Vec<audio::App>,
     apps_read: Option<u32>,
     devices: Vec<audio::Device>,
@@ -57,7 +60,7 @@ impl Levels {
             titles.push(title.to_owned());
             icons.push(icon);
         };
-        if self.button == Button::Brightness {
+        if self.origin == Some(Origin::Brightness) {
             for screen in &self.screens {
                 match screen.know {
                     Know::Level(percent) => add(Item::Level(percent, false), &screen.name, None),
@@ -95,9 +98,9 @@ impl Levels {
 }
 
 impl Desktop {
-    /// The popup over a Volume or Brightness button: opens at once and reads what it shows.
-    pub(super) fn show_levels_popup(&mut self, hwnd: HWND, button: Button) {
-        let hit = Hit::Button(button);
+    /// The popup of the volume or the brightness arrow, over the status button: opens at once and reads what it shows.
+    pub(super) fn show_levels_popup(&mut self, hwnd: HWND, origin: Origin) {
+        let hit = Hit::Button(Button::Quick);
         let Some((x, bounds, dpi, work, home)) = self.dock_at(hwnd).and_then(|dock| {
             self.monitors
                 .iter()
@@ -115,7 +118,7 @@ impl Desktop {
             return;
         };
         let mut levels = Levels {
-            button,
+            origin: Some(origin),
             apps: Vec::new(),
             apps_read: None,
             devices: Vec::new(),
@@ -123,7 +126,7 @@ impl Desktop {
             read_due: None,
             outputs_only: false,
         };
-        if button == Button::Volume {
+        if origin == Origin::Volume {
             self.audio.start();
             self.audio.refresh();
             levels.devices = self.audio.devices();
@@ -168,10 +171,9 @@ impl Desktop {
             dock_bounds: bounds,
             work,
             dpi,
-            app: if button == Button::Volume {
-                "Volume"
-            } else {
-                "Brightness"
+            app: match origin {
+                Origin::Volume => "Volume",
+                Origin::Brightness => "Brightness",
             }
             .into(),
             titles,
@@ -179,11 +181,6 @@ impl Desktop {
             x,
             below: None,
             return_to: None,
-        };
-        let origin = if button == Button::Volume {
-            dock_menu::levels::Origin::Volume
-        } else {
-            dock_menu::levels::Origin::Brightness
         };
         match dock_menu::Menu::open_levels(&self.graphics, self.palette, spec, origin) {
             Ok(mut popup) => {
@@ -218,7 +215,7 @@ impl Desktop {
             Know::Unsupported
         };
         self.levels = Some(Levels {
-            button: Button::Quick,
+            origin: None,
             apps: Vec::new(),
             apps_read: None,
             devices: Vec::new(),
@@ -257,7 +254,7 @@ impl Desktop {
         // The list is 320 wide: centred 160 before its window's right edge, 8 past the button's.
         let x = bounds.x + body.left + button.x + button.width - dock::px(152, dpi);
         let levels = Levels {
-            button: Button::Volume,
+            origin: Some(Origin::Volume),
             apps: Vec::new(),
             apps_read: None,
             devices,
@@ -282,14 +279,8 @@ impl Desktop {
             below: Some(work.y),
             return_to: None,
         };
-        match dock_menu::Menu::open_levels(
-            &self.graphics,
-            self.palette,
-            spec,
-            dock_menu::levels::Origin::Volume,
-        ) {
-            Ok(mut popup) => {
-                popup.hover_hit = Some(Hit::Button(Button::Volume));
+        match dock_menu::Menu::open_levels(&self.graphics, self.palette, spec, Origin::Volume) {
+            Ok(popup) => {
                 self.hover_popup = Some(popup);
                 self.levels = Some(levels);
             }
@@ -301,7 +292,7 @@ impl Desktop {
         match self
             .levels
             .as_ref()
-            .filter(|levels| levels.button == Button::Quick)
+            .filter(|levels| levels.origin.is_none())
             .and_then(|levels| levels.screens.first())
             .map(|screen| screen.know)
         {
@@ -345,10 +336,11 @@ impl Desktop {
         let Some(mut levels) = self.levels.take() else {
             return INFINITE;
         };
-        let mine = self
-            .hover_popup
-            .as_ref()
-            .is_some_and(|popup| popup.hover_hit == Some(Hit::Button(levels.button)));
+        let mine = match levels.origin {
+            None => self.command_open(),
+            origin => (self.hover_popup.as_ref()).is_some_and(|popup| popup.origin() == origin),
+        };
+        let sounds = mine && levels.origin == Some(Origin::Volume) && !levels.outputs_only;
         let mut brightness_changed = false;
         for reading in readings {
             for screen in levels
@@ -387,11 +379,7 @@ impl Desktop {
             }
         }
         let mut icons_changed = false;
-        if mine
-            && levels.button == Button::Volume
-            && !levels.outputs_only
-            && !self.hover_popup.as_ref().is_some_and(dock_menu::Menu::held)
-        {
+        if sounds && !self.hover_popup.as_ref().is_some_and(dock_menu::Menu::held) {
             let epoch = self.audio.apps_epoch();
             if levels.apps_read != Some(epoch) {
                 levels.apps_read = Some(epoch);
@@ -401,7 +389,7 @@ impl Desktop {
             icons_changed |= self.fetch_icons(&mut levels);
         }
         if mine
-            && levels.button != Button::Quick
+            && levels.origin.is_some()
             && let Some(popup) = &mut self.hover_popup
         {
             let (items, titles, icons) = levels.rows(&self.audio);
@@ -409,8 +397,7 @@ impl Desktop {
                 let _ = popup.relist(items, titles, icons);
             }
         }
-        self.audio
-            .watch_apps(mine && levels.button == Button::Volume && !levels.outputs_only);
+        self.audio.watch_apps(sounds);
         let pending = levels
             .screens
             .iter()
@@ -421,7 +408,7 @@ impl Desktop {
             .filter_map(|screen| screen.throttle.deadline(now))
             .chain(levels.read_due.filter(|_| pending))
             .min();
-        let command = mine && levels.button == Button::Quick;
+        let command = mine && levels.origin.is_none();
         if mine || due.is_some() {
             self.levels = Some(levels);
         }
@@ -435,7 +422,7 @@ impl Desktop {
         let Some(levels) = &mut self.levels else {
             return;
         };
-        if levels.button == Button::Quick {
+        if levels.origin.is_none() {
             if let Some(popup) = &self.hover_popup {
                 let first_level = popup
                     .items()
@@ -449,7 +436,7 @@ impl Desktop {
                     self.show_pulled(Pulled::Light(percent));
                 }
             }
-        } else if levels.button == Button::Brightness {
+        } else if levels.origin == Some(Origin::Brightness) {
             if let Some(screen) = levels.screens.get_mut(row) {
                 screen.know = Know::Level(percent);
                 screen.throttle.push(percent);
@@ -463,21 +450,13 @@ impl Desktop {
     }
     /// A press on an app row's icon.
     pub(super) fn mute_row(&mut self, row: usize) {
+        let origin = self.levels.as_ref().map(|levels| levels.origin);
         // The Command Center's volume disc.
-        if self
-            .levels
-            .as_ref()
-            .is_some_and(|levels| levels.button == Button::Quick)
-        {
+        if origin == Some(None) {
             self.audio.toggle_mute();
             return self.refresh_quick_menu();
         }
-        if row == 0
-            && self
-                .levels
-                .as_ref()
-                .is_some_and(|levels| levels.button == Button::Volume)
-        {
+        if row == 0 && origin == Some(Some(Origin::Volume)) {
             return self.audio.toggle_mute();
         }
         if let Some(app) = self
@@ -548,7 +527,7 @@ mod tests {
     #[test]
     fn brightness_rows_say_reading_not_supported_or_hold_a_slider_each() {
         let levels = Levels {
-            button: Button::Brightness,
+            origin: Some(Origin::Brightness),
             apps: Vec::new(),
             apps_read: None,
             devices: Vec::new(),
@@ -576,7 +555,7 @@ mod tests {
     #[test]
     fn volume_without_a_device_says_so_and_nothing_playing_keeps_a_row() {
         let levels = Levels {
-            button: Button::Volume,
+            origin: Some(Origin::Volume),
             apps: Vec::new(),
             apps_read: None,
             devices: Vec::new(),
@@ -597,7 +576,7 @@ mod tests {
             current,
         };
         let levels = Levels {
-            button: Button::Volume,
+            origin: Some(Origin::Volume),
             apps: Vec::new(),
             apps_read: None,
             devices: vec![device("Speakers", false), device("Headphones", true)],

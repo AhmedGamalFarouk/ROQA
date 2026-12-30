@@ -25,17 +25,80 @@ pub(super) fn caption(
     (font, room)
 }
 
-/// The laptop's battery in the dock (`design/battery`): the battery filled to its charge in Lamp, a bolt while it
-/// is plugged in, and the percent under it. Drawn here, not from `Glyph::Battery`, whose dot would hide the level.
-pub(super) fn battery(
+/// The dock's status button (`design/one-place`): one capsule with the Wi-Fi sign, its dot lit while Windows is
+/// online, the sound, and the laptop's battery beside its percent.
+pub(super) fn status(
     context: &ID2D1DeviceContext,
-    ((x, y), dpi): ((f32, f32), u32),
-    (percent, plugged): (u8, bool),
+    (cell, dpi): (&D2D_RECT_F, u32),
+    hover: f32,
+    buttons: &dock::Buttons,
     p: &Palette,
 ) -> Result<()> {
+    const REST: f32 = 0.12;
     let scale = dpi as f32 / 96.0;
-    let side = dock::px(20, dpi) as f32;
-    let square = pixel_square(x - side / 2.0, y - 16.0 * scale, side);
+    let middle = (cell.top + cell.bottom) / 2.0;
+    let hover = hover.clamp(0.0, 1.0);
+    let body = D2D_RECT_F {
+        left: cell.left + 8.0 * scale,
+        top: middle - 20.0 * scale,
+        right: cell.right - 8.0 * scale,
+        bottom: middle + 20.0 * scale,
+    };
+    let stand = if hover > 0.0 {
+        Stand::Hover
+    } else {
+        Stand::Rest
+    };
+    face::surface(
+        context,
+        p,
+        &rounded(body, 20.0 * scale),
+        (REST + (SELECTED - REST) * hover, stand),
+        (1.0, scale),
+    )?;
+    let sign = |left: f32| {
+        pixel_square(
+            body.left + left * scale,
+            middle - 10.0 * scale,
+            20.0 * scale,
+        )
+    };
+    let dock = crate::theme::TextSurface::Dock;
+    let ink = with_alpha(p.glyph, 1.0);
+    let (wifi, dot) = if buttons.online {
+        (ink, Some(tint(p.accent_dim(false, 1.0))))
+    } else {
+        (tint(p.icon_ink(TERTIARY, 1.0, dock, true)), None)
+    };
+    glyphs::draw_lit(context, sign(16.0), Glyph::WiFi, wifi, dot)?;
+    let sound = if buttons.muted {
+        Glyph::Muted
+    } else {
+        Glyph::Speaker
+    };
+    glyphs::draw(context, sign(48.0), sound, ink)?;
+    let Some(charge) = buttons.charge else {
+        return Ok(());
+    };
+    let ink = text_ink(p, 1.0, 1.0, dock, false).color;
+    battery(context, sign(80.0), charge, (ink, p))?;
+    let at = (
+        body.left + 107.0 * scale,
+        middle - numerals::SMALL.height * scale / 2.0,
+    );
+    let value = format!("{}%", charge.0);
+    numerals::draw(context, &value, numerals::SMALL, at, scale, (ink, None))?;
+    Ok(())
+}
+
+/// The laptop's battery in `square`: filled to its charge in Lamp, with a bolt while it is plugged in. Drawn here,
+/// not from `Glyph::Battery`, whose dot would hide the level.
+fn battery(
+    context: &ID2D1DeviceContext,
+    square: D2D_RECT_F,
+    (percent, plugged): (u8, bool),
+    (ink, p): (D2D1_COLOR_F, &Palette),
+) -> Result<()> {
     // Places on the icons' 24 unit box.
     let unit = (square.right - square.left) / 24.0;
     let at = |x: f32, y: f32| Vector2 {
@@ -48,7 +111,6 @@ pub(super) fn battery(
         right: at(right, bottom).X,
         bottom: at(right, bottom).Y,
     };
-    let ink = text_ink(p, 1.0, 1.0, crate::theme::TextSurface::Dock, false).color;
     // SAFETY: live draw context between BeginDraw and EndDraw; the brush is scoped to this call.
     let pen = unsafe { context.CreateSolidColorBrush(&ink, None)? };
     let cell = D2D1_ROUNDED_RECT {
@@ -58,8 +120,7 @@ pub(super) fn battery(
     };
     // SAFETY: the same live context and brush.
     unsafe { context.DrawRoundedRectangle(&cell, &pen, 1.75 * unit, None) };
-    let nub = (p.glyph, 1.0);
-    capsule(context, part(21.0, 9.8, 23.0, 14.2), nub)?;
+    capsule_shape(context, part(21.0, 9.8, 23.0, 14.2), ink)?;
     let full = 12.4 * f32::from(percent.min(100)) / 100.0;
     capsule(
         context,
@@ -90,12 +151,6 @@ pub(super) fn battery(
             context.FillGeometry(&bolt, &pen, None);
         }
     }
-    let value = format!("{percent}%");
-    let under = (
-        x - numerals::SMALL.width(&value) * scale / 2.0,
-        y + 2.0 * scale,
-    );
-    numerals::draw(context, &value, numerals::SMALL, under, scale, (ink, None))?;
     Ok(())
 }
 
@@ -293,7 +348,8 @@ pub(super) fn command_row(
         Quick::Back => Glyph::Back,
         Quick::Lock => Glyph::Lock,
         Quick::Sleep => Glyph::MoonTheme,
-        Quick::Power => Glyph::Battery,
+        Quick::Power(_) => Glyph::Battery,
+        Quick::Sound | Quick::Screens | Quick::Devices => Glyph::Forward,
         Quick::Settings | Quick::WifiSettings | Quick::BluetoothSettings => Glyph::Gear,
         _ => Glyph::Theme,
     };
@@ -367,8 +423,26 @@ pub(super) fn command_row(
             }
             glyphs::draw(context, glyph_at(9.0), glyph, tint(ink(STRONG)))
         }
-        Quick::Power => {
-            glyphs::draw(context, glyph_at(16.0), glyph, tint(ink(STRONG)))?;
+        // The arrow beside a row: what its own dock button used to open.
+        Quick::Sound | Quick::Screens | Quick::Devices => {
+            let across = (cell.left + cell.right) / 2.0;
+            let round = |side: f32| {
+                let half = side / 2.0 * scale;
+                pixel_square(across - half, middle - half, side * scale)
+            };
+            let shape = rounded(round(24.0), 12.0 * scale);
+            face::surface(context, palette, &shape, (SELECTED, Stand::Rest), shown)?;
+            if hover {
+                wash(&shape, palette)?;
+            }
+            glyphs::draw(context, round(12.0), glyph, tint(ink(1.0)))
+        }
+        Quick::Power(charge) => {
+            let ink = tint(ink(STRONG));
+            match charge {
+                Some(charge) => battery(context, glyph_at(16.0), charge, (ink, palette))?,
+                None => glyphs::draw(context, glyph_at(16.0), glyph, ink)?,
+            }
             lines_of(
                 context,
                 cell,
@@ -497,7 +571,6 @@ fn slider(
     glyphs::draw(context, place, glyph, ink)?;
     let px = |dips: f32| dips * scale;
     let left = cell.left + px(crate::dock_menu::SLIDER_LEFT as f32);
-    let right = cell.right - px(crate::dock_menu::SLIDER_RIGHT as f32);
     Pen {
         context,
         scale,
@@ -513,13 +586,13 @@ fn slider(
         ),
     }
     .track(
-        (left, middle, right - left),
+        (left, middle, px(crate::dock_menu::SLIDER_LONG as f32)),
         f32::from(percent.min(100)) / 100.0,
         MENU,
     )?;
     let value = format!("{percent}%");
     let at = (
-        cell.right - px(16.0) - numerals::SMALL.width(&value) * scale,
+        cell.left + px(crate::dock_menu::SLIDER_END as f32) - numerals::SMALL.width(&value) * scale,
         middle - px(numerals::SMALL.height / 2.0),
     );
     numerals::draw(context, &value, numerals::SMALL, at, scale, (ink, None))?;

@@ -1,4 +1,4 @@
-//! Quick settings (the dock's sliders button): what Windows lets ROQA read and flip without a new
+//! Quick settings (the dock's status button): what Windows lets ROQA read and flip without a new
 //! dependency. Wi-Fi and Bluetooth are radios (`Windows.Devices.Radios`), the power mode is the active
 //! power overlay. Volume lives in `audio`. Brightness is not here: monitors answer over DDC/CI on the edge
 //! slider's worker, which this popup cannot reach.

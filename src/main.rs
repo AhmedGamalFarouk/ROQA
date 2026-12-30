@@ -58,6 +58,7 @@ mod mouse_sense;
 mod native_window;
 mod notch_keys;
 mod ocr;
+mod online_os;
 mod picker_font;
 mod pins;
 mod places;

@@ -128,7 +128,7 @@ fn windows_links_stay_above_the_clicked_start_on_its_monitor() {
             ] {
                 let buttons = dock::Buttons {
                     rtl,
-                    battery: true,
+                    charge: Some((82, true)),
                     ..dock::Buttons::default()
                 };
                 let width = dock::width_px(buttons, 3, dpi);
@@ -776,26 +776,31 @@ fn an_action_menu_parts_its_groups_and_heads_its_recent_files() {
     assert_eq!(drops(96, &[Item::File(0), Item::Member(1)], 2), [0; 2]);
 }
 
-/// `design/ease`, picture 7: the title is 32 high over rows of 36, and only Settings and Quit stand apart.
+/// `design/ease`, picture 7: the title is 32 high over rows of 36, and what is about the whole dock stands apart.
 #[test]
 fn a_buttons_menu_says_what_it_is_over_its_page_and_hide() {
     use WindowsLink as W;
-    let volume = [
+    let search = [
         Item::Title,
-        Item::WindowsLink(W::Sound),
-        Item::HideButton(Button::Volume),
+        Item::WindowsLink(W::Search),
+        Item::HideButton(Button::Search),
+        Item::HideDock,
         Item::Settings,
         Item::Quit,
     ];
-    assert_eq!(button_items(Button::Volume, true), volume);
-    let (_, panel) = popup_layout(96, volume.len(), &volume);
-    let titles = ["Volume\t62%".to_owned()];
+    assert_eq!(button_items(Button::Search, true), search);
+    let (_, panel) = popup_layout(96, search.len(), &search);
+    let titles = search.map(|item| match item {
+        Item::Title => "Search".to_owned(),
+        Item::HideDock => "Hide dock\tCtrl+Alt+D".to_owned(),
+        _ => item.label().to_owned(),
+    });
     let rows = list_rows(&Shown {
-        items: &volume,
+        items: &search,
         titles: &titles,
         icons: &[],
         offset: 0,
-        visible: volume.len(),
+        visible: search.len(),
         dpi: 96,
         panel,
         cards: None,
@@ -803,14 +808,22 @@ fn a_buttons_menu_says_what_it_is_over_its_page_and_hide() {
     });
     let place = |row: &ListRow| (row.rect.y - panel.y, row.rect.height);
     let places: Vec<_> = rows.iter().map(place).collect();
-    assert_eq!(places, [(8, 32), (40, 36), (76, 36), (120, 36), (156, 36)]);
-    assert_eq!(panel.height, 200);
-    assert_eq!((rows[0].name, rows[0].detail), ("Volume", Some("62%")));
+    assert_eq!(places[..3], [(8, 32), (40, 36), (76, 36)]);
+    assert_eq!(places[3..], [(120, 36), (156, 36), (192, 36)]);
+    assert_eq!(panel.height, 236);
+    assert_eq!((rows[0].name, rows[0].detail), ("Search", None));
     assert_eq!((rows[2].name, rows[2].detail), ("Hide this button", None));
-    // One without a switch in Settings, or without a page of Windows.
-    let batteries = button_items(Button::Battery, false);
-    assert_eq!(batteries[1..2], [Item::WindowsLink(W::Power)]);
-    assert_eq!(batteries[2..], APP_ITEMS);
+    assert_eq!(
+        (rows[3].name, rows[3].detail),
+        ("Hide dock", Some("Ctrl+Alt+D"))
+    );
+    // The status button leads to Windows' page for each thing it shows.
+    let status = button_items(Button::Quick, true);
+    let pages = [W::Network, W::Sound, W::Display, W::Power].map(Item::WindowsLink);
+    assert_eq!(status[1..5], pages);
+    // One without a switch in Settings or a page of Windows, and one without only the page.
+    let limits = button_items(Button::Limits, false);
+    assert_eq!(limits[1..], search[3..]);
     let water = button_items(Button::Water, true);
     assert_eq!(water[1..2], [Item::HideButton(Button::Water)]);
     // Start lists the Windows tools instead.
@@ -835,14 +848,18 @@ fn the_action_menus_are_drawn() {
         (Item::Group, ""),
         (Item::Hide, ""),
     ];
+    const HIDE_DOCK: &str = "Hide dock\tCtrl+Alt+D";
     let button = |button: Button, title: &'static str| -> Vec<(Item, &str)> {
+        let words = |item| match item {
+            Item::Title => title,
+            Item::HideDock => HIDE_DOCK,
+            _ => "",
+        };
         let rows = button_items(button, true).into_iter();
-        rows.map(|item| (item, if item == Item::Title { title } else { "" }))
-            .collect()
+        rows.map(|item| (item, words(item))).collect()
     };
     let start = button(Button::Start, "Start");
-    let volume = button(Button::Volume, "Volume\t62%");
-    let muted = button(Button::Volume, "Volume\tMuted");
+    let status = button(Button::Quick, Button::Quick.name());
     let bell = button(Button::Notices, "Notifications");
     let ledger = [
         (Item::Title, "Ledger"),
@@ -853,6 +870,7 @@ fn the_action_menus_are_drawn() {
     let dock = [
         (Item::PinDownloads, ""),
         (Item::Routine(RoutineRow::New), ""),
+        (Item::HideDock, HIDE_DOCK),
         (Item::Settings, ""),
         (Item::Quit, ""),
     ];
@@ -860,8 +878,7 @@ fn the_action_menus_are_drawn() {
         ("app", &app[..]),
         ("start", &start),
         ("dock", &dock),
-        ("volume", &volume),
-        ("muted", &muted),
+        ("status", &status),
         ("notifications", &bell),
         ("ledger", &ledger),
     ] {
@@ -945,8 +962,14 @@ fn the_control_panel_is_drawn() {
         (tile(Quick::KeepAwake, false, false), "Keep awake\tOff"),
         (tile(Quick::Theme, false, true), "Theme\tLampblack"),
         (Item::Level(62, false), "Volume"),
+        (Item::Quick(Quick::Sound), ""),
         (Item::Level(80, false), "Brightness"),
-        (Item::Quick(Quick::Power), "82%, about 4 hours"),
+        (Item::Quick(Quick::Screens), ""),
+        (
+            Item::Quick(Quick::Power(Some((82, false)))),
+            "82%, about 4 hours",
+        ),
+        (Item::Quick(Quick::Devices), ""),
         (tile(Quick::Choice(0), false, false), "Save"),
         (tile(Quick::Choice(1), true, false), "Balanced"),
         (tile(Quick::Choice(2), false, false), "Fast"),

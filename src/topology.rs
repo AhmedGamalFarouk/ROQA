@@ -197,7 +197,7 @@ mod tests {
         assert!(new_dpi < old_dpi);
         let notch = placement(narrowed.work, new_dpi, SurfaceKind::Notch, 0);
         // The last tab still lands inside the narrowed window.
-        let last = crate::layout::scaled_bounds(crate::layout::rail_cell(6), new_dpi);
+        let last = crate::layout::scaled_bounds(crate::layout::rail_cell(7, 6.0), new_dpi);
         assert!(notch.x >= narrowed.work.x && last.x + last.width <= notch.width);
     }
 

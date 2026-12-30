@@ -6,13 +6,25 @@ use super::{tests::hit, *};
 fn pages(dpi: u32) -> Vec<(&'static str, u16, Vec<Bounds>)> {
     let dips = |rect| scaled_bounds(rect, dpi);
     let days = [days_switch(dpi, 0), days_switch(dpi, 1)];
-    let hours = dips(GLANCE);
+    let hours = dips((PAD, ROW_Y, CONTENT, ROW_H));
+    // Now's buttons lie on their chip or row, so only what they lie on is held apart here.
+    let now = |on: now::On| {
+        let under = |&(_, part): &_| !matches!(part, now::Part::Add | now::Part::Press(..));
+        let parts = now::parts(on).into_iter().filter(under);
+        parts.map(|(rect, _)| dips(rect)).collect::<Vec<_>>()
+    };
+    let all = now::On {
+        weather: true,
+        prayer: true,
+        rows: [true; 3],
+    };
     let media = |players: usize| {
-        let row = media_controls(dpi)
+        let row = media_controls(dpi, false)
             .into_iter()
             .chain([
                 dips(MEDIA_COVER),
-                volume_bar(dpi),
+                volume_bar(dpi, true, false),
+                output_button(dpi),
                 dips(MEDIA_PROGRESS),
                 dips(MEDIA_TIMES[0]),
                 dips(MEDIA_TIMES[1]),
@@ -26,6 +38,12 @@ fn pages(dpi: u32) -> Vec<(&'static str, u16, Vec<Bounds>)> {
             );
         row.collect::<Vec<_>>()
     };
+    let silent = vec![
+        dips(MEDIA_COVER),
+        media_controls(dpi, true)[crate::audio::MUTE],
+        volume_bar(dpi, true, true),
+        output_button(dpi),
+    ];
     let idle: Vec<_> = (0..5)
         .map(|index| page_button(index, 0, dpi))
         .chain([remind_button(dpi), watch_button(dpi)])
@@ -43,8 +61,10 @@ fn pages(dpi: u32) -> Vec<(&'static str, u16, Vec<Bounds>)> {
         .into();
     dhikr.extend((0..4).map(|index| dips(dhikr::chip(index))));
     vec![
-        ("now", 164, vec![hours]),
+        ("now", 164, now(now::On::default())),
+        ("now, everything on", now::height(all), now(all)),
         ("media", 164, media(1)),
+        ("media, nothing playing", 164, silent),
         ("media, two players", THREE_ROWS, media(2)),
         ("media, three players", THREE_ROWS, media(3)),
         ("weather", 164, [days[0], days[1], hours].into()),
@@ -54,11 +74,6 @@ fn pages(dpi: u32) -> Vec<(&'static str, u16, Vec<Bounds>)> {
         ("reminders", reminders_height(REMIND_ROWS), reminders),
         ("timer, two controls", 164, running(2)),
         ("timer, three controls", 164, running(3)),
-        (
-            "today",
-            164,
-            (0..8).map(|i| dips(water_drop(8, i).0)).collect(),
-        ),
         ("dhikr", THREE_ROWS, dhikr),
         ("a message", 164, vec![recovery_button(dpi)]),
         (

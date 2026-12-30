@@ -499,19 +499,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keyboard_focus_keeps_its_tab_lit_when_the_page_changes() {
-        let body = Ring::Body(Bounds {
-            x: 0,
-            y: 0,
-            width: 10,
-            height: 10,
-        });
-        assert_eq!(Ring::open_cell(Some(Ring::Rail(2)), None), Some(2));
-        assert_eq!(Ring::open_cell(Some(body), Some(1)), None);
-        assert_eq!(Ring::open_cell(None, Some(1)), Some(1));
-    }
-
-    #[test]
     fn only_a_real_pointer_move_hides_the_ring() {
         let mut last = POINT { x: 10, y: 20 };
         // Windows repeats a move at the same spot when a window repaints under a resting pointer.
@@ -667,15 +654,6 @@ pub(super) enum Ring {
 }
 
 impl Ring {
-    /// The tab that lights as on hover: the keyboard's cell while it has one, none while it is in the page,
-    /// the pointer's `hover` otherwise.
-    pub(super) fn open_cell(ring: Option<Ring>, hover: Option<usize>) -> Option<usize> {
-        match ring {
-            Some(Ring::Rail(at)) => Some(at),
-            Some(Ring::Body(_)) => None,
-            None => hover,
-        }
-    }
     /// The ring's control in window pixels at `progress`; none while it is not drawn.
     pub(super) fn window(
         self,
@@ -686,9 +664,10 @@ impl Ring {
     ) -> Option<Bounds> {
         match self {
             Ring::Rail(index) => {
-                rail.filter(|_| motion::reveal(progress) > 0.0)?;
+                let rail = rail.filter(|_| motion::reveal(progress) > 0.0)?;
                 let body = layout::notch_body(width, dpi, layout::notch_shape(progress, media));
-                let cell = layout::scaled_bounds(layout::rail_cell(index), dpi);
+                let cell = layout::rail_cell(rail.count, index as f32);
+                let cell = layout::scaled_bounds(cell, dpi);
                 Some(Bounds {
                     x: cell.x + body.left,
                     ..cell
@@ -753,9 +732,8 @@ impl Desktop {
     }
     /// The shown page's rail position and the rail's cell count (one with no rail).
     fn rail_place(&self) -> (usize, usize) {
-        let live = self.pages.track(&self.media).is_some();
         self.pages
-            .rail(live)
+            .rail()
             .map_or((0, 1), |rail| (rail.active, rail.count))
     }
     /// Ends keys mode: the ring goes, and with `restore` the earlier window gets the foreground back.

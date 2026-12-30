@@ -3,15 +3,17 @@
 use super::{Item, Quick};
 use crate::{dock::px, layout::Bounds};
 
-/// Where a slider's line starts and how far from the row's right end it stops, in DIPs.
+/// Where a slider's line starts in its row, how long it is and where its figures end, in DIPs: the same with an
+/// arrow beside the row and without one.
 pub const SLIDER_LEFT: i32 = 46;
-pub const SLIDER_RIGHT: i32 = 66;
+pub const SLIDER_LONG: i32 = 146;
+pub const SLIDER_END: i32 = 238;
 
 /// A slider row's line, which the pointer's place is read on.
 pub fn rail(row: Bounds, dpi: u32) -> Bounds {
     Bounds {
         x: row.x + px(SLIDER_LEFT, dpi),
-        width: row.width - px(SLIDER_LEFT + SLIDER_RIGHT, dpi),
+        width: px(SLIDER_LONG, dpi),
         ..row
     }
 }
@@ -39,7 +41,7 @@ pub fn page(items: &[Item]) -> bool {
 pub fn inert(item: Item) -> bool {
     matches!(
         item,
-        Item::QuickTile(Quick::Row(_), ..) | Item::Quick(Quick::Power | Quick::ThemeNote)
+        Item::QuickTile(Quick::Row(_), ..) | Item::Quick(Quick::Power(_) | Quick::ThemeNote)
     )
 }
 
@@ -51,7 +53,7 @@ pub fn settings(item: Item, title: &str) -> Option<&'static str> {
         Item::QuickTile(Quick::Airplane, ..) => "ms-settings:network-airplanemode",
         Item::QuickTile(Quick::Hotspot, ..) => "ms-settings:network-mobilehotspot",
         Item::QuickTile(Quick::KeepAwake | Quick::Choice(_), ..)
-        | Item::Quick(Quick::Power | Quick::Sleep) => "ms-settings:powersleep",
+        | Item::Quick(Quick::Power(_) | Quick::Sleep) => "ms-settings:powersleep",
         Item::Level(..) if title.starts_with("Brightness") => "ms-settings:display",
         Item::Level(..) => "ms-settings:sound",
         _ => return None,
@@ -64,6 +66,8 @@ const INSET: i32 = 16;
 /// A network page's switch, and the room its header leaves for it.
 const SWITCH: (i32, i32) = (40, 22);
 const SWITCH_ROOM: i32 = 56;
+/// The square an arrow is pressed in, and the room the row beside it leaves for it.
+const ARROW: (i32, i32) = (32, 44);
 /// The footer's section.
 const FOOT: u8 = 5;
 
@@ -76,7 +80,7 @@ fn shape(item: Item, page: bool) -> (usize, i32, u8) {
         Item::Quick(Quick::Back) => (1, 48, 0),
         Item::Quick(Quick::WifiSettings | Quick::BluetoothSettings) => (1, 44, 4),
         Item::Quick(Quick::Lock | Quick::Sleep | Quick::Settings) => (1, ROUND, FOOT),
-        Item::Quick(Quick::Power) => (1, 24, 2),
+        Item::Quick(Quick::Power(_)) => (1, 24, 2),
         Item::Label if page => (1, 28, 3),
         Item::Label => (1, 36, 1),
         _ => (1, 40, 1),
@@ -98,6 +102,14 @@ fn gap(last: u8, section: u8) -> i32 {
 /// A network page's switch for its radio, which sits in the header.
 fn switch(item: Item, page: bool) -> bool {
     page && matches!(item, Item::QuickTile(Quick::WiFi | Quick::Bluetooth, ..))
+}
+
+/// An arrow at the end of the row before it: the apps' sound, the other screens, the devices' batteries.
+fn arrow(item: Item) -> bool {
+    matches!(
+        item,
+        Item::Quick(Quick::Sound | Quick::Screens | Quick::Devices)
+    )
 }
 
 /// The theme page: Back on top, the pictures three to a line, and the note beside the last one.
@@ -146,6 +158,21 @@ fn place(dpi: u32, width: i32, items: &[Item], page: bool) -> (Vec<Bounds>, i32)
                 width: wide,
                 height: high,
             });
+            index += 1;
+            continue;
+        }
+        if arrow(item)
+            && let Some(row) = rects.last_mut()
+        {
+            let side = px(ARROW.0, dpi);
+            row.width -= px(ARROW.1, dpi);
+            let beside = Bounds {
+                x: row.x + row.width,
+                y: row.y + (row.height - side) / 2,
+                width: side,
+                height: side,
+            };
+            rects.push(beside);
             index += 1;
             continue;
         }
@@ -241,7 +268,7 @@ mod tests {
             tile(Quick::Theme),
             Item::Level(62, false),
             Item::Level(80, false),
-            Item::Quick(Quick::Power),
+            Item::Quick(Quick::Power(Some((82, false)))),
             tile(Quick::Choice(0)),
             tile(Quick::Choice(1)),
             tile(Quick::Choice(2)),
@@ -264,6 +291,53 @@ mod tests {
         assert_eq!((rects[9].x, rects[11].x + rects[11].width), (24, 279));
         assert_eq!((rects[12].x, rects[13].x, rects[14].x), (24, 68, 244));
         assert_eq!(rects[12].y, 354);
+    }
+
+    #[test]
+    fn an_arrow_stands_beside_its_row_and_moves_nothing_else() {
+        let plain = [
+            tile(Quick::WiFi),
+            Item::Level(62, false),
+            Item::Level(80, false),
+            Item::Quick(Quick::Power(Some((82, false)))),
+            Item::Quick(Quick::Lock),
+        ];
+        let mut items = plain.to_vec();
+        items.insert(2, Item::Quick(Quick::Sound));
+        items.insert(5, Item::Quick(Quick::Devices));
+        let panel = |dpi| Bounds {
+            x: 0,
+            y: 0,
+            width: px(WIDTH, dpi),
+            height: 0,
+        };
+        for dpi in [96, 144, 192] {
+            let (before, after) = (
+                rects(dpi, panel(dpi), &plain, false),
+                rects(dpi, panel(dpi), &items, false),
+            );
+            assert_eq!(height(dpi, &items, false), height(dpi, &plain, false));
+            let tops = |at: &[usize], rects: &[Bounds]| -> Vec<i32> {
+                at.iter().map(|&row| rects[row].y).collect()
+            };
+            assert_eq!(
+                tops(&[0, 1, 3, 4, 6], &after),
+                tops(&[0, 1, 2, 3, 4], &before)
+            );
+            for (row, arrow) in [(1, 2), (4, 5)] {
+                assert_eq!(after[arrow].x, after[row].x + after[row].width);
+                assert_eq!(
+                    after[arrow].y + after[arrow].height / 2,
+                    after[row].y + after[row].height / 2
+                );
+            }
+            // The line is the same with an arrow and without one, and the figures end before the arrow.
+            assert_eq!(rail(after[1], dpi), rail(before[1], dpi));
+            assert!(rail(after[1], dpi).width < after[1].width);
+            assert!(after[1].x + px(SLIDER_END, dpi) <= after[2].x);
+        }
+        let arrow = rects(96, panel(96), &items, false)[2];
+        assert_eq!((arrow.x + arrow.width / 2, arrow.width), (268, 32));
     }
 
     #[test]

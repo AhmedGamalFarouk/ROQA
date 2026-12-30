@@ -153,14 +153,21 @@ pub(super) fn draw(
     }
     let ink = text_ink(p, STRONG, 1.0, crate::theme::TextSurface::Hover, false);
     if let Some(detail) = row.detail {
-        // The name keeps under half the row, the value the rest.
+        // The name keeps under half the row, the value the rest. An action's shortcut is smaller than a value.
         let middle = cell.left + (cell.right - cell.left) * 0.45;
+        let (size, inset) = if row.glyph.is_some() {
+            (BODY, 6.0)
+        } else {
+            (LABEL, 0.0)
+        };
         let value = D2D_RECT_F {
             left: middle,
+            right: text.right - inset * scale,
             ..text
         };
         text.right = middle;
         let trailing = Font {
+            size: size * scale,
             align: DWRITE_TEXT_ALIGNMENT_TRAILING,
             ..font
         };

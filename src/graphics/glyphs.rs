@@ -34,9 +34,9 @@ pub enum Glyph {
     Muted,
     /// Settings' own row icon: two sliders.
     Gear,
-    /// The dock's Settings button: a cog.
+    /// The General page's row in Settings: a cog.
     Cog,
-    /// The dock's Hide button: a chevron down over a ledge.
+    /// Hiding the dock, an app or a button: a chevron down over a ledge.
     Hide,
     /// The brightness slider's icon: a half-filled sun.
     Sun,
@@ -67,8 +67,6 @@ pub enum Glyph {
     File,
     /// The Media tab: a note.
     Music,
-    /// The Widgets tab: a tall and two small tiles.
-    Widgets,
     /// The Dhikr tab: a ring of six beads.
     Dhikr,
     Close,
@@ -101,7 +99,6 @@ pub enum Glyph {
     Airplane,
     Hotspot,
     MoonTheme,
-    Sliders,
     /// The dock's Calendar tile: a box with a rule and ticks.
     Calendar,
     /// The Shelf's Undo: an arrow turning back.
@@ -140,7 +137,7 @@ pub enum Glyph {
     Trash,
     Eject,
 }
-pub(super) const ALL: [Glyph; 84] = [
+pub(super) const ALL: [Glyph; 82] = [
     Glyph::Play,
     Glyph::Pause,
     Glyph::TransportPlay,
@@ -178,7 +175,6 @@ pub(super) const ALL: [Glyph; 84] = [
     Glyph::More,
     Glyph::File,
     Glyph::Music,
-    Glyph::Widgets,
     Glyph::Dhikr,
     Glyph::Close,
     Glyph::Share,
@@ -200,7 +196,6 @@ pub(super) const ALL: [Glyph; 84] = [
     Glyph::Airplane,
     Glyph::Hotspot,
     Glyph::MoonTheme,
-    Glyph::Sliders,
     Glyph::Calendar,
     Glyph::Undo,
     Glyph::Text,
@@ -251,7 +246,7 @@ impl Glyph {
             Tab::Timer => Glyph::Timer,
             Tab::Shelf => Glyph::Shelf,
             Tab::Limits => Glyph::Limits,
-            Tab::Widgets => Glyph::Widgets,
+            Tab::Now => Glyph::Clock,
             Tab::Dhikr => Glyph::Dhikr,
         }
     }
@@ -1972,7 +1967,6 @@ mod tests {
     fn every_full_width_dock_glyph_sits_in_the_middle_of_its_cell() {
         for glyph in [
             Glyph::TaskView,
-            Glyph::Sliders,
             Glyph::Drive,
             Glyph::Battery,
             Glyph::Limits,

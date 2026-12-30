@@ -17,8 +17,6 @@ const KEYS: &[(&str, &str)] = &[
     ("dockreserve", "Reserve space for the dock"),
     ("dockbadge", "Show estimated notification badges"),
     ("desktop", "Show only windows on this desktop"),
-    ("edgevol", "Volume button on the dock"),
-    ("edgebri", "Brightness button on the dock"),
     ("eyes", "Show Nuqta"),
     ("mascotdock", "Nuqta lives"),
     ("agents", "Show agent status"),
@@ -78,7 +76,7 @@ const KEYS: &[(&str, &str)] = &[
     ("tabtimer", "Timer tab"),
     ("tabshelf", "Shelf tab"),
     ("tablimits", "Show AI limits in the dock"),
-    ("tabwidgets", "Today tab"),
+    ("tabwidgets", "Now tab"),
     ("dbstart", "Start button"),
     ("dbsearch", "Search button"),
     ("dbtask", "Task View button"),
@@ -491,6 +489,10 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
             }
             _ => {
                 let (key, value) = line.split_once('=').ok_or(Error::Invalid)?;
+                // Two buttons of an older build's backup, read below.
+                if section == 1 && matches!((key, value), ("edgevol" | "edgebri", "0" | "1")) {
+                    continue;
+                }
                 if section == 1 {
                     if !transfers(key)
                         || doc.settings.contains_key(key)
@@ -518,6 +520,10 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
     }
     if !ended || lines.next().is_some() || (doc.settings.is_empty() && doc.pins.is_none()) {
         return Err(Error::Invalid);
+    }
+    if crate::settings::had_level_button(text) {
+        set(&mut probe, "dbquick", "1");
+        doc.settings.insert("dbquick".into(), "1".into());
     }
     let raw = values(&probe);
     let canonical = values(&probe.clamped());
@@ -1358,6 +1364,22 @@ mod tests {
             (display("dhikrrand", "0"), display("dhikrrand", "4")),
             ("Off".to_string(), "4 a day".to_string())
         );
+    }
+    #[test]
+    fn an_older_backup_with_a_volume_button_still_reads_and_shows_the_status_button() {
+        let read =
+            |lines: &str| parse(format!("roqa-backup=1\n[settings]\n{lines}end\n").as_bytes());
+        let shown = read("edgevol=1\nedgebri=0\ndbquick=0\n").unwrap();
+        assert_eq!(
+            shown.settings,
+            Values::from([("dbquick".into(), "1".into())])
+        );
+        let hidden = read("edgevol=0\nedgebri=0\ndbquick=0\n").unwrap();
+        assert_eq!(
+            hidden.settings,
+            Values::from([("dbquick".into(), "0".into())])
+        );
+        assert!(matches!(read("edgevol=yes\n"), Err(Error::Invalid)));
     }
     #[test]
     fn strict_envelope_and_values_reject_junk_without_repair() {

@@ -35,27 +35,20 @@ pub(super) fn weather_page(g: &Page, scene: &NotchScene) -> Result<()> {
     g.text(
         &view.cond,
         &g.fitted(&view.cond, g.font(LABEL, SEMI, LEAD), LINE_W)?,
-        g.at(LINE_X, 52.0, LINE_W, 19.0),
+        g.at(LINE_X, 53.0, LINE_W, 20.0),
         g.text_ink(1.0, body),
     )?;
-    // The day's low and high with a still head where it is now.
-    if let Some((low, high, at)) = view.span() {
-        let small = g.font(11.0, NORMAL, LEAD);
-        for (text, x) in [(low, LINE_X), (high, 225.0)] {
-            g.text(
-                text,
-                &small,
-                g.at(x, 72.0, 30.0, 14.0),
-                g.text_ink(SECONDARY, body),
-            )?;
-        }
-        g.amount((144.0, 79.0, 74.0), at, lines::PAGE, false)?;
-    }
+    g.text(
+        &view.title,
+        &g.fitted(&view.title, g.font(BODY, NORMAL, LEAD), LINE_W)?,
+        g.at(LINE_X, 72.0, LINE_W, 16.0),
+        g.text_ink(SECONDARY, body),
+    )?;
     // The source is always credited.
     g.text(
         &view.footer,
         &g.fitted(&view.footer, g.font(CAPTION, NORMAL, LEAD), LINE_W)?,
-        g.at(LINE_X, 87.0, LINE_W, 15.0),
+        g.at(LINE_X, 88.0, LINE_W, 15.0),
         g.text_ink(TERTIARY, body),
     )?;
     // The switch goes out then in: the hours fade and slide 8 left over its first half, the days fade in from
