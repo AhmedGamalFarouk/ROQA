@@ -173,7 +173,7 @@ fn full_scan(generation: u64, cancel: &AtomicBool, shell: &mut Shell) -> Snapsho
     // SAFETY: these queries return scalar identities and do not borrow foreign memory.
     let own_process = unsafe { GetCurrentProcessId() };
     // SAFETY: foreground handle is used only as an identity comparison in this snapshot.
-    let foreground = unsafe { GetForegroundWindow() };
+    let foreground = listed(unsafe { GetForegroundWindow() });
     for handle in state.handles {
         if cancel.load(Ordering::Relaxed)
             || started.elapsed() > Duration::from_millis(250)
@@ -199,6 +199,25 @@ fn full_scan(generation: u64, cancel: &AtomicBool, shell: &mut Shell) -> Snapsho
     snapshot
 }
 
+/// The window whose taskbar button stands for `hwnd`: itself, or the owner that a dialog, or a page some browsers keep
+/// in a window of its own, leads up to.
+pub fn listed(hwnd: HWND) -> HWND {
+    let owner = |&at: &HWND| {
+        // SAFETY: scalar metadata queries on a possibly transient HWND.
+        unsafe {
+            let own_button = GetWindowLongPtrW(at, GWL_EXSTYLE) as u32 & WS_EX_APPWINDOW.0 != 0;
+            GetWindow(at, GW_OWNER)
+                .ok()
+                .filter(|owner| !own_button && !owner.0.is_null())
+        }
+    };
+    // Bounded: windows come and go while the chain is read.
+    std::iter::successors(Some(hwnd), owner)
+        .take(8)
+        .last()
+        .unwrap_or(hwnd)
+}
+
 fn inspect(
     hwnd: HWND,
     own_process: u32,
@@ -221,9 +240,7 @@ fn inspect(
         if style & WS_EX_TOOLWINDOW.0 != 0 {
             return None;
         }
-        if GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.0.is_null())
-            && style & WS_EX_APPWINDOW.0 == 0
-        {
+        if listed(hwnd) != hwnd {
             return None;
         }
         let mut cloaked = 0u32;
@@ -359,7 +376,7 @@ impl SourceState {
         // SAFETY: scalar queries; no foreign messages or ownership transfer.
         let own_process = unsafe { GetCurrentProcessId() };
         // SAFETY: foreground HWND is only compared, never dereferenced.
-        let foreground = unsafe { GetForegroundWindow() };
+        let foreground = listed(unsafe { GetForegroundWindow() });
         let mut complete = true;
         for handle in handles {
             if cancel.load(Ordering::Relaxed) || started.elapsed() > Duration::from_millis(250) {
@@ -398,5 +415,28 @@ impl SourceState {
                 Some("Incremental window update incomplete; full repair required.".into())
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_window::{NativeWindow, WindowClass};
+
+    #[test]
+    fn a_window_owned_by_another_counts_as_the_one_the_taskbar_lists() {
+        // Neither window is ever shown or given input.
+        let _class = WindowClass::register().unwrap();
+        let frame = NativeWindow::create_preview("Frame", None).unwrap();
+        let page = NativeWindow::create_preview("Page", Some(frame.0)).unwrap();
+        assert_eq!(listed(page.0), frame.0);
+        assert_eq!(listed(frame.0), frame.0);
+        // One that asks for a taskbar button of its own is listed itself.
+        // SAFETY: sets a style on this test's own live window.
+        unsafe {
+            let style = GetWindowLongPtrW(page.0, GWL_EXSTYLE);
+            SetWindowLongPtrW(page.0, GWL_EXSTYLE, style | WS_EX_APPWINDOW.0 as isize);
+        }
+        assert_eq!(listed(page.0), page.0);
     }
 }

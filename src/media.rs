@@ -141,8 +141,15 @@ impl Track {
     }
     /// The progress row at `now` (UTC ticks) for a bar `width` pixels wide.
     pub fn progress(&self, now: i64, width: i32) -> Option<Progress> {
+        self.row(self.position(now), width)
+    }
+    /// The progress row while a drag holds it at `fraction` (0 to 1) of the bar.
+    pub fn held(&self, fraction: f64, width: i32) -> Option<Progress> {
+        self.row(self.seek_target(fraction)?, width)
+    }
+    fn row(&self, position: i64, width: i32) -> Option<Progress> {
         let total = self.duration()?;
-        let elapsed = self.position(now) - self.timeline.start;
+        let elapsed = position - self.timeline.start;
         Some(Progress {
             elapsed: elapsed / SECOND,
             total: total / SECOND,
@@ -898,7 +905,14 @@ impl Media {
             &self.wake,
             start,
         ) {
-            Ok(()) if idle && self.command.is_some() => self.seek = Some((target, now_ticks())),
+            Ok(()) if idle && self.command.is_some() => {
+                let now = now_ticks();
+                self.seek = Some((target, now));
+                // The row stays where the user put it meanwhile; the read at completion undoes a refused one.
+                if let View::Track(track) = &mut self.state.view {
+                    track.sought(target, now, now);
+                }
+            }
             Ok(()) => {}
             Err(error) => eprintln!("Media: seek: {error}"),
         }
@@ -1724,6 +1738,9 @@ mod tests {
         assert_eq!(offset.seek_target(1.0), Some(180 * SECOND));
         assert_eq!(offset.seek_target(-0.5), Some(60 * SECOND));
         assert_eq!(offset.seek_target(7.0), Some(180 * SECOND));
+        // A drag shows the times and the fill of the point it holds.
+        let held = offset.held(0.25, 200).unwrap();
+        assert_eq!((held.elapsed, held.total, held.filled), (30, 120, 50));
     }
 
     #[test]

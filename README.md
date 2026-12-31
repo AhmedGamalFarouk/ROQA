@@ -28,7 +28,10 @@ Hover over the notch at the top of your screen to open it. Scroll to switch tabs
 | --- | --- |
 | Move a file between apps | Drop it on the notch. Open the other app and drag the file out of **Shelf**. |
 | Switch windows | Scroll over an app in the dock to cycle through its windows. |
-| Skip a song | Swipe sideways on the **Media** tab. |
+| Open another window of an app | Hold **Shift** and click it in the dock. **Ctrl+Shift** opens it as administrator. |
+| Close a window from the dock | Middle-click its preview. |
+| Change the volume | Scroll over the status button in the dock. |
+| Skip a song, or jump inside it | Swipe sideways on the **Media** tab, or drag along the song's bar. |
 | Start a focus session | Open **Timer** and choose **Focus**. You can also set a reminder or run the stopwatch. |
 | Check the forecast and prayer times | Choose your city in **Settings → Weather**, then pick your prayer method in **Settings → Prayer**. |
 | Move Nuqta | Drag the two little eyes from the notch to the dock, or back again. |

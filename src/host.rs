@@ -434,6 +434,8 @@ struct Surface {
     ring: Option<Ring>,
     /// Notch: the pointer on the volume bar (hover, and a captured drag).
     grip: Grip,
+    /// Where along its bar (0 to 1) a drag holds the song; the release jumps there.
+    seek: Option<f64>,
     /// Notch: the volume bar's drawn fill (percent), easing toward the real level; a drag sets it at once.
     volume_fill: Tween,
     /// Notch: the page last drawn, the slide and fade of a switch to the current one (1 at
@@ -464,12 +466,26 @@ struct Surface {
     overlay: bool,
 }
 impl Surface {
-    /// Ends a volume-bar drag: the thumb shrinks and the capture goes.
-    fn end_grip(&mut self) {
-        if std::mem::take(&mut self.grip.drag) {
+    /// The pointer holds the volume bar or the song's.
+    fn dragging(&self) -> bool {
+        self.grip.drag || self.seek.is_some()
+    }
+    /// Ends that drag: the capture goes, and the point the song was held at is returned.
+    fn end_grip(&mut self) -> Option<f64> {
+        if self.dragging() {
+            self.grip.drag = false;
             // SAFETY: releases this thread's own capture; harmless if it is already gone.
             let _ = unsafe { ReleaseCapture() };
             self.request(Repaint::Full);
+        }
+        self.seek.take()
+    }
+    /// The Media page's progress row: where a drag holds it, else where the song is.
+    fn song_row(&self, track: &media::Track) -> Option<Progress> {
+        let width = layout::media_progress(self.dpi).width;
+        match self.seek {
+            Some(held) => track.held(held, width),
+            None => track.progress(media::now_ticks(), width),
         }
     }
 }
@@ -587,6 +603,7 @@ impl Surface {
             closed: closed_pill::ClosedPill::new(),
             ring: None,
             grip: Grip::default(),
+            seek: None,
             volume_fill: Tween::rest(0.0),
             page_at: Tab::Now,
             page_from: None,
@@ -906,9 +923,9 @@ impl Surface {
         let revealed = motion::reveal(progress) > 0.0;
         let leaving = self.page_from;
         let drawing = |tab| revealed && (page == tab || leaving == Some(tab));
-        self.played = track.filter(|_| drawing(Tab::Media)).and_then(|track| {
-            track.progress(media::now_ticks(), layout::media_progress(self.dpi).width)
-        });
+        self.played = track
+            .filter(|_| drawing(Tab::Media))
+            .and_then(|track| self.song_row(track));
         // Paused bars lie flat at once; the meter stops on the next pass.
         let peaks = match track {
             Some(track) if track.playing => audio.peaks(),
@@ -1372,8 +1389,6 @@ fn take_foreground(notch: HWND) -> bool {
 }
 /// The notch volume bar eases to a new level over this long: it tracks the wheel, so it is not a brand transition.
 const VOLUME_EASE: Duration = Duration::from_millis(120);
-/// After a swipe skips a track, further sideways wheel movement is ignored this long.
-const SWIPE_PAUSE: Duration = Duration::from_millis(600);
 /// Transient topology reads are retried this often, at most `TOPOLOGY_RETRIES` times per change.
 const TOPOLOGY_RETRY: Duration = Duration::from_millis(250);
 const TOPOLOGY_RETRIES: u32 = 8;
@@ -1458,8 +1473,10 @@ impl Rebuild {
     }
 }
 
-/// `WM_MOUSEMOVE` wParam bit: the left button is still down.
+/// Bits of a mouse message's wParam: the left button, Shift and Ctrl are down.
 const MK_LBUTTON: usize = 0x0001;
+const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
 
 /// A press on a pinned dock slot: which pin, where the pointer went down, and whether it has moved far
 /// enough to be a reorder (`dock::drag_started`) rather than a click.
@@ -1722,9 +1739,7 @@ struct Desktop {
     group_strip: Option<crate::dock_strip::Strip>,
     /// Wheel movement left over after the last whole notch, one per control (`edge::Wheel`).
     wheel: [i32; 3],
-    /// Sideways wheel movement kept toward a track skip, and when the next skip is allowed (one skip per swipe).
-    swipe: i32,
-    swipe_until: Instant,
+    swipe: edge::Swipe,
     /// Recently closed apps the dock keeps faded at its end, newest first; in memory only (`dock::with_recent`).
     recent: Vec<DockItem>,
     /// The open volume or brightness popup's state, and the brightness worker it shares (`host/levels.rs`).
@@ -1951,8 +1966,7 @@ impl Desktop {
             shown_widgets: Default::default(),
             group_strip: None,
             wheel: [0; 3],
-            swipe: 0,
-            swipe_until: Instant::now(),
+            swipe: edge::Swipe::default(),
             levels: None,
             center: Default::default(),
             running: Default::default(),
@@ -2193,7 +2207,7 @@ impl Desktop {
             }
             let width = layout::media_progress(notch.dpi).width;
             // A running animation paints every frame already.
-            if !notch.live && notch.played != track.progress(ticks, width) {
+            if !notch.live && notch.played != notch.song_row(track) {
                 notch.request(Repaint::Full);
             }
             let floor =
@@ -2307,7 +2321,7 @@ impl Desktop {
             .min()
             .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
-    /// The wheel over the open notch: `by` tabs along the bar (positive is later), stopping at the ends.
+    /// The wheel or a swipe over the open notch: `by` tabs along the bar (positive is later), stopping at the ends.
     fn flip_tab(&mut self, by: i32) {
         let visible = self.pages.tabs.visible();
         let Some(at) = visible.position(self.page()) else {
@@ -2315,7 +2329,6 @@ impl Desktop {
         };
         let to = (at as i32 + by).clamp(0, visible.as_slice().len() as i32 - 1);
         if let Some(&tab) = visible.as_slice().get(to as usize) {
-            self.know_wheel();
             self.select_tab(tab);
         }
     }
@@ -3816,9 +3829,14 @@ impl Desktop {
                     self.pages.touch();
                     if volume_ui {
                         let bar = layout::volume_at(width, surface.dpi, progress, x, y).is_some();
-                        if surface.grip.drag {
+                        if surface.dragging() {
                             if message.wParam.0 & MK_LBUTTON == 0 {
                                 surface.end_grip(); // the release was lost
+                            } else if surface.seek.is_some() {
+                                surface.seek =
+                                    layout::media_seek_fraction(width, surface.dpi, progress, x)
+                                        .or(surface.seek);
+                                surface.request(Repaint::Full);
                             } else if let Some(volume) =
                                 layout::volume_fraction(width, surface.dpi, progress, x)
                             {
@@ -3836,23 +3854,30 @@ impl Desktop {
                 let (x, y) = point(message.lParam);
                 let (width, progress) =
                     (surface.bounds.width, surface.motion.value(Instant::now()));
-                if layout::volume_at(width, surface.dpi, progress, x, y).is_some()
-                    && let Some(volume) = layout::volume_fraction(width, surface.dpi, progress, x)
-                {
+                let seekable = (self.pages.track(&self.media)).is_some_and(|track| track.seekable);
+                surface.seek =
+                    layout::media_seek_at(width, surface.dpi, progress, x, y).filter(|_| seekable);
+                let volume = layout::volume_at(width, surface.dpi, progress, x, y)
+                    .and_then(|_| layout::volume_fraction(width, surface.dpi, progress, x));
+                if volume.is_some() || surface.seek.is_some() {
                     // SAFETY: captures the pointer for this thread's own live notch window; released when
                     // the button goes up or the capture is lost.
                     unsafe {
                         SetCapture(surface.window.0);
                     }
                     surface.grip = Grip {
-                        hover: true,
-                        drag: true,
+                        hover: volume.is_some(),
+                        drag: volume.is_some(),
                     };
                     surface.request(Repaint::Full);
+                }
+                if let Some(volume) = volume {
                     self.audio.set(volume);
                 }
             }
-            WM_CAPTURECHANGED => surface.end_grip(),
+            WM_CAPTURECHANGED => {
+                surface.end_grip();
+            }
             native_window::PRESS_LOST => {
                 interactions::cancel_dock_gesture(
                     &mut self.drag,
@@ -3865,45 +3890,35 @@ impl Desktop {
                 surface.live |= surface.kind() == SurfaceKind::Dock;
             }
             WM_MOUSEWHEEL if volume_ui && surface.grip.hover => {
-                let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
-                let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Volume, delta);
-                if steps != 0
-                    && let Some(level) = self.audio.level()
-                {
-                    let fine = message.wParam.0 & 0x0004 != 0; // MK_SHIFT
-                    self.audio
-                        .set(f32::from(edge::step_level(level.percent, steps, fine)) / 100.0);
-                }
+                self.wheel_volume(message);
             }
             WM_MOUSEWHEEL if surface.kind() == SurfaceKind::Dock => self.wheel_dock(message),
             WM_MOUSEWHEEL if surface.expanded() && self.pages.practice.reading.is_some() => {
                 self.reading_wheel(i32::from((message.wParam.0 >> 16) as u16 as i16));
             }
             // The open notch: the wheel scrolls a long Shelf list, and flips the tabs on any other page or on the tab
-            // row; a sideways swipe on a live Music page skips the track.
+            // row; a sideways swipe flips them too, but skips the song on a Media page that has one.
             WM_MOUSEWHEEL if surface.expanded() => {
                 let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
                 let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Tabs, delta);
                 let on_tabs = surface.tab_hover.is_some();
                 if steps != 0 && (on_tabs || !self.scroll_list(-steps)) {
+                    self.know_wheel();
                     self.flip_tab(-steps);
                 }
             }
-            WM_MOUSEHWHEEL if surface.expanded() && volume_ui => {
+            WM_MOUSEHWHEEL if surface.expanded() && self.pages.practice.reading.is_none() => {
                 let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
-                let now = Instant::now();
-                if now >= self.swipe_until {
-                    let (steps, rest) = edge::wheel_steps(self.swipe, delta);
-                    self.swipe = rest;
-                    if steps != 0 {
-                        self.swipe = 0;
-                        self.swipe_until = now + SWIPE_PAUSE;
-                        self.media.command(if steps > 0 {
+                match self.swipe.step(delta, Instant::now()) {
+                    Some(step) if volume_ui && self.pages.track(&self.media).is_some() => {
+                        self.media.command(if step > 0 {
                             crate::media::NEXT
                         } else {
                             crate::media::PREVIOUS
                         });
                     }
+                    Some(step) => self.flip_tab(step),
+                    None => {}
                 }
             }
             WM_MOUSELEAVE => {
@@ -4613,7 +4628,11 @@ fn drain_messages(desktop: &mut Desktop, catalog: &mut Catalog) -> Result<bool> 
                 let pressed = desktop.press.take().is_some_and(|press| {
                     press.matches(message.hwnd.0 as usize, hit, &desktop.dock_items)
                 });
-                if !desktop.end_drag(message.hwnd, message.lParam) && !swallowed && pressed {
+                if !desktop.end_drag(message.hwnd, message.lParam)
+                    && !swallowed
+                    && pressed
+                    && !desktop.open_another(hit, message.wParam.0)
+                {
                     let clicked = desktop.activate(message.hwnd, hit);
                     desktop.recover(clicked, "Dock click");
                 }

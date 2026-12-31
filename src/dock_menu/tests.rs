@@ -929,6 +929,31 @@ fn the_action_menus_are_drawn() {
     }
 }
 
+#[test]
+fn the_arrow_keys_light_only_rows_that_do_something_and_go_around() {
+    let menu = [
+        Item::Title,
+        Item::NewInstance,
+        Item::Label,
+        Item::Pin,
+        Item::Hide,
+    ];
+    let next = |at, down| next_row(&menu, at, down);
+    // Nothing lit yet: down starts at the top, up at the bottom.
+    assert_eq!((next(None, true), next(None, false)), (Some(1), Some(4)));
+    // Words between the actions are stepped over, and the ends meet.
+    assert_eq!(
+        (next(Some(1), true), next(Some(3), false)),
+        (Some(3), Some(1))
+    );
+    assert_eq!(
+        (next(Some(4), true), next(Some(1), false)),
+        (Some(1), Some(4))
+    );
+    assert_eq!(next_row(&[Item::Title], None, true), None);
+    assert_eq!(next_row(&[], None, true), None);
+}
+
 /// The app's own "New window" task is the menu's first action already, and the next one keeps its own words.
 #[test]
 fn a_jump_task_named_new_window_is_left_out() {

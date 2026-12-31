@@ -3,6 +3,7 @@
 //! One `impl Desktop` block moved out of `host.rs` unchanged; the methods are `pub(super)` so the host reaches them.
 
 use super::*;
+use crate::audio::Level;
 use crate::dock_menu::RoutineRow;
 
 /// How long the tray's "Hide notch" row keeps the notch away (it covers browser tabs).
@@ -514,7 +515,7 @@ impl Desktop {
         if folder.is_some_and(|folder| item.identity != Identity::Executable(folder.to_owned())) {
             return;
         }
-        let foreground = dock::foreground_key();
+        let foreground = dock::listed_foreground();
         let recent = crate::preview::background_target(&item.windows);
         match dock::action(item, foreground, recent) {
             // A pin that will not start is named, as in a folder (`open_members`).
@@ -557,7 +558,7 @@ impl Desktop {
         let lists = self
             .dock_items
             .get(slot)
-            .is_some_and(|item| dock::lists_windows(item, dock::foreground_key()));
+            .is_some_and(|item| dock::lists_windows(item, dock::listed_foreground()));
         if lists && !hwnd.is_invalid() {
             self.preview.toggle((hwnd.0 as usize, slot), Instant::now());
         }
@@ -599,13 +600,40 @@ impl Desktop {
             self.show_notice("Dock is full. Unpin one first.".into(), Instant::now());
         }
     }
-    /// The wheel over a dock's app slot steps through that app's windows: down to the next, up to the previous.
+    /// The wheel over a volume control: louder up, quieter down, finer with Shift. Returns the new level.
+    pub(super) fn wheel_volume(&mut self, message: &MSG) -> Option<Level> {
+        let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
+        let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Volume, delta);
+        let level = self.audio.level().filter(|_| steps != 0)?;
+        let percent = edge::step_level(level.percent, steps, message.wParam.0 & MK_SHIFT != 0);
+        self.audio.set(f32::from(percent) / 100.0);
+        Some(Level {
+            percent,
+            muted: false,
+        })
+    }
+    /// The wheel over a dock's app slot steps through that app's windows: down to the next, up to the previous. Over
+    /// the status button it changes the volume.
     pub(super) fn wheel_dock(&mut self, message: &MSG) {
+        let slots = self.dock_slots();
+        let hovered = self
+            .dock_at(message.hwnd)
+            .and_then(|surface| match surface.role {
+                Role::Dock {
+                    hover: Some(cell), ..
+                } => dock::cell(surface.dock_buttons, slots, cell),
+                _ => None,
+            });
+        if hovered == Some(Hit::Button(Button::Quick)) {
+            if let Some(level) = self.wheel_volume(message) {
+                self.show_pulled(Pulled::Sound(level));
+            }
+            return;
+        }
         let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
         let steps = edge::wheel_for(&mut self.wheel, edge::Wheel::Dock, delta);
-        let slots = self.dock_slots();
         // Too many pins to fit: the wheel scrolls them (Shift keeps the window stepping).
-        let shift = message.wParam.0 & 0x4 != 0; // MK_SHIFT
+        let shift = message.wParam.0 & MK_SHIFT != 0;
         let overflow = self.dock_at(message.hwnd).is_some_and(|surface| {
             dock_touch::overflows(
                 surface.dock_buttons,
@@ -621,19 +649,12 @@ impl Desktop {
             }
             return;
         }
-        let hovered = self
-            .dock_at(message.hwnd)
-            .and_then(|surface| match surface.role {
-                Role::Dock {
-                    hover: Some(cell), ..
-                } => dock::cell(surface.dock_buttons, slots, cell).and_then(Hit::slot),
-                _ => None,
-            });
-        let Some(item) = hovered.and_then(|slot| self.dock_items.get(slot)) else {
+        let slot = hovered.and_then(Hit::slot);
+        let Some(item) = slot.and_then(|slot| self.dock_items.get(slot)) else {
             return;
         };
         if steps != 0
-            && let Some(key) = dock::wheel_target(item, dock::foreground_key(), steps < 0)
+            && let Some(key) = dock::wheel_target(item, dock::listed_foreground(), steps < 0)
             && !dock::activate_unclicked(key)
         {
             self.show_notice(
@@ -818,6 +839,26 @@ impl Desktop {
             }
             None => {}
         }
+    }
+    /// Shift+click on an app opens another window of it, and Ctrl+Shift+click opens it as administrator, as on the
+    /// Windows taskbar; `keys` is what the click held. Returns whether it was one of these.
+    pub(super) fn open_another(&mut self, hit: Option<Hit>, keys: usize) -> bool {
+        let item = hit
+            .and_then(Hit::slot)
+            .filter(|_| keys & MK_SHIFT != 0)
+            .and_then(|slot| self.dock_items.get(slot))
+            .filter(|item| item.members.is_empty()); // a folder opens as on any click
+        let Some((item, target)) =
+            item.and_then(|item| Some((item, crate::pins::launch_target(&item.identity)?)))
+        else {
+            return false;
+        };
+        if keys & MK_CONTROL != 0 {
+            launch::open_admin(item.identity.clone());
+        } else {
+            self.run_dock_action(dock::Action::Launch(target));
+        }
+        true
     }
     /// Right-click on a dock slot opens its menu above it (a gap has none). It needs the
     /// foreground for dismissal; if Windows refuses, no menu opens rather than one that
@@ -1162,7 +1203,8 @@ impl Desktop {
                     .and_then(|surface| surface.dock_hit(message.lParam, self.dock_slots()));
                 self.swallow_up = toggle_press(toggles, dock, message, hit);
                 self.close_menu();
-                own // a press on another ROQA window still reaches it
+                // A press on another ROQA window still reaches it; Esc in the name field was the menu's.
+                own || message.message == WM_KEYDOWN
             }
             Event::Choose(item) => {
                 self.run_menu(item);

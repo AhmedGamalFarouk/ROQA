@@ -30,7 +30,10 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT},
         Graphics::Gdi::{DeleteObject, HBRUSH},
-        UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_RETURN},
+        UI::Input::KeyboardAndMouse::{
+            ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
+            VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
+        },
         UI::WindowsAndMessaging::{
             DestroyWindow, GetCursorPos, MSG, RemovePropW, WM_KEYDOWN, WM_LBUTTONDOWN,
             WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
@@ -720,6 +723,10 @@ pub struct Menu {
     /// Pointer position for the app icon hover, independent of row wheel selection.
     icon_hover: Option<usize>,
     selected: Option<usize>,
+    /// Where the pointer rested at the last key: Windows repeats a move there, and it must not take the row back.
+    keyed: Option<POINT>,
+    /// Wheel movement kept toward the Calendar card's next month.
+    wheel: i32,
     drawn: Option<Option<usize>>,
     pub return_to: Option<WindowKey>,
     pub bounds: Bounds,
@@ -764,6 +771,43 @@ fn row_label<'a>(items: &'a [Item], titles: &'a [String], index: usize) -> &'a s
     titles
         .get(index)
         .map_or_else(|| items[index].label(), String::as_str)
+}
+
+/// Whether the pointer or the arrow keys can light a row: the others only say something.
+fn selectable(item: Item) -> bool {
+    !card::inert(item)
+        && !command::inert(item)
+        && !matches!(
+            item,
+            Item::Title
+                | Item::Label
+                | Item::Routine(RoutineRow::Head | RoutineRow::Count(_) | RoutineRow::Shown(_))
+                | Item::LevelState(_)
+                | Item::Battery
+                | Item::Limit(_)
+                | Item::LimitHead
+                | Item::LimitWait
+                | Item::Refresh(true)
+                | Item::Moon(..)
+                | Item::Qr
+                | Item::Pair
+                | Item::CalendarWeek(..)
+                | Item::Month(_)
+        )
+}
+
+/// The row an arrow key lights from `at`: the next (`down`) or previous one that can be, around the ends. From
+/// nothing lit it is the first or the last.
+fn next_row(items: &[Item], at: Option<usize>, down: bool) -> Option<usize> {
+    let count = items.len();
+    (1..=count)
+        .map(|step| match (at, down) {
+            (Some(at), true) => (at + step) % count,
+            (Some(at), false) => (at + count - step) % count,
+            (None, true) => step - 1,
+            (None, false) => count - step,
+        })
+        .find(|&row| selectable(items[row]))
 }
 
 /// What a press at window column `x` on the Calendar card's month bar does: the arrow capsules at its ends step a
@@ -1275,6 +1319,8 @@ impl Menu {
             levels,
             icon_hover: None,
             selected: None,
+            keyed: None,
+            wheel: 0,
             drawn: None,
             return_to: spec.return_to,
             bounds,
@@ -1669,12 +1715,12 @@ impl Menu {
     /// One message: mouse input for the menu's window, losing the foreground, and a button press on any
     /// other ROQA window.
     pub fn message(&mut self, message: &MSG) -> Event {
+        let key = (message.message == WM_KEYDOWN).then_some(VIRTUAL_KEY(message.wParam.0 as u16));
         if self.edit == Some(message.hwnd) {
-            let enter = message.message == WM_KEYDOWN && message.wParam.0 == VK_RETURN.0 as usize;
-            return if enter {
-                Event::Choose(Item::SaveName)
-            } else {
-                Event::Ignored
+            return match key {
+                Some(VK_RETURN) => Event::Choose(Item::SaveName),
+                Some(VK_ESCAPE) => Event::Dismiss,
+                _ => Event::Ignored,
             };
         }
         if message.hwnd != self.window.0 {
@@ -1690,6 +1736,10 @@ impl Menu {
         }
         if self.ended {
             return Event::Consumed; // only a picture while it eases out
+        }
+        if let Some(key) = key.filter(|_| !self.hover_popup) {
+            self.keyed = Some(message.pt);
+            return self.key(key);
         }
         let (_, mut panel) = popup_layout(self.dpi, self.visible_rows, &self.items);
         panel.width = self.bounds.width - 2 * panel.x;
@@ -1794,18 +1844,13 @@ impl Menu {
                 return Event::Consumed;
             }
             WM_MOUSEWHEEL if is_level(self.selected) => {
-                let row = self.selected.unwrap_or_default();
-                let Item::Level(pct, muted) = self.items[row] else {
-                    return Event::Consumed;
-                };
                 let up = (message.wParam.0 >> 16) as u16 as i16 > 0;
                 let step = if message.wParam.0 & 4 != 0 { 1 } else { 3 };
-                let pct = (i32::from(pct) + if up { step } else { -step }).clamp(0, 100) as u8;
-                self.items[row] = Item::Level(pct, muted && pct == 0);
-                self.drawn = None;
-                return Event::Level(row, pct);
+                return self.nudge(if up { step } else { -step });
             }
+            WM_MOUSEMOVE if self.keyed == Some(message.pt) => {}
             WM_MOUSEMOVE => {
+                self.keyed = None;
                 let icon_hover = at(message).filter(|&row| {
                     self.levels.is_some_and(|origin| {
                         levels::mute(
@@ -1822,29 +1867,7 @@ impl Menu {
                     self.icon_hover = icon_hover;
                     self.drawn = None;
                 }
-                self.selected = at(message).filter(|&row| {
-                    !card::inert(self.items[row])
-                        && !command::inert(self.items[row])
-                        && !matches!(
-                            self.items[row],
-                            Item::Title
-                                | Item::Label
-                                | Item::Routine(
-                                    RoutineRow::Head | RoutineRow::Count(_) | RoutineRow::Shown(_)
-                                )
-                                | Item::LevelState(_)
-                                | Item::Battery
-                                | Item::Limit(_)
-                                | Item::LimitHead
-                                | Item::LimitWait
-                                | Item::Refresh(true)
-                                | Item::Moon(..)
-                                | Item::Qr
-                                | Item::Pair
-                                | Item::CalendarWeek(..)
-                                | Item::Month(_)
-                        )
-                });
+                self.selected = at(message).filter(|&row| selectable(self.items[row]));
                 if self.hover_popup {
                     use windows::Win32::UI::Input::KeyboardAndMouse::{
                         TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -1989,6 +2012,16 @@ impl Menu {
                 self.icon_hover = None;
                 self.drawn = None;
             }
+            WM_MOUSEWHEEL if self.items.iter().any(|item| matches!(item, Item::Month(_))) => {
+                let delta = i32::from((message.wParam.0 >> 16) as u16 as i16);
+                let (steps, rest) = crate::edge::wheel_steps(self.wheel, delta);
+                self.wheel = rest;
+                return match steps {
+                    0 => Event::Consumed,
+                    1.. => Event::Choose(Item::Widget(WidgetAction::MonthBack)),
+                    _ => Event::Choose(Item::Widget(WidgetAction::MonthNext)),
+                };
+            }
             WM_MOUSEWHEEL => {
                 let delta = (message.wParam.0 >> 16) as u16 as i16;
                 self.offset = if delta > 0 {
@@ -2004,6 +2037,44 @@ impl Menu {
             _ => return Event::Ignored,
         }
         Event::Consumed
+    }
+    /// A key for a menu that holds the foreground: the arrows, Home and End light a row, Left and Right move a
+    /// slider, Enter or Space does what a click on the row would, and Esc closes.
+    fn key(&mut self, key: VIRTUAL_KEY) -> Event {
+        let row = match key {
+            VK_ESCAPE => return Event::Dismiss,
+            VK_RETURN | VK_SPACE => {
+                return match self.selected.map(|row| self.items[row]) {
+                    None | Some(Item::Level(..)) => Event::Consumed,
+                    Some(item) => Event::Choose(item),
+                };
+            }
+            VK_LEFT => return self.nudge(-3),
+            VK_RIGHT => return self.nudge(3),
+            VK_DOWN => next_row(&self.items, self.selected, true),
+            VK_UP => next_row(&self.items, self.selected, false),
+            VK_HOME => next_row(&self.items, None, true),
+            VK_END => next_row(&self.items, None, false),
+            _ => return Event::Ignored,
+        };
+        if let Some(row) = row {
+            self.selected = Some(row);
+            let lowest = (row + 1).saturating_sub(self.visible_rows.max(1));
+            self.offset = self.offset.clamp(lowest, row);
+            self.drawn = None;
+        }
+        Event::Consumed
+    }
+    /// Moves the lit slider row by `by` percent.
+    fn nudge(&mut self, by: i32) -> Event {
+        let Some((row, Item::Level(pct, muted))) = self.selected.map(|row| (row, self.items[row]))
+        else {
+            return Event::Consumed;
+        };
+        let pct = (i32::from(pct) + by).clamp(0, 100) as u8;
+        self.items[row] = Item::Level(pct, muted && pct == 0);
+        self.drawn = None;
+        Event::Level(row, pct)
     }
 }
 

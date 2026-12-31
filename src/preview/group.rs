@@ -20,8 +20,9 @@ use windows::{
             Controls::WM_MOUSELEAVE,
             Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                MSG, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_RBUTTONUP, WindowFromPoint,
+                MSG, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
+                WindowFromPoint,
             },
         },
     },
@@ -332,6 +333,8 @@ pub(super) struct Panel {
     pub(super) offset: usize,
     hovered: Option<Hit>,
     pressed: Option<(HWND, Hit)>,
+    /// The window a middle press landed on: its release there closes it.
+    middle: Option<WindowKey>,
     /// Why the last activation did not switch (`dock::action_failure`); the host says it, then clears it.
     pub(super) failure: Option<&'static str>,
     /// The window a right-click wants the menu of; the host takes it.
@@ -407,6 +410,7 @@ impl Panel {
             offset: 0,
             hovered: None,
             pressed: None,
+            middle: None,
             failure: None,
             asked: None,
             wheel: 0,
@@ -525,6 +529,13 @@ impl Panel {
             .find_map(|(slot, entry)| self.layout.window_hit(slot, entry.key, point))
     }
 
+    fn window_at(&self, point: POINT) -> Option<WindowKey> {
+        match self.hit(point)? {
+            Hit::Activate(window) | Hit::Close(window) => Some(window),
+            Hit::Scroll(_) => None,
+        }
+    }
+
     fn cancel_press(&mut self) {
         if let Some((window, _)) = self.pressed.take() {
             // SAFETY: releases only this panel's own capture.
@@ -587,6 +598,7 @@ impl Panel {
                 }
             }
             WM_MOUSELEAVE => {
+                self.middle = None;
                 if !self.owns(pointed_window()) && self.hovered.take().is_some() {
                     let _ = self.repaint();
                 }
@@ -621,8 +633,15 @@ impl Panel {
                     }
                 }
             }
+            WM_MBUTTONDOWN => self.middle = self.window_at(message.pt),
+            WM_MBUTTONUP => {
+                let pressed = self.middle.take();
+                if let Some(key) = pressed.filter(|_| pressed == self.window_at(message.pt)) {
+                    dock::close(&[key]);
+                }
+            }
             WM_RBUTTONUP => {
-                let Some(Hit::Activate(window) | Hit::Close(window)) = self.hit(message.pt) else {
+                let Some(window) = self.window_at(message.pt) else {
                     return false;
                 };
                 let entry = self.entries.iter().find(|e| e.key == window);

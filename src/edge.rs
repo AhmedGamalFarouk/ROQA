@@ -163,6 +163,37 @@ pub fn wheel_for(rests: &mut [i32; 3], control: Wheel, delta: i32) -> i32 {
     steps
 }
 
+/// After a sideways swipe acted, more of it is ignored this long, and until it has been quiet for `SWIPE_QUIET`.
+const SWIPE_PAUSE: Duration = Duration::from_millis(600);
+const SWIPE_QUIET: Duration = Duration::from_millis(100);
+
+/// Sideways wheel movement: a swipe is one step however long it runs on, so one that moves to the Media page never
+/// goes on to skip its song.
+#[derive(Default)]
+pub struct Swipe {
+    rest: i32,
+    until: Option<Instant>,
+}
+impl Swipe {
+    /// Adds `delta`; the step it completes is 1 to the right and -1 to the left.
+    pub fn step(&mut self, delta: i32, now: Instant) -> Option<i32> {
+        if let Some(until) = self.until.filter(|&until| now < until) {
+            self.until = Some(until.max(now + SWIPE_QUIET));
+            return None;
+        }
+        let (steps, rest) = wheel_steps(self.rest, delta);
+        if steps == 0 {
+            self.rest = rest;
+            return None;
+        }
+        *self = Self {
+            rest: 0,
+            until: Some(now + SWIPE_PAUSE),
+        };
+        Some(steps.signum())
+    }
+}
+
 pub fn step_level(level: u8, steps: i32, fine: bool) -> u8 {
     let step = if fine { FINE_STEP } else { WHEEL_STEP };
     (i32::from(level) + steps * step).clamp(0, 100) as u8
@@ -257,6 +288,23 @@ impl Throttle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_is_one_step_until_it_has_gone_quiet() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut swipe = Swipe::default();
+        assert_eq!(swipe.step(70, at(0)), None);
+        assert_eq!(swipe.step(70, at(10)), Some(1));
+        // The same swipe runs on well past the pause: still one step.
+        assert!(
+            (20..1000)
+                .step_by(20)
+                .all(|ms| swipe.step(60, at(ms)).is_none())
+        );
+        // The next one, after a rest, counts again, either way.
+        assert_eq!(swipe.step(-120, at(1200)), Some(-1));
+    }
 
     #[test]
     fn the_wheel_moves_three_percent_a_notch_one_with_shift_and_keeps_the_remainder() {

@@ -1175,10 +1175,24 @@ fn empty_input() -> bool {
     }])
 }
 
+/// The window in front.
 pub fn foreground_key() -> Option<WindowKey> {
-    // SAFETY: scalar HWND/PID metadata; no cross-process dereference or messages.
+    // SAFETY: a scalar foreground query.
+    key_of(unsafe { GetForegroundWindow() })
+}
+
+/// The window in front as the dock lists it: a dialog, or a page a browser keeps in a window of its own, counts as the
+/// window that owns it. For what a click or the wheel does to an app; focus goes back to `foreground_key`.
+pub fn listed_foreground() -> Option<WindowKey> {
+    // SAFETY: a scalar foreground query.
+    key_of(crate::window_source::listed(unsafe {
+        GetForegroundWindow()
+    }))
+}
+
+fn key_of(window: HWND) -> Option<WindowKey> {
+    // SAFETY: scalar PID metadata; no cross-process dereference or messages.
     unsafe {
-        let window = GetForegroundWindow();
         let mut process = 0;
         GetWindowThreadProcessId(window, Some(&mut process));
         (!window.0.is_null() && process != 0).then_some(WindowKey {

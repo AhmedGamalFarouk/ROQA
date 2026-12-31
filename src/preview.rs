@@ -159,14 +159,14 @@ fn most_recent(
 /// The window a group lists first and a click on its background tile brings forward (`most_recent` over the live
 /// z-order), so the click and the preview agree.
 pub fn first_window(group: &[WindowKey]) -> Option<WindowKey> {
-    most_recent(group, dock::foreground_key(), z_order())
+    most_recent(group, dock::listed_foreground(), z_order())
 }
 
 /// `first_window` over the windows the preview would list (`valid`), so a window that went away but is still
 /// in the catalog never wins the click. Only a group of several windows with none in front needs the z-order
 /// walk; every other group's click does not read it.
 pub fn background_target(group: &[WindowKey]) -> Option<WindowKey> {
-    let foreground = dock::foreground_key();
+    let foreground = dock::listed_foreground();
     pick_background(group, dock::valid_target, foreground, z_order)
 }
 

@@ -350,7 +350,9 @@ impl Desktop {
         let leave = dock_tuck::LEAVE[usize::from(self.settings.hide_delay)];
         let media = self.pages.track(&self.media).is_some();
         for surface in &mut self.surfaces {
-            let held = owners.contains(&Some(surface.window.0)) || self.mascot.keeps(surface);
+            let held = owners.contains(&Some(surface.window.0))
+                || self.mascot.keeps(surface)
+                || surface.dragging();
             // A menu or popup this notch held open just closed. Its hover was forced off meanwhile and a closing
             // popup sends no move, so read the real pointer: on the notch it stays open, elsewhere the grace runs.
             if matches!(&surface.role, Role::Notch { linger, engaged: false, .. } if linger.released(held))

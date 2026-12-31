@@ -51,7 +51,7 @@ fn painted_identity(shown: Option<Shown>, live: Option<Shown>) -> Option<Shown> 
     live.filter(|&live| shown == Some(live))
 }
 
-/// A button-up while a volume drag is held ends the drag; no notice may take it first.
+/// A button-up while the volume or the song is dragged ends the drag; no notice may take it first.
 fn ends_drag(message: u32, dragging: bool) -> bool {
     message == WM_LBUTTONUP && dragging
 }
@@ -180,8 +180,8 @@ impl Desktop {
         } else {
             None
         };
-        // A release that ends a volume drag is the drag's, whatever notice it lands on.
-        let dragging = ends_drag(message.message, self.surfaces[notch].grip.drag);
+        // A release that ends a drag is the drag's, whatever notice it lands on.
+        let dragging = ends_drag(message.message, self.surfaces[notch].dragging());
         if message.message == WM_LBUTTONUP
             && self.surfaces[notch].rail_fx.down.is_some()
             && !dragging
@@ -204,8 +204,11 @@ impl Desktop {
         if message.message == WM_LBUTTONUP {
             self.pages.touch();
         }
-        if message.message == WM_LBUTTONUP && self.surfaces[notch].grip.drag {
-            self.surfaces[notch].end_grip();
+        if dragging {
+            // The song jumps once, here: each jump asks its player.
+            if let Some(held) = self.surfaces[notch].end_grip() {
+                self.media.seek(held);
+            }
             return true;
         }
         if message.message == WM_LBUTTONDOWN {
@@ -332,7 +335,7 @@ impl Desktop {
             .and_then(PaintedFooter::identity);
         let apron = surface.notice_limits_glance() && !surface.notice_glance(message.lParam);
         match message.message {
-            WM_LBUTTONDOWN if (row || apron) && !surface.grip.drag => {
+            WM_LBUTTONDOWN if (row || apron) && !surface.dragging() => {
                 surface.notice_input.grace.consumed = true;
                 surface.notice_input.press = Some(action);
                 surface.notice_input.part = part;
@@ -432,7 +435,7 @@ impl Desktop {
                 }
                 true
             }
-            WM_LBUTTONUP => (row || apron) && !surface.grip.drag,
+            WM_LBUTTONUP => (row || apron) && !surface.dragging(),
             _ => false,
         }
     }
@@ -560,7 +563,7 @@ impl Desktop {
     fn notice_button_input(&mut self, notch: usize, message: &MSG) -> bool {
         let surface = &mut self.surfaces[notch];
         match message.message {
-            WM_LBUTTONDOWN if !surface.grip.drag => {
+            WM_LBUTTONDOWN if !surface.dragging() => {
                 let Some(button) = self.notice_button_at(notch, message.lParam) else {
                     return false;
                 };

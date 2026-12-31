@@ -1183,12 +1183,18 @@ pub(super) const PAGES: &[Page] = &[
             Card {
                 label: "On the notch",
                 rows: &[
-                    r(TIP, Kind::Note, "Scroll on the open notch", "Changes tabs"),
+                    r(TIP, Kind::Note, "Scroll or swipe the notch", "Changes tabs"),
                     r(
                         TIP + 1,
                         Kind::Note,
                         "Swipe sideways on Media",
                         "Skips a song",
+                    ),
+                    r(
+                        TIP + 9,
+                        Kind::Note,
+                        "Drag along the song's bar",
+                        "Jumps to that point",
                     ),
                     r(
                         TIP + 2,
@@ -1214,10 +1220,40 @@ pub(super) const PAGES: &[Page] = &[
                         "Steps through its windows",
                     ),
                     r(
+                        TIP + 10,
+                        Kind::Note,
+                        "Shift+click an app",
+                        "Opens a new window",
+                    ),
+                    r(
+                        TIP + 11,
+                        Kind::Note,
+                        "Ctrl+Shift+click an app",
+                        "Opens it as administrator",
+                    ),
+                    r(
+                        TIP + 12,
+                        Kind::Note,
+                        "Middle-click a window preview",
+                        "Closes that window",
+                    ),
+                    r(
                         TIP + 5,
                         Kind::Note,
                         "Drop a file on an app",
                         "Opens it there",
+                    ),
+                    r(
+                        TIP + 13,
+                        Kind::Note,
+                        "Scroll on the status button",
+                        "Changes the volume",
+                    ),
+                    r(
+                        TIP + 14,
+                        Kind::Note,
+                        "Scroll on the Calendar card",
+                        "Changes the month",
                     ),
                     r(TIP + 6, Kind::Note, "Right-click Start", "Windows tools"),
                 ],

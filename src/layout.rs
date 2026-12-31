@@ -394,13 +394,22 @@ pub fn volume_at(window_width: i32, dpi: u32, progress: f32, x: i32, y: i32) -> 
         .map(|offset| offset as f32 / (bar.width - 1).max(1) as f32)
 }
 
-/// The volume a drag at window column `x` means: like `volume_at` but clamped to the bar's ends and ignoring the
-/// row, so a captured drag keeps tracking the pointer outside the bar. None while the row is not drawn.
+/// The volume a drag at window column `x` means: like `volume_at` but as `along` the bar.
 pub fn volume_fraction(window_width: i32, dpi: u32, progress: f32, x: i32) -> Option<f32> {
+    along(shown_volume_bar(dpi), window_width, dpi, progress, x)
+}
+
+/// Where a drag at window column `x` holds the song: like `media_seek_at` but as `along` the bar.
+pub fn media_seek_fraction(window_width: i32, dpi: u32, progress: f32, x: i32) -> Option<f64> {
+    along(media_progress(dpi), window_width, dpi, progress, x).map(f64::from)
+}
+
+/// How far along `bar` window column `x` is, clamped to its ends and ignoring the row, so a captured drag keeps
+/// tracking the pointer outside the bar. None while the row is not drawn.
+fn along(bar: Bounds, window_width: i32, dpi: u32, progress: f32, x: i32) -> Option<f32> {
     if motion::reveal(progress) <= 0.0 {
         return None;
     }
-    let bar = shown_volume_bar(dpi);
     let body = notch_body(window_width, dpi, notch_shape(progress, true));
     let offset = (x - body.left - bar.x) as f32;
     Some((offset / (bar.width - 1).max(1) as f32).clamp(0.0, 1.0))
@@ -1240,6 +1249,12 @@ mod tests {
         assert_eq!(drag(0.0, 200), None, "closed");
         let middle = drag(1.0, 381).unwrap();
         assert!((middle - 35.0 / 69.0).abs() < 1e-6);
+        // The song's bar spans 202..378.
+        let song = |progress, x| media_seek_fraction(480, 96, progress, x);
+        assert_eq!(song(1.0, 0), Some(0.0));
+        assert_eq!(song(1.0, 202), Some(0.0));
+        assert_eq!(song(1.0, 475), Some(1.0));
+        assert_eq!(song(0.0, 300), None, "closed");
         // The corner is free: the volume bar ends at the right margin, clear of the controls, in both DPIs.
         for dpi in [96, 144, 192] {
             let bar = volume_bar(dpi, false, false);

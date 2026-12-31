@@ -2,7 +2,10 @@
 //! security check, a sleeping disk or an elevation prompt. Local opens run on short workers, at most `LOCAL` at once.
 //! A path on a network drive has one worker of its own, so a dead share never blocks a local open.
 
-use crate::shelf_os::{Sta, is_local_file, is_network};
+use crate::{
+    shelf_os::{Sta, is_local_file, is_network},
+    window_model::Identity,
+};
 use std::sync::{
     Mutex, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -199,6 +202,19 @@ pub fn open_all(targets: Vec<Target>, failure: Failure) {
     let (network, local) = targets.into_iter().partition(Target::is_network);
     LAUNCHER.start(&LAUNCHER.local, local, failure.clone(), shell);
     LAUNCHER.start(&LAUNCHER.network, network, failure, shell);
+}
+
+/// Opens the program of app `identity` as administrator. Finding it reads the shell, so the worker does that too.
+pub fn open_admin(identity: Identity) {
+    let targets = vec![Target::default()];
+    let failure = Failure::Say("This app can't open as administrator.");
+    LAUNCHER.start(&LAUNCHER.local, targets, failure, move |_| {
+        let Ok(_sta) = Sta::enter() else {
+            return false;
+        };
+        crate::jump::program(&identity)
+            .is_some_and(|program| crate::dock::shell(&program, None, true))
+    });
 }
 
 /// Writes the licence notices to a file and opens it, both on the worker.
