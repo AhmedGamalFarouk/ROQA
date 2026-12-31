@@ -163,7 +163,7 @@ pub fn format(format: u16, lindex: i32) -> FORMATETC {
 }
 
 /// Hands `data` a moveable global holding `bytes` under `format`.
-fn put(data: &IDataObject, format: u16, lindex: i32, bytes: &[u8]) -> Result<()> {
+pub(crate) fn put(data: &IDataObject, format: u16, lindex: i32, bytes: &[u8]) -> Result<()> {
     // SAFETY: the new global is filled while locked; SetData takes it on success, it is freed otherwise.
     unsafe {
         let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))?;

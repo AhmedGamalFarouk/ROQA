@@ -227,6 +227,18 @@ pub struct Place {
     pub eject: Option<crate::system_os::Volume>,
 }
 
+impl Place {
+    /// "Data (D:)", without the numbers beside it.
+    pub fn name(&self) -> &str {
+        self.text.split('\t').next().unwrap_or_default()
+    }
+    pub fn is_bin(&self) -> bool {
+        self.target == BIN
+    }
+}
+/// What the shell calls the Recycle Bin.
+const BIN: &str = "shell:RecycleBinFolder";
+
 /// The Recycle Bin's row text: how many items it holds.
 fn bin_text(items: i64) -> String {
     match items {
@@ -319,7 +331,7 @@ pub fn list() -> Vec<Place> {
     // The Recycle Bin comes last, under the drives (`dock_menu::gauges`).
     places.push(Place {
         text: bin_text(items),
-        target: "shell:RecycleBinFolder".into(),
+        target: BIN.into(),
         eject: None,
     });
     places

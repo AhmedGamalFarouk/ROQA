@@ -123,6 +123,8 @@ impl Drop for Permit {
 struct Launcher {
     local: Lane,
     network: Lane,
+    /// Files being moved, copied or saved (`work`): a long one never holds up an open.
+    files: Lane,
     /// Lines for the host, oldest first (`failures`).
     failed: Mutex<Vec<String>>,
 }
@@ -133,6 +135,7 @@ impl Launcher {
         Self {
             local: Lane::new(LOCAL),
             network: Lane::new(1),
+            files: Lane::new(LOCAL),
             failed: Mutex::new(Vec::new()),
         }
     }
@@ -206,6 +209,12 @@ pub fn open_notices() {
             .and_then(|store| crate::store::write_notices(&store).ok())
             .is_some_and(|file| shell(&Target::new(file.to_string_lossy())))
     });
+}
+
+/// Runs `job` (files moved, copied or saved) on a worker; `failure` is told later when it answers false.
+pub fn work(failure: &'static str, job: impl Fn() -> bool + Send + 'static) {
+    let once = vec![Target::default()];
+    LAUNCHER.start(&LAUNCHER.files, once, Failure::Say(failure), move |_| job());
 }
 
 /// The lines of opens that failed or were refused since the last call.

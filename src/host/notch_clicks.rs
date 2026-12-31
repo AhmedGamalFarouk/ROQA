@@ -838,7 +838,10 @@ impl Desktop {
                         entry.check != crate::shelf::Check::Missing && entry.shot.is_none()
                     })
             {
-                if let Err(error) = shelf_os::share(self.surfaces[notch].window.0, &entry.path) {
+                if let Err(error) = shelf_os::share(
+                    self.surfaces[notch].window.0,
+                    std::slice::from_ref(&entry.path),
+                ) {
                     eprintln!("Share: {error}");
                     self.show_notice(launch::COULD_NOT.into(), Instant::now());
                 }

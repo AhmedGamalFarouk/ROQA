@@ -3,11 +3,10 @@
 //! One `impl Desktop` block moved out of `host.rs` unchanged; the methods are `pub(super)` so the host reaches them.
 
 use super::*;
-use crate::{dock_menu::RoutineRow, shelf_os::Carried};
+use crate::dock_menu::RoutineRow;
 
 /// How long the tray's "Hide notch" row keeps the notch away (it covers browser tabs).
 const NOTCH_AWAY: Duration = Duration::from_secs(30);
-const CANNOT_OPEN_FILES: &str = "That app can't open files.";
 
 impl Desktop {
     /// Brings the notch back when its tray-menu break ends; the wait runs only while the break does.
@@ -179,6 +178,12 @@ impl Desktop {
                 true
             }
             Event::Choose(Item::Label) => true,
+            // The drives a held file opened, clicked after the file was let go.
+            Event::Choose(item @ (Item::Place(_) | Item::Eject(_))) => {
+                self.menu = self.hover_popup.take();
+                self.run_menu(item);
+                true
+            }
             // The routine card's two buttons: run it, or its menu already listing the steps.
             Event::Choose(Item::Routine(row @ (RoutineRow::Run | RoutineRow::Edit))) => {
                 let routine = self.dock_items.get(slot).cloned();
@@ -393,6 +398,7 @@ impl Desktop {
             self.show_notice("Still reading. Try again.".into(), Instant::now());
             return;
         }
+        let held = self.held_over(Hit::Button(Button::Places));
         self.dismiss_preview();
         self.close_menu();
         if crate::places::ask_places(hwnd.0 as isize) {
@@ -400,11 +406,11 @@ impl Desktop {
                 crate::anchored::Owner(hwnd),
                 Instant::now() + crate::places::STALE,
             ));
-        } else {
+        } else if !held {
             self.show_notice("Still reading. Try again.".into(), Instant::now());
         }
     }
-    /// Opens the Places popup with the rows a worker read (`places::ask_places`).
+    /// Opens the Places popup with the rows a worker read (`places::ask_places`); under a held file its rows take it.
     fn open_places_menu(&mut self, hwnd: HWND, places: Vec<crate::places::Place>) {
         self.dismiss_preview();
         self.close_menu();
@@ -434,11 +440,25 @@ impl Desktop {
             return_to,
         };
         self.places = places;
+        if self.held_over(hit) {
+            return match dock_menu::Menu::open_hover(&self.graphics, self.palette, spec) {
+                Ok(popup) => self.hold_popup(popup, hit),
+                Err(error) => eprintln!("Places: {error}"),
+            };
+        }
         match dock_menu::Menu::open(&self.graphics, self.palette, spec) {
             Ok(menu) if take_foreground(menu.hwnd()) => self.menu = Some(menu),
             Ok(_) => eprintln!("Places: Windows kept another app in front; not opened"),
             Err(error) => eprintln!("Places: {error}"),
         }
+    }
+    /// Shows the popup of the dock's `hit`; under a held file its rows take drops.
+    pub(super) fn hold_popup(&mut self, mut popup: dock_menu::Menu, hit: Hit) {
+        popup.hover_hit = Some(hit);
+        if self.held_over(hit) {
+            popup.take_files(&self.drops);
+        }
+        self.hover_popup = Some(popup);
     }
     /// A click on a pinned path that may be a folder: a worker reads it (`stack_ready` goes on). One read at a time,
     /// so a click while one is out says so.
@@ -484,116 +504,6 @@ impl Desktop {
             Some(files) => self.open_stack(hwnd, answer.slot, &answer.folder, files),
             None => self.run_pin(answer.slot, Some(&answer.folder)),
         }
-    }
-    /// What a drop of `carried` does at screen column `x`; `None` where it does nothing. Files open with the app they
-    /// land on. Programs, shortcuts and folders are pinned, at the gap beside an icon or else at the end, except on the
-    /// middle of an app that opens them.
-    fn landing(&self, hwnd: HWND, x: i32, carried: Carried) -> Option<Landing> {
-        let dock = self.dock_at(hwnd)?;
-        let (buttons, width, dpi) = (dock.dock_buttons, dock.bounds.width, dock.dpi);
-        let x = x - dock.bounds.x;
-        let slot = dock::hit_at(buttons, x, width, dpi, self.dock_slots()).and_then(Hit::slot);
-        let opener = slot.and_then(|slot| opener(self.dock_items.get(slot)?));
-        if carried == Carried::Files {
-            return slot.filter(|_| opener.is_some()).map(Landing::Open);
-        }
-        let pinned = self
-            .dock_items
-            .iter()
-            .take_while(|item| dock::pinned_as(item, &self.pins).is_some())
-            .count();
-        let Some(slot) = slot else {
-            return Some(Landing::Pin(pinned));
-        };
-        let opens = match opener {
-            Some(Opener::Program(_)) => true,
-            Some(Opener::App(_)) => carried == Carried::Folders,
-            None => false,
-        };
-        Some(match dock::gap_at(buttons, x, width, dpi, slot) {
-            None if opens => Landing::Open(slot),
-            gap => Landing::Pin(gap.unwrap_or(pinned).min(pinned)),
-        })
-    }
-    /// Files dropped on the dock: they open with an app or are pinned (`landing`); a pinned folder is a stack.
-    pub(super) fn drop_on_dock(&mut self, hwnd: HWND, x: i32, paths: &[String]) {
-        let carried = Carried::of(paths);
-        match self.landing(hwnd, x, carried) {
-            Some(Landing::Pin(gap)) => {
-                let next = self.dock_items.get(gap);
-                let before = next.and_then(|item| dock::pinned_as(item, &self.pins));
-                let mut full = false;
-                self.change_pins(|pins| {
-                    paths.iter().fold(false, |added, path| {
-                        let identity = if carried == Carried::Folders {
-                            Some(Identity::Executable(path.clone()))
-                        } else {
-                            crate::pins::dropped(path, pins)
-                        };
-                        let new = identity.map(|identity| pins.insert(identity, before.as_ref()));
-                        full |= new == Some(Err(crate::pins::PinError::Full));
-                        new == Some(Ok(())) || added
-                    })
-                });
-                self.say_pins_full(full);
-            }
-            Some(Landing::Open(slot)) => {
-                let target = match self.dock_items.get(slot).and_then(opener) {
-                    Some(Opener::Program(program)) => launch::Target {
-                        parameters: Some(launch::quote_paths(paths)),
-                        ..launch::Target::new(program)
-                    },
-                    Some(Opener::App(id)) => launch::Target::with_app(id, paths),
-                    None => return,
-                };
-                launch::open(target, launch::Failure::Say(CANNOT_OPEN_FILES));
-            }
-            // The pointer said no here, except in a drag of ROQA's own (`Queue::takes`).
-            None => self.show_notice(CANNOT_OPEN_FILES.into(), Instant::now()),
-        }
-    }
-    /// A file drag moved over a dock (`x` is the screen column) or left it: the dock stays out, the app that would open
-    /// the files lights up as under the pointer, or the gap a pin would take is marked. The slot under it starts or
-    /// restarts the raise delay; `refresh_raise` fires it.
-    pub(super) fn drag_over_dock(&mut self, hwnd: HWND, x: Option<i32>, carried: Carried) {
-        let slots = self.dock_slots();
-        let landing = x.and_then(|x| self.landing(hwnd, x, carried));
-        self.file_over = x.map(|_| hwnd);
-        if x.is_some() {
-            self.drops.takes.set(landing.is_some());
-        }
-        let (gap, open) = match landing {
-            Some(Landing::Pin(gap)) => (Some(gap), None),
-            Some(Landing::Open(slot)) => (None, Some(slot)),
-            None => (None, None),
-        };
-        if let Some(dock) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd) {
-            if dock.pin_mark != gap {
-                dock.pin_mark = gap;
-                dock.live = true;
-            }
-            let cell =
-                open.and_then(|slot| dock::cell_index(dock.dock_buttons, slots, Hit::Slot(slot)));
-            let moved = matches!(dock.role, Role::Dock { hover, .. } if hover != cell);
-            if moved || (dock.motion.target() > 0.0) != x.is_some() {
-                dock.hover_dock(cell, x.is_some());
-            }
-        }
-        let spot = x.filter(|_| gap.is_none()).and_then(|x| {
-            let dock = self.dock_at(hwnd)?;
-            match dock::hit_at(
-                dock.dock_buttons,
-                x - dock.bounds.x,
-                dock.bounds.width,
-                dock.dpi,
-                slots,
-            )? {
-                Hit::Slot(slot) => Some((hwnd.0 as usize, slot)),
-                Hit::Button(_) => None,
-            }
-        });
-        self.raise
-            .point_after(spot, Instant::now(), dock::RAISE_DELAY);
     }
     /// Runs the dock action of pinned slot `slot` (launch, focus or cycle); with `folder`, only while the slot still
     /// holds that path, since the click that asked may be a moment old.
@@ -1681,43 +1591,6 @@ impl Desktop {
     }
 }
 
-/// What a drop on the dock does.
-enum Landing {
-    /// Pins at this gap among the pinned apps.
-    Pin(usize),
-    /// Opens with the app in this slot.
-    Open(usize),
-}
-
-/// What opens files dropped on a dock item.
-#[derive(Debug, PartialEq, Eq)]
-enum Opener<'a> {
-    /// Its program, started with the files.
-    Program(&'a str),
-    /// Its app ID: a packaged app, or one that is not running, whose program Windows is asked for (`launch`).
-    App(&'a str),
-}
-
-/// None for a group of apps, a folder, a routine and an app Windows cannot name. Nothing on disk is looked at: this runs
-/// as a drag moves, and a program that is gone fails on `launch`'s worker.
-fn opener(item: &DockItem) -> Option<Opener<'_>> {
-    let program = |path: &str| {
-        std::path::Path::new(path)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    };
-    if !item.members.is_empty() {
-        return None;
-    }
-    match (&item.identity, item.executable.as_deref()) {
-        (Identity::Application(id), _) if id.contains('!') => Some(Opener::App(id)),
-        (Identity::Executable(path), _) => program(path).then_some(Opener::Program(path)),
-        (_, Some(path)) if program(path) => Some(Opener::Program(path)),
-        (Identity::Application(id), _) => Some(Opener::App(id)),
-        _ => None,
-    }
-}
-
 /// Tiles whose popup a click keeps open when the hover glance already shows it: the six widgets, the moon, Limits and
 /// the status button. A second click never closes them; only the pointer leaving or Esc does. The Group button's press
 /// keeps its card too, and its release closes it (`open_group`).
@@ -1805,8 +1678,8 @@ fn hand_back(old: Option<dock_menu::Menu>, return_to: Option<WindowKey>, opened:
 #[cfg(test)]
 mod tests {
     use super::{
-        DockItem, Identity, Opener, Pins, add_pin, dock_hidden, keeps_glance, menu_words, opener,
-        shows, toggle_press, toggled_by,
+        Identity, Pins, add_pin, dock_hidden, keeps_glance, menu_words, shows, toggle_press,
+        toggled_by,
     };
     use crate::dock::{Button, Hit};
     use crate::dock_menu::{Item, Quick};
@@ -1895,33 +1768,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn files_open_with_a_pinned_app_whether_it_runs_or_not() {
-        let app = |id: &str| DockItem::idle(Identity::Application(id.into()));
-        // Pinned by its ID and closed: only Windows knows its program.
-        let mut brave = app("Brave");
-        assert_eq!(opener(&brave), Some(Opener::App("Brave")));
-        brave.executable = Some(r"c:\brave.exe".into());
-        assert_eq!(opener(&brave), Some(Opener::Program(r"c:\brave.exe")));
-        // A packaged app's program cannot be started with files, running or not.
-        let mut claude = app("Claude_pzs8sxrjxfjjc!Claude");
-        claude.executable = Some(r"c:\claude.exe".into());
-        assert_eq!(
-            opener(&claude),
-            Some(Opener::App("Claude_pzs8sxrjxfjjc!Claude"))
-        );
-        let exe = DockItem::idle(Identity::Executable(r"c:\a.EXE".into()));
-        assert_eq!(opener(&exe), Some(Opener::Program(r"c:\a.EXE")));
-    }
-    #[test]
-    fn a_folder_a_group_and_a_routine_open_no_files() {
-        let folder = DockItem::idle(Identity::Executable(r"c:\photos".into()));
-        assert_eq!(opener(&folder), None);
-        assert_eq!(opener(&DockItem::idle(Identity::Routine(1))), None);
-        let mut group = DockItem::idle(Identity::Application("Brave".into()));
-        group.members = vec![folder];
-        assert_eq!(opener(&group), None);
-    }
     #[test]
     fn a_pin_refused_at_the_cap_is_reported_and_leaves_the_pins_alone() {
         let (mut pins, mut full) = (Pins::default(), false);

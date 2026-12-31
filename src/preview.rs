@@ -8,6 +8,7 @@ use crate::{
     dock,
     layout::Bounds,
     native_window::NativeWindow,
+    shelf_os::Drops,
     theme::Palette,
     window_model::{Identity, WindowKey, WindowModel},
 };
@@ -66,6 +67,15 @@ impl Intent {
             ..Self::default()
         };
         ended
+    }
+    /// The spot whose wait ended, for as long as the pointer stays on it.
+    pub fn rested(&self) -> Option<Spot> {
+        self.spot.filter(|_| self.shown)
+    }
+    /// The same spot comes due again after `delay`.
+    pub fn again(&mut self, now: Instant, delay: Duration) {
+        self.due = self.spot.map(|_| now + delay);
+        self.shown = false;
     }
     /// Keeps a shown preview through the gap, then waits for actual popup leave events.
     pub fn point_preview(&mut self, spot: Option<Spot>, over_popup: bool, now: Instant) -> bool {
@@ -259,6 +269,27 @@ impl Popup {
 
     pub fn under_pointer(&self) -> bool {
         self.view.under_pointer()
+    }
+
+    /// The dock it stands over, when `hwnd` is one of its windows.
+    pub fn dock_of(&self, hwnd: HWND) -> Option<HWND> {
+        self.view.owns(hwnd).then_some(self.at.owner)
+    }
+
+    /// Its windows hear a file drag from now on; they take no drop.
+    pub fn hear(&mut self, drops: &Drops) {
+        self.view.hear(drops);
+    }
+
+    /// A file drag is at this screen point, or has left: the window under it lights up. What it is on, as a `Spot`.
+    pub fn drag(&mut self, at: Option<POINT>) -> Option<Spot> {
+        self.view.drag(at)
+    }
+
+    /// The drag rested on what it is on (`drag`): that window comes forward. True when the list scrolled instead, and
+    /// may go on.
+    pub fn rest(&mut self) -> bool {
+        self.view.rest()
     }
 
     /// The message of an activation Windows refused since the last call.

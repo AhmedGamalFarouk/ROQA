@@ -8,6 +8,7 @@ use crate::{
     graphics::{Glyph, batch_gdi},
     layout::Bounds,
     native_window::NativeWindow,
+    shelf_os::{Drops, Taker},
     theme::{Palette, Rgba},
     window_model::{WindowKey, WindowModel},
 };
@@ -321,6 +322,8 @@ enum Hit {
 }
 
 pub(super) struct Panel {
+    /// While a file is over the dock: every window here hears the drag. First, so it ends before they do.
+    takers: Vec<Taker>,
     entries: Vec<Entry>,
     backdrop: crate::graphics::Backdrop,
     window: NativeWindow,
@@ -395,6 +398,7 @@ impl Panel {
         };
         window.resize(layout.bounds)?;
         let panel = Self {
+            takers: Vec::new(),
             backdrop: crate::graphics::Backdrop::new(window.0, &palette),
             entries,
             window,
@@ -417,14 +421,56 @@ impl Panel {
         Ok(panel)
     }
 
-    fn owns(&self, hwnd: HWND) -> bool {
-        hwnd == self.window.0
-            || self.layout.strip
-                && self.entries.iter().any(|entry| {
-                    entry.tile.as_ref().is_some_and(|tile| {
-                        [tile.image.window.0, tile.close.hwnd()].contains(&hwnd)
-                    })
-                })
+    /// The panel's window, and each picture's with its close button.
+    fn windows(&self) -> impl Iterator<Item = HWND> {
+        let tiles = self.entries.iter().filter_map(|entry| entry.tile.as_ref());
+        std::iter::once(self.window.0)
+            .chain(tiles.flat_map(|tile| [tile.image.window.0, tile.close.hwnd()]))
+    }
+
+    pub(super) fn owns(&self, hwnd: HWND) -> bool {
+        self.windows().any(|window| window == hwnd)
+    }
+
+    pub(super) fn hear(&mut self, drops: &Drops) {
+        if self.takers.is_empty() {
+            self.takers = self
+                .windows()
+                .filter_map(|window| Taker::new(window, drops))
+                .collect();
+        }
+    }
+
+    pub(super) fn drag(&mut self, at: Option<POINT>) -> Option<super::Spot> {
+        let hit = at.and_then(|at| self.hit(at)).map(|hit| match hit {
+            Hit::Close(key) => Hit::Activate(key),
+            hit => hit,
+        });
+        if hit != self.hovered {
+            self.hovered = hit;
+            let _ = self.repaint();
+        }
+        let on = match hit? {
+            Hit::Activate(key) | Hit::Close(key) => key.handle,
+            Hit::Scroll(down) => usize::from(down), // no window has such a handle
+        };
+        Some((self.window.0.0 as usize, on))
+    }
+
+    pub(super) fn rest(&mut self) -> bool {
+        match self.hovered {
+            Some(Hit::Activate(key)) => {
+                let _ = dock::activate_unclicked(key);
+                false
+            }
+            Some(hit @ Hit::Scroll(down)) => {
+                self.scroll(if down { 1 } else { -1 });
+                self.hovered = self.can_scroll(down).then_some(hit);
+                let _ = self.repaint();
+                self.hovered.is_some()
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn under_pointer(&self) -> bool {

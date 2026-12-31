@@ -297,6 +297,8 @@ pub struct NotchScene<'a> {
     pub shelf: &'a [ShelfSlot<'a>],
     pub list: ListPlace,
     pub shelf_undo: bool,
+    /// A file is over the notch: the Shelf page is its two places, lit where a drop would go (true is Share).
+    pub taking: Option<bool>,
     /// The Files view's "Drag all N" chip; `None` hides it.
     pub shelf_all: Option<ShelfAll>,
     /// The Shelf shows its Copied list: `shelf` then holds copied text (an empty list is the empty state).
@@ -386,7 +388,9 @@ pub struct RailScene<'a> {
 pub struct ShelfSlot<'a> {
     pub name: &'a str,
     pub missing: bool,
-    /// A kept screenshot's thumbnail, drawn in place of the file glyph.
+    /// What it is: a file, a picture, a link or copied text.
+    pub glyph: Glyph,
+    /// A kept screenshot's thumbnail, drawn in place of the glyph.
     pub thumb: Option<&'a IconPixels>,
 }
 

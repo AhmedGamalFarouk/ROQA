@@ -6,6 +6,7 @@ mod copied;
 mod dock_group;
 mod dock_space;
 mod dock_widgets;
+mod drags;
 mod interactions;
 mod levels;
 mod lyrics_feed;
@@ -530,7 +531,12 @@ impl Surface {
             None
         };
         let window = NativeWindow::create(bounds, kind)?;
-        if let Err(error) = shelf_os::register(window.0, drops, kind == SurfaceKind::Dock) {
+        let place = if kind == SurfaceKind::Dock {
+            shelf_os::Place::Dock
+        } else {
+            shelf_os::Place::Notch
+        };
+        if let Err(error) = shelf_os::register(window.0, drops, place) {
             eprintln!("File drops unavailable: {error}");
         }
         let role = match shadow {
@@ -780,6 +786,7 @@ impl Surface {
                 Tab::Dhikr => layout::THREE_ROWS,
                 Tab::Prayer if pages.fast_tick_visible() => layout::THREE_ROWS,
                 Tab::Media if track.is_some_and(|t| t.players.len() >= 2) => layout::THREE_ROWS,
+                Tab::Shelf if shelf.taking.is_some() => layout::TAKING_HEIGHT,
                 Tab::Shelf => layout::list_height(shelf.count()),
                 _ => layout::reminders_height(reminders.len()),
             }
@@ -974,6 +981,7 @@ impl Surface {
                 .map(|name| ShelfSlot {
                     name,
                     missing: false,
+                    glyph: crate::graphics::Glyph::Text,
                     thumb: None,
                 })
                 .collect()
@@ -985,6 +993,7 @@ impl Surface {
                 .map(|entry| ShelfSlot {
                     name: &entry.name,
                     missing: entry.check == Check::Missing,
+                    glyph: crate::handed::glyph(&entry.path),
                     thumb: entry.shot.as_ref().map(|kept| &kept.0.thumb),
                 })
                 .collect()
@@ -1018,6 +1027,7 @@ impl Surface {
             shot: shots::scene(&shelf.shots, shot_on, now),
             shelf: &slots,
             shelf_undo: shelf.removed.is_some() && !copied,
+            taking: shelf.taking,
             list: ListPlace {
                 top: shelf.top(),
                 hover: copied::lit_row(self.ring, self.row_hover, shelf.count(), self.dpi),
@@ -1513,6 +1523,8 @@ struct ShelfView {
     /// The Copied list and whether the Shelf page shows it instead of the files (not persisted).
     clips: Clips,
     copied: bool,
+    /// A file is over the notch: the page is its two places, and whether a drop would go to Share.
+    taking: Option<bool>,
     /// The screenshot pill's stack (memory only).
     shots: crate::shots::Shots,
 }
@@ -1687,6 +1699,8 @@ struct Desktop {
     preview: preview::Intent,
     /// A file drag resting on a dock slot: its window comes forward once (`dock::RAISE_DELAY`).
     raise: preview::Intent,
+    /// What a drop would do where the drag now is, which Windows' words say.
+    landed: Option<(drags::Deed, shelf_os::Cargo)>,
     popup: Option<preview::Popup>,
     /// The dock's right-click menu while open; nothing exists, and nothing is polled, otherwise.
     menu: Option<dock_menu::Menu>,
@@ -1895,6 +1909,7 @@ impl Desktop {
                 shelf,
                 clips,
                 copied: false,
+                taking: None,
                 shots: crate::shots::Shots::default(),
             },
             drops: Drops::default(),
@@ -1922,6 +1937,7 @@ impl Desktop {
             power: Power::new(power::Raw::read()),
             preview: preview::Intent::default(),
             raise: preview::Intent::default(),
+            landed: None,
             popup: None,
             menu: None,
             hover_popup: None,
@@ -2475,28 +2491,26 @@ impl Desktop {
     fn refresh_preview(&mut self, model: &WindowModel) -> u32 {
         let now = Instant::now();
         let slots = self.dock_slots();
-        let hovered = self
+        // A held file needs no picture of an app's only window: that window comes forward (`refresh_rest`).
+        let least = 1 + usize::from(self.file_over.is_some());
+        let slot = self
             .surfaces
             .iter()
             .enumerate()
             .find_map(|(index, surface)| {
-                let Role::Dock {
-                    hover: Some(cell), ..
-                } = surface.role
-                else {
-                    return None;
-                };
+                let cell = self.wanted_cell(surface).filter(|_| surface.visible)?;
                 // Buttons have no windows; a pinned app that is not running has nothing to show.
-                let slot = dock::cell(surface.dock_buttons, slots, cell)?
-                    .slot()
-                    .filter(|_| surface.visible)?;
-                self.dock_items
-                    .get(slot)
-                    .filter(|item| !item.windows.is_empty() && item.members.is_empty())
-                    .map(|item| (index, slot, item))
+                let slot = dock::cell(surface.dock_buttons, slots, cell)?.slot()?;
+                Some((index, slot))
             });
-        // A thumbnail would float over the open menu, and in the way of a file drag.
-        let hovered = hovered.filter(|_| self.menu.is_none() && self.file_over.is_none());
+        let hovered = slot.and_then(|(index, slot)| {
+            self.dock_items
+                .get(slot)
+                .filter(|item| item.windows.len() >= least && item.members.is_empty())
+                .map(|item| (index, slot, item))
+        });
+        // A thumbnail would float over the open menu.
+        let hovered = hovered.filter(|_| self.menu.is_none());
         let spot = hovered.map(|(index, slot, _)| (self.surfaces[index].window.0.0 as usize, slot));
         let over = self.popup.as_ref().is_some_and(|p| p.under_pointer());
         let ended = self.preview.point_preview(spot, over, now);
@@ -2540,6 +2554,11 @@ impl Desktop {
                     self.preview.dismiss();
                 }
             }
+        }
+        if self.file_over.is_some()
+            && let Some(popup) = &mut self.popup
+        {
+            popup.hear(&self.drops);
         }
         self.preview
             .deadline()
@@ -3107,25 +3126,18 @@ impl Desktop {
     }
     fn refresh_hover_popup(&mut self) -> u32 {
         let now = Instant::now();
-        if self.menu.is_some()
-            || self.file_over.is_some()
-            || self.drag.as_ref().is_some_and(|drag| drag.active)
-        {
+        if self.menu.is_some() || self.drag.as_ref().is_some_and(|drag| drag.active) {
             self.hover_popup = None;
             self.hover_spot = None;
             return INFINITE;
         }
         let slots = self.dock_slots();
+        let held = self.file_over.is_some();
         let hovered = self.surfaces.iter().find_map(|surface| {
-            if let Role::Dock {
-                hover: Some(cell), ..
-            } = surface.role
-                && surface.visible
-            {
-                dock::cell(surface.dock_buttons, slots, cell).map(|hit| (surface.window.0, hit))
-            } else {
-                None
-            }
+            let cell = self.wanted_cell(surface).filter(|_| surface.visible)?;
+            dock::cell(surface.dock_buttons, slots, cell)
+                .filter(|&hit| !held || self.opens_at_rest(hit))
+                .map(|hit| (surface.window.0, hit))
         });
         if self.hover_spot.as_ref().map(|&(hwnd, hit, _)| (hwnd, hit))
             != hovered.map(|(hwnd, hit)| (hwnd.0 as usize, hit))
@@ -3135,6 +3147,8 @@ impl Desktop {
                     && (self.settings.dock_group_click || self.group_open_dock() == Some(hwnd))
                 {
                     None
+                } else if held {
+                    Some(now) // it has rested already
                 } else {
                     Some(now + preview::DELAY)
                 };
@@ -3186,6 +3200,9 @@ impl Desktop {
             && let Some((hwnd, hit, Some(due))) = self.hover_spot
             && now >= due
         {
+            if held {
+                self.hover_spot = Some((hwnd, hit, None)); // once: the drives come from a worker
+            }
             self.show_hover_popup(HWND(hwnd as *mut _), hit);
         }
         if let Some(popup) = &mut self.hover_popup {
@@ -3220,6 +3237,9 @@ impl Desktop {
         }
         if hit == Hit::Button(Button::Moon) {
             return self.show_moon_popup(hwnd);
+        }
+        if hit == Hit::Button(Button::Places) && self.held_over(hit) {
+            return self.ask_places(hwnd);
         }
         if self.show_routine_card(hwnd, hit) {
             return;
@@ -3280,10 +3300,7 @@ impl Desktop {
             }))
             .collect();
         match dock_menu::Menu::open_hover(&self.graphics, self.palette, spec) {
-            Ok(mut popup) => {
-                popup.hover_hit = Some(hit);
-                self.hover_popup = Some(popup);
-            }
+            Ok(popup) => self.hold_popup(popup, hit),
             Err(error) => eprintln!("Dock folder: {error}"),
         }
     }
@@ -3411,32 +3428,11 @@ impl Desktop {
     fn refresh_shelf(&mut self) {
         let events = std::mem::take(&mut *self.drops.events.borrow_mut());
         for event in events {
-            match event {
-                DropEvent::Hover(hwnd, over) => {
-                    let shelf = self.pages.tabs.on(Tab::Shelf);
-                    self.mascot.offer((over && shelf).then_some(hwnd));
-                    self.file_over = over.then_some(hwnd);
-                    if over {
-                        self.drops.takes.set(shelf);
-                    }
-                    if let Some(notch) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd) {
-                        notch.set_notch_hover(over);
-                    }
-                    if over && shelf {
-                        self.select_tab(Tab::Shelf);
-                    }
-                }
-                DropEvent::Files(paths) => {
-                    self.file_over = None;
-                    if self.pages.tabs.on(Tab::Shelf) {
-                        self.add_shelf_files(&paths);
-                    }
-                }
-                DropEvent::Shot(_) => {}
-                DropEvent::Dock(hwnd, x, paths) => self.drop_on_dock(hwnd, x, &paths),
-                DropEvent::DockOver(hwnd, x, carried) => self.drag_over_dock(hwnd, x, carried),
-                DropEvent::Edge(hwnd) => self.drag_at_edge(hwnd),
-            }
+            self.drop_event(event);
+        }
+        self.keep_saved();
+        if self.file_over.is_none() {
+            self.set_taking(None);
         }
         // A file over the notch is for the shelf: it is open there for as long as the file is over it, also when a
         // window or a notice hid it and showed it again meanwhile (a disabled Shelf tab keeps the notch as it was).
@@ -3451,21 +3447,6 @@ impl Desktop {
                 notch.live = true;
             }
         }
-    }
-    /// A file drag rested on a running app's slot: its window comes forward, once per rest. A group of apps
-    /// and an app with no window are left alone. The wait is the one deadline, none while nothing is armed.
-    fn refresh_raise(&mut self) -> u32 {
-        let now = Instant::now();
-        if let Some((_, slot)) = self.raise.take_due(now)
-            && let Some(item) = self.dock_items.get(slot)
-            && item.members.is_empty()
-            && let Some(&key) = item.windows.first()
-        {
-            let _ = dock::activate_unclicked(key);
-        }
-        self.raise
-            .deadline()
-            .map_or(INFINITE, |due| milliseconds_until(due, now))
     }
     fn change_shelf(&mut self, edit: impl FnOnce(&mut Shelf) -> bool) {
         let now = Instant::now();
@@ -4232,7 +4213,7 @@ impl Desktop {
             .min(self.refresh_track_remind())
             .min(preview_wait)
             .min(native_wait)
-            .min(self.refresh_raise())
+            .min(self.refresh_rest())
             .min(self.refresh_notch_away())
             .min(self.refresh_taskbar_safety())
             .min(hover_wait)
@@ -4850,6 +4831,7 @@ mod clock_wait_tests {
             shelf: Shelf::default(),
             clips: Clips::default(),
             copied: false,
+            taking: None,
             shots: crate::shots::Shots::default(),
         };
         let (mut store, mut pending, now) = (Store::default(), Pending::default(), Instant::now());

@@ -296,7 +296,7 @@ impl Strip {
         let window = NativeWindow::create_hidden(at, w!("ROQA Dock Edge")).ok()?;
         window.show();
         if let Some(drops) = drops {
-            let _ = shelf_os::register_edge(window.0, drops);
+            let _ = shelf_os::register(window.0, drops, shelf_os::Place::Edge);
         }
         Some(Self {
             window,

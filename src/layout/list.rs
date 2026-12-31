@@ -19,6 +19,18 @@ pub fn list_height(count: usize) -> u16 {
     }
 }
 
+/// The page's height while a file is over the notch.
+pub const TAKING_HEIGHT: u16 = 184;
+/// The two places a file over the notch can go: kept, the larger one (anywhere else keeps it too), or `share`.
+pub fn shelf_place(dpi: u32, share: bool) -> Bounds {
+    let (x, width) = if share { (260.0, 116.0) } else { (PAD, 228.0) };
+    scaled_bounds((x, 56.0, width, 96.0), dpi)
+}
+/// Whether a window point is on Share. The notch may still be opening: it answers as it will be when open.
+pub fn on_share(window_width: i32, dpi: u32, media: bool, (x, y): (i32, i32)) -> bool {
+    on_slot(shelf_place(dpi, true), window_width, dpi, 1.0, media, x, y)
+}
+
 /// The Files | Copied switch; `index` 0 is Files, 1 is Copied.
 pub fn shelf_switch(dpi: u32, index: usize) -> Bounds {
     scaled_bounds((PAD + 80.0 * index as f32, TOOL_Y, 80.0, TOOL_H), dpi)
@@ -140,6 +152,23 @@ mod tests {
             || b.x + b.width <= a.x
             || a.y + a.height <= b.y
             || b.y + b.height <= a.y
+    }
+
+    #[test]
+    fn a_dropped_file_is_shared_on_share_and_kept_everywhere_else() {
+        for dpi in [96, 120, 144, 192, 240] {
+            let width = scaled(NOTCH_WINDOW.0 as f32, dpi);
+            let left = notch_body(width, dpi, notch_shape(1.0, false)).left;
+            let centre = |b: Bounds| (left + b.x + b.width / 2, b.y + b.height / 2);
+            let [keep, share] = [false, true].map(|share| shelf_place(dpi, share));
+            assert!(apart(keep, share), "dpi {dpi}");
+            assert!(on_share(width, dpi, false, centre(share)), "dpi {dpi}");
+            assert!(!on_share(width, dpi, false, centre(keep)), "dpi {dpi}");
+            assert!(
+                !on_share(width, dpi, false, (left + keep.x, 2)),
+                "dpi {dpi}"
+            );
+        }
     }
 
     #[test]

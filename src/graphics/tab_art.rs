@@ -748,6 +748,9 @@ fn reminder_rows(g: &Page, scene: &NotchScene) -> Result<()> {
 /// The Shelf page's two lists: the Files | Copied switch and the list's tools, then its rows, or one tile that says why
 /// it is empty (dashed on Files, where it takes drops).
 fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
+    if let Some(share) = scene.taking {
+        return shelf_places(g, scene.dpi, share);
+    }
     let halves = [0, 1].map(|half| g.slot(layout::shelf_switch(scene.dpi, half)));
     let [files, copied] = ["Files", "Copied"].map(str::to_owned);
     let labels = [
@@ -797,6 +800,60 @@ fn shelf_page(g: &Page, scene: &NotchScene) -> Result<()> {
         g.at(80.0, 138.0, 280.0, 17.0),
         g.text_ink(SECONDARY, raised),
     )
+}
+
+/// Where a file over the notch can go: Keep here, much the larger, and Share. The one a drop would reach is lit.
+fn shelf_places(g: &Page, dpi: u32, share: bool) -> Result<()> {
+    for (on, glyph, title, line) in [
+        (!share, Glyph::Shelf, "Keep here", "It will wait."),
+        (share, Glyph::Share, "Share", "Send it now."),
+    ] {
+        let stand = if on { Stand::Selected } else { Stand::Rest };
+        let p = g.p.on(stand);
+        let place = g.slot(layout::shelf_place(dpi, glyph == Glyph::Share));
+        g.surface(
+            place,
+            Some(layout::TILE_RADIUS),
+            if on { SELECTED } else { RAISED },
+            stand,
+        )?;
+        let g = &Page { p: &p, ..*g };
+        let surface = if on {
+            crate::theme::TextSurface::Selected
+        } else {
+            crate::theme::TextSurface::Raised
+        };
+        let part = |y: f32, height: f32| D2D_RECT_F {
+            top: place.top + y * g.scale,
+            bottom: place.top + (y + height) * g.scale,
+            ..place
+        };
+        let side = 22.0 * g.scale;
+        glyphs::draw_lit(
+            g.context,
+            pixel_square(
+                (place.left + place.right - side) / 2.0,
+                part(14.0, 0.0).top,
+                side,
+            ),
+            glyph,
+            g.icon(if on { 1.0 } else { SECONDARY }),
+            on.then(|| g.accent(1.0)),
+        )?;
+        g.text(
+            title,
+            &g.font(LABEL, SEMI, MIDDLE),
+            part(42.0, 20.0),
+            g.text_ink(1.0, surface),
+        )?;
+        g.text(
+            line,
+            &g.font(BODY, NORMAL, MIDDLE),
+            part(62.0, 18.0),
+            g.text_ink(SECONDARY, surface),
+        )?;
+    }
+    Ok(())
 }
 
 /// The shown list's tools, at the switch's right.
@@ -1567,12 +1624,7 @@ fn shelf_rows(g: &Page, scene: &NotchScene) -> Result<()> {
                 super::shot::small(g.context, square, g.scale, pixels, tone * g.reveal)?;
             }
             None => {
-                let glyph = if scene.clips {
-                    Glyph::Text
-                } else {
-                    Glyph::File
-                };
-                glyphs::draw(g.context, square, glyph, g.icon(SECONDARY * tone))?;
+                glyphs::draw(g.context, square, item.glyph, g.icon(SECONDARY * tone))?;
             }
         }
         let share = !scene.clips && !stays;

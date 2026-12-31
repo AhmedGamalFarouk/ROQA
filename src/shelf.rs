@@ -142,7 +142,12 @@ pub fn validate(path: &str) -> Result<Entry, Reject> {
     if RESERVED.contains(&stem.as_str()) {
         return Err(Reject::Device);
     }
-    let name = if last.is_empty() { &path } else { last };
+    // A link reads as its title: "Garden plan, example.com".
+    let name = match crate::handed::link_title(last) {
+        Some(title) if !title.is_empty() => title,
+        _ if last.is_empty() => &path,
+        _ => last,
+    };
     Ok(Entry {
         name: name.to_owned(),
         check: if unc {

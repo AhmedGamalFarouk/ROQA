@@ -49,6 +49,7 @@ pub(super) fn scene<'a>(tab: Tab) -> NotchScene<'a> {
         shot: None,
         shelf: &[],
         shelf_undo: false,
+        taking: None,
         list: ListPlace::default(),
         next: None,
         day: None,
@@ -93,6 +94,7 @@ fn page(scene: &NotchScene, p: &Palette) -> Shot {
     } else {
         match scene.tab {
             Tab::Dhikr => f32::from(layout::THREE_ROWS),
+            Tab::Shelf if scene.taking.is_some() => f32::from(layout::TAKING_HEIGHT),
             Tab::Shelf => f32::from(layout::list_height(scene.shelf.len())),
             Tab::Now => f32::from(layout::now::height(scene.on)),
             _ => layout::NOTCH_EXPANDED.height,
@@ -358,9 +360,14 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     let slot = |name, missing| ShelfSlot {
         name,
         missing,
+        glyph: crate::handed::glyph(name),
         thumb: None,
     };
     let shelf = [slot("Report.pdf", false), slot("Gone.txt", true)];
+    let copied = shelf.each_ref().map(|row| ShelfSlot {
+        glyph: Glyph::Text,
+        ..slot(row.name, row.missing)
+    });
     for (name, clips, paused) in [
         ("files", false, false),
         ("copied", true, false),
@@ -368,7 +375,7 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
     ] {
         let shot = page(
             &NotchScene {
-                shelf: &shelf,
+                shelf: if clips { &copied } else { &shelf },
                 list: ListPlace {
                     hover: Some(0),
                     counts: [2, 2],
@@ -392,6 +399,46 @@ fn notch_pages(theme: &str, p: &Palette, check: &dyn Fn(&Shot, Bounds, &str)) {
             check(&shot, inside(layout::copied_button(DPI, true)), "pause");
         }
     }
+
+    for (name, share) in [("keep", false), ("share", true)] {
+        let shot = page(
+            &NotchScene {
+                taking: Some(share),
+                ..scene(Tab::Shelf)
+            },
+            p,
+        );
+        shot.still(&format!("{theme}-shelf-{name}"));
+        for share in [false, true] {
+            check(&shot, inside(layout::shelf_place(DPI, share)), name);
+        }
+    }
+    let kept = [
+        "Harbour at dusk.jpg",
+        "Garden plan, example.com.url",
+        "Invoice March.pdf",
+    ];
+    let kept = kept.map(|path| {
+        let entry = crate::shelf::validate(&format!(r"C:\{path}")).unwrap();
+        (crate::handed::glyph(path), entry.name)
+    });
+    let shelf = kept.each_ref().map(|(glyph, name)| ShelfSlot {
+        glyph: *glyph,
+        ..slot(name, false)
+    });
+    let shot = page(
+        &NotchScene {
+            shelf: &shelf,
+            list: ListPlace {
+                hover: Some(0),
+                counts: [3, 9],
+                ..ListPlace::default()
+            },
+            ..scene(Tab::Shelf)
+        },
+        p,
+    );
+    shot.still(&format!("{theme}-shelf-browser"));
 
     let view = prayer();
     let shot = page(

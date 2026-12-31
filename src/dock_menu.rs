@@ -697,6 +697,8 @@ impl WeekSlide {
 }
 
 pub struct Menu {
+    /// While a file is over it: its rows take drops. First, so it ends before the window does.
+    taker: Option<crate::shelf_os::Taker>,
     pub targets: Vec<Identity>,
     /// The sound outputs a routine's page lists.
     pub outputs: Vec<Output>,
@@ -1255,6 +1257,7 @@ impl Menu {
         let canvas = Canvas::create(graphics, window.0, surface, palette)?;
         let glass = glass_of(&spec.items);
         let mut menu = Self {
+            taker: None,
             targets: Vec::new(),
             outputs: Vec::new(),
             jump: crate::jump::Jump::default(),
@@ -1312,6 +1315,25 @@ impl Menu {
     }
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+    /// Its rows take a file drag's drops from now on.
+    pub fn take_files(&mut self, drops: &crate::shelf_os::Drops) {
+        self.taker = crate::shelf_os::Taker::new(self.window.0, drops);
+    }
+    /// The row of a group's or the drives' popup at a screen point: a file drag sends no mouse messages.
+    pub fn item_at(&self, at: POINT) -> Option<Item> {
+        self.row_at(at).map(|row| self.items[row])
+    }
+    fn row_at(&self, at: POINT) -> Option<usize> {
+        let (_, panel) = popup_layout(self.dpi, self.visible_rows, &self.items);
+        let (x, y) = (at.x - self.bounds.x, at.y - self.bounds.y);
+        self.flow(panel)?.iter().position(|row| {
+            (row.x..row.x + row.width).contains(&x) && (row.y..row.y + row.height).contains(&y)
+        })
+    }
+    /// Lights up the row a file drag would drop on.
+    pub fn drag(&mut self, at: Option<POINT>) {
+        self.selected = at.and_then(|at| self.row_at(at));
     }
     /// The Command center or one of its pages, not what an arrow in it opened.
     pub fn is_command(&self) -> bool {

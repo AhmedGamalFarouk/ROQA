@@ -2,7 +2,10 @@
 //! shell open/reveal and the share sheet. Nothing here opens, reads or stats a file; paths only travel from the shell to the pure
 //! `shelf` model, and back to the shell when the user activates an entry.
 
-use crate::shelf::{MAX_DROP, MAX_PATH_CHARS};
+use crate::{
+    handed_os::{self, Handed},
+    shelf::{MAX_DROP, MAX_PATH_CHARS},
+};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
@@ -26,41 +29,41 @@ use windows::{
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, POINTL},
+        Foundation::{HGLOBAL, HWND, POINTL},
         Storage::FileSystem::GetDriveTypeW,
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-                CoTaskMemFree, CoUninitialize, DVASPECT_CONTENT, FORMATETC, IDataObject,
-                TYMED_HGLOBAL,
+                CoTaskMemFree, CoUninitialize, FORMATETC, IDataObject, TYMED_HGLOBAL,
             },
+            DataExchange::RegisterClipboardFormatW,
             Memory::{GlobalLock, GlobalSize, GlobalUnlock},
             Ole::{
-                CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
-                IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
+                CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
+                DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium,
+                RevokeDragDrop,
             },
-            SystemServices::MODIFIERKEYS_FLAGS,
+            SystemServices::{MK_CONTROL, MODIFIERKEYS_FLAGS},
         },
         UI::Shell::{
-            CLSID_DragDropHelper, DragQueryFileW, FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT,
-            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, HDROP, IDropTargetHelper,
-            IFileOpenDialog, SIGDN_FILESYSPATH,
+            CFSTR_DROPDESCRIPTION, CLSID_DragDropHelper, DROPDESCRIPTION, DROPIMAGE_COPY,
+            DROPIMAGE_INVALID, DROPIMAGE_MOVE, DROPIMAGE_NOIMAGE, DROPIMAGE_NONE, DragQueryFileW,
+            FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+            FileOpenDialog, HDROP, IDropTargetHelper, IFileOpenDialog, SIGDN_FILESYSPATH,
         },
     },
     core::{HSTRING, Interface, PCWSTR, Ref, Result, implement},
 };
 use windows_collections::IIterable;
-use windows_future::{AsyncOperationCompletedHandler, IAsyncOperation};
 
-/// What the drop target tells the host; read once per host pass, so a drop adds no wake of its own.
+/// What the drop targets tell the host; read once per host pass, so a drop adds no wake of its own.
 pub enum DropEvent {
-    /// A file drag is over the notch (true) or left it (false): the notch opens, or closes again.
-    Hover(HWND, bool),
-    Files(Vec<String>),
-    /// Files dropped on a dock at this screen column: the app under it opens them.
-    Dock(HWND, i32, Vec<String>),
-    /// A file drag is over a dock at this screen column, or (`None`) has left it or dropped; and what it carries.
-    DockOver(HWND, Option<i32>, Carried),
+    /// A drag is over this window (a notch, a dock or a popup of the dock's) at a screen point, or (`None`) has left it.
+    Over(HWND, Option<POINT>, Cargo),
+    /// Files dropped on this window at a screen point.
+    Files(HWND, POINT, Cargo, Vec<String>),
+    /// Pictures and links from a browser, dropped on a notch at a screen point.
+    Handed(HWND, POINT, Vec<Handed>),
     /// A file drag reached a tucked surface's edge strip (it gets no mouse moves during a drag): show the surface.
     Edge(HWND),
     /// A screenshot from the pill (its id, `shot_os`) dropped on the notch: the Shelf keeps it.
@@ -68,7 +71,7 @@ pub enum DropEvent {
 }
 pub type Drops = Rc<Queue>;
 
-/// What a file drag over a dock carries, read once as it enters.
+/// What a drag carries, read once as it enters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Carried {
     Files,
@@ -76,6 +79,10 @@ pub enum Carried {
     Programs,
     /// Only folders: the dock can pin them as stacks.
     Folders,
+    /// A picture or a link from a browser: the notch keeps it.
+    Handed,
+    /// A screenshot from the pill.
+    Shot,
 }
 impl Carried {
     /// A share is not touched here (it may stall the host): its name decides, and its stack's worker reads it later.
@@ -99,6 +106,25 @@ impl Carried {
     }
 }
 
+/// A drag over ROQA: what it carries and what may be done with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cargo {
+    pub carried: Carried,
+    /// Its app lets the files go, and Ctrl is not held: a folder takes the files themselves, not copies.
+    pub moves: bool,
+    /// The Recycle Bin can hold them: files its app lets go, each on a fixed drive. Elsewhere Windows deletes for good.
+    pub recycles: bool,
+}
+
+/// What Windows writes beside the file: `text`, with `name` where it says `%1`. No text is no badge either.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    pub text: &'static str,
+    pub name: String,
+    /// The file stays where it is and a copy is made.
+    pub copies: bool,
+}
+
 /// What the drop targets and the host share.
 #[derive(Default)]
 pub struct Queue {
@@ -106,6 +132,8 @@ pub struct Queue {
     /// The place under the drag takes what it carries, so the pointer tells the truth. The host answers each event on
     /// its next pass; a drag that just came in, or one of ROQA's own (no pass runs in its loop), counts as taken.
     pub takes: Cell<bool>,
+    /// What a drop does there, for as long as it is taken.
+    pub words: RefCell<Words>,
     /// The Shelf's own files are being dragged out: the notch does not take them back.
     pub own: Cell<bool>,
     /// Windows' own drawer of the picture under the pointer, made on the first drag. Without it that picture vanishes
@@ -114,7 +142,15 @@ pub struct Queue {
 }
 impl Queue {
     fn push(&self, event: DropEvent) {
-        self.events.borrow_mut().push(event);
+        let mut events = self.events.borrow_mut();
+        // Only the last place matters: ROQA's own drags end before the host reads any.
+        if let (Some(DropEvent::Over(last, Some(_), _)), DropEvent::Over(hwnd, Some(_), _)) =
+            (events.last(), &event)
+            && last == hwnd
+        {
+            events.pop();
+        }
+        events.push(event);
     }
     fn picture(&self, draw: impl FnOnce(&IDropTargetHelper) -> Result<()>) {
         let helper = self.picture.get_or_init(|| {
@@ -127,13 +163,7 @@ impl Queue {
 }
 
 fn hdrop_format() -> FORMATETC {
-    FORMATETC {
-        cfFormat: CF_HDROP.0,
-        ptd: std::ptr::null_mut(),
-        dwAspect: DVASPECT_CONTENT.0,
-        lindex: -1,
-        tymed: TYMED_HGLOBAL.0 as u32,
-    }
+    crate::shot_os::format(CF_HDROP.0, -1)
 }
 
 /// The paths of a `CF_HDROP` drop, at most `MAX_DROP`. Reads names only: no file is opened or stat'ed,
@@ -164,51 +194,71 @@ fn dropped_files(data: &IDataObject) -> Vec<String> {
     }
 }
 
+/// The bytes `data` holds under `format`, unless there are more than `most`.
+pub(crate) fn bytes(data: &IDataObject, format: &FORMATETC, most: usize) -> Option<Vec<u8>> {
+    // SAFETY: the medium is owned until `ReleaseStgMedium`; its global is read only while locked, at its own size.
+    unsafe {
+        let mut medium = data.GetData(format).ok()?;
+        let read = (medium.tymed == TYMED_HGLOBAL.0 as u32)
+            .then(|| global_bytes(medium.u.hGlobal, most))
+            .flatten();
+        ReleaseStgMedium(&mut medium);
+        read
+    }
+}
+
+/// # Safety
+/// `global` is a live global of the caller's medium.
+pub(crate) unsafe fn global_bytes(global: HGLOBAL, most: usize) -> Option<Vec<u8>> {
+    // SAFETY: as the caller promises; the bytes are copied while the global is locked.
+    unsafe {
+        let size = GlobalSize(global);
+        let start = GlobalLock(global).cast::<u8>();
+        if start.is_null() {
+            return None;
+        }
+        let read = (size <= most).then(|| std::slice::from_raw_parts(start, size).to_vec());
+        let _ = GlobalUnlock(global);
+        read
+    }
+}
+
 /// The id of a screenshot dragged from the pill.
 fn dropped_shot(data: &IDataObject) -> Option<u64> {
-    // SAFETY: the medium is owned until `ReleaseStgMedium`; its global is read only while locked, and only
-    // when it holds the id's eight bytes.
-    unsafe {
-        let mut medium = data
-            .GetData(&crate::shot_os::format(crate::shot_os::shot_format(), -1))
-            .ok()?;
-        let mut id = None;
-        if medium.tymed == TYMED_HGLOBAL.0 as u32 {
-            let global = medium.u.hGlobal;
-            let start = GlobalLock(global).cast::<u8>();
-            if !start.is_null() && GlobalSize(global) >= 8 {
-                let bytes = std::slice::from_raw_parts(start, 8);
-                id = bytes.try_into().ok().map(u64::from_le_bytes);
-            }
-            if !start.is_null() {
-                let _ = GlobalUnlock(global);
-            }
-        }
-        ReleaseStgMedium(&mut medium);
-        id
-    }
+    let format = crate::shot_os::format(crate::shot_os::shot_format(), -1);
+    let id = bytes(data, &format, 64)?;
+    Some(u64::from_le_bytes(id.get(..8)?.try_into().ok()?))
+}
+
+/// Where a drop target sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Notch,
+    Dock,
+    /// A popup of the dock's, opened by a file resting on its tile.
+    Popup,
+    /// A tucked surface's edge strip: it only asks the surface to show, and takes no drop.
+    Edge,
 }
 
 #[implement(IDropTarget)]
 struct DropTarget {
     hwnd: HWND,
     drops: Drops,
-    /// A dock takes the drop but never opens for the hover (the notch does, for the shelf).
-    dock: bool,
-    /// A tucked surface's edge strip: it only asks the surface to show, and takes no drop.
-    edge: bool,
-    /// The drag now over the notch carries files; set at enter, so over/drop need not ask again.
-    accepts: Cell<bool>,
-    /// The screen column last reported over a dock, so a drag resting still adds no events.
-    column: Cell<i32>,
-    /// What the drag now over a dock carries.
-    carried: Cell<Carried>,
-    /// The drag now over the notch is a screenshot from the pill.
-    shot: Cell<bool>,
+    place: Place,
+    /// The drag now over this window, when it carries something taken here; set at enter, so over and drop need not ask
+    /// again.
+    cargo: Cell<Option<Cargo>>,
+    /// What the host last heard, so a drag resting still adds no events.
+    told: Cell<Option<(POINT, Cargo)>>,
+    /// Whose drag it is, and what Windows was last told to write beside it.
+    source: RefCell<Option<IDataObject>>,
+    said: RefCell<Option<(bool, Words)>>,
 }
 
 /// The effect for a source that allows `allowed`: a link where it may (the file stays where it is), else a copy. Windows
-/// refuses a drop whose effect the source does not allow. Never a move: its source would then delete the file.
+/// refuses a drop whose effect the source does not allow. Never a move, also when ROQA moves the file itself: its source
+/// would then delete it.
 fn chosen(allowed: DROPEFFECT) -> DROPEFFECT {
     [DROPEFFECT_LINK, DROPEFFECT_COPY]
         .into_iter()
@@ -216,26 +266,130 @@ fn chosen(allowed: DROPEFFECT) -> DROPEFFECT {
         .unwrap_or(DROPEFFECT_NONE)
 }
 
+/// The effects the source allows.
+fn allowed(effect: *mut DROPEFFECT) -> DROPEFFECT {
+    // SAFETY: OLE passes a valid effect for the call's duration, or null.
+    unsafe { effect.as_ref() }.map_or(DROPEFFECT_NONE, |effect| *effect)
+}
+
 /// Turns the effects the source allows, in `effect`, into the answer, and returns it.
 fn answer(effect: *mut DROPEFFECT, takes: bool) -> DROPEFFECT {
-    if effect.is_null() {
-        return DROPEFFECT_NONE;
+    let answer = if takes {
+        chosen(allowed(effect))
+    } else {
+        DROPEFFECT_NONE
+    };
+    // SAFETY: OLE passes a valid, writable effect for the call's duration, or null.
+    if let Some(effect) = unsafe { effect.as_mut() } {
+        *effect = answer;
     }
-    // SAFETY: OLE passes a valid, writable effect for the call's duration; checked non-null above.
-    unsafe {
-        *effect = if takes {
-            chosen(*effect)
-        } else {
-            DROPEFFECT_NONE
-        };
-        *effect
-    }
+    answer
 }
 
 /// Whether `data` holds `format`. The shell answers `S_FALSE`, a success code, for one it does not hold.
-fn holds(data: &IDataObject, format: &FORMATETC) -> bool {
+pub(crate) fn holds(data: &IDataObject, format: &FORMATETC) -> bool {
     // SAFETY: `data` is the live object OLE hands the calling method; the format is a plain value.
     unsafe { data.QueryGetData(format) == S_OK }
+}
+
+/// Windows' own form of `words`; `None` gives its place back to Windows' words. A drop refused is Windows' "no" sign.
+fn description(takes: Option<bool>, words: &Words) -> DROPDESCRIPTION {
+    let mut said = DROPDESCRIPTION {
+        r#type: match takes {
+            None => DROPIMAGE_INVALID,
+            Some(false) => DROPIMAGE_NONE,
+            Some(true) if words.text.is_empty() => DROPIMAGE_NOIMAGE,
+            Some(true) if words.copies => DROPIMAGE_COPY,
+            Some(true) => DROPIMAGE_MOVE,
+        },
+        ..Default::default()
+    };
+    if takes == Some(true) {
+        let wide = |text: &str| {
+            let mut units = [0u16; 260];
+            // The last one stays 0, whatever the length.
+            (units[..259].iter_mut().zip(text.encode_utf16())).for_each(|(to, unit)| *to = unit);
+            units
+        };
+        said.szMessage = wide(words.text);
+        said.szInsert = wide(&words.name);
+    }
+    said
+}
+
+/// Asks Windows to write `said` beside the file. A source that draws no words of its own refuses it.
+fn describe(data: &IDataObject, said: &DROPDESCRIPTION) {
+    // SAFETY: registers (or finds) a named format; the packed value is read as its own bytes.
+    let _ = unsafe {
+        let format = RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION) as u16;
+        let bytes = std::slice::from_raw_parts((&raw const *said).cast::<u8>(), size_of_val(said));
+        crate::shot_os::put(data, format, -1, bytes)
+    };
+}
+
+impl DropTarget {
+    /// What a drag that just came in carries, when this place takes it.
+    fn read(&self, data: &IDataObject) -> Option<Cargo> {
+        let cargo = |carried| Cargo {
+            carried,
+            moves: false,
+            recycles: false,
+        };
+        let files = holds(data, &hdrop_format());
+        // A screenshot from the pill and a browser's things are for the Shelf only, never a dock. They are asked first:
+        // the data object they travel in may also answer for files.
+        if matches!(self.place, Place::Notch | Place::Edge) {
+            let shot = crate::shot_os::format(crate::shot_os::shot_format(), -1);
+            if holds(data, &shot) {
+                return Some(cargo(Carried::Shot));
+            }
+            if handed_os::offers(data, files) {
+                return Some(cargo(Carried::Handed));
+            }
+        }
+        if !files {
+            return None;
+        }
+        if self.place == Place::Edge {
+            return Some(cargo(Carried::Files));
+        }
+        let paths = dropped_files(data);
+        Some(Cargo {
+            recycles: !paths.is_empty() && paths.iter().all(|path| drive_type(path) == DRIVE_FIXED),
+            ..cargo(Carried::of(&paths))
+        })
+    }
+    /// Tells the host where the drag is, if that or what it may do changed.
+    fn over(&self, cargo: Cargo, keys: MODIFIERKEYS_FLAGS, point: &POINTL, allowed: DROPEFFECT) {
+        let cargo = given(cargo, keys, allowed);
+        let at = (screen(point), cargo);
+        if self.told.replace(Some(at)) != Some(at) {
+            self.drops
+                .push(DropEvent::Over(self.hwnd, Some(at.0), cargo));
+        }
+    }
+    /// Has Windows write what a drop here does, when that changed.
+    fn say(&self, takes: bool) {
+        let words = self.drops.words.borrow();
+        let mut said = self.said.borrow_mut();
+        let same = |(was, text): &(bool, Words)| *was == takes && *text == *words;
+        if !said.as_ref().is_some_and(same)
+            && let Some(source) = &*self.source.borrow()
+        {
+            describe(source, &description(Some(takes), &words));
+            *said = Some((takes, words.clone()));
+        }
+    }
+}
+
+/// `cargo` with what the source and the keys allow now.
+fn given(cargo: Cargo, keys: MODIFIERKEYS_FLAGS, allowed: DROPEFFECT) -> Cargo {
+    let free = allowed.0 & DROPEFFECT_MOVE.0 != 0;
+    Cargo {
+        moves: free && keys.0 & MK_CONTROL.0 == 0,
+        recycles: free && cargo.recycles,
+        ..cargo
+    }
 }
 
 fn screen(point: &POINTL) -> POINT {
@@ -245,48 +399,11 @@ fn screen(point: &POINTL) -> POINT {
     }
 }
 
-impl DropTarget {
-    fn over(&self, x: i32) {
-        self.column.set(x);
-        self.drops
-            .push(DropEvent::DockOver(self.hwnd, Some(x), self.carried.get()));
-    }
-    /// A drag came in: whether it is taken here for now (the host's `Queue::takes` refines that).
-    fn enter(&self, data: &IDataObject, x: i32) -> bool {
-        // A screenshot from the pill is for the Shelf only, never a dock. It is asked first: the shell's data
-        // object it travels in may also answer for files.
-        let shot = !self.dock
-            && holds(
-                data,
-                &crate::shot_os::format(crate::shot_os::shot_format(), -1),
-            );
-        if !shot && !holds(data, &hdrop_format()) {
-            return false;
-        }
-        if self.edge {
-            self.drops.push(DropEvent::Edge(self.hwnd));
-            return false;
-        }
-        if !self.dock && self.drops.own.get() {
-            return false;
-        }
-        self.shot.set(shot);
-        self.drops.takes.set(true);
-        if self.dock {
-            self.carried.set(Carried::of(&dropped_files(data)));
-            self.over(x);
-        } else {
-            self.drops.push(DropEvent::Hover(self.hwnd, true));
-        }
-        true
-    }
-}
-
 impl IDropTarget_Impl for DropTarget_Impl {
     fn DragEnter(
         &self,
         data: Ref<'_, IDataObject>,
-        _keys: MODIFIERKEYS_FLAGS,
+        keys: MODIFIERKEYS_FLAGS,
         point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
@@ -294,8 +411,23 @@ impl IDropTarget_Impl for DropTarget_Impl {
             answer(effect, false);
             return Ok(());
         };
-        self.accepts.set(self.enter(source, point.x));
-        let effect = answer(effect, self.accepts.get());
+        let cargo = self.read(source).filter(|_| {
+            if self.place == Place::Edge {
+                self.drops.push(DropEvent::Edge(self.hwnd));
+            }
+            self.place != Place::Edge && !(self.place == Place::Notch && self.drops.own.get())
+        });
+        self.cargo.set(cargo);
+        self.told.set(None);
+        self.said.replace(None);
+        self.source.replace(cargo.map(|_| source.clone()));
+        if let Some(cargo) = cargo {
+            self.drops.takes.set(true);
+            self.drops.words.take();
+            self.over(cargo, keys, point, allowed(effect));
+            self.say(true);
+        }
+        let effect = answer(effect, cargo.is_some());
         // SAFETY: our own window and the live data object of this call; the point outlives it.
         self.drops.picture(|picture| unsafe {
             picture.DragEnter(self.hwnd, source, &screen(point), effect)
@@ -304,14 +436,16 @@ impl IDropTarget_Impl for DropTarget_Impl {
     }
     fn DragOver(
         &self,
-        _keys: MODIFIERKEYS_FLAGS,
+        keys: MODIFIERKEYS_FLAGS,
         point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
-        if self.dock && self.accepts.get() && point.x != self.column.get() {
-            self.over(point.x);
-        }
-        let effect = answer(effect, self.accepts.get() && self.drops.takes.get());
+        let takes = self.cargo.get().is_some_and(|cargo| {
+            self.over(cargo, keys, point, allowed(effect));
+            self.say(self.drops.takes.get());
+            self.drops.takes.get()
+        });
+        let effect = answer(effect, takes);
         // SAFETY: the point outlives the call.
         self.drops
             .picture(|picture| unsafe { picture.DragOver(&screen(point), effect) });
@@ -320,41 +454,38 @@ impl IDropTarget_Impl for DropTarget_Impl {
     fn DragLeave(&self) -> Result<()> {
         // SAFETY: ends the picture `DragEnter` began.
         self.drops.picture(|picture| unsafe { picture.DragLeave() });
-        if self.accepts.replace(false) {
-            self.drops.push(if self.dock {
-                DropEvent::DockOver(self.hwnd, None, Carried::Files)
-            } else {
-                DropEvent::Hover(self.hwnd, false)
-            });
+        if let Some(source) = self.source.take() {
+            describe(&source, &description(None, &Words::default()));
+        }
+        if let Some(cargo) = self.cargo.take() {
+            self.drops.push(DropEvent::Over(self.hwnd, None, cargo));
         }
         Ok(())
     }
     fn Drop(
         &self,
         data: Ref<'_, IDataObject>,
-        _keys: MODIFIERKEYS_FLAGS,
+        keys: MODIFIERKEYS_FLAGS,
         point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
-        let accepted = self.accepts.replace(false);
-        let source = data.as_ref().filter(|_| accepted);
-        if accepted && self.dock {
-            self.drops
-                .push(DropEvent::DockOver(self.hwnd, None, Carried::Files));
-        }
-        let shot = accepted && self.shot.replace(false);
-        let event = if shot {
-            source.and_then(dropped_shot).map(DropEvent::Shot)
-        } else {
-            let files = source.map(dropped_files).unwrap_or_default();
-            (!files.is_empty()).then(|| {
-                if self.dock {
-                    DropEvent::Dock(self.hwnd, point.x, files)
-                } else {
-                    DropEvent::Files(files)
+        self.source.take();
+        let cargo = self.cargo.take();
+        let event = cargo.zip(data.as_ref()).and_then(|(cargo, source)| {
+            let at = screen(point);
+            match cargo.carried {
+                Carried::Shot => dropped_shot(source).map(DropEvent::Shot),
+                Carried::Handed => {
+                    let handed = handed_os::take(source);
+                    (!handed.is_empty()).then(|| DropEvent::Handed(self.hwnd, at, handed))
                 }
-            })
-        };
+                _ => {
+                    let files = dropped_files(source);
+                    let cargo = given(cargo, keys, allowed(effect));
+                    (!files.is_empty()).then(|| DropEvent::Files(self.hwnd, at, cargo, files))
+                }
+            }
+        });
         let effect = answer(effect, event.is_some());
         if let Some(source) = data.as_ref() {
             // SAFETY: the live data object of this call; the point outlives it.
@@ -362,49 +493,53 @@ impl IDropTarget_Impl for DropTarget_Impl {
                 .picture(|picture| unsafe { picture.Drop(source, &screen(point), effect) });
         }
         // With files the pointer is still over the notch: it stays open until the pointer leaves.
-        if event.is_none() && !self.dock && !shot {
-            self.drops.push(DropEvent::Hover(self.hwnd, false));
-        }
-        if let Some(event) = event {
+        let left = cargo.map(|cargo| DropEvent::Over(self.hwnd, None, cargo));
+        if let Some(event) = event.or(left) {
             self.drops.push(event);
         }
         Ok(())
     }
 }
 
-/// Makes `hwnd` (a notch, or with `dock` a dock) accept file drops. OLE holds its own reference until `revoke`.
-pub fn register(hwnd: HWND, drops: &Drops, dock: bool) -> Result<()> {
-    register_as(hwnd, drops, dock, false)
+/// Makes `hwnd` take drops. OLE holds its own reference until `revoke`.
+pub fn register(hwnd: HWND, drops: &Drops, place: Place) -> Result<()> {
+    // SAFETY: `hwnd` is our own live window on this OLE-initialised STA thread.
+    unsafe { RegisterDragDrop(hwnd, &target(hwnd, drops, place)) }
 }
 
-/// Makes a tucked surface's edge strip hear a file drag, so the surface can show.
-pub fn register_edge(hwnd: HWND, drops: &Drops) -> Result<()> {
-    register_as(hwnd, drops, false, true)
-}
-
-fn target(hwnd: HWND, drops: &Drops, dock: bool, edge: bool) -> IDropTarget {
+fn target(hwnd: HWND, drops: &Drops, place: Place) -> IDropTarget {
     DropTarget {
         hwnd,
         drops: Rc::clone(drops),
-        dock,
-        edge,
-        accepts: Cell::new(false),
-        column: Cell::new(i32::MIN),
-        carried: Cell::new(Carried::Files),
-        shot: Cell::new(false),
+        place,
+        cargo: Cell::new(None),
+        told: Cell::new(None),
+        source: RefCell::new(None),
+        said: RefCell::new(None),
     }
     .into()
-}
-
-fn register_as(hwnd: HWND, drops: &Drops, dock: bool, edge: bool) -> Result<()> {
-    // SAFETY: `hwnd` is our own live window on this OLE-initialised STA thread.
-    unsafe { RegisterDragDrop(hwnd, &target(hwnd, drops, dock, edge)) }
 }
 
 /// Undoes `register`; call before destroying the window. A window that never registered just errors.
 pub fn revoke(hwnd: HWND) {
     // SAFETY: scalar window handle of our own live window.
     let _ = unsafe { RevokeDragDrop(hwnd) };
+}
+
+/// A popup's window that takes drops for as long as this lives; drop it before the window.
+pub struct Taker(HWND);
+impl Taker {
+    pub fn new(hwnd: HWND, drops: &Drops) -> Option<Self> {
+        register(hwnd, drops, Place::Popup)
+            .inspect_err(|error| eprintln!("Popup drop target: {error}"))
+            .ok()
+            .map(|()| Self(hwnd))
+    }
+}
+impl Drop for Taker {
+    fn drop(&mut self) {
+        revoke(self.0);
+    }
 }
 
 /// Multi-select file-system dialog. Cancellation is empty; other failures are reported without paths.
@@ -485,12 +620,13 @@ impl Drop for Sta {
         }
     }
 }
+/// `GetDriveType` of a drive that stays in the computer (or an outside disk that says it does).
+const DRIVE_FIXED: u32 = 3;
+
 /// A regular file (not a link) on a fixed or removable drive; anything else, including an unknown drive, fails closed.
 pub fn is_local_file(path: &str) -> bool {
-    matches!(
-        drive_type(path),
-        2 | 3 /* DRIVE_REMOVABLE, DRIVE_FIXED */
-    ) && !path.contains('"')
+    matches!(drive_type(path), 2 /* DRIVE_REMOVABLE */ | DRIVE_FIXED)
+        && !path.contains('"')
         && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
 
@@ -520,9 +656,9 @@ thread_local! {
     static SHARING: RefCell<Option<(HWND, DataTransferManager, i64)>> = const { RefCell::new(None) };
 }
 
-/// Opens the Windows share sheet for one file at `notch` (works without app packaging). The sheet asks for the
-/// file later; it is resolved on a WinRT worker, never on the host thread.
-pub fn share(notch: HWND, path: &str) -> Result<()> {
+/// Opens the Windows share sheet for `paths` at `notch` (works without app packaging). The sheet asks for the
+/// files later; a short worker resolves them, never the host thread.
+pub fn share(notch: HWND, paths: &[String]) -> Result<()> {
     let mut rect = RECT::default();
     // SAFETY: `notch` is a live window of this thread; `rect` outlives the call.
     unsafe { GetWindowRect(notch, &mut rect)? };
@@ -565,8 +701,11 @@ pub fn share(notch: HWND, path: &str) -> Result<()> {
     let interop = windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>()?;
     // SAFETY: `owner` is a live top-level window of this thread.
     let manager: DataTransferManager = unsafe { interop.GetForWindow(owner)? };
-    let title = HSTRING::from(path.rsplit('\\').next().unwrap_or(path));
-    let path = HSTRING::from(path);
+    let title = HSTRING::from(match paths {
+        [one] => one.rsplit('\\').next().unwrap_or(one).to_owned(),
+        _ => format!("{} files", paths.len()),
+    });
+    let paths = paths.to_vec();
     let handler =
         TypedEventHandler::<DataTransferManager, DataRequestedEventArgs>::new(move |_, args| {
             let Some(args) = args.as_ref() else {
@@ -576,19 +715,25 @@ pub fn share(notch: HWND, path: &str) -> Result<()> {
             let data = request.Data()?;
             data.Properties()?.SetTitle(&title)?;
             let deferral = request.GetDeferral()?;
-            StorageFile::GetFileFromPathAsync(&path)?.SetCompleted(
-                &AsyncOperationCompletedHandler::new(move |file, _| {
-                    // A file gone since it was shelved leaves the sheet empty; Windows says so itself.
-                    let file = file.as_ref();
-                    if let Some(file) =
-                        file.and_then(|file: &IAsyncOperation<StorageFile>| file.GetResults().ok())
-                    {
-                        let items: IIterable<IStorageItem> = vec![Some(file.cast()?)].into();
-                        data.SetStorageItemsReadOnly(&items)?;
-                    }
-                    deferral.Complete()
-                }),
-            )
+            let paths = paths.clone();
+            std::thread::spawn(move || -> Result<()> {
+                // A file gone since it was shelved is left out; with none the sheet is empty, and Windows says so itself.
+                let file = |path: &String| -> Result<IStorageItem> {
+                    StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?
+                        .join()?
+                        .cast()
+                };
+                let items: Vec<_> = paths
+                    .iter()
+                    .filter_map(|path| file(path).ok())
+                    .map(Some)
+                    .collect();
+                if !items.is_empty() {
+                    data.SetStorageItemsReadOnly(&IIterable::from(items))?;
+                }
+                deferral.Complete()
+            });
+            Ok(())
         });
     let token = manager.DataRequested(&handler)?;
     let old = SHARING.with_borrow_mut(|slot| slot.replace((owner, manager, token)));
@@ -795,21 +940,19 @@ pub(crate) fn cancel_dialog(state: &std::sync::Arc<std::sync::Mutex<DialogState>
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// A drag of `paths` from another app that allows `allowed`, entering a target and then moving on it: both answers,
+    const NONE: MODIFIERKEYS_FLAGS = MODIFIERKEYS_FLAGS(0);
+
+    /// A drag of `data` from another app that allows `allowed`, entering `place` and then moving on it: both answers,
     /// and the target for what comes next.
-    fn drag(paths: &[&str], allowed: DROPEFFECT, dock: bool, edge: bool) -> Dragged {
-        // SAFETY: OLE on this test's own thread; the thread ends with the test.
-        unsafe { windows::Win32::System::Ole::OleInitialize(None).unwrap() };
-        let paths: Vec<_> = paths.iter().map(|&path| path.to_owned()).collect();
-        let data = crate::shot_os::file_data(&paths).unwrap();
+    fn drag(data: IDataObject, allowed: DROPEFFECT, place: Place) -> Dragged {
         let drops = Drops::default();
-        let target = target(HWND::default(), &drops, dock, edge);
+        let target = target(HWND::default(), &drops, place);
         let (mut entered, mut moved) = (allowed, allowed);
-        let (none, at) = (MODIFIERKEYS_FLAGS(0), POINTL::default());
+        let at = POINTL::default();
         // SAFETY: a live target and data object; each effect outlives its call.
         unsafe {
-            target.DragEnter(&data, none, at, &mut entered).unwrap();
-            target.DragOver(none, at, &mut moved).unwrap();
+            target.DragEnter(&data, NONE, at, &mut entered).unwrap();
+            target.DragOver(NONE, at, &mut moved).unwrap();
         }
         Dragged {
             answers: (entered, moved),
@@ -824,34 +967,170 @@ mod tests {
         data: IDataObject,
         drops: Drops,
     }
+    impl Dragged {
+        fn drop(&self, allowed: DROPEFFECT) -> DROPEFFECT {
+            let mut effect = allowed;
+            // SAFETY: a live target and data object; the effect outlives the call.
+            unsafe {
+                let at = POINTL::default();
+                self.target.Drop(&self.data, NONE, at, &mut effect).unwrap();
+            }
+            effect
+        }
+        /// Windows' words as they now stand in the drag: the badge, the text and the name.
+        fn said(&self) -> Option<(i32, String, String)> {
+            // SAFETY: finds a named format; the bytes are exactly one plain value.
+            let said = unsafe {
+                let format = RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION) as u16;
+                let bytes = bytes(&self.data, &crate::shot_os::format(format, -1), 4096)?;
+                assert!(bytes.len() >= size_of::<DROPDESCRIPTION>());
+                bytes.as_ptr().cast::<DROPDESCRIPTION>().read_unaligned()
+            };
+            let text = |units: [u16; 260]| {
+                let end = units.iter().position(|&unit| unit == 0).unwrap();
+                String::from_utf16_lossy(&units[..end])
+            };
+            Some((said.r#type.0, text(said.szMessage), text(said.szInsert)))
+        }
+    }
+    fn ole() {
+        // SAFETY: OLE on this test's own thread; the thread ends with the test.
+        unsafe { windows::Win32::System::Ole::OleInitialize(None).unwrap() };
+    }
+    fn files(paths: &[&str]) -> IDataObject {
+        ole();
+        let paths: Vec<_> = paths.iter().map(|&path| path.to_owned()).collect();
+        crate::shot_os::file_data(&paths).unwrap()
+    }
+    /// What a browser drags: a file it only names, with `content`, and the address it came from.
+    fn browser(name: &str, content: &[u8], address: &str) -> IDataObject {
+        use windows::Win32::UI::Shell::{
+            CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, CFSTR_INETURLW, FILEDESCRIPTORW,
+            SHCreateDataObject,
+        };
+        ole();
+        let wide = |text: &str| -> Vec<u8> {
+            let units = text.encode_utf16().chain([0]);
+            units.flat_map(u16::to_le_bytes).collect()
+        };
+        let mut file = 1u32.to_le_bytes().to_vec();
+        file.resize(4 + size_of::<FILEDESCRIPTORW>() - 520, 0);
+        file.extend(wide(name));
+        file.resize(4 + size_of::<FILEDESCRIPTORW>(), 0);
+        // SAFETY: a shell object on this thread; every format is copied into it.
+        unsafe {
+            let data: IDataObject = SHCreateDataObject(None, None, None).unwrap();
+            for (format, index, bytes) in [
+                (CFSTR_FILEDESCRIPTORW, -1, &file[..]),
+                (CFSTR_FILECONTENTS, 0, content),
+                (CFSTR_INETURLW, -1, &wide(address)[..]),
+            ] {
+                let format = RegisterClipboardFormatW(format) as u16;
+                crate::shot_os::put(&data, format, index, bytes).unwrap();
+            }
+            data
+        }
+    }
 
     #[test]
     fn a_source_that_allows_only_a_copy_can_drop() {
         // An effect the source does not allow makes Windows refuse the drop.
-        for dock in [false, true] {
-            let answers = drag(&[r"C:\a.txt"], DROPEFFECT_COPY, dock, false).answers;
-            assert_eq!(answers, (DROPEFFECT_COPY, DROPEFFECT_COPY), "dock {dock}");
+        for place in [Place::Notch, Place::Dock, Place::Popup] {
+            let answers = drag(files(&[r"C:\a.txt"]), DROPEFFECT_COPY, place).answers;
+            assert_eq!(answers, (DROPEFFECT_COPY, DROPEFFECT_COPY), "{place:?}");
         }
     }
 
     #[test]
     fn a_file_dropped_on_the_notch_reaches_the_shelf() {
-        let drag = drag(&[r"C:\a.txt"], DROPEFFECT_LINK, false, false);
-        let mut effect = DROPEFFECT_LINK;
-        // SAFETY: a live target and data object; the effect outlives the call.
-        unsafe {
-            let (none, at) = (MODIFIERKEYS_FLAGS(0), POINTL::default());
-            drag.target.Drop(&drag.data, none, at, &mut effect).unwrap();
-        }
-        assert_eq!(effect, DROPEFFECT_LINK);
+        let drag = drag(files(&[r"C:\a.txt"]), DROPEFFECT_LINK, Place::Notch);
+        assert_eq!(drag.drop(DROPEFFECT_LINK), DROPEFFECT_LINK);
         let events = drag.drops.events.borrow();
-        assert!(matches!(events.last(), Some(DropEvent::Files(paths)) if paths == &[r"C:\a.txt"]));
+        assert!(
+            matches!(events.last(), Some(DropEvent::Files(_, _, _, paths)) if paths == &[r"C:\a.txt"])
+        );
     }
 
     #[test]
     fn an_edge_strip_takes_no_drop() {
-        let drag = drag(&[r"C:\a.txt"], DROPEFFECT_LINK, false, true);
+        let drag = drag(files(&[r"C:\a.txt"]), DROPEFFECT_LINK, Place::Edge);
         assert_eq!(drag.answers, (DROPEFFECT_NONE, DROPEFFECT_NONE));
+        let events = drag.drops.events.borrow();
+        assert!(matches!(events[..], [DropEvent::Edge(_)]));
+    }
+
+    #[test]
+    fn a_file_may_move_only_when_its_app_lets_go_and_ctrl_is_up() {
+        let free = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0);
+        let base = Cargo {
+            carried: Carried::Files,
+            moves: false,
+            recycles: true,
+        };
+        let may = |keys, allowed| {
+            let cargo = given(base, keys, allowed);
+            (cargo.moves, cargo.recycles)
+        };
+        assert_eq!(may(NONE, free), (true, true));
+        assert_eq!(may(MK_CONTROL, free), (false, true));
+        assert_eq!(may(NONE, DROPEFFECT_COPY), (false, false));
+        // ROQA moves the file itself, so its app is never told to delete it.
+        assert_eq!(chosen(free), DROPEFFECT_COPY);
+        assert_eq!(chosen(DROPEFFECT_MOVE), DROPEFFECT_NONE);
+    }
+
+    #[test]
+    fn windows_writes_what_a_drop_does_and_stops_when_the_file_leaves() {
+        let drag = drag(files(&[r"C:\a.txt"]), DROPEFFECT_COPY, Place::Dock);
+        let over = || {
+            let mut effect = DROPEFFECT_COPY;
+            // SAFETY: a live target; the effect outlives the call.
+            unsafe { drag.target.DragOver(NONE, POINTL::default(), &mut effect) }.unwrap();
+        };
+        let said = |badge, text: &str, name: &str| Some((badge, text.into(), name.into()));
+        assert_eq!(drag.said(), said(DROPIMAGE_NOIMAGE.0, "", ""));
+        let words = |copies| Words {
+            text: "Copy to %1",
+            name: "Photos".into(),
+            copies,
+        };
+        drag.drops.words.replace(words(true));
+        over();
+        assert_eq!(drag.said(), said(DROPIMAGE_COPY.0, "Copy to %1", "Photos"));
+        drag.drops.words.replace(words(false));
+        over();
+        assert_eq!(drag.said(), said(DROPIMAGE_MOVE.0, "Copy to %1", "Photos"));
+        drag.drops.takes.set(false);
+        over();
+        assert_eq!(drag.said(), said(DROPIMAGE_NONE.0, "", ""));
+        // SAFETY: a live target.
+        unsafe { drag.target.DragLeave() }.unwrap();
+        assert_eq!(drag.said(), said(DROPIMAGE_INVALID.0, "", ""));
+    }
+
+    #[test]
+    fn the_notch_takes_a_browsers_picture_and_link_and_the_dock_neither() {
+        let picture = || browser("Harbour.jpg", b"picture", "https://example.com/h.jpg");
+        let link = || browser("Garden plan.url", b"", "https://example.com/plan");
+        for data in [picture, link as fn() -> IDataObject] {
+            let taken = |place| drag(data(), DROPEFFECT_COPY, place).answers.1;
+            assert_eq!(taken(Place::Notch), DROPEFFECT_COPY);
+            assert_eq!(taken(Place::Dock), DROPEFFECT_NONE);
+            let drag = drag(data(), DROPEFFECT_COPY, Place::Notch);
+            assert_eq!(drag.drop(DROPEFFECT_COPY), DROPEFFECT_COPY);
+            let events = drag.drops.events.borrow();
+            assert!(
+                matches!(events.last(), Some(DropEvent::Handed(_, _, things)) if things.len() == 1)
+            );
+        }
+        // A program from a page, and an address that is no page, are not.
+        for data in [
+            browser("setup.exe", b"MZ", "javascript:alert(1)"),
+            browser("a.url", b"", "file:///C:/a.exe"),
+        ] {
+            let answers = drag(data, DROPEFFECT_COPY, Place::Notch).answers;
+            assert_eq!(answers.0, DROPEFFECT_NONE);
+        }
     }
 
     #[test]
