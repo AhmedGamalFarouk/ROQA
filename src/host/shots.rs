@@ -163,7 +163,7 @@ impl Desktop {
         let (hwnd, dpi) = (self.surfaces[notch].window.0, self.surfaces[notch].dpi);
         let dropped = shot_os::drag(hwnd, shot, dpi);
         let mut kept = false;
-        self.drops.borrow_mut().retain(|event| match event {
+        self.drops.events.borrow_mut().retain(|event| match event {
             DropEvent::Shot(id) if *id == shot.id => {
                 kept = true;
                 false
@@ -209,7 +209,9 @@ impl Desktop {
         };
         let body = &self.palette.body;
         let colours = ((body.0, body.1, body.2), self.palette.ink);
+        self.drops.own.set(true);
         let dropped = shot_os::drag_files(hwnd, files, &label, dpi, colours);
+        self.drops.own.set(false);
         self.shelf.shots.all_dragging = false;
         let now = Instant::now();
         match dropped {

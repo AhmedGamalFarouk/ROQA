@@ -288,7 +288,7 @@ impl Desktop {
                 native_window::window_frame,
             );
         }
-        let (surfaces, mascot) = (&self.surfaces, &self.mascot);
+        let (surfaces, mascot, file) = (&self.surfaces, &self.mascot, self.file_over);
         let owners = self.interaction_owners();
         let notice = self.power.extra().footer();
         let popup = |s: &Surface| owners.contains(&Some(s.window.0));
@@ -297,6 +297,7 @@ impl Desktop {
                 s.kind() == SurfaceKind::Notch
                     && s.monitor == device
                     && (s.hovered
+                        || file == Some(s.window.0)
                         || s.motion.target() > 0.0
                         || (notice && s.visible)
                         || popup(s)
@@ -307,7 +308,7 @@ impl Desktop {
             surfaces.iter().any(|s| {
                 s.kind() == SurfaceKind::Dock
                     && s.monitor == device
-                    && (s.hovered || popup(s) || mascot.keeps(s))
+                    && (s.hovered || file == Some(s.window.0) || popup(s) || mascot.keeps(s))
             })
         });
         if changed {

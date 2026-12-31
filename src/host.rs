@@ -1642,6 +1642,8 @@ struct Desktop {
     shelf: ShelfView,
 
     drops: Drops,
+    /// The dock or notch a file drag is over. No mouse message comes during one, so it stands in for the pointer.
+    file_over: Option<HWND>,
     /// A press on the screenshot chip or a kept shot, until it moves into a drag.
     shot_press: Option<shots::ShotPress>,
     /// An icon finished this pass (`refresh_dock` collected it).
@@ -1896,6 +1898,7 @@ impl Desktop {
                 shots: crate::shots::Shots::default(),
             },
             drops: Drops::default(),
+            file_over: None,
             shot_press: None,
             icons_arrived: false,
             animation_icons: None,
@@ -2492,8 +2495,8 @@ impl Desktop {
                     .filter(|item| !item.windows.is_empty() && item.members.is_empty())
                     .map(|item| (index, slot, item))
             });
-        // A thumbnail would float over the open menu.
-        let hovered = hovered.filter(|_| self.menu.is_none());
+        // A thumbnail would float over the open menu, and in the way of a file drag.
+        let hovered = hovered.filter(|_| self.menu.is_none() && self.file_over.is_none());
         let spot = hovered.map(|(index, slot, _)| (self.surfaces[index].window.0.0 as usize, slot));
         let over = self.popup.as_ref().is_some_and(|p| p.under_pointer());
         let ended = self.preview.point_preview(spot, over, now);
@@ -3104,7 +3107,10 @@ impl Desktop {
     }
     fn refresh_hover_popup(&mut self) -> u32 {
         let now = Instant::now();
-        if self.menu.is_some() || self.drag.as_ref().is_some_and(|drag| drag.active) {
+        if self.menu.is_some()
+            || self.file_over.is_some()
+            || self.drag.as_ref().is_some_and(|drag| drag.active)
+        {
             self.hover_popup = None;
             self.hover_spot = None;
             return INFINITE;
@@ -3403,12 +3409,16 @@ impl Desktop {
     /// Applies queued drops without extracting file artwork or polling the file system.
     #[inline(never)]
     fn refresh_shelf(&mut self) {
-        let events = std::mem::take(&mut *self.drops.borrow_mut());
+        let events = std::mem::take(&mut *self.drops.events.borrow_mut());
         for event in events {
             match event {
                 DropEvent::Hover(hwnd, over) => {
-                    self.mascot.offer(over.then_some(hwnd));
                     let shelf = self.pages.tabs.on(Tab::Shelf);
+                    self.mascot.offer((over && shelf).then_some(hwnd));
+                    self.file_over = over.then_some(hwnd);
+                    if over {
+                        self.drops.takes.set(shelf);
+                    }
                     if let Some(notch) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd) {
                         notch.set_notch_hover(over);
                         // A file over the notch is for the shelf: open it there (a disabled Shelf tab keeps
@@ -3426,13 +3436,15 @@ impl Desktop {
                         self.select_tab(Tab::Shelf);
                     }
                 }
-                DropEvent::Files(paths) if self.pages.tabs.on(Tab::Shelf) => {
-                    self.add_shelf_files(&paths)
+                DropEvent::Files(paths) => {
+                    self.file_over = None;
+                    if self.pages.tabs.on(Tab::Shelf) {
+                        self.add_shelf_files(&paths);
+                    }
                 }
-                DropEvent::Files(_) => {}
                 DropEvent::Shot(_) => {}
                 DropEvent::Dock(hwnd, x, paths) => self.drop_on_dock(hwnd, x, &paths),
-                DropEvent::DockOver(hwnd, x, programs) => self.drag_over_dock(hwnd, x, programs),
+                DropEvent::DockOver(hwnd, x, carried) => self.drag_over_dock(hwnd, x, carried),
                 DropEvent::Edge(hwnd) => self.drag_at_edge(hwnd),
             }
         }
@@ -3446,7 +3458,7 @@ impl Desktop {
             && item.members.is_empty()
             && let Some(&key) = item.windows.first()
         {
-            let _ = dock::perform(dock::Action::Activate(key));
+            let _ = dock::activate_unclicked(key);
         }
         self.raise
             .deadline()
@@ -3730,6 +3742,7 @@ impl Desktop {
                 }
             }
             WM_MOUSEMOVE => {
+                self.file_over = None; // its app may have ended without a word
                 let entered = surface.track_pointer()?;
                 let mut swipe = None;
                 if let Some(drag) = &mut self.drag {

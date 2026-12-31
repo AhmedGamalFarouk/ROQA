@@ -87,6 +87,7 @@ Priorities, in order: light and fast, the smallest complete change, one consiste
 - Built: `design/two-dots/` (2026-12-23), merged into `main` on 2026-12-26. It keeps the notch's approved layout.
 - Built: `design/one-place/` (2026-12-30), which wins where `design/notch/` differs. The closed notch keeps the time in its middle, with what is on at its left and what comes next at its right. Each tab has its name under it. The notch always opens on Now, which replaced Today and cannot be switched off. The dock's apps keep the middle of the bar, one status button (Wi-Fi, sound, battery) opens the Command center, and Hide dock is in the dock's menus.
 - Approved: `design/ease/` (2026-12-24), built: a new person's first minutes, the city box, changeable shortcuts, a menu for each dock button, any timer length, help, and where Settings rows sit. One change since (2026-12-26): a new install keeps the Windows taskbar and asks once on the notice row whether to hide it; no answer keeps it, and saved settings keep their choice. Problem reports go to GitHub only until the owner gives an email address.
+- Waiting for the owner's yes: `design/file-drag/` (2026-12-31), more places to drop a file. What it marks "Works now" is built.
 - Do not build from `design/ROQA/`: it is an earlier direction.
 - FigCraft (the `figcraft` tools) can read the owner's design files and saves only inside `design/`.
 

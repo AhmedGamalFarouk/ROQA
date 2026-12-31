@@ -7,6 +7,17 @@ use std::sync::{
     Mutex, PoisonError,
     atomic::{AtomicUsize, Ordering},
 };
+use windows::{
+    Win32::{
+        Foundation::E_FAIL,
+        System::Com::{CLSCTX_LOCAL_SERVER, CoAllowSetForegroundWindow, CoCreateInstance},
+        UI::Shell::{
+            ApplicationActivationManager, IApplicationActivationManager, ILCreateFromPathW, ILFree,
+            SHCreateShellItemArrayFromIDLists,
+        },
+    },
+    core::{HSTRING, Result, w},
+};
 
 const LOCAL: usize = 4;
 /// Posted to the host when an open failed or was refused; it only wakes the loop.
@@ -34,6 +45,8 @@ pub struct Target {
     pub check: Option<String>,
     /// Asks Windows for administrator rights first.
     pub admin: bool,
+    /// Files for the app whose ID `file` is (`with_app`).
+    pub files: Vec<String>,
 }
 
 impl Target {
@@ -64,8 +77,16 @@ impl Target {
         }
     }
 
+    /// Opens `files` with the app `id`, an app ID the shell can start.
+    pub fn with_app(id: &str, files: &[String]) -> Self {
+        Self {
+            files: files.to_vec(),
+            ..Self::new(id)
+        }
+    }
+
     fn is_network(&self) -> bool {
-        is_network(&self.file)
+        is_network(&self.file) || self.files.iter().any(|file| is_network(file))
     }
 }
 
@@ -199,6 +220,7 @@ pub fn failures() -> Vec<String> {
 fn shell(target: &Target) -> bool {
     target.check.as_deref().is_none_or(is_local_file)
         && match Sta::enter() {
+            Ok(_sta) if !target.files.is_empty() => open_with(&target.file, &target.files),
             Ok(_sta) => {
                 crate::dock::shell(&target.file, target.parameters.as_deref(), target.admin)
             }
@@ -207,6 +229,62 @@ fn shell(target: &Target) -> bool {
                 false
             }
         }
+}
+
+/// `path` as one command-line argument: quoted, with a trailing backslash doubled so it cannot escape the closing
+/// quote (a dropped drive root `E:\` would otherwise swallow the arguments after it).
+pub fn quote_path(path: &str) -> String {
+    let tail = if path.ends_with('\\') { "\\" } else { "" };
+    format!("\"{path}{tail}\"")
+}
+
+/// `paths` as the arguments an app is started with.
+pub fn quote_paths(paths: &[String]) -> String {
+    let quoted: Vec<_> = paths.iter().map(|path| quote_path(path)).collect();
+    quoted.join(" ")
+}
+
+/// Hands `files` to the app `id`. A packaged app (its ID holds a `!`) has no program to start with them: Windows gives it
+/// the files, and refuses for a kind of file the app does not name.
+fn open_with(id: &str, files: &[String]) -> bool {
+    if id.contains('!') {
+        return activate(id, files)
+            .inspect_err(|error| eprintln!("Open with a packaged app: {error}"))
+            .is_ok();
+    }
+    program(id)
+        .is_some_and(|program| crate::dock::shell(&program, Some(&quote_paths(files)), false))
+}
+
+/// The program of the app `id`. Windows names none for File Explorer.
+fn program(id: &str) -> Option<String> {
+    if id == "Microsoft.Windows.Explorer" {
+        return Some("explorer.exe".to_owned());
+    }
+    crate::jump::program(&crate::window_model::Identity::Application(id.to_owned()))
+}
+
+fn activate(id: &str, files: &[String]) -> Result<()> {
+    // SAFETY: shell calls on this worker's apartment; every item list made here is freed once, after the array copied it.
+    unsafe {
+        let lists: Vec<_> = files
+            .iter()
+            .map(|file| ILCreateFromPathW(&HSTRING::from(file)).cast_const())
+            .collect();
+        let items = if lists.iter().any(|list| list.is_null()) {
+            Err(E_FAIL.into())
+        } else {
+            SHCreateShellItemArrayFromIDLists(&lists)
+        };
+        lists.iter().for_each(|list| ILFree(Some(*list)));
+        let items = items?;
+        let manager: IApplicationActivationManager =
+            CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
+        // Without it the app may open behind; the files still open.
+        let _ = CoAllowSetForegroundWindow(&manager, None);
+        manager.ActivateForFile(&HSTRING::from(id), &items, w!("open"))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -303,6 +381,37 @@ mod tests {
             fails,
         );
         assert_eq!(lines(launcher, 2)[1], "That app can't open files.");
+    }
+
+    #[test]
+    fn a_dropped_path_is_one_argument_each() {
+        assert_eq!(quote_path(r"C:\a b\c.txt"), r#""C:\a b\c.txt""#);
+        assert_eq!(quote_path(r"E:\"), r#""E:\\""#);
+        let paths = [r"C:\a b.txt".to_owned(), r"E:\".to_owned()];
+        assert_eq!(quote_paths(&paths), r#""C:\a b.txt" "E:\\""#);
+    }
+
+    #[test]
+    fn files_on_a_share_never_take_a_local_place() {
+        let files = [r"C:\a.txt".to_owned(), r"\\srv\share\b.txt".to_owned()];
+        assert!(!Target::with_app("Brave", &files[..1]).is_network());
+        assert!(Target::with_app("Brave", &files).is_network());
+    }
+
+    #[test]
+    fn file_explorer_has_a_program_though_windows_names_none() {
+        assert_eq!(
+            program("Microsoft.Windows.Explorer").as_deref(),
+            Some("explorer.exe")
+        );
+    }
+
+    #[test]
+    fn a_packaged_app_that_is_not_there_refuses_the_files() {
+        let _sta = Sta::enter().unwrap();
+        let file = std::env::current_exe().unwrap();
+        let files = [file.to_string_lossy().into_owned()];
+        assert!(!open_with("ROQA.NotInstalled_0000000000000!App", &files));
     }
 
     #[test]

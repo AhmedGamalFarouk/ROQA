@@ -462,14 +462,23 @@ pub fn drag_files(
     dpi: u32,
     colours: (Rgb, Rgb),
 ) -> Result<bool> {
-    // SAFETY: a shell object on this OLE-initialised STA thread; the list is copied into it.
+    let data = file_data(paths)?;
+    // SAFETY: a shell object on this OLE-initialised STA thread.
     unsafe {
-        let data: IDataObject = SHCreateDataObject(None, None, None)?;
-        put(&data, HDROP, -1, &drop_files(paths))?;
         // A missing ghost still drags.
         let _ = file_ghost(label, paths.len() > 1, dpi, colours, &data);
         let effect = SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)?;
         Ok(effect != DROPEFFECT_NONE)
+    }
+}
+
+/// `paths` as the file list an app drags.
+pub(crate) fn file_data(paths: &[String]) -> Result<IDataObject> {
+    // SAFETY: a shell object on this OLE-initialised STA thread; the list is copied into it.
+    unsafe {
+        let data: IDataObject = SHCreateDataObject(None, None, None)?;
+        put(&data, HDROP, -1, &drop_files(paths))?;
+        Ok(data)
     }
 }
 

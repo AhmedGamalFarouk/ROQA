@@ -64,7 +64,7 @@ struct Strip {
     at: Bounds,
     hover: Hover,
     tracking: bool,
-    /// Hidden after a click until this time.
+    /// Hidden after a click or a file drag until this time.
     rest: Option<Instant>,
 }
 
@@ -233,16 +233,15 @@ impl Tuck {
     pub fn set_drops(&mut self, drops: &Drops) {
         self.drops.get_or_insert_with(|| Rc::clone(drops));
     }
-    /// A file drag reached strip `hwnd`: shows its surface for `delay`; true when `hwnd` is one of ours.
+    /// A file drag reached strip `hwnd`: shows its surface for `delay`, and puts the strip away as long, or it would keep a
+    /// drag at the screen's edge from the surface; true when `hwnd` is one of ours.
     pub fn edge(&mut self, hwnd: HWND, now: Instant, delay: Duration) -> bool {
-        let Some(device) = self
-            .strips
-            .iter()
-            .find(|s| s.window.0 == hwnd)
-            .map(|s| s.monitor.clone())
-        else {
+        let Some(strip) = self.strips.iter_mut().find(|s| s.window.0 == hwnd) else {
             return false;
         };
+        strip.window.hide();
+        strip.rest = Some(now + delay);
+        let device = strip.monitor.clone();
         self.alert(&device, now, delay)
     }
     /// Shows every tucked surface for `delay`, as a show command asks.

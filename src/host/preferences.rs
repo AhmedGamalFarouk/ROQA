@@ -187,7 +187,7 @@ impl Desktop {
         self.change_shelf(|shelf| {
             let added = add_shelf_batch(shelf, paths, &mut accepted);
             displaced = before + added - shelf.entries().len();
-            added > 0
+            !paths.is_empty() // a file already here comes to the front
         });
         if accepted && let Some(greeting) = &mut self.preferences.greeting {
             greeting.kept = true;

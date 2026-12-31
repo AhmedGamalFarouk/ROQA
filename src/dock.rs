@@ -1162,9 +1162,9 @@ pub fn wheel_target(
     item.windows.get(index).copied()
 }
 
-/// Brings `key` forward on a wheel turn. Windows does not count a wheel turn as input that may switch the
-/// foreground, so one empty mouse input (no move, no button) is injected first, as a click would have been.
-pub fn activate_on_wheel(key: WindowKey) -> bool {
+/// Brings `key` forward on a wheel turn or a resting file drag. Windows does not count those as input that may switch
+/// the foreground, so one empty mouse input (no move, no button) is injected first, as a click would have been.
+pub fn activate_unclicked(key: WindowKey) -> bool {
     empty_input() && perform(Action::Activate(key))
 }
 

@@ -228,8 +228,9 @@ impl Shelf {
         self.entries.iter().any(|e| key(&e.path) == key(path))
     }
 
-    /// Adds a dropped or chosen list: the valid, new items go to the front in list order (at most `MAX`),
-    /// evicting the oldest beyond the cap. Returns how many were added.
+    /// Adds a dropped or chosen list: the valid items go to the front in list order (at most `MAX`), evicting the oldest
+    /// beyond the cap. One already here comes to the front too, no longer marked missing, so a drop is always seen.
+    /// Returns how many are new.
     pub fn add_all<S: AsRef<str>>(&mut self, paths: &[S]) -> usize {
         let mut fresh: Vec<Entry> = Vec::new();
         for entry in paths
@@ -237,15 +238,15 @@ impl Shelf {
             .take(MAX_DROP)
             .filter_map(|p| validate(p.as_ref()).ok())
         {
-            if fresh.len() < self.cap
-                && !self.has(&entry.path)
-                && !fresh.iter().any(|f| key(&f.path) == key(&entry.path))
-            {
+            if fresh.len() < self.cap && !fresh.iter().any(|f| key(&f.path) == key(&entry.path)) {
                 fresh.push(entry);
             }
         }
-        let added = fresh.len();
-        if added > 0 {
+        let before = self.entries.len();
+        self.entries
+            .retain(|e| !fresh.iter().any(|f| key(&f.path) == key(&e.path)));
+        let added = fresh.len() - (before - self.entries.len());
+        if !fresh.is_empty() {
             fresh.append(&mut self.entries);
             fresh.truncate(self.cap);
             self.entries = fresh;
@@ -450,7 +451,6 @@ mod tests {
             r"\\.\PhysicalDrive0", // rejected
             r"C:\two.txt",
             r"C:\ONE.txt", // duplicate inside the list
-            r"C:\old.txt", // already on the shelf
             r"C:\three.txt",
         ]);
         assert_eq!(added, 3);
@@ -458,6 +458,12 @@ mod tests {
             paths(&shelf),
             [r"C:\one.txt", r"C:\two.txt", r"C:\three.txt", r"C:\old.txt"]
         );
+        // One already on the Shelf comes to the front, and is there again.
+        assert!(shelf.set_missing(3, true));
+        assert_eq!(shelf.add_all(&[r"C:\OLD.txt"]), 0);
+        assert_eq!(shelf.entries().len(), 4);
+        assert_eq!(paths(&shelf)[..2], [r"C:\OLD.txt", r"C:\one.txt"]);
+        assert_eq!(shelf.entries()[0].check, Check::Unknown);
         // Nothing valid: nothing changes, so nothing is repainted or written.
         assert_eq!(shelf.add_all::<&str>(&[]), 0);
         assert_eq!(shelf.add_all(&["x", ""]), 0);
