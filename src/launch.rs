@@ -9,14 +9,15 @@ use std::sync::{
 };
 use windows::{
     Win32::{
-        Foundation::E_FAIL,
+        Foundation::{E_FAIL, PROPERTYKEY},
         System::Com::{CLSCTX_LOCAL_SERVER, CoAllowSetForegroundWindow, CoCreateInstance},
         UI::Shell::{
-            ApplicationActivationManager, IApplicationActivationManager, ILCreateFromPathW, ILFree,
+            AO_NONE, ApplicationActivationManager, IApplicationActivationManager,
+            ILCreateFromPathW, ILFree, IShellItem2, SHCreateItemFromParsingName,
             SHCreateShellItemArrayFromIDLists,
         },
     },
-    core::{HSTRING, Result, w},
+    core::{GUID, HSTRING, Result, w},
 };
 
 const LOCAL: usize = 4;
@@ -244,8 +245,7 @@ pub fn quote_paths(paths: &[String]) -> String {
     quoted.join(" ")
 }
 
-/// Hands `files` to the app `id`. A packaged app (its ID holds a `!`) has no program to start with them: Windows gives it
-/// the files, and refuses for a kind of file the app does not name.
+/// Hands `files` to the app `id`. A packaged app (its ID holds a `!`) has no program to start with them.
 fn open_with(id: &str, files: &[String]) -> bool {
     if id.contains('!') {
         return activate(id, files)
@@ -264,9 +264,28 @@ fn program(id: &str) -> Option<String> {
     crate::jump::program(&crate::window_model::Identity::Application(id.to_owned()))
 }
 
+/// Windows' kind of an app: 1 is a Store app, 2 a desktop program in a package.
+const KIND: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+    pid: 14,
+};
+
+/// Starts the packaged app `id` with `files`. A desktop program in a package takes them as its arguments, like any program.
+/// A Store app is given them by Windows, which refuses a kind of file the app does not name.
 fn activate(id: &str, files: &[String]) -> Result<()> {
     // SAFETY: shell calls on this worker's apartment; every item list made here is freed once, after the array copied it.
     unsafe {
+        let app: IShellItem2 =
+            SHCreateItemFromParsingName(&HSTRING::from(format!(r"shell:AppsFolder\{id}")), None)?;
+        let manager: IApplicationActivationManager =
+            CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
+        // Without it the app may open behind; the files still open.
+        let _ = CoAllowSetForegroundWindow(&manager, None);
+        if app.GetInt32(&KIND)? != 1 {
+            let arguments = HSTRING::from(quote_paths(files));
+            manager.ActivateApplication(&HSTRING::from(id), &arguments, AO_NONE)?;
+            return Ok(());
+        }
         let lists: Vec<_> = files
             .iter()
             .map(|file| ILCreateFromPathW(&HSTRING::from(file)).cast_const())
@@ -277,12 +296,7 @@ fn activate(id: &str, files: &[String]) -> Result<()> {
             SHCreateShellItemArrayFromIDLists(&lists)
         };
         lists.iter().for_each(|list| ILFree(Some(*list)));
-        let items = items?;
-        let manager: IApplicationActivationManager =
-            CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
-        // Without it the app may open behind; the files still open.
-        let _ = CoAllowSetForegroundWindow(&manager, None);
-        manager.ActivateForFile(&HSTRING::from(id), &items, w!("open"))?;
+        manager.ActivateForFile(&HSTRING::from(id), &items?, w!("open"))?;
         Ok(())
     }
 }

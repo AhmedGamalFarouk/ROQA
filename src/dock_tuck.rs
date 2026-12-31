@@ -191,6 +191,8 @@ impl Tuck {
                     if self.peek.as_deref() == Some(strip.monitor.as_str()) {
                         self.peek = None;
                     }
+                    // With its surface gone, a strip a drag put away is needed again: the next tick shows it.
+                    strip.rest = strip.rest.map(|_| now);
                     changed = true;
                 }
                 _ => {}
@@ -466,6 +468,16 @@ mod tests {
         let due = tuck.deadline().unwrap();
         assert_eq!(due, later + LEAVE[0]);
         assert!(tuck.tick(due, |_| false) && !tuck.shown("A"));
+        // A file drag puts the strip away while it is over the dock; once the dock is gone the strip is due back at
+        // once, for the next file.
+        let (strip, long) = (tuck.strips[0].window.0, Duration::from_secs(60));
+        assert!(tuck.edge(strip, due, long) && tuck.shown("A"));
+        assert!(!tuck.tick(due, |_| true));
+        assert_eq!(tuck.deadline(), Some(due + long));
+        assert!(!tuck.tick(due, |_| false));
+        let gone = due + LEAVE[0];
+        assert!(tuck.tick(gone, |_| false) && !tuck.shown("A"));
+        assert_eq!(tuck.deadline(), Some(gone));
     }
     #[test]
     fn off_forgets_everything() {

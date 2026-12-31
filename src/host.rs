@@ -3421,16 +3421,6 @@ impl Desktop {
                     }
                     if let Some(notch) = self.surfaces.iter_mut().find(|s| s.window.0 == hwnd) {
                         notch.set_notch_hover(over);
-                        // A file over the notch is for the shelf: open it there (a disabled Shelf tab keeps
-                        // the notch as it was).
-                        if over
-                            && shelf
-                            && notch.visible
-                            && let Role::Notch { intent, .. } = &mut notch.role
-                        {
-                            open_notch(intent, &mut notch.motion);
-                            notch.live = true;
-                        }
                     }
                     if over && shelf {
                         self.select_tab(Tab::Shelf);
@@ -3446,6 +3436,19 @@ impl Desktop {
                 DropEvent::Dock(hwnd, x, paths) => self.drop_on_dock(hwnd, x, &paths),
                 DropEvent::DockOver(hwnd, x, carried) => self.drag_over_dock(hwnd, x, carried),
                 DropEvent::Edge(hwnd) => self.drag_at_edge(hwnd),
+            }
+        }
+        // A file over the notch is for the shelf: it is open there for as long as the file is over it, also when a
+        // window or a notice hid it and showed it again meanwhile (a disabled Shelf tab keeps the notch as it was).
+        if self.pages.tabs.on(Tab::Shelf)
+            && let Some(notch) = self.surfaces.iter_mut().find(|s| {
+                Some(s.window.0) == self.file_over && s.visible && s.motion.target() < 1.0
+            })
+        {
+            notch.set_notch_hover(true);
+            if let Role::Notch { intent, .. } = &mut notch.role {
+                open_notch(intent, &mut notch.motion);
+                notch.live = true;
             }
         }
     }
