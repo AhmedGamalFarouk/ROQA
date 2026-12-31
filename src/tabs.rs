@@ -131,6 +131,8 @@ pub struct Tabs {
     pub flags: Flags,
     pub order: Order,
     pub choice: Option<Tab>,
+    /// Where the notch opens: Media while a song plays, else Now. The host sets it only while every notch is closed.
+    pub home: Tab,
     /// Clicks on another tab since ROQA opened, for the hint that the wheel does it too (`host/offers.rs`).
     pub clicks: u8,
 }
@@ -141,6 +143,7 @@ impl Tabs {
             flags,
             order: DEFAULT_ORDER,
             choice: None,
+            home: Tab::Now,
             clicks: 0,
         }
     }
@@ -150,9 +153,13 @@ impl Tabs {
     pub fn on(&self, tab: Tab) -> bool {
         tab.shown(&self.flags)
     }
-    /// The tab to show: the pick during this open while it is on, else Now.
+    /// The tab to show: the pick during this open while it is on, else where the notch opens.
     pub fn active(&self) -> Tab {
-        self.choice.filter(|&tab| self.on(tab)).unwrap_or(Tab::Now)
+        [self.choice, Some(self.home)]
+            .into_iter()
+            .flatten()
+            .find(|&tab| self.on(tab))
+            .unwrap_or(Tab::Now)
     }
     /// The user (or a finished timer) picked `tab`; true when that changes what shows.
     pub fn select(&mut self, tab: Tab) -> bool {
@@ -260,6 +267,19 @@ mod tests {
         // Closing the panel forgets the pick.
         tabs.flags = Tab::DEFAULT;
         tabs.choice = None;
+        assert_eq!(tabs.active(), Tab::Now);
+    }
+    #[test]
+    fn a_playing_song_opens_media_unless_a_tab_was_picked_or_media_is_off() {
+        let mut tabs = Tabs::new(Tab::DEFAULT);
+        tabs.home = Tab::Media;
+        assert_eq!(tabs.active(), Tab::Media);
+        assert!(tabs.select(Tab::Now));
+        assert_eq!(tabs.active(), Tab::Now, "Now can still be picked");
+        tabs.choice = Some(Tab::Timer);
+        assert_eq!(tabs.active(), Tab::Timer, "a finished timer wins");
+        tabs.choice = None;
+        tabs.flags[Tab::Media.index()] = false;
         assert_eq!(tabs.active(), Tab::Now);
     }
 }

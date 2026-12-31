@@ -215,11 +215,8 @@ impl Practice {
             ..count.view(press.value(now), fill.value(now), old, swap.value(now))
         }
     }
-    /// Something ends when the page closes: the adhkar reading page, the prayer calendar or the counter's Undo.
-    pub fn open_page(&self) -> bool {
-        self.reading.is_some() || self.track.log.is_some() || self.undo.is_some()
-    }
-    /// Ends both pages and the counter's Undo; true when there was one to end.
+    /// Ends what lasts until the page closes: the adhkar reading page, the prayer calendar and the counter's Undo. True
+    /// when there was one to end.
     pub fn end_pages(&mut self) -> bool {
         self.undo.take().is_some() | self.reading.take().is_some() | self.track.log.take().is_some()
     }
@@ -735,7 +732,6 @@ mod tests {
         assert!(!p.view(now).undo && p.count == Count { phrase: 1, n: 1 });
         let mut p = counting();
         p.click(Hit::Reset, now);
-        assert!(p.open_page(), "the host ends it once every notch closed");
         assert!(p.end_pages(), "the page is drawn again without Undo");
         assert!(!p.view(now).undo && !p.resets());
         // Nothing was counted: nothing to undo.

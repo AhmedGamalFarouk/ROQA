@@ -1032,8 +1032,8 @@ fn drink_answer(drank: u8, goal: u16) -> (&'static str, Duration) {
 fn prayer_pass(page: Tab, tab_on: bool, tile: bool, remind: bool) -> Option<bool> {
     // The Dhikr page's Morning or Evening entry follows the prayers, so it reads the page's view too.
     let dhikr = page == Tab::Dhikr;
-    // Now says the next prayer too.
-    let shown = tile || dhikr || (tab_on && matches!(page, Tab::Prayer | Tab::Now));
+    // Now says the next prayer too, and a closed notch waits on Now or, while a song plays, on Media.
+    let shown = tile || dhikr || (tab_on && matches!(page, Tab::Prayer | Tab::Now | Tab::Media));
     (shown || remind).then_some(shown)
 }
 
@@ -1049,6 +1049,7 @@ mod tests {
         assert_eq!(prayer_pass(Tab::Now, false, false, true), Some(false));
         assert_eq!(prayer_pass(Tab::Now, false, false, false), None);
         assert_eq!(prayer_pass(Tab::Now, true, false, false), Some(true));
+        assert_eq!(prayer_pass(Tab::Media, true, false, false), Some(true));
         assert_eq!(prayer_pass(Tab::Timer, true, false, false), None);
         assert_eq!(prayer_pass(Tab::Dhikr, false, false, false), Some(true));
     }

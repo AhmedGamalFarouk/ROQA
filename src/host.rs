@@ -4149,17 +4149,13 @@ impl Desktop {
             self.rescale_text()?;
         }
         // A temporary tab choice, and the adhkar reading page, end once every notch has closed.
-        if self.pages.tabs.choice.is_some() || self.pages.practice.open_page() {
-            let now = Instant::now();
-            if self
-                .surfaces
-                .iter()
-                .filter(|s| s.kind() == SurfaceKind::Notch)
-                .all(|s| s.collapsed(now))
-            {
-                self.pages.tabs.choice = None;
-                self.pages.practice.end_pages();
-            }
+        let now = Instant::now();
+        let closed = (self.surfaces.iter())
+            .filter(|s| s.kind() == SurfaceKind::Notch)
+            .all(|s| s.collapsed(now));
+        if closed {
+            self.pages.tabs.choice = None;
+            self.pages.practice.end_pages();
         }
         let media_on = self.pages.tabs.on(Tab::Media);
         self.media
@@ -4174,6 +4170,11 @@ impl Desktop {
         let changed =
             self.media.refresh(self.cover_pixels()) || status != self.media.view().status();
         let redraw = changed && media_on;
+        // Never under an open notch: a song that starts or stops there would switch the page being read.
+        if closed {
+            let playing = (self.pages.track(&self.media)).is_some_and(|track| track.playing);
+            self.pages.tabs.home = if playing { Tab::Media } else { Tab::Now };
+        }
         if changed {
             self.peek_song();
         }

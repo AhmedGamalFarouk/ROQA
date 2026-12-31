@@ -748,7 +748,7 @@ impl Desktop {
     /// The cached Prayer page is rebuilt only while something shows it (`refresh_prayer`), so it is read only then:
     /// otherwise it is frozen at the last look.
     fn prayer_live(&self) -> bool {
-        matches!(self.page(), Tab::Prayer | Tab::Now) || self.fitted_dock_widgets()[1]
+        matches!(self.page(), Tab::Prayer | Tab::Now | Tab::Media) || self.fitted_dock_widgets()[1]
     }
 
     /// The next prayer is under 15 minutes away, whatever page shows: the mascot looks up. It never opens the notch.
